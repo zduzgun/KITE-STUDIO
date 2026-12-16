@@ -2013,17 +2013,22 @@ export class StudioEngine {
     const t0 = performance.now();
     const knownCfg = COMPLEX_CONFIGS[complexKey];
     const ligandRes = complexInput?.ligandRes ?? knownCfg?.ligandRes;
+    const fixedCenter = opts.fixedCenter ?? complexInput?.fixedCenter ?? null;
+    const secondaryStructure = opts.secondaryStructure ?? complexInput?.secondaryStructure ?? null;
+    const parseOpts = {};
+    if (fixedCenter) parseOpts.fixedCenter = fixedCenter;
+    if (secondaryStructure) parseOpts.secondaryStructure = secondaryStructure;
     let parsed;
     if (typeof complexInput === 'string') {
-      parsed = parsePDB(complexInput, ligandRes);
+      parsed = parsePDB(complexInput, ligandRes, parseOpts);
     } else if (complexInput?.parsedComplex) {
       parsed = fromParsedComplex(complexInput.parsedComplex, opts.metalAtoms || complexInput.metalAtoms || null);
       if ((!parsed.metalAtoms || parsed.metalAtoms.length === 0) && typeof complexInput.pdbText === 'string') {
-        const tmp = parsePDB(complexInput.pdbText, ligandRes);
+        const tmp = parsePDB(complexInput.pdbText, ligandRes, parseOpts);
         parsed.metalAtoms = tmp.metalAtoms || [];
       }
     } else if (complexInput?.pdbText) {
-      parsed = parsePDB(complexInput.pdbText, ligandRes);
+      parsed = parsePDB(complexInput.pdbText, ligandRes, parseOpts);
     } else {
       throw new Error(`Unsupported complex payload for ${complexKey}`);
     }
@@ -2744,6 +2749,8 @@ export class StudioEngine {
       applyPresetVisibility = false,
       metalAtoms = null,
       forceRebuild = false,
+      fixedCenter = null,
+      secondaryStructure = null,
     } = {}
   ) {
     this._pendingPose = null;
@@ -2787,7 +2794,11 @@ export class StudioEngine {
         }
       }
       if (!bundle) {
-        bundle = this._buildBundleFromInput(complexKey, complexInput, { metalAtoms });
+        bundle = this._buildBundleFromInput(complexKey, complexInput, {
+          metalAtoms,
+          fixedCenter,
+          secondaryStructure,
+        });
       } else {
         disposeGeometryMap(bundle.activeLigandByElem);
         bundle.activeLigandByElem = null;
@@ -3932,7 +3943,8 @@ export class StudioEngine {
     const hidePresetSingleRibbon = Boolean(
       appearance?.surfaceCarve === 'preset' &&
         bundle.cfg?.hideSingleChainRibbon &&
-        requestedSet.has('surface')
+        requestedSet.has('surface') &&
+        comp.surface?.material !== 'frosted-glass'
     );
     if (requestedSet.has('cartoon') && !hidePresetSingleRibbon) {
       let cIdx = 0;
@@ -5098,11 +5110,12 @@ export class StudioEngine {
     });
   }
 
-  resize(width, height) {
+  resize(width, height, { allowMovieOverride = false } = {}) {
     if (!this.renderer || !this.camera || (this.renderBackend === 'webgpu' && !this.pathTracer) || this._disposed) {
       return;
     }
-    if (this._fixedSize) return;
+    if (this._fixedSize && !allowMovieOverride) return;
+    if (this._movieSizeOverride && !allowMovieOverride) return;
     const w = Math.max(320, Math.round(width));
     const h = Math.max(240, Math.round(height));
     if (this._logicalWidth === w && this._logicalHeight === h) {
@@ -5552,6 +5565,103 @@ export class StudioEngine {
       this.pathTracer.maxSamples = n;
     }
     return n;
+  }
+
+  /**
+   * Temporarily sets an explicit offscreen/movie render buffer size (bypassing `_fixedSize`
+   * and locking out external ResizeObserver updates until restored).
+   * Pass `(null, null)` to restore normal container sizing.
+   */
+  setOverrideRenderSize(width, height) {
+    if (!this.renderer || !this.camera || this._disposed) return false;
+    if (width == null || height == null) {
+      this._movieSizeOverride = null;
+      const rect = this.canvas?.parentElement?.getBoundingClientRect?.() || {};
+      const restoreW = Math.max(320, Math.round(rect.width || this._preOverrideSize?.width || this._logicalWidth || 960));
+      const restoreH = Math.max(240, Math.round(rect.height || this._preOverrideSize?.height || this._logicalHeight || 640));
+      const restorePixelRatio = this._preOverrideSize?.pixelRatio;
+      this._preOverrideSize = null;
+      if (restorePixelRatio != null && typeof this.renderer.setPixelRatio === 'function') {
+        this.renderer.setPixelRatio(restorePixelRatio);
+      }
+      this._logicalWidth = 0;
+      this._logicalHeight = 0;
+      this.resize(restoreW, restoreH, { allowMovieOverride: true });
+      return true;
+    }
+    if (!this._preOverrideSize) {
+      this._preOverrideSize = {
+        width: this._logicalWidth,
+        height: this._logicalHeight,
+        pixelRatio: typeof this.renderer.getPixelRatio === 'function' ? this.renderer.getPixelRatio() : 1,
+      };
+    }
+    const w = Math.max(320, Math.round(Number(width) || 1280));
+    const h = Math.max(240, Math.round(Number(height) || 720));
+    this._movieSizeOverride = { width: w, height: h };
+    if (typeof this.renderer.setPixelRatio === 'function') {
+      this.renderer.setPixelRatio(1);
+    }
+    this._logicalWidth = 0;
+    this._logicalHeight = 0;
+    this.resize(w, h, { allowMovieOverride: true });
+    return true;
+  }
+
+  /**
+   * Resolves when the active frame has completed path tracing + Intel OIDN denoising
+   * (or immediately for synchronous WebGL2 PBR fallback).
+   */
+  waitForRenderComplete({ timeoutMs = 120000, signal = null } = {}) {
+    if (this._disposed) {
+      return Promise.reject(new Error('StudioEngine disposed'));
+    }
+    if (signal?.aborted) {
+      return Promise.reject(new Error('MD movie rendering cancelled'));
+    }
+    if (this.renderBackend === 'webgl2') {
+      if (this.activeSceneGroup) this._renderWebGLNow();
+      return Promise.resolve(this.getState());
+    }
+    const isDone = () => {
+      if (!this.complete || this._sceneBusy) return false;
+      if (this.denoiser && !this.oidnComplete && !this.oidnError) return false;
+      return true;
+    };
+    if (isDone()) {
+      return Promise.resolve(this.getState());
+    }
+    return new Promise((resolve, reject) => {
+      const started = performance.now();
+      let settled = false;
+      let timer = null;
+      const finish = (fn, val) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearInterval(timer);
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+        fn(val);
+      };
+      const onAbort = () => finish(reject, new Error('MD movie rendering cancelled'));
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      timer = setInterval(() => {
+        if (this._disposed) {
+          finish(reject, new Error('StudioEngine disposed'));
+          return;
+        }
+        if (signal?.aborted) {
+          finish(reject, new Error('MD movie rendering cancelled'));
+          return;
+        }
+        if (isDone()) {
+          finish(resolve, this.getState());
+          return;
+        }
+        if (performance.now() - started > timeoutMs) {
+          finish(reject, new Error(`Timed out waiting for Studio frame render (${timeoutMs} ms)`));
+        }
+      }, 60);
+    });
   }
 
   getState() {

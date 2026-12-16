@@ -9,6 +9,7 @@ const TEST_FILES = [
   'packages/scene/test/scene.test.mjs',
   'packages/studio-pathtracer/test/studioAppearance.test.mjs',
   'packages/studio-pathtracer/test/blenderStudio.test.mjs',
+  'packages/studio-pathtracer/test/mdMovie.test.mjs',
   'packages/ui/test/diagram2d.test.mjs',
   'packages/ui/test/docking-ui.test.mjs',
   'packages/ui/test/copilot.test.mjs',

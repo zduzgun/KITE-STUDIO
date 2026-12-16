@@ -1,22 +1,22 @@
 ﻿# KITE Studio — Sinematik WebGPU & Blender Cycles Render Galerisi (RTX 4070)
 
 > [!TIP]
-> Aşağıdaki WebGPU görsellerinin tamamı **harici Blender kurulumu veya bulut GPU olmadan**, yalnızca **~3 MB** açık kaynak (**MIT + Apache-2.0**) WebGPU motoru (`three-gpu-pathtracer` + `oidn-webgpu` + `rt_hdr_alb_nrm.tza`) ve saf Rust `Publication` 3B EDT Connolly SES yüzeyi ile doğrudan **NVIDIA GeForce RTX 4070 Laptop GPU (8 GB)** üzerinde **1440×1080 · 96 spp + GPU Intel OIDN** ayarında **6,9 – 21,0 saniye** içinde üretildi.
+> Aşağıdaki WebGPU görsellerinin tamamı **harici Blender kurulumu veya bulut GPU olmadan**, yalnızca **~3 MB** açık kaynak (**MIT + Apache-2.0**) WebGPU motoru (`three-gpu-pathtracer` + `oidn-webgpu` + `rt_hdr_alb_nrm.tza`) ve saf Rust `Publication` 3B EDT Connolly SES yüzeyi ile doğrudan **NVIDIA GeForce RTX 4070 Laptop GPU (8 GB)** üzerinde **1440×1080 · 96 spp + GPU Intel OIDN** ayarında **8,4 – 15,4 saniye** içinde üretildi.
 
 ## WebGPU + Intel OIDN Görsel Karşılaştırma Galerisi (`2HYY`, `4DFR`, `3HTB`)
 
 ````carousel
-![1 · 2HYY (İnsan ABL1 Kinaz + İmatinib STI) — Mumsu Organik SSS + Fırçalanmış Altın Ligand · 18,3 sn](assets/renders/01_2HYY_waxy_sss_gold.png)
+![1 · 2HYY (İnsan ABL1 Kinaz + İmatinib STI) — Optical Ice Crystal Cam + Satin Şerit & 24K Altın · 15,2 sn](assets/renders/01_2HYY_optical_ice_glass.png)
 <!-- slide -->
-![2 · 2HYY — Buzlu Kristal Cam Cep + Metal Ligand · 14,5 sn](assets/renders/02_2HYY_frosted_glass_metal.png)
+![2 · 2HYY — Warm Beeswax Sculpt SSS + 3B Temas Rezidü Etiketleri · 15,4 sn](assets/renders/02_2HYY_warm_beeswax_sss.png)
 <!-- slide -->
-![3 · 2HYY — Sıvı Yeşim SSS + Fırçalanmış Bakır Ligand (Açık Stüdyo) · 13,8 sn](assets/renders/03_2HYY_jade_sss_copper_light.png)
+![3 · 2HYY — Glazed Ivory Porcelain SSS (Açık Yayın Stüdyosu) · 11,7 sn](assets/renders/03_2HYY_glazed_ivory_porcelain.png)
 <!-- slide -->
-![4 · 2HYY — Porselen Yayın Stüdyosu (Açık Arka Plan, f/32) · 10,6 sn](assets/renders/04_2HYY_porcelain_publication.png)
+![4 · 4DFR (E. coli DHFR + Metotreksat MTX) — Sea Glass Mist Cam + Satin Şerit & Bakır · 13,1 sn](assets/renders/04_4DFR_sea_glass_mist.png)
 <!-- slide -->
-![5 · 4DFR (E. coli DHFR + Metotreksat MTX) — Obsidyen & Altın + Yakut Kristal Ligand · 6,9 sn](assets/renders/05_4DFR_obsidian_gold_ruby.png)
+![5 · 4DFR — Kintsugi Obsidian Glaze + 24K Altın & Yakut · 8,4 sn](assets/renders/05_4DFR_kintsugi_obsidian_gold.png)
 <!-- slide -->
-![6 · 3HTB (T4 Lizozim L99A/M102Q + JZ4) — Anatomik Hidrofobik Cep Mumsu SSS Kesiti + Altın Ligand · 21,0 sn](assets/renders/06_3HTB_waxy_sss_gold.png)
+![6 · 3HTB (T4 Lizozim L99A/M102Q + JZ4) — Celadon Jade Porcelain SSS Cep Kesiti · 13,3 sn](assets/renders/06_3HTB_celadon_jade_cutaway.png)
 ````
 
 ---
@@ -25,12 +25,12 @@
 
 | # | Kompleks | Stil Ön Ayarı | Materyal Tekniği | Üçgen | Rust SES Derleme | Path Trace + OIDN | Hız |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
-| 1 | `2HYY` (ABL1 Kinaz + `STI`) | **Mumsu Organik SSS + Altın** | Çoklu saçılımlı hacimsel SSS (`KHR_materials_scatter`) + fırçalanmış altın ligand (`0,29 Å` Connolly SES) | 1.597.184 | 2.383 ms | **18,3 sn** | 6,0 spp/sn |
-| 2 | `2HYY` (ABL1 Kinaz + `STI`) | **Buzlu Kristal Cam + Metal** | Fiziksel kırınımlı buzlu cam (`IOR`, Fresnel) + açık cep metal ligand | 1.597.184 | önbellek SES | **14,5 sn** | 8,7 spp/sn |
-| 3 | `2HYY` (ABL1 Kinaz + `STI`) | **Sıvı Yeşim SSS + Bakır (Açık)** | Zümrüt-yeşim hacimsel SSS + vernik katmanı (`clearcoat`) + fırçalanmış bakır ligand (aydınlık stüdyo) | 1.597.184 | önbellek SES | **13,8 sn** | 7,2 spp/sn |
-| 4 | `2HYY` (ABL1 Kinaz + `STI`) | **Porselen Yayın Stüdyosu (Açık)** | Mat akademik porselen + kırınımsız cep tülü + keskin `f/32` yayın zemini | 1.597.184 | önbellek SES | **10,6 sn** | 9,5 spp/sn |
-| 5 | `4DFR` (DHFR + `MTX`) | **Obsidyen & Altın + Yakut** | Fırçalanmış obsidyen kabuk + altın cep yan zincirleri + dağılımlı yakut kristal `MTX` (`0,22 Å` Connolly SES) | 1.585.328 | 2.495 ms | **6,9 sn** | 15,0 spp/sn |
-| 6 | `3HTB` (T4 Lizozim + `JZ4`) | **Anatomik Cep Mumsu SSS Kesiti** | Su geçirmez tüm-kalıntı pencere + arka-duvar mühürlü Connolly SES (`0,24 Å`) + mercan SSS + altın `JZ4` | 1.346.408 | 2.300 ms | **21,0 sn** | 5,1 spp/sn |
+| 1 | `2HYY` (ABL1 Kinaz + `STI`) | **Optical Ice Crystal Cam + 24K Altın** | İnce duvarlı kırınımlı optik buz camı (`IOR 1,28`, Fresnel, dispersiyon) + görünür satin şerit + 24K altın ligand (`0,29 Å` SES) | 1.897.856 | 2.481 ms | **15,2 sn** | 7,6 spp/sn |
+| 2 | `2HYY` (ABL1 Kinaz + `STI`) | **Warm Beeswax Sculpt SSS + 3B Etiketler** | Sıcak balmumu hacimsel SSS + yumuşak gölge/AO + 3B etkileşim rezidü etiketleri | 1.597.184 | önbellek SES | **15,4 sn** | 7,6 spp/sn |
+| 3 | `2HYY` (ABL1 Kinaz + `STI`) | **Glazed Ivory Porcelain SSS (Açık)** | Sırlı fildişi seramik porselen SSS (`clearcoat 0,92`) + açık beyaz yayın stüdyosu | 1.597.184 | 2.457 ms | **11,7 sn** | 8,7 spp/sn |
+| 4 | `4DFR` (DHFR + `MTX`) | **Sea Glass Mist + Satin Şerit & Bakır** | Kalibre ince duvarlı deniz camı (`IOR 1,36`) + görünür iç şerit + fırçalanmış bakır `MTX` (`0,22 Å` SES) | 1.767.344 | 2.558 ms | **13,1 sn** | 10,6 spp/sn |
+| 5 | `4DFR` (DHFR + `MTX`) | **Kintsugi Obsidian Glaze + Altın & Yakut** | Çizgisiz parlak obsidiyen seramik sır + 24K altın yan zincirler + yakut `MTX` | 1.585.328 | 2.772 ms | **8,4 sn** | 21,1 spp/sn |
+| 6 | `3HTB` (T4 Lizozim + `JZ4`) | **Celadon Jade Porcelain SSS Kesiti** | Su geçirmez tüm-kalıntı pencere + arka-duvar mühürlü Connolly SES (`0,24 Å`) + yeşim porselen SSS + bakır `JZ4` | 1.396.556 | 2.084 ms | **13,3 sn** | 7,5 spp/sn |
 
 ---
 
@@ -56,21 +56,21 @@
 Oren-Nayar `Diffuse Roughness` + `Sheen` kadife `RANDOM_WALK` SSS, kromatik oyuk AO + `Pointiness`, düşük-IOR (`1,12`) deniz camı, `SPOT` cep vurgusu, telefoto makrolens DOF ve Blender 5.3 GPU `Fog Glow` kompozitörü ile üretilen v3.0 kapak görselleri ([generate_blender_cover_gallery.mjs](../scripts/generate_blender_cover_gallery.mjs)):
 
 ````carousel
-![1 · Cycles v3.0 · 2HYY — Velvet Coral & Bioluminescent Gold · 31,1 sn](assets/renders/blender_v3_01_2HYY_velvet_coral_gold.png)
+![1 · Cycles v3.0 · 2HYY — Velvet Coral & Bioluminescent Gold · 41,6 sn](assets/renders/blender_v3_01_2HYY_velvet_coral_gold.png)
 <!-- slide -->
-![2 · Cycles v3.0 · 2HYY — Carved Basalt & Molten Ember · 13,9 sn](assets/renders/blender_v3_02_2HYY_carved_basalt_ember.png)
+![2 · Cycles v3.0 · 2HYY — Carved Basalt & Molten Ember · 16,7 sn](assets/renders/blender_v3_02_2HYY_carved_basalt_ember.png)
 <!-- slide -->
-![3 · Cycles v3.0 · 4DFR — Cryo Sea-Glass & Copper Ember · 33,3 sn](assets/renders/blender_v3_03_4DFR_cryo_seaglass_copper.png)
+![3 · Cycles v3.0 · 4DFR — Cryo Sea-Glass & Copper Ember · 30,8 sn](assets/renders/blender_v3_03_4DFR_cryo_seaglass_copper.png)
 <!-- slide -->
-![4 · Cycles v3.0 · 3HTB — Pocket Cutaway Velvet Coral & Gold · 33,9 sn](assets/renders/blender_v3_04_3HTB_velvet_coral_gold.png)
+![4 · Cycles v3.0 · 3HTB — Pocket Cutaway Velvet Coral & Gold · 31,8 sn](assets/renders/blender_v3_04_3HTB_velvet_coral_gold.png)
 ````
 
 | # | Kompleks | Kapak Stili | Motor (`1440×1080 · 192 spp`) | Süre | `fg_p50` | `fg_p90` | Kırpılma |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
-| 1 | `2HYY` (ABL1 + `STI`) | **Velvet Coral & Bioluminescent Gold** | `CYCLES (OPTIX)` | **31,1 sn** | 69,7 | 184,4 | `%0,00` |
-| 2 | `2HYY` (ABL1 + `STI`) | **Carved Basalt & Molten Ember** | `CYCLES (OPTIX)` | **13,9 sn** | 68,8 | 120,6 | `%0,00` |
-| 3 | `4DFR` (DHFR + `MTX`) | **Cryo Sea-Glass & Copper Ember** | `CYCLES (OPTIX)` | **33,3 sn** | 172,6 | 215,4 | `%1,96` |
-| 4 | `3HTB` (T4 Lizozim + `JZ4`) | **Pocket Cutaway · Velvet Coral & Gold** | `CYCLES (OPTIX)` | **33,9 sn** | 120,6 | 186,2 | `%0,12` |
+| 1 | `2HYY` (ABL1 + `STI`) | **Velvet Coral & Bioluminescent Gold** | `CYCLES (OPTIX)` | **41,6 sn** | 88,3 | 178,9 | `%0,07` |
+| 2 | `2HYY` (ABL1 + `STI`) | **Carved Basalt & Molten Ember** | `CYCLES (OPTIX)` | **16,7 sn** | 45,4 | 113,3 | `%0,03` |
+| 3 | `4DFR` (DHFR + `MTX`) | **Cryo Sea-Glass & Copper Ember** | `CYCLES (OPTIX)` | **30,8 sn** | 148,4 | 208,9 | `%1,93` |
+| 4 | `3HTB` (T4 Lizozim + `JZ4`) | **Pocket Cutaway · Velvet Coral & Gold** | `CYCLES (OPTIX)` | **31,8 sn** | 120,2 | 186,8 | `%0,17` |
 
 Canlı olarak masaüstü kabuğunu geliştirme modunda başlatmak için:
 

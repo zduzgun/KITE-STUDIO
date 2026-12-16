@@ -4,3 +4,5 @@ export * from './materialTextures.js';
 export * from './studioEngine.js';
 export * from './imageComposite.js';
 export * from './blenderLookCatalog.js';
+export * from './mdMovieExporter.js';
+export * from './mdMovieStoryboard.js';

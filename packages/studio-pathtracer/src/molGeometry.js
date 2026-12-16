@@ -38,13 +38,13 @@ export const COMPLEX_CONFIGS = {
     surfaceChainFilter: null,
     fullSurfaceChains: ['A'],
     cameraDir: [-0.389, 0.466, 0.795],
-    cameraUp: [0.0, 1.0, 0.0],
-    cameraDist: 70.0,
-    targetUpShift: 2.0,
-    targetRightShift: 1.5,
+    cameraUp: [0.921, 0.229, 0.316],
+    cameraDist: 88.0,
+    targetUpShift: 3.4,
+    targetRightShift: -4.8,
     carveMode: 'pocket_window',
     windowFrontOffset: 1.6,
-    windowRadius: 10.2,
+    windowRadius: 10.8,
     rearSealOffset: -6.8,
     hideSingleChainRibbon: true,
     pocketRadius: 4.8,
@@ -57,12 +57,12 @@ export const COMPLEX_CONFIGS = {
     fullSurfaceChains: ['A'],
     cameraDir: [0.82, -0.25, 0.52],
     cameraUp: [0.0, 1.0, 0.0],
-    cameraDist: 64.0,
-    targetUpShift: 5.6,
-    targetRightShift: 5.8,
+    cameraDist: 70.0,
+    targetUpShift: 6.2,
+    targetRightShift: 6.4,
     carveMode: 'pocket_window',
     windowFrontOffset: 2.0,
-    windowRadius: 7.2,
+    windowRadius: 7.4,
     rearSealOffset: -5.4,
     hideSingleChainRibbon: true,
     pocketRadius: 4.6,
@@ -75,12 +75,12 @@ export const COMPLEX_CONFIGS = {
     fullSurfaceChains: ['B'],
     cameraDir: [0.481, -0.142, -0.865],
     cameraUp: [0.0, 1.0, 0.0],
-    cameraDist: 58.0,
-    targetUpShift: 1.2,
-    targetRightShift: 0.8,
+    cameraDist: 76.0,
+    targetUpShift: -2.2,
+    targetRightShift: -4.4,
     carveMode: 'pocket_window',
     windowFrontOffset: 1.8,
-    windowRadius: 8.8,
+    windowRadius: 9.2,
     rearSealOffset: -6.2,
     hideSingleChainRibbon: true,
     pocketRadius: 4.6,
@@ -209,7 +209,283 @@ const COMMON_SOLVENT_IONS = new Set([
   'CL', 'BR', 'NA', 'K', 'IOD', 'NO3', 'MPD', 'MES', 'TRS', 'BME', 'CIT',
 ]);
 
-export function parsePDB(pdbText, ligandResName) {
+/**
+ * Deterministic Kabsch-Sander (1983) DSSP secondary-structure assignment from
+ * backbone N, CA, C, O coordinates (with a CA-distance fallback for CA-only files).
+ * Populates `item.ss` ('H' | 'E' | 'C') on every residue in `chains` and returns
+ * a `Map<"chain:resSeq", "H"|"E"|"C">` that can be reused across MD frames.
+ *
+ * @param {Array<object>} proteinAtoms
+ * @param {Map<string, Array<object>>} chains
+ * @returns {Map<string, string>}
+ */
+export function inferSecondaryStructureFromBackbone(proteinAtoms, chains) {
+  const ssMap = new Map();
+  if (!chains || chains.size === 0) return ssMap;
+
+  const bbByKey = new Map();
+  for (const a of proteinAtoms || []) {
+    if (a.name !== 'N' && a.name !== 'CA' && a.name !== 'C' && a.name !== 'O') continue;
+    const key = `${a.chain}:${a.resSeq}`;
+    let entry = bbByKey.get(key);
+    if (!entry) {
+      entry = { N: null, CA: null, C: null, O: null };
+      bbByKey.set(key, entry);
+    }
+    if (!entry[a.name]) {
+      entry[a.name] = new THREE.Vector3(a.x, a.y, a.z);
+    }
+  }
+
+  // Flatten all chains into one ordered array so inter-chain beta sheets are detected too.
+  const residues = [];
+  let fullBackboneCount = 0;
+  for (const [chainId, list] of chains.entries()) {
+    for (let k = 0; k < list.length; k += 1) {
+      const item = list[k];
+      const key = `${chainId}:${item.resSeq}`;
+      const bb = bbByKey.get(key) || { N: null, CA: item.pos, C: null, O: item.oPos || null };
+      const N = bb.N;
+      const CA = bb.CA || item.pos;
+      const C = bb.C;
+      const O = bb.O || item.oPos || null;
+      if (N && C && O) fullBackboneCount += 1;
+      residues.push({
+        chain: chainId,
+        resSeq: item.resSeq,
+        resName: String(item.resName || '').toUpperCase(),
+        item,
+        key,
+        N,
+        CA,
+        C,
+        O,
+        H: null,
+        prevConnected: false,
+        ss: 'C',
+      });
+    }
+  }
+
+  const n = residues.length;
+  if (n < 4) return ssMap;
+
+  // Determine peptide-bond connectivity and place ideal amide H along -(C_{i-1} -> O_{i-1}).
+  for (let i = 1; i < n; i += 1) {
+    const prev = residues[i - 1];
+    const cur = residues[i];
+    if (prev.chain !== cur.chain) continue;
+    const seqOk = Math.abs(cur.resSeq - prev.resSeq) === 1;
+    const bondOk =
+      prev.C && cur.N
+        ? prev.C.distanceTo(cur.N) < 2.2
+        : prev.CA && cur.CA
+          ? prev.CA.distanceTo(cur.CA) < 4.4
+          : false;
+    if (seqOk && bondOk) {
+      cur.prevConnected = true;
+      if (cur.resName !== 'PRO' && cur.N && prev.C && prev.O) {
+        const co = new THREE.Vector3().subVectors(prev.C, prev.O);
+        const len = co.length();
+        if (len > 1e-4) {
+          cur.H = cur.N.clone().addScaledVector(co, 1.01 / len);
+        }
+      }
+    }
+  }
+
+  const isContiguous = (a, b) => {
+    if (a < 0 || b >= n || a > b) return false;
+    for (let k = a + 1; k <= b; k += 1) {
+      if (!residues[k].prevConnected) return false;
+    }
+    return true;
+  };
+
+  if (fullBackboneCount >= Math.max(4, Math.floor(n * 0.5))) {
+    // Kabsch-Sander electrostatic H-bond calculation: E = 27.888 * (1/rON + 1/rCH - 1/rOH - 1/rCN)
+    // Store up to 2 strongest acceptors per donor (exact DSSP rule).
+    const donorAcc1 = new Int32Array(n).fill(-1);
+    const donorE1 = new Float32Array(n).fill(0);
+    const donorAcc2 = new Int32Array(n).fill(-1);
+    const donorE2 = new Float32Array(n).fill(0);
+
+    for (let j = 0; j < n; j += 1) {
+      const dj = residues[j];
+      if (!dj.N || !dj.H) continue;
+      const njx = dj.N.x, njy = dj.N.y, njz = dj.N.z;
+      const hjx = dj.H.x, hjy = dj.H.y, hjz = dj.H.z;
+
+      for (let i = 0; i < n; i += 1) {
+        if (Math.abs(j - i) < 2 && dj.chain === residues[i].chain) continue;
+        const ai = residues[i];
+        if (!ai.C || !ai.O) continue;
+        const dxNO = ai.O.x - njx;
+        const dyNO = ai.O.y - njy;
+        const dzNO = ai.O.z - njz;
+        const rON2 = dxNO * dxNO + dyNO * dyNO + dzNO * dzNO;
+        if (rON2 > 27.04) continue; // > 5.2 A cutoff
+
+        const rON = Math.sqrt(rON2);
+        const rCH = Math.hypot(ai.C.x - hjx, ai.C.y - hjy, ai.C.z - hjz);
+        const rOH = Math.hypot(ai.O.x - hjx, ai.O.y - hjy, ai.O.z - hjz);
+        const rCN = Math.hypot(ai.C.x - njx, ai.C.y - njy, ai.C.z - njz);
+        if (rON < 0.5 || rCH < 0.5 || rOH < 0.5 || rCN < 0.5) continue;
+
+        const energy = 27.888 * (1 / rON + 1 / rCH - 1 / rOH - 1 / rCN);
+        if (energy < -0.5) {
+          if (energy < donorE1[j]) {
+            donorAcc2[j] = donorAcc1[j];
+            donorE2[j] = donorE1[j];
+            donorAcc1[j] = i;
+            donorE1[j] = energy;
+          } else if (energy < donorE2[j]) {
+            donorAcc2[j] = i;
+            donorE2[j] = energy;
+          }
+        }
+      }
+    }
+
+    const hasHBond = (donor, acceptor) => {
+      if (donor < 0 || donor >= n || acceptor < 0 || acceptor >= n) return false;
+      return donorAcc1[donor] === acceptor || donorAcc2[donor] === acceptor;
+    };
+
+    // 1. Alpha-helices (two consecutive 4-turns: i+4 -> i and i+5 -> i+1)
+    const turn4 = new Uint8Array(n);
+    const turn3 = new Uint8Array(n);
+    for (let i = 0; i < n; i += 1) {
+      if (i + 4 < n && isContiguous(i, i + 4) && hasHBond(i + 4, i)) {
+        turn4[i] = 1;
+      }
+      if (i + 3 < n && isContiguous(i, i + 3) && hasHBond(i + 3, i)) {
+        turn3[i] = 1;
+      }
+    }
+    for (let i = 1; i + 4 < n; i += 1) {
+      if (turn4[i - 1] && turn4[i]) {
+        for (let k = i; k <= i + 3; k += 1) residues[k].ss = 'H';
+      }
+    }
+
+    // 2. Beta-bridges & beta-ladders (parallel & antiparallel Kabsch-Sander rules)
+    const paraPairs = [];
+    const antiPairs = [];
+    for (let i = 1; i < n - 1; i += 1) {
+      const iCont = residues[i].prevConnected && residues[i + 1].prevConnected;
+      for (let j = i + 3; j < n - 1; j += 1) {
+        const jCont = residues[j].prevConnected && residues[j + 1].prevConnected;
+        // Antiparallel bridge (Kabsch-Sander 1983):
+        //   (i -> j && j -> i) OR (i+1 -> j-1 && j+1 -> i-1)
+        const antiDirect = hasHBond(i, j) && hasHBond(j, i);
+        const antiOffset = iCont && jCont && hasHBond(i + 1, j - 1) && hasHBond(j + 1, i - 1);
+        if (antiDirect || antiOffset) {
+          antiPairs.push([i, j]);
+        }
+        // Parallel bridge: (i -> j-1 && j+1 -> i) or (j -> i-1 && i+1 -> j)
+        const paraA = jCont && hasHBond(i, j - 1) && hasHBond(j + 1, i);
+        const paraB = iCont && hasHBond(j, i - 1) && hasHBond(i + 1, j);
+        if (paraA || paraB) {
+          paraPairs.push([i, j]);
+        }
+      }
+    }
+
+    // Promote ladders (>= 2 consecutive or 1-residue bulge bridges) to 'E'
+    const markSheetLadders = (pairs, isAnti) => {
+      if (pairs.length === 0) return;
+      const pairSet = new Set(pairs.map(([a, b]) => `${a}:${b}`));
+      for (const [i, j] of pairs) {
+        let inLadder = false;
+        const djList = isAnti ? [-1, -2, 1, 2] : [1, 2, -1, -2];
+        for (const di of [1, 2, -1, -2]) {
+          for (const dj of djList) {
+            if (isAnti && di * dj > 0) continue;
+            if (!isAnti && di * dj < 0) continue;
+            if (Math.abs(di) + Math.abs(dj) > 3) continue;
+            const ni = i + di;
+            const nj = j + dj;
+            if (pairSet.has(`${ni}:${nj}`) || pairSet.has(`${nj}:${ni}`)) {
+              inLadder = true;
+              // Fill 1-residue beta-bulge smoothly if both endpoints belong to same chain run
+              if (Math.abs(di) === 2 && isContiguous(Math.min(i, ni), Math.max(i, ni))) {
+                const mid = (i + ni) >> 1;
+                if (residues[mid].ss === 'C') residues[mid].ss = 'E';
+              }
+              if (Math.abs(dj) === 2 && isContiguous(Math.min(j, nj), Math.max(j, nj))) {
+                const mid = (j + nj) >> 1;
+                if (residues[mid].ss === 'C') residues[mid].ss = 'E';
+              }
+              break;
+            }
+          }
+          if (inLadder) break;
+        }
+        if (inLadder) {
+          if (residues[i].ss === 'C') residues[i].ss = 'E';
+          if (residues[j].ss === 'C') residues[j].ss = 'E';
+        }
+      }
+    };
+    markSheetLadders(antiPairs, true);
+    markSheetLadders(paraPairs, false);
+
+    // 3. 3_10 helices (two consecutive 3-turns not already assigned to H or E)
+    for (let i = 1; i + 3 < n; i += 1) {
+      if (turn3[i - 1] && turn3[i]) {
+        if (residues[i].ss === 'C' && residues[i + 1].ss === 'C' && residues[i + 2].ss === 'C') {
+          residues[i].ss = 'H';
+          residues[i + 1].ss = 'H';
+          residues[i + 2].ss = 'H';
+        }
+      }
+    }
+  } else {
+    // CA-only geometric fallback (P-SEA / Levitt-Greer CA distance rules)
+    for (let i = 0; i + 4 < n; i += 1) {
+      if (!isContiguous(i, i + 4)) continue;
+      const d2 = residues[i].CA.distanceTo(residues[i + 2].CA);
+      const d3 = residues[i].CA.distanceTo(residues[i + 3].CA);
+      const d4 = residues[i].CA.distanceTo(residues[i + 4].CA);
+      if (d3 >= 4.5 && d3 <= 6.2 && d4 >= 5.3 && d4 <= 7.2) {
+        for (let k = i; k <= i + 3; k += 1) residues[k].ss = 'H';
+      } else if (d2 >= 5.8 && d2 <= 7.4 && d3 >= 8.4 && d3 <= 11.4) {
+        for (let k = i; k <= i + 2; k += 1) {
+          if (residues[k].ss === 'C') residues[k].ss = 'E';
+        }
+      }
+    }
+  }
+
+  // Clean up isolated 1-residue fragments so ribbons never flicker with micro-stubs
+  let idx = 0;
+  while (idx < n) {
+    const curSs = residues[idx].ss;
+    if (curSs === 'C') {
+      idx += 1;
+      continue;
+    }
+    let end = idx;
+    while (end + 1 < n && residues[end + 1].prevConnected && residues[end + 1].ss === curSs) {
+      end += 1;
+    }
+    const len = end - idx + 1;
+    const minLen = curSs === 'H' ? 3 : 2;
+    if (len < minLen) {
+      for (let k = idx; k <= end; k += 1) residues[k].ss = 'C';
+    }
+    idx = end + 1;
+  }
+
+  for (const r of residues) {
+    r.item.ss = r.ss;
+    ssMap.set(r.key, r.ss);
+  }
+  return ssMap;
+}
+
+export function parsePDB(pdbText, ligandResName, options = {}) {
   const proteinAtoms = [];
   const ligandAtoms = [];
   const candidateHetGroups = new Map();
@@ -276,11 +552,22 @@ export function parsePDB(pdbText, ligandResName) {
     }
   }
 
-  // Center the entire complex at the ligand centroid (else protein centroid for apo receptors)
+  // Center the entire complex at fixedCenter (for jitter-free MD movies), else ligand centroid (or protein centroid)
   const center = new THREE.Vector3();
-  const centerBasis = ligandAtoms.length > 0 ? ligandAtoms : proteinAtoms;
-  for (const a of centerBasis) center.add(new THREE.Vector3(a.x, a.y, a.z));
-  if (centerBasis.length > 0) center.divideScalar(centerBasis.length);
+  const fc = options?.fixedCenter;
+  if (
+    Array.isArray(fc) &&
+    fc.length >= 3 &&
+    Number.isFinite(Number(fc[0])) &&
+    Number.isFinite(Number(fc[1])) &&
+    Number.isFinite(Number(fc[2]))
+  ) {
+    center.set(Number(fc[0]), Number(fc[1]), Number(fc[2]));
+  } else {
+    const centerBasis = ligandAtoms.length > 0 ? ligandAtoms : proteinAtoms;
+    for (const a of centerBasis) center.add(new THREE.Vector3(a.x, a.y, a.z));
+    if (centerBasis.length > 0) center.divideScalar(centerBasis.length);
+  }
 
   for (const a of proteinAtoms) {
     a.x -= center.x; a.y -= center.y; a.z -= center.z;
@@ -312,16 +599,41 @@ export function parsePDB(pdbText, ligandResName) {
   }
 
   const oByRes = new Map();
+  const cByRes = new Map();
   for (const a of proteinAtoms) {
     if (a.name === 'O') oByRes.set(`${a.chain}:${a.resSeq}`, new THREE.Vector3(a.x, a.y, a.z));
+    else if (a.name === 'C') cByRes.set(`${a.chain}:${a.resSeq}`, new THREE.Vector3(a.x, a.y, a.z));
   }
   for (const [ch, list] of chains) {
     for (const item of list) {
-      item.oPos = oByRes.get(`${ch}:${item.resSeq}`) || null;
+      const k = `${ch}:${item.resSeq}`;
+      item.oPos = oByRes.get(k) || null;
+      item.cPos = cByRes.get(k) || null;
     }
   }
 
-  return { proteinAtoms, ligandAtoms, metalAtoms, chains, center, originalCentroid: center.clone() };
+  let secondaryStructure = null;
+  if (options?.secondaryStructure instanceof Map && options.secondaryStructure.size > 0) {
+    secondaryStructure = options.secondaryStructure;
+    for (const [ch, list] of chains) {
+      for (const item of list) {
+        const s = secondaryStructure.get(`${ch}:${item.resSeq}`);
+        if (s === 'H' || s === 'E' || s === 'C') item.ss = s;
+      }
+    }
+  } else if (helices.length === 0 && sheets.length === 0 && proteinAtoms.length > 0) {
+    secondaryStructure = inferSecondaryStructureFromBackbone(proteinAtoms, chains);
+  }
+
+  return {
+    proteinAtoms,
+    ligandAtoms,
+    metalAtoms,
+    chains,
+    center,
+    originalCentroid: center.clone(),
+    secondaryStructure,
+  };
 }
 
 /**
@@ -394,16 +706,25 @@ export function fromParsedComplex(parsedComplex, extraMetalAtoms = null) {
   }
 
   const oByRes = new Map();
+  const cByRes = new Map();
   for (const a of proteinAtoms) {
     if (a.name === 'O') oByRes.set(`${a.chain}:${a.resSeq}`, new THREE.Vector3(a.x, a.y, a.z));
+    else if (a.name === 'C') cByRes.set(`${a.chain}:${a.resSeq}`, new THREE.Vector3(a.x, a.y, a.z));
   }
   for (const [ch, list] of chains) {
     for (const item of list) {
-      item.oPos = oByRes.get(`${ch}:${item.resSeq}`) || null;
+      const k = `${ch}:${item.resSeq}`;
+      item.oPos = oByRes.get(k) || null;
+      item.cPos = cByRes.get(k) || null;
     }
   }
 
-  return { proteinAtoms, ligandAtoms, metalAtoms, chains, center, originalCentroid };
+  let secondaryStructure = null;
+  if (helices.length === 0 && sheets.length === 0 && proteinAtoms.length > 0) {
+    secondaryStructure = inferSecondaryStructureFromBackbone(proteinAtoms, chains);
+  }
+
+  return { proteinAtoms, ligandAtoms, metalAtoms, chains, center, originalCentroid, secondaryStructure };
 }
 
 /**
@@ -1340,6 +1661,15 @@ export function buildGaussianSurfaceGeometry(atoms, options = {}) {
   return buildMolecularSurfaceGeometry(atoms, options);
 }
 
+function clamp01(v) {
+  return v <= 0 ? 0 : v >= 1 ? 1 : v;
+}
+
+function smoothstep01(v) {
+  const t = clamp01(v);
+  return t * t * (3 - 2 * t);
+}
+
 function buildSingleRibbonSegment(seg, options = {}) {
   if (!seg || seg.length === 0) return null;
   const qual = resolveCartoonQualitySpec(options.quality);
@@ -1348,16 +1678,43 @@ function buildSingleRibbonSegment(seg, options = {}) {
   if (seg.length === 1) {
     const sphW = Math.max(8, Math.round(qual.ringSegs * 0.6));
     const sphH = Math.max(6, Math.round(qual.ringSegs * 0.5));
-    return makeSphereAt(seg[0].pos, 0.38, sphW, sphH);
+    return makeSphereAt(seg[0].pos, 0.36, sphW, sphH);
   }
 
-  const smoothedPts = seg.map((r) => r.pos.clone());
+  const n = seg.length;
+  const rawPts = seg.map((r) => r.pos.clone());
+  const smoothedPts = rawPts.map((p) => p.clone());
+
+  // 1. Identify contiguous secondary-structure runs ('H' and 'E') in this segment.
+  const ssRuns = [];
+  {
+    let idx = 0;
+    while (idx < n) {
+      const ss = seg[idx].ss;
+      if (ss !== 'H' && ss !== 'E') {
+        idx += 1;
+        continue;
+      }
+      let end = idx;
+      while (end + 1 < n && seg[end + 1].ss === ss) {
+        end += 1;
+      }
+      ssRuns.push({ ss, s: idx, e: end, len: end - idx + 1 });
+      idx = end + 1;
+    }
+  }
+
+  // 2. Sculpt backbone control points:
+  //    - Flatten beta-sheet pleats smoothly so strands lie sleek and planar
+  //    - Gently smooth coils according to smoothness slider
+  //    - Slightly expand alpha-helix CA positions radially outward so Catmull-Rom
+  //      retains crisp ChimeraX-style helical cylinder diameter instead of shrinking inward.
   const sheetPasses = Math.round(smooth * 0.6);
   const coilPasses = smooth >= 3 ? Math.round((smooth - 2) * 0.5) : 0;
   const maxBackbonePasses = Math.max(sheetPasses, coilPasses);
   for (let pass = 0; pass < maxBackbonePasses; pass++) {
     const prev = smoothedPts.map((p) => p.clone());
-    for (let i = 1; i < seg.length - 1; i++) {
+    for (let i = 1; i < n - 1; i++) {
       const ss = seg[i].ss;
       if (ss === 'E' && pass < sheetPasses) {
         smoothedPts[i].set(
@@ -1375,95 +1732,306 @@ function buildSingleRibbonSegment(seg, options = {}) {
     }
   }
 
-  const curve = new THREE.CatmullRomCurve3(smoothedPts, false, 'centripetal', 0.5);
-  const subPerRes = qual.subPerRes;
-  const totalSteps = Math.max(subPerRes, (seg.length - 1) * subPerRes);
-  const ringSegs = qual.ringSegs;
-  const normalLerp = 0.38 - (smooth / 10) * 0.22;
-
-  const frames = [];
-  let prevNormal = new THREE.Vector3(0, 1, 0);
-
-  for (let i = 0; i <= totalSteps; i++) {
-    const t = i / totalSteps;
-    const p = curve.getPoint(t);
-    const tangent = curve.getTangent(t).normalize();
-
-    const resIdx = Math.min(seg.length - 1, Math.round(t * (seg.length - 1)));
-    const ss = seg[resIdx].ss;
-
-    const desiredN = prevNormal.clone();
-    const oPos = seg[resIdx].oPos;
-    if (oPos && (ss === 'H' || ss === 'E')) {
-      const toO = new THREE.Vector3().subVectors(oPos, seg[resIdx].pos).normalize();
-      if (toO.dot(prevNormal) < 0 && ss === 'E') toO.negate();
-      desiredN.lerp(toO, normalLerp).normalize();
-    }
-    const normal = desiredN.clone().addScaledVector(tangent, -desiredN.dot(tangent));
-    if (normal.lengthSq() < 1e-6) {
-      normal.set(1, 0, 0).cross(tangent);
-    }
-    normal.normalize();
-    const binormal = new THREE.Vector3().crossVectors(tangent, normal).normalize();
-    prevNormal = normal;
-
-    let targetW = 0.34;
-    let targetH = 0.34;
-    if (ss === 'H') {
-      targetW = 1.24;
-      targetH = 0.30;
-    } else if (ss === 'E') {
-      targetW = 1.18;
-      targetH = 0.24;
-    }
-    frames.push({ p, tangent, normal, binormal, w: targetW, h: targetH });
-  }
-
-  const frameNormalPasses = smooth >= 4 ? Math.floor((smooth - 2) / 2) : 0;
-  for (let pass = 0; pass < frameNormalPasses; pass++) {
-    const ns = frames.map((f) => f.normal.clone());
-    for (let i = 1; i < frames.length - 1; i++) {
-      const avgN = new THREE.Vector3()
-        .addScaledVector(ns[i - 1], 0.25)
-        .addScaledVector(ns[i], 0.5)
-        .addScaledVector(ns[i + 1], 0.25);
-      const t = frames[i].tangent;
-      avgN.addScaledVector(t, -avgN.dot(t));
-      if (avgN.lengthSq() > 1e-6) {
-        avgN.normalize();
-        frames[i].normal = avgN;
-        frames[i].binormal = new THREE.Vector3().crossVectors(t, avgN).normalize();
+  const helixExpand = 0.24 * (0.45 + 0.055 * smooth);
+  for (const run of ssRuns) {
+    if (run.ss !== 'H' || run.len < 3) continue;
+    for (let i = run.s; i <= run.e; i++) {
+      if (i <= 0 || i >= n - 1) continue;
+      // v1 = p_i - p_{i-1}, v2 = p_{i+1} - p_i => v1 - v2 points radially outward from helix axis
+      const ox = (rawPts[i].x - rawPts[i - 1].x) - (rawPts[i + 1].x - rawPts[i].x);
+      const oy = (rawPts[i].y - rawPts[i - 1].y) - (rawPts[i + 1].y - rawPts[i].y);
+      const oz = (rawPts[i].z - rawPts[i - 1].z) - (rawPts[i + 1].z - rawPts[i].z);
+      const olen = Math.hypot(ox, oy, oz);
+      if (olen > 1e-4) {
+        const weight = i === run.s || i === run.e ? 0.5 : 1.0;
+        const scale = (helixExpand * weight) / olen;
+        smoothedPts[i].x += ox * scale;
+        smoothedPts[i].y += oy * scale;
+        smoothedPts[i].z += oz * scale;
       }
     }
   }
 
-  const widthPasses = 1 + Math.round(smooth * 1.1);
-  for (let pass = 0; pass < widthPasses; pass++) {
-    const ws = frames.map((f) => f.w);
-    const hs = frames.map((f) => f.h);
+  // 3. Precompute per-residue ribbon width guide vectors (`guideNormals`) for every H and E run:
+  //    - Helix ('H'): local helix axis (v1 x v2) so ribbon width wraps parallel to cylinder axis
+  //      and thickness points radially outward (zero Möbius twists or thermal C=O wobble!).
+  //    - Sheet ('E'): peptide carbonyl C=O vector (oPos - cPos or oPos - pos), continuously
+  //      sign-aligned across the entire strand so adjacent strands lie flat in the beta-sheet plane.
+  const resTan = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = smoothedPts[Math.max(0, i - 1)];
+    const b = smoothedPts[Math.min(n - 1, i + 1)];
+    const tv = new THREE.Vector3().subVectors(b, a);
+    if (tv.lengthSq() < 1e-8) tv.set(1, 0, 0);
+    else tv.normalize();
+    resTan[i] = tv;
+  }
+
+  const guideNormals = new Array(n).fill(null);
+  const orthoToTan = (vec, tan) => {
+    const out = vec.clone().addScaledVector(tan, -vec.dot(tan));
+    if (out.lengthSq() < 1e-8) return null;
+    return out.normalize();
+  };
+
+  for (const run of ssRuns) {
+    const runVecs = new Array(run.len).fill(null);
+    if (run.ss === 'H') {
+      for (let k = 0; k < run.len; k++) {
+        const i = run.s + k;
+        let g = null;
+        if (run.len >= 3) {
+          const m = Math.max(run.s + 1, Math.min(run.e - 1, i));
+          const v1 = new THREE.Vector3().subVectors(rawPts[m], rawPts[m - 1]);
+          const v2 = new THREE.Vector3().subVectors(rawPts[m + 1], rawPts[m]);
+          const axis = new THREE.Vector3().crossVectors(v1, v2);
+          if (axis.lengthSq() > 1e-6) {
+            g = orthoToTan(axis.normalize(), resTan[i]);
+          }
+        }
+        if (!g && seg[i].oPos) {
+          const base = seg[i].cPos || seg[i].pos;
+          g = orthoToTan(new THREE.Vector3().subVectors(seg[i].oPos, base), resTan[i]);
+        }
+        runVecs[k] = g;
+      }
+    } else if (run.ss === 'E') {
+      for (let k = 0; k < run.len; k++) {
+        const i = run.s + k;
+        let g = null;
+        if (seg[i].oPos) {
+          const base = seg[i].cPos || seg[i].pos;
+          g = orthoToTan(new THREE.Vector3().subVectors(seg[i].oPos, base), resTan[i]);
+        }
+        if (!g && i > 0 && i < n - 1) {
+          // Pleat fallback: CA zigzag lies perpendicular to sheet plane, so pleat x tangent lies in sheet plane
+          const pleat = new THREE.Vector3()
+            .addVectors(rawPts[i - 1], rawPts[i + 1])
+            .multiplyScalar(0.5)
+            .sub(rawPts[i]);
+          const inSheet = new THREE.Vector3().crossVectors(pleat, resTan[i]);
+          if (inSheet.lengthSq() > 1e-6) g = orthoToTan(inSheet.normalize(), resTan[i]);
+        }
+        runVecs[k] = g;
+      }
+    }
+
+    // Fill any missing entries from nearest valid neighbor inside the run & enforce continuous sign
+    let firstValid = -1;
+    for (let k = 0; k < run.len; k++) {
+      if (runVecs[k]) {
+        firstValid = k;
+        break;
+      }
+    }
+    if (firstValid === -1) continue;
+    for (let k = 0; k < firstValid; k++) runVecs[k] = runVecs[firstValid].clone();
+    for (let k = firstValid + 1; k < run.len; k++) {
+      if (!runVecs[k]) {
+        runVecs[k] = runVecs[k - 1].clone();
+      } else if (runVecs[k].dot(runVecs[k - 1]) < 0) {
+        runVecs[k].negate();
+      }
+    }
+
+    // Smooth guide normals along the run (2 passes) so helices/sheets never jitter thermally
+    for (let pass = 0; pass < 2; pass++) {
+      const prev = runVecs.map((v) => v.clone());
+      for (let k = 1; k < run.len - 1; k++) {
+        const avg = new THREE.Vector3()
+          .addScaledVector(prev[k - 1], 0.25)
+          .addScaledVector(prev[k], 0.5)
+          .addScaledVector(prev[k + 1], 0.25);
+        const o = orthoToTan(avg, resTan[run.s + k]);
+        if (o) runVecs[k] = o;
+      }
+    }
+
+    for (let k = 0; k < run.len; k++) {
+      guideNormals[run.s + k] = runVecs[k];
+    }
+  }
+
+  // 4. Sample Catmull-Rom backbone spline with Bishop parallel transport + smooth guide alignment
+  const curve = new THREE.CatmullRomCurve3(smoothedPts, false, 'centripetal', 0.5);
+  const subPerRes = qual.subPerRes;
+  const totalSteps = Math.max(subPerRes, (n - 1) * subPerRes);
+  const ringSegs = qual.ringSegs;
+
+  const samplePos = new Array(totalSteps + 1);
+  const sampleTan = new Array(totalSteps + 1);
+  for (let i = 0; i <= totalSteps; i++) {
+    const t = i / totalSteps;
+    samplePos[i] = curve.getPoint(t);
+    const tan = curve.getTangent(t);
+    sampleTan[i] = tan.lengthSq() > 1e-8 ? tan.normalize() : new THREE.Vector3(1, 0, 0);
+  }
+
+  // Pick a clean initial normal orthogonal to sampleTan[0]
+  let prevNormal = null;
+  if (guideNormals[0]) {
+    prevNormal = orthoToTan(guideNormals[0], sampleTan[0]);
+  }
+  if (!prevNormal) {
+    const refUp = Math.abs(sampleTan[0].y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    prevNormal = new THREE.Vector3().crossVectors(refUp, sampleTan[0]).normalize();
+  }
+
+  const runOriented = new Uint8Array(ssRuns.length);
+  const transportQuat = new THREE.Quaternion();
+  const frames = new Array(totalSteps + 1);
+
+  for (let i = 0; i <= totalSteps; i++) {
+    const t = i / totalSteps;
+    const u = t * (n - 1);
+    const p = samplePos[i];
+    const tangent = sampleTan[i];
+
+    // Bishop parallel transport from previous step (minimum twist along coils!)
+    if (i > 0) {
+      transportQuat.setFromUnitVectors(sampleTan[i - 1], tangent);
+      prevNormal = prevNormal.clone().applyQuaternion(transportQuat);
+      const reOrtho = orthoToTan(prevNormal, tangent);
+      if (reOrtho) prevNormal = reOrtho;
+    }
+
+    // Find active secondary-structure run (if any) at continuous residue coordinate `u`
+    let activeRunIdx = -1;
+    let activeRun = null;
+    for (let r = 0; r < ssRuns.length; r++) {
+      const run = ssRuns[r];
+      const padLo = run.ss === 'H' ? 0.35 : 0.30;
+      const padHi = 0.35;
+      if (u >= run.s - padLo && u <= run.e + padHi) {
+        activeRunIdx = r;
+        activeRun = run;
+        break;
+      }
+    }
+
+    let normal = prevNormal.clone();
+    let targetW = 0.25;
+    let targetH = 0.25;
+    let targetExp = 1.0;
+
+    if (activeRun) {
+      // Orient the entire run's guide normals once on entry to prevent 180-deg twist pinches
+      if (!runOriented[activeRunIdx]) {
+        runOriented[activeRunIdx] = 1;
+        const entryG = guideNormals[activeRun.s];
+        if (entryG && entryG.dot(prevNormal) < 0) {
+          for (let k = activeRun.s; k <= activeRun.e; k++) {
+            if (guideNormals[k]) guideNormals[k].negate();
+          }
+        }
+      }
+
+      // Interpolate guide normal smoothly between flanking residues inside the run
+      const uClamped = Math.max(activeRun.s, Math.min(activeRun.e, u));
+      const g0Idx = Math.floor(uClamped);
+      const g1Idx = Math.min(activeRun.e, g0Idx + 1);
+      const gFrac = uClamped - g0Idx;
+      const g0 = guideNormals[g0Idx];
+      const g1 = guideNormals[g1Idx];
+      let targetG = null;
+      if (g0 && g1) {
+        const v1 = g1.dot(g0) < 0 ? g1.clone().negate() : g1;
+        targetG = orthoToTan(g0.clone().lerp(v1, gFrac), tangent);
+      } else if (g0 || g1) {
+        targetG = orthoToTan(g0 || g1, tangent);
+      }
+
+      if (activeRun.ss === 'H') {
+        const mStart = smoothstep01((u - (activeRun.s - 0.35)) / 0.50);
+        const mEnd = smoothstep01(((activeRun.e + 0.35) - u) / 0.50);
+        const m = mStart * mEnd;
+        targetW = 0.25 + (1.22 - 0.25) * m;
+        targetH = 0.25 + (0.26 - 0.25) * m;
+        targetExp = 1.0 + (0.62 - 1.0) * m;
+
+        if (targetG) {
+          if (targetG.dot(normal) < 0) targetG.negate();
+          const blended = orthoToTan(normal.clone().lerp(targetG, mStart), tangent);
+          if (blended) normal = blended;
+        }
+      } else if (activeRun.ss === 'E') {
+        const mStart = smoothstep01((u - (activeRun.s - 0.30)) / 0.40);
+        const tipU = Math.min(n - 1, activeRun.e + 0.35);
+
+        if (activeRun.len >= 2) {
+          const arrowLen = Math.min(1.10, Math.max(0.72, activeRun.len * 0.34));
+          const baseU = Math.max(activeRun.s + 0.15, tipU - arrowLen);
+          const collarU = baseU - 0.12;
+          if (u <= collarU) {
+            targetW = 0.25 + (1.12 - 0.25) * mStart;
+            targetH = 0.25 + (0.20 - 0.25) * mStart;
+            targetExp = 1.0 + (0.40 - 1.0) * mStart;
+          } else if (u < baseU) {
+            const flare = smoothstep01((u - collarU) / 0.12);
+            const bodyW = 0.25 + (1.12 - 0.25) * mStart;
+            targetW = bodyW + (1.88 - bodyW) * flare;
+            targetH = 0.20 + (0.23 - 0.20) * flare;
+            targetExp = 0.36;
+          } else {
+            const f = clamp01((u - baseU) / Math.max(1e-4, tipU - baseU));
+            targetW = 1.88 + (0.25 - 1.88) * f;
+            targetH = 0.23 + (0.25 - 0.23) * Math.pow(f, 1.5);
+            targetExp = 0.36 + (1.0 - 0.36) * Math.pow(f, 2.0);
+          }
+        } else {
+          const mEnd = smoothstep01((tipU - u) / 0.40);
+          const m = mStart * mEnd;
+          targetW = 0.25 + (1.12 - 0.25) * m;
+          targetH = 0.25 + (0.20 - 0.25) * m;
+          targetExp = 1.0 + (0.40 - 1.0) * m;
+        }
+
+        if (targetG) {
+          if (targetG.dot(normal) < 0) targetG.negate();
+          const blended = orthoToTan(normal.clone().lerp(targetG, mStart), tangent);
+          if (blended) normal = blended;
+        }
+      }
+    }
+
+    const binormal = new THREE.Vector3().crossVectors(tangent, normal).normalize();
+    prevNormal = normal;
+    frames[i] = { p, tangent, normal, binormal, w: targetW, h: targetH, pExp: targetExp };
+  }
+
+  // Light normal-smoothing pass ONLY on frames without sharp twists (keeps smoothness responsive)
+  const frameNormalPasses = smooth >= 5 ? 1 : 0;
+  for (let pass = 0; pass < frameNormalPasses; pass++) {
+    const ns = frames.map((f) => f.normal.clone());
     for (let i = 1; i < frames.length - 1; i++) {
-      frames[i].w = (ws[i - 1] + 2 * ws[i] + ws[i + 1]) * 0.25;
-      frames[i].h = (hs[i - 1] + 2 * hs[i] + hs[i + 1]) * 0.25;
+      const avgN = new THREE.Vector3()
+        .addScaledVector(ns[i - 1], 0.2)
+        .addScaledVector(ns[i], 0.6)
+        .addScaledVector(ns[i + 1], 0.2);
+      const o = orthoToTan(avgN, frames[i].tangent);
+      if (o) {
+        frames[i].normal = o;
+        frames[i].binormal = new THREE.Vector3().crossVectors(frames[i].tangent, o).normalize();
+      }
     }
   }
 
   const positions = [];
   const uvs = [];
   const indices = [];
-  const profileExp = 0.62 + (smooth / 10) * 0.34;
 
   for (let i = 0; i < frames.length; i++) {
-    const { p, normal, binormal, w, h } = frames[i];
+    const { p, normal, binormal, w, h, pExp } = frames[i];
     let endScale = 1.0;
     if (i === 0 || i === frames.length - 1) endScale = 0.002;
-    else if (i === 1 || i === frames.length - 2) endScale = 0.65;
+    else if (i === 1 || i === frames.length - 2) endScale = 0.72;
 
     for (let j = 0; j <= ringSegs; j++) {
       const ang = (j / ringSegs) * Math.PI * 2;
       const ca = Math.cos(ang);
       const sa = Math.sin(ang);
-      const sw = Math.sign(ca) * Math.pow(Math.abs(ca), profileExp) * w * endScale;
-      const sh = Math.sign(sa) * Math.pow(Math.abs(sa), profileExp) * h * endScale;
+      const sw = Math.sign(ca) * Math.pow(Math.abs(ca), pExp) * w * endScale;
+      const sh = Math.sign(sa) * Math.pow(Math.abs(sa), pExp) * h * endScale;
       const vx = p.x + normal.x * sw + binormal.x * sh;
       const vy = p.y + normal.y * sw + binormal.y * sh;
       const vz = p.z + normal.z * sw + binormal.z * sh;

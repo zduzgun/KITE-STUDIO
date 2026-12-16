@@ -64,6 +64,14 @@ import {
   createManualLightRigController,
 } from './panels/lightRigPanel.js';
 import {
+  renderMdMovieCardHtml,
+  attachMdMoviePanel,
+} from './panels/mdMoviePanel.js';
+import {
+  renderMdStoryboardDockHtml,
+  attachMdStoryboardPanel,
+} from './panels/mdStoryboardPanel.js';
+import {
   CARTOON_QUALITY_OPTIONS,
   CRYSTAL_LIGAND_STYLE_OPTIONS,
   DEFAULT_RESIDUE_LABEL_CONFIG,
@@ -405,6 +413,20 @@ export function createWorkbenchUI({
   onMdFocusResidue,
   onMdSnapshotToStudio,
   onMdSnapshotToAnalyze,
+  onRenderMdMovie,
+  onCancelMdMovie,
+  onMdStoryboardApplyTemplate,
+  onMdStoryboardCaptureShot,
+  onMdStoryboardSelectShot,
+  onMdStoryboardUpdateShot,
+  onMdStoryboardRecaptureCamera,
+  onMdStoryboardMoveShot,
+  onMdStoryboardDuplicateShot,
+  onMdStoryboardDeleteShot,
+  onMdStoryboardClear,
+  onMdStoryboardTogglePreview,
+  onMdStoryboardSave,
+  onMdStoryboardLoadFile,
   onToggleAiBridge,
   onSaveProject,
   onOpenProject,
@@ -2307,6 +2329,7 @@ export function createWorkbenchUI({
                 <button id="btn-md-open-analyze" class="kite-btn sm" type="button" disabled>Inspect Frame in Analyze &amp; 3D</button>
               </div>
             </section>
+            ${renderMdMovieCardHtml()}
             </div>
           </div>
 
@@ -2468,11 +2491,16 @@ export function createWorkbenchUI({
                     <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="rmsf">RMSF</button>
                     <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="rg_sasa">Rg &amp; SASA</button>
                     <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="contacts">H-Bond &amp; Metal</button>
+                    <button type="button" class="kite-chip sm kite-md-chart-tab kite-md-storyboard-tab" data-md-chart="storyboard">✦ Movie Storyboard</button>
                   </div>
                   <span class="kite-md-chart-note" id="md-chart-note">Click any time column to seek frame or residue bar to focus 3D.</span>
                 </div>
                 <div class="kite-md-chart-host" id="md-chart-host"></div>
+                <div class="kite-md-storyboard-host" id="md-storyboard-host" style="display:none;">
+                  ${renderMdStoryboardDockHtml()}
+                </div>
               </div>
+              <div id="md-storyboard-caption-banner" class="kite-md-caption-banner" style="display:none;opacity:0;"></div>
             </div>
             ${renderTab5WorkbenchDockHtml()}
           </div>
@@ -4940,6 +4968,33 @@ export function createWorkbenchUI({
   const btnMdExportChartSvg = mount.querySelector('#btn-md-export-chart-svg');
   const btnMdSendStudio = mount.querySelector('#btn-md-send-studio');
   const btnMdOpenAnalyze = mount.querySelector('#btn-md-open-analyze');
+  const mdStoryboardHost = mount.querySelector('#md-storyboard-host');
+  const mdChartNote = mount.querySelector('#md-chart-note');
+  const mdCaptionBanner = mount.querySelector('#md-storyboard-caption-banner');
+  const mdStoryboardPanel = attachMdStoryboardPanel(mount, {
+    onApplyTemplate: onMdStoryboardApplyTemplate,
+    onCaptureShot: onMdStoryboardCaptureShot,
+    onSelectShot: onMdStoryboardSelectShot,
+    onUpdateShot: onMdStoryboardUpdateShot,
+    onRecaptureShotCamera: onMdStoryboardRecaptureCamera,
+    onMoveShot: onMdStoryboardMoveShot,
+    onDuplicateShot: onMdStoryboardDuplicateShot,
+    onDeleteShot: onMdStoryboardDeleteShot,
+    onClearStoryboard: onMdStoryboardClear,
+    onTogglePreview: onMdStoryboardTogglePreview,
+    onSaveStoryboard: onMdStoryboardSave,
+    onLoadStoryboardFile: onMdStoryboardLoadFile,
+    onJumpKeyMoment: (idx) => onMdSeekFrame?.(idx),
+  });
+  const mdMoviePanel = attachMdMoviePanel(mount, {
+    onRenderMdMovie,
+    onCancelMdMovie,
+    onOpenScenarioWizard: () => {
+      mdChartTab = 'storyboard';
+      if (mdDockHeight < 300) applyMdDockHeight(310);
+      renderMdChartView();
+    },
+  });
 
   const mdWorkbenchDock = mount.querySelector('#md-workbench-dock');
   const mdDockResizer = mount.querySelector('#md-dock-resizer');
@@ -5000,7 +5055,15 @@ export function createWorkbenchUI({
     mount.querySelectorAll('.kite-md-chart-tab[data-md-chart]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mdChart === mdChartTab);
     });
-    if (!mdChartHost) return;
+    const isSb = mdChartTab === 'storyboard';
+    if (mdChartHost) mdChartHost.style.display = isSb ? 'none' : '';
+    if (mdStoryboardHost) mdStoryboardHost.style.display = isSb ? 'flex' : 'none';
+    if (mdChartNote) {
+      mdChartNote.textContent = isSb
+        ? 'Frame 3D above, click + Capture View or Apply Template, preview live, then Render Video.'
+        : 'Click any time column to seek frame or residue bar to focus 3D.';
+    }
+    if (isSb || !mdChartHost) return;
     mdChartHost.innerHTML = buildMdChartSvgString(mdChartTab);
     mdChartHost.querySelectorAll('[data-md-frame]').forEach((el) => {
       el.addEventListener('click', () => {
@@ -5051,6 +5114,7 @@ export function createWorkbenchUI({
     if (btnMdExportChartSvg) btnMdExportChartSvg.disabled = !hasReport;
     if (btnMdSendStudio) btnMdSendStudio.disabled = mdBusy || !hasSession;
     if (btnMdOpenAnalyze) btnMdOpenAnalyze.disabled = mdBusy || !hasSession;
+    mdMoviePanel?.setExternalBusy?.(mdBusy);
   }
 
   function readMdAnalyzeConfigUi() {
@@ -9623,6 +9687,8 @@ export function createWorkbenchUI({
       renderMdReportDetails();
       renderMdChartView();
       syncMdControlsState();
+      mdMoviePanel?.setSession?.(mdSessionState);
+      mdStoryboardPanel?.setSession?.(mdSessionState);
     },
     setMdFrameState(frameInfo = {}) {
       mdFrameState = {
@@ -9648,6 +9714,8 @@ export function createWorkbenchUI({
       renderMdReportDetails();
       renderMdChartView();
       syncMdControlsState();
+      mdMoviePanel?.setSession?.(mdSessionState);
+      mdStoryboardPanel?.setSession?.(mdSessionState);
     },
     setMdBusy(isBusy, label = null) {
       mdBusy = Boolean(isBusy);
@@ -9658,17 +9726,48 @@ export function createWorkbenchUI({
       syncMdControlsState();
     },
     setMdChartTab(tab) {
-      if (['rmsd', 'rmsf', 'rg_sasa', 'contacts'].includes(tab)) {
+      if (['rmsd', 'rmsf', 'rg_sasa', 'contacts', 'storyboard'].includes(tab)) {
         mdChartTab = tab;
+        if (tab === 'storyboard' && mdDockHeight < 300) {
+          applyMdDockHeight(310);
+        }
         renderMdChartView();
       }
       return mdChartTab;
     },
     getMdChartSvg(tab = mdChartTab) {
-      return buildMdChartSvgString(tab);
+      return buildMdChartSvgString(tab === 'storyboard' ? 'rmsd' : tab);
     },
     getMdAnalyzeConfig() {
       return readMdAnalyzeConfigUi();
+    },
+    getMdMovieConfig() {
+      return mdMoviePanel?.getConfig?.() || null;
+    },
+    setMdMovieProgress(state) {
+      mdMoviePanel?.setProgress?.(state);
+    },
+    setMdStoryboard(sb, opts = {}) {
+      mdStoryboardPanel?.setStoryboard?.(sb, opts);
+      mdMoviePanel?.setStoryboardSummary?.(sb);
+    },
+    setMdStoryboardKeyMoments(moments) {
+      mdStoryboardPanel?.setKeyMoments?.(moments);
+    },
+    setMdStoryboardPreviewState(state = {}) {
+      mdStoryboardPanel?.setPreviewState?.(state);
+      if (mdCaptionBanner) {
+        const cap = String(state.caption || '').trim();
+        const alpha = Number(state.captionAlpha ?? 0);
+        if (state.active && cap && alpha > 0.02) {
+          mdCaptionBanner.textContent = cap;
+          mdCaptionBanner.style.display = 'inline-flex';
+          mdCaptionBanner.style.opacity = String(Math.max(0, Math.min(1, alpha)));
+        } else {
+          mdCaptionBanner.style.display = 'none';
+          mdCaptionBanner.style.opacity = '0';
+        }
+      }
     },
     setResidueLabelConfig(cfg) {
       residueLabelConfig = normalizeResidueLabelConfig(cfg);

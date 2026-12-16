@@ -11,6 +11,9 @@ import {
 
 const BLENDER_CATALOG_URL = new URL('../../studio-pathtracer/src/blenderLookCatalog.js', import.meta.url).href;
 const IMAGE_COMPOSITE_URL = new URL('../../studio-pathtracer/src/imageComposite.js', import.meta.url).href;
+const MD_MOVIE_URL = new URL('../../studio-pathtracer/src/mdMovieExporter.js', import.meta.url).href;
+const MD_STORYBOARD_URL = new URL('../../studio-pathtracer/src/mdMovieStoryboard.js', import.meta.url).href;
+const MOL_GEOMETRY_URL = new URL('../../studio-pathtracer/src/molGeometry.js', import.meta.url).href;
 
 const VOID_TAGS = new Set([
   'area',
@@ -840,6 +843,9 @@ test('main.js Tauri bootstrap initializes Co-Pilot with configView without Refer
           source: `
             export * from ${JSON.stringify(BLENDER_CATALOG_URL)};
             export * from ${JSON.stringify(IMAGE_COMPOSITE_URL)};
+            export * from ${JSON.stringify(MD_MOVIE_URL)};
+            export * from ${JSON.stringify(MD_STORYBOARD_URL)};
+            export { parsePDB } from ${JSON.stringify(MOL_GEOMETRY_URL)};
             export function computeBasisFromSnapshot() {
               return { right: { x: 1, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 }, forward: { x: 0, y: 0, z: 1 } };
             }
@@ -1359,8 +1365,10 @@ test('AI Chat renders zero-innerHTML Markdown tables, interactive RankingTable S
   // Open drawer cleanly via toggle button
   mount.querySelector('#btn-copilot-drawer-toggle').click();
 
-  // Only the single valid Figure produces an <img> element; injected HTML & javascript: URI do NOT
-  const allImgs = mount.querySelectorAll('img');
+  // Only the single valid Figure produces an <img> element inside the Co-Pilot drawer; injected HTML & javascript: URI do NOT
+  const drawer = mount.querySelector('#copilot-drawer');
+  assert.ok(drawer);
+  const allImgs = drawer.querySelectorAll('img');
   assert.equal(allImgs.length, 1);
   assert.equal(allImgs[0].getAttribute('src'), validPng);
 

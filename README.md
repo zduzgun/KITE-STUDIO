@@ -17,11 +17,11 @@
 ---
 
 <p align="center">
-  <img src="docs/assets/renders/04_2HYY_porcelain_publication.png" alt="Human ABL1 Kinase bound to Imatinib rendered in Porcelain Publication Studio" width="49%" />
-  <img src="docs/assets/renders/01_2HYY_waxy_sss_gold.png" alt="Human ABL1 Kinase bound to Imatinib rendered with Waxy Organic SSS and Brushed Gold" width="49%" />
+  <img src="docs/assets/renders/01_2HYY_optical_ice_glass.png" alt="Human ABL1 Kinase bound to Imatinib rendered in Optical Ice Crystal Glass with internal satin ribbon and 24K Gold ligand" width="49%" />
+  <img src="docs/assets/renders/02_2HYY_warm_beeswax_sss.png" alt="Human ABL1 Kinase bound to Imatinib rendered in Warm Beeswax Sculpt SSS with 3D interacting residue labels" width="49%" />
 </p>
 <p align="center">
-  <sub><strong>Human ABL1 Kinase bound to Imatinib (PDB <code>2HYY</code>, Chain A):</strong> Porcelain Publication Studio preset (left, 10.6 s) and Waxy Organic SSS + Brushed Gold preset (right, 18.3 s). Both rendered locally via GPU path tracing (WebGPU) + Intel OIDN at 1440&times;1080 and 96 samples per pixel on an NVIDIA GeForce RTX 4070 Laptop GPU.</sub>
+  <sub><strong>Human ABL1 Kinase bound to Imatinib (PDB <code>2HYY</code>, Chain A):</strong> Calibrated thin-wall <em>Optical Ice Crystal</em> glass with internal satin ribbon &amp; 24K Gold Imatinib (left, 15.2 s) and <em>Warm Beeswax Sculpt SSS</em> with 3D interacting-residue labels (right, 15.4 s). Both rendered locally via Three.js WebGPU Path Tracing + Intel OIDN at 1440&times;1080 and 96 spp on an NVIDIA GeForce RTX 4070 Laptop GPU.</sub>
 </p>
 
 ## Highlights
@@ -31,7 +31,7 @@
 | **Docking & Campaigns (`Tab 1`)** | Built-in **AutoDock Vina `v1.2.7`** (pure-Rust `.pdbqt` prep, `vina`/`vinardo`), optional external **`KITE Apex` / `Apex+` / `KITE Native` / `GNINA v1.3.3`**, **Single vs. Batch switcher**, **Multi-Protein Matrix (`M×N`)**, **4-Step Batch Setup Wizard** with protein groups & automated **Campaign Output Folder** (top-1 complexes, ligands, CSV/XLSX, 2D/3D renders, offline HTML report). |
 | **3D Analysis & 2D Diagrams (`Tab 2`)** | 60+ FPS **Mol\* 5.13.1**, `kite-ifp-v2` chemical contacts (H-bonds, halogen bonds, &pi;-stacking, salt bridges, metals), persistent multi-residue selection (`Shift+Click`, Hide/Isolate/Custom Sticks/Colors/Labels), RDKit-free **5-theme 2D pocket diagrams**, EDT `SES`/`SAS`/`vdW` surfaces + 92-point SASA, BLOSUM62 superposition, **View/Slice/Depth-Fog** & Side View HUD. |
 | **Studio Render (`Tab 3`)** | Camera-synced **Three.js WebGPU Path Tracer + Intel OIDN** (automatic WebGL2 PBR fallback + 1-click browser WebGPU handoff), **12 physical materials &times; 72 real-world finishes** (10 SSS porcelain/wax/hydrogel/jade + 6 calibrated thin-wall glass with `IOR`/`Fresnel`/`Dispersion`), **Manual 3-Point Light Rig & 2D Light Dome Pad** (<2 ms in-place updates, protein-anchored), textured surface-only ligands, cartoon smoothness, plus optional external **Blender Cycles / EEVEE** studio. |
-| **MD & Affinity (`Tabs 4 & 5`)** | Streaming Rust `kite-md` `.xtc`/`.dcd`/`.pdb` trajectory player (PBC unwrap, Kabsch, RMSD/RMSF/Rg/SASA/H-bond/metal SVG plots) + **Boltz-2 GPU Affinity** dual-head benchmarking (`Spearman ρ`, `Pearson r`, `Kendall τ_B`, `ROC-AUC`, `EF5%/10%`). |
+| **MD & Affinity (`Tabs 4 & 5`)** | Streaming Rust `kite-md` `.xtc`/`.dcd`/`.pdb` trajectory player (PBC unwrap, Kabsch, RMSD/RMSF/Rg/SASA/H-bond/metal SVG plots), **Zero-GPL Dual-Engine MD Movie & Video Export** (`.mp4` H.264 / PNG `.zip` with Mol\* Fast 3D or WebGPU + OIDN, camera motion, HUD & animated mini-RMSD plot) + **Boltz-2 GPU Affinity** dual-head benchmarking (`Spearman ρ`, `Pearson r`, `Kendall τ_B`, `ROC-AUC`, `EF5%/10%`). |
 | **AI Co-Pilot & Provenance** | Built-in resizable **`Ctrl+K` Conversational AI Co-Pilot** (Claude, OpenAI, Gemini, Ollama/local endpoints with policy-gated approvals), **24-tool MCP + `kite-cli ctl` harness**, deterministic `replay --verify --strict`, and open SHA-256 content-addressed **`.kiteproj`** archives. |
 
 > [!IMPORTANT]
@@ -58,6 +58,13 @@ npm run tauri -- dev
 1. Click **ABL1 Kinase + Imatinib (`2HYY`)** on the Welcome Screen (or select it in the header bar alongside **T4 Lysozyme (`3HTB`)** and **DHFR + Methotrexate (`4DFR`)**).
 2. Open **2 Analyze & 3D**, click **`A:MET318` (`N–N3 · 2.94 Å`)** in the *Rust Interactions Table* to focus the kinase hinge residue in 3D Mol\*, and inspect the synchronized **2D Pocket Interaction Diagram** (click any diagram contact edge to highlight that pair across 2D and 3D).
 3. Click **Send View to Studio Render** to copy the exact camera framing into **3 Studio Render** and render a path-traced, OIDN-denoised figure locally on your GPU (requires a WebGPU-capable GPU).
+
+<details>
+<summary>Preview: Scientific Welcome Screen (<code>2HYY</code> · <code>3HTB</code> · <code>4DFR</code> quick launch)</summary>
+<p align="center">
+  <img src="docs/assets/app/welcome_screen.png" alt="KITE Studio scientific Welcome Screen with isometric ABL1 active-site docking box and 4-engine pipeline" width="90%" />
+</p>
+</details>
 
 ### 2. Other Run & Build Targets
 
@@ -117,10 +124,10 @@ npm run tauri -- dev
 
 <p align="center">
   <img src="docs/assets/app/tab1_docking.png" alt="Tab 1 Single Docking setup with Human ABL1 Kinase + Imatinib (2HYY), 3D Grid Box, and 4-engine docking controls" width="49%" />
-  <img src="docs/assets/app/tab1_batch_wizard.png" alt="Tab 1 Multi-Protein 4-Step Batch Setup Wizard with protein groups and live 3D pocket view" width="49%" />
+  <img src="docs/assets/app/tab1_batch_wizard.png" alt="Tab 1 Multi-Protein 4-Step Batch Setup Wizard at Step 4 Preflight Ready with live engine ensemble and Campaign Output Folder controls" width="49%" />
 </p>
 <p align="center">
-  <sub><strong>Tab 1 Docking (`2HYY`):</strong> Single Docking workspace with 3D Grid Box &amp; multi-engine switcher (left) and the guided 4-step Multi-Protein Batch Setup Wizard (right).</sub>
+  <sub><strong>Tab 1 Docking (<code>2HYY</code>):</strong> Single Docking workspace with 3D Grid Box &amp; multi-engine switcher (left) and Step 4 (<em>Preflight Ready</em>) of the guided 4-step Multi-Protein Batch Setup Wizard with automated Campaign Output Folder deliverables (right).</sub>
 </p>
 
 - **Decluttered Single vs. Batch workflow & resizable inspector:** Switch cleanly between **Single Docking** and **Batch Docking** at the top of the left inspector (with a mouse-draggable width divider). Parse `.pdb`/`.cif` receptors with automated water/cofactor/metal detection (*Retain & Coord* default), load `.sdf`/`.mol2` libraries with Kekulé bond preservation, trigger *Auto-Box Ligand* (`0–40 Å` padding) or *Whole-Receptor (Blind)* boxes up to `200 Å` per axis, and run local docking via bundled **AutoDock Vina `v1.2.7`** (`vina`/`vinardo`, pure-Rust `.pdbqt` prep, `exhaustiveness 1–64`) with dual Crystal vs. Redocked RMSD overlays.
@@ -143,7 +150,7 @@ npm run tauri -- dev
 ### 3. Synchronized GPU Path Tracing & 3-Point Light Rig (`Tab 3: Studio Render`)
 
 <p align="center">
-  <img src="docs/assets/app/tab3_studio_render.png" alt="Tab 3 Studio Render showing interactive 3-Point Light Dome Pad in Rembrandt mode, Shadow Strength, and completed WebGPU + Intel OIDN path tracing" width="100%" />
+  <img src="docs/assets/app/tab3_studio_render.png" alt="Tab 3 Studio Render showing interactive 3-Point Light Dome Pad in Backlit Glass mode alongside live WebGPU + Intel OIDN Optical Ice Crystal Glass rendering of 2HYY" width="100%" />
 </p>
 
 - **WYSIWYG Studio pipeline:** Imports the active Mol\* camera framing, crystal/docked/MD coordinates, residue overrides, View Optics (Slab/Slice/Depth Fog), and label overlays into Three.js `WebGPUPathTracer` + local Intel OIDN denoising (`oidn-webgpu` with Apache-2.0 neural weights; no `SharedArrayBuffer` / COOP-COEP required), with automatic WebGL2 PBR fallback and 1-click local browser WebGPU handoff.
@@ -161,6 +168,7 @@ npm run tauri -- dev
 
 - **On-demand trajectory streaming (`kite-md`):** Builds a per-frame byte-offset index for `.xtc`, `.dcd`, and multi-`MODEL` `.pdb` trajectories alongside `.gro`/`.pdb`/`.cif` topologies so coordinate frames stream cleanly from disk without loading entire trajectories into RAM.
 - **Interactive analytics & playback:** Play at `10–60 fps` (`1×–10×` stride) with display-only sliding-window coordinate smoothing (`0–10` frames), optional solvent/ion stripping, PBC unwrapping, and live Backbone (`N,CA,C,O`) / Cα Kabsch fitting; evaluate unsmoothed frames for Backbone RMSD (mean / max), Ligand RMSD, Cα RMSF, mass-weighted Rg, SASA / ΔSASA, directional H-bond occupancy, and metal coordination across 4 clickable SVG charts, CSV/SVG exports, and direct frame transfer to *Studio Render*.
+- **Dual-engine MD movie director & video export (Zero-GPL):** Author multi-shot ChimeraX-style animations visually in the **Movie Scenario Wizard / Storyboard** (**6 auto-framed scientific scenarios** — *Publication Fly-In & MD Dynamics*, *360° Full Complex Turntable + MD*, *Active-Site Pocket Focus & MD*, *RMSD Peak Slow-Motion 0.25×*, *Start ↔ Final Conformation Morph*, and *Glass Shell to Active-Site Reveal* — each automatically detecting protein + ligand coordinates and an unobstructed pocket-opening camera angle, with zero-seam Arc-Fly SLERP shot chaining, translucent glass shell reveal, fading chapter captions, key-moment jump chips, `.kitemovie.json` save/load, and 60+ FPS live Mol\* preview), then export deterministic offline **H.264 `.mp4`** videos (WebCodecs `VideoEncoder` + MIT `mp4-muxer`, no external FFmpeg required) or lossless **PNG `.zip`** sequences via **Mol\* Fast 3D (`WebGL2`)** or **Studio GPU (`WebGPU + Intel OIDN`)** with BVH caching, **Time & RMSD HUD**, and an animated **Mini-RMSD Plot**.
 
 ---
 
@@ -210,35 +218,35 @@ Curated style presets plus **12 physical materials &times; 72 real-world finishe
 <table>
   <tr>
     <td align="center" valign="top" width="33%">
-      <img src="docs/assets/renders/04_2HYY_porcelain_publication.png" alt="Porcelain Publication Studio (2HYY Human ABL1 Kinase + Imatinib)" width="100%" /><br/>
-      <sub><strong>Porcelain Publication Studio</strong> · <code>2HYY</code> (ABL1 + Imatinib) · <strong>10.6 s</strong></sub>
+      <img src="docs/assets/renders/01_2HYY_optical_ice_glass.png" alt="Optical Ice Crystal Glass + Satin Ribbon & 24K Gold (2HYY Human ABL1 Kinase + Imatinib)" width="100%" /><br/>
+      <sub><strong>Optical Ice Crystal Glass + 24K Gold</strong> · <code>2HYY</code> (ABL1 + Imatinib) · <strong>15.2 s</strong></sub>
     </td>
     <td align="center" valign="top" width="33%">
-      <img src="docs/assets/renders/01_2HYY_waxy_sss_gold.png" alt="Waxy Organic SSS + Brushed Gold (2HYY Human ABL1 Kinase + Imatinib)" width="100%" /><br/>
-      <sub><strong>Waxy Organic SSS + Brushed Gold</strong> · <code>2HYY</code> (ABL1 + Imatinib) · <strong>18.3 s</strong></sub>
+      <img src="docs/assets/renders/02_2HYY_warm_beeswax_sss.png" alt="Warm Beeswax Sculpt SSS with 3D Contact Residue Labels (2HYY Human ABL1 Kinase + Imatinib)" width="100%" /><br/>
+      <sub><strong>Warm Beeswax Sculpt SSS + 3D Labels</strong> · <code>2HYY</code> (ABL1 + Imatinib) · <strong>15.4 s</strong></sub>
     </td>
     <td align="center" valign="top" width="33%">
-      <img src="docs/assets/renders/02_2HYY_frosted_glass_metal.png" alt="Frosted Crystal Glass + Mirror Metal (2HYY Human ABL1 Kinase + Imatinib)" width="100%" /><br/>
-      <sub><strong>Frosted Crystal Glass + Metal</strong> · <code>2HYY</code> (ABL1 + Imatinib) · <strong>14.5 s</strong></sub>
+      <img src="docs/assets/renders/03_2HYY_glazed_ivory_porcelain.png" alt="Glazed Ivory Porcelain SSS Light Studio (2HYY Human ABL1 Kinase + Imatinib)" width="100%" /><br/>
+      <sub><strong>Glazed Ivory Porcelain SSS (Light)</strong> · <code>2HYY</code> (ABL1 + Imatinib) · <strong>11.7 s</strong></sub>
     </td>
   </tr>
   <tr>
     <td align="center" valign="top" width="33%">
-      <img src="docs/assets/renders/03_2HYY_jade_sss_copper_light.png" alt="Liquid Jade SSS + Copper Light Studio (2HYY Human ABL1 Kinase + Imatinib)" width="100%" /><br/>
-      <sub><strong>Liquid Jade SSS + Copper (Light)</strong> · <code>2HYY</code> (ABL1 + Imatinib) · <strong>13.8 s</strong></sub>
+      <img src="docs/assets/renders/04_4DFR_sea_glass_mist.png" alt="Sea Glass Mist Calibrated Thin-Wall Glass with Satin Ribbon & Copper (4DFR DHFR + Methotrexate)" width="100%" /><br/>
+      <sub><strong>Sea Glass Mist + Satin Ribbon &amp; Copper</strong> · <code>4DFR</code> (DHFR + MTX) · <strong>13.1 s</strong></sub>
     </td>
     <td align="center" valign="top" width="33%">
-      <img src="docs/assets/renders/05_4DFR_obsidian_gold_ruby.png" alt="Obsidian & Gold + Ruby Crystal (4DFR DHFR + Methotrexate)" width="100%" /><br/>
-      <sub><strong>Obsidian &amp; Gold + Ruby Crystal</strong> · <code>4DFR</code> (DHFR + MTX) · <strong>6.9 s</strong></sub>
+      <img src="docs/assets/renders/05_4DFR_kintsugi_obsidian_gold.png" alt="Kintsugi Obsidian Glaze with 24K Gold & Ruby Crystal (4DFR DHFR + Methotrexate)" width="100%" /><br/>
+      <sub><strong>Kintsugi Obsidian Glaze + 24K Gold &amp; Ruby</strong> · <code>4DFR</code> (DHFR + MTX) · <strong>8.4 s</strong></sub>
     </td>
     <td align="center" valign="top" width="33%">
-      <img src="docs/assets/renders/06_3HTB_waxy_sss_gold.png" alt="T4 Lysozyme L99A/M102Q Pocket Cutaway (3HTB)" width="100%" /><br/>
-      <sub><strong>Pocket Cutaway Waxy SSS</strong> · <code>3HTB</code> (T4 Lysozyme) · <strong>21.0 s</strong></sub>
+      <img src="docs/assets/renders/06_3HTB_celadon_jade_cutaway.png" alt="Celadon Jade Porcelain SSS Pocket Cutaway (3HTB T4 Lysozyme L99A/M102Q)" width="100%" /><br/>
+      <sub><strong>Celadon Jade Porcelain Cutaway</strong> · <code>3HTB</code> (T4 Lysozyme) · <strong>13.3 s</strong></sub>
     </td>
   </tr>
 </table>
 
-> **Benchmark context:** Warm single-run totals recorded at **1440&times;1080 · 96 spp** on an **NVIDIA GeForce RTX 4070 Laptop GPU (8 GB)** using Publication watertight 3D EDT Connolly SES meshes (`1.35M–1.60M` triangles; one-time Rust EDT SES build `2.38–2.50 s`; combined path-tracing + OIDN readback wall time). Integrated GPUs were not benchmarked here.
+> **Benchmark context:** Warm single-run totals recorded at **1440&times;1080 · 96 spp** on an **NVIDIA GeForce RTX 4070 Laptop GPU (8 GB)** using Publication watertight 3D EDT Connolly SES meshes (`1.40M–1.90M` triangles; one-time Rust EDT SES build `2.08–2.77 s`; combined path-tracing + OIDN readback wall time). Integrated GPUs were not benchmarked here.
 
 ### Photorealistic External Cycles Cover Gallery (Render with Blender · Cycles v3.0 `OPTIX`)
 
@@ -248,21 +256,21 @@ For cover-grade structural figures requiring **Oren-Nayar `Diffuse Roughness` + 
   <tr>
     <td align="center" valign="top" width="50%">
       <img src="docs/assets/renders/blender_v3_01_2HYY_velvet_coral_gold.png" alt="Blender Cycles v3.0 Velvet Coral & Bioluminescent Gold (2HYY Human ABL1 Kinase + Imatinib)" width="100%" /><br/>
-      <sub><strong>Velvet Coral &amp; Bioluminescent Gold</strong> · <code>2HYY</code> (ABL1 + Imatinib) · <strong>31.1 s</strong><br/>Matte-sheen Random-Walk SSS, deep plum cavity AO, brushed-gold Imatinib (<code>STI</code>), bioluminescent cyan H-bonds &amp; macro DOF (<code>f/2.6</code>)</sub>
+      <sub><strong>Velvet Coral &amp; Bioluminescent Gold</strong> · <code>2HYY</code> (ABL1 + Imatinib) · <strong>41.6 s</strong><br/>Full-kinase matte-sheen Random-Walk SSS, deep plum cavity AO, brushed-gold Imatinib (<code>STI</code>), bioluminescent cyan H-bonds &amp; macro DOF (<code>f/3.2</code>)</sub>
     </td>
     <td align="center" valign="top" width="50%">
       <img src="docs/assets/renders/blender_v3_02_2HYY_carved_basalt_ember.png" alt="Blender Cycles v3.0 Carved Basalt & Molten Ember (2HYY Human ABL1 Kinase + Imatinib)" width="100%" /><br/>
-      <sub><strong>Carved Basalt &amp; Molten Ember</strong> · <code>2HYY</code> (ABL1 + Imatinib) · <strong>13.9 s</strong><br/>Mineral-roughness volcanic basalt, icy moonlight rim, brushed antique bronze ribbon &amp; inverted-Fresnel ruby-ember Imatinib</sub>
+      <sub><strong>Carved Basalt &amp; Molten Ember</strong> · <code>2HYY</code> (ABL1 + Imatinib) · <strong>16.7 s</strong><br/>Mineral-roughness volcanic basalt with balanced icy moonlight rim, antique bronze ribbon &amp; inverted-Fresnel ruby-ember Imatinib</sub>
     </td>
   </tr>
   <tr>
     <td align="center" valign="top" width="50%">
       <img src="docs/assets/renders/blender_v3_03_4DFR_cryo_seaglass_copper.png" alt="Blender Cycles v3.0 Cryo Sea-Glass & Copper Ember (4DFR DHFR + Methotrexate)" width="100%" /><br/>
-      <sub><strong>Cryo Sea-Glass &amp; Copper Ember</strong> · <code>4DFR</code> (DHFR + Methotrexate) · <strong>33.3 s</strong><br/><code>IOR 1.12</code> Facing-frosted sea-glass (<code>82%</code> clear core + shadow-ray bypass), bead-blasted titanium ribbons &amp; warm copper Methotrexate (<code>MTX</code>)</sub>
+      <sub><strong>Cryo Sea-Glass &amp; Copper Ember</strong> · <code>4DFR</code> (DHFR + Methotrexate) · <strong>30.8 s</strong><br/><code>IOR 1.12</code> Facing-frosted sea-glass (<code>82%</code> clear core + shadow-ray bypass), bead-blasted titanium ribbons &amp; warm copper Methotrexate (<code>MTX</code>)</sub>
     </td>
     <td align="center" valign="top" width="50%">
       <img src="docs/assets/renders/blender_v3_04_3HTB_velvet_coral_gold.png" alt="Blender Cycles v3.0 T4 Lysozyme L99A/M102Q Pocket Cutaway Velvet Coral & Gold (3HTB)" width="100%" /><br/>
-      <sub><strong>Pocket Cutaway · Velvet Coral &amp; Gold</strong> · <code>3HTB</code> (T4 Lysozyme) · <strong>33.9 s</strong><br/>Deep cavity AO + localized pocket spotlighting isolating the brushed-gold <code>JZ4</code> core inside warm backlit coral walls</sub>
+      <sub><strong>Pocket Cutaway · Velvet Coral &amp; Gold</strong> · <code>3HTB</code> (T4 Lysozyme) · <strong>31.8 s</strong><br/>Deep cavity AO + localized pocket spotlighting isolating the brushed-gold <code>JZ4</code> core inside warm backlit coral walls</sub>
     </td>
   </tr>
 </table>
@@ -376,8 +384,8 @@ cargo test --workspace
 # Tauri desktop crate lint check
 cargo clippy --manifest-path apps/shell-tauri/src-tauri/Cargo.toml --all-targets --features custom-protocol -- -D warnings
 
-# All 11 JavaScript ESM test suites:
-#   bridge (proto, dockingConfig), scene, studio-pathtracer (studioAppearance, blenderStudio),
+# All 12 JavaScript ESM test suites:
+#   bridge (proto, dockingConfig), scene, studio-pathtracer (studioAppearance, blenderStudio, mdMovie),
 #   ui (diagram2d, docking-ui, copilot, mdCharts), viewer-molstar (viewer, xtc-parity)
 npm test
 

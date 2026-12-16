@@ -5819,6 +5819,12 @@ export class MolstarViewer {
     this._suppressOrthoWheelSync = true;
     try {
       this._lastOrthoCamDist = nextVo.projection === 'orthographic' ? dist : null;
+      // Cancel any in-flight Mol* transition so durationMs=0 snaps instantaneously
+      // (Mol*'s CameraTransitionManager.apply ignores durationMs<=0 while inTransition===true)
+      const camTrans = this.plugin.canvas3d?.camera?.transition;
+      if (camTrans?.inTransition) {
+        camTrans.finish(this.plugin.canvas3d.camera.state);
+      }
       this.plugin.managers.camera.setSnapshot(
         {
           mode: nextVo.projection === 'orthographic' ? 'orthographic' : 'perspective',

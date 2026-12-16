@@ -2909,12 +2909,36 @@ const PRESET_RECIPES = {
   'chimerax-porcelain': {
     background: 'light-studio',
     lighting: 'light-lab',
+    ambientOcclusion: 0.60,
+    castShadows: true,
+    shadowStrength: 0.44,
+    sssPresetId: 'glazed-ivory-porcelain',
     surfaceCarve: 'preset',
     visibility: { cartoon: true, surface: true, pocket: true, ligand: true, crystalLigand: true, hbonds: true, metals: true },
     components: {
       cartoon: { material: 'porcelain', colorMode: 'chain', color: '#4e8aa6', opacity: 1.0 },
-      surface: { material: 'frosted-glass', colorMode: 'uniform', color: '#eef3f8', opacity: 0.24 },
-      pocket: { material: 'satin-studio', colorMode: 'cpk', color: '#b4c2d0', opacity: 1.0 },
+      surface: {
+        material: 'organic-sss',
+        subPresetId: 'glazed-ivory-porcelain',
+        colorMode: 'uniform',
+        color: '#f2eadc',
+        roughness: 0.16,
+        metalness: 0.0,
+        opacity: 1.0,
+        sssProfile: {
+          albedoLift: 0.10,
+          transmission: 0.36,
+          ior: 1.48,
+          thickness: 4.8,
+          attenuationColor: '#caa47c',
+          attenuationDistance: 2.2,
+          scatterStrength: 0.86,
+          scatterAnisotropy: 0.32,
+          clearcoat: 0.92,
+          clearcoatRoughness: 0.06,
+        },
+      },
+      pocket: { material: 'satin-studio', colorMode: 'cpk', color: '#64748b', opacity: 1.0 },
       ligand: { material: 'glossy-enamel', colorMode: 'cpk', color: '#0ea56c', opacity: 1.0 },
       crystalLigand: { material: 'porcelain', colorMode: 'uniform', color: '#d97706', opacity: 1.0 },
       hbonds: { material: 'satin-studio', colorMode: 'uniform', color: '#0284c7', opacity: 1.0 },
@@ -2939,13 +2963,32 @@ const PRESET_RECIPES = {
   'frosted-glass': {
     background: 'obsidian',
     lighting: 'dark-jewel',
-    surfaceCarve: 'preset',
+    surfaceCarve: 'none',
     visibility: { cartoon: true, surface: true, pocket: true, ligand: true, crystalLigand: true, hbonds: true, metals: true },
     components: {
-      cartoon: { material: 'polished-metal', colorMode: 'uniform', color: '#cbd5e1', opacity: 1.0 },
-      surface: { material: 'frosted-glass', colorMode: 'uniform', color: '#7dd3fc', opacity: 0.35 },
-      pocket: { material: 'brushed-metal', colorMode: 'cpk', color: '#b8c5d6', opacity: 1.0 },
-      ligand: { material: 'polished-metal', colorMode: 'cpk', color: '#f2b086', opacity: 1.0 },
+      cartoon: { material: 'satin-studio', subPresetId: 'pearl-anodized-satin', colorMode: 'uniform', color: '#dce6f2', roughness: 0.28, metalness: 0.34, opacity: 1.0 },
+      surface: {
+        material: 'frosted-glass',
+        subPresetId: 'optical-ice-crystal',
+        colorMode: 'uniform',
+        color: '#e0f2fe',
+        roughness: 0.02,
+        metalness: 0.0,
+        opacity: 1.0,
+        materialProfile: {
+          ior: 1.31,
+          transmission: 0.99,
+          thickness: 0.0,
+          attenuationDistance: 12.0,
+          attenuationColor: '#93c5fd',
+          fresnelFalloff: 0.84,
+          dispersion: 0.28,
+          clearcoat: 0.96,
+          clearcoatRoughness: 0.02,
+        },
+      },
+      pocket: { material: 'satin-studio', colorMode: 'cpk', color: '#b8c5d6', opacity: 1.0 },
+      ligand: { material: 'polished-metal', subPresetId: 'polished-copper-bronze', colorMode: 'cpk', color: '#e89862', roughness: 0.14, metalness: 0.94, opacity: 1.0 },
       crystalLigand: { material: 'brushed-metal', colorMode: 'uniform', color: '#94a3b8', opacity: 1.0 },
       hbonds: { material: 'emissive-glow', colorMode: 'uniform', color: '#38bdf8', opacity: 1.0 },
       metals: { material: 'polished-metal', colorMode: 'cpk', color: '#cbd5e1', opacity: 1.0 },
@@ -2973,9 +3016,21 @@ const PRESET_RECIPES = {
     visibility: { cartoon: true, surface: true, pocket: true, ligand: true, crystalLigand: true, hbonds: true, metals: true },
     components: {
       cartoon: { material: 'polished-metal', colorMode: 'uniform', color: '#e5b454', opacity: 1.0 },
-      surface: { material: 'brushed-metal', colorMode: 'uniform', color: '#2c3340', opacity: 1.0 },
+      surface: {
+        material: 'porcelain',
+        subPresetId: 'kintsugi-obsidian-glaze',
+        colorMode: 'uniform',
+        color: '#202631',
+        roughness: 0.14,
+        metalness: 0.08,
+        opacity: 1.0,
+        materialProfile: {
+          clearcoat: 0.96,
+          clearcoatRoughness: 0.04,
+        },
+      },
       pocket: { material: 'polished-metal', colorMode: 'cpk', color: '#e6c47e', opacity: 1.0 },
-      ligand: { material: 'frosted-glass', colorMode: 'cpk', color: '#f43f5e', opacity: 0.96 },
+      ligand: { material: 'glossy-enamel', subPresetId: 'candy-coat-metallic', colorMode: 'cpk', color: '#f43f5e', roughness: 0.14, metalness: 0.42, opacity: 1.0 },
       crystalLigand: { material: 'polished-metal', colorMode: 'uniform', color: '#e5b454', opacity: 1.0 },
       hbonds: { material: 'emissive-glow', colorMode: 'uniform', color: '#fbbf24', opacity: 1.0 },
       metals: { material: 'polished-metal', colorMode: 'cpk', color: '#fde047', opacity: 1.0 },
@@ -3058,8 +3113,14 @@ export function applyStylePresetToAppearance(
       metalness: clamp01(spec.metalness, matDefs.metalness ?? prevComp.metalness),
       opacity: clamp01(spec.opacity, matDefs.opacity ?? 1.0),
       textureScale: clampScale(spec.textureScale, matDefs.textureScale ?? 1.5),
+      ...(typeof spec.subPresetId === 'string' && spec.subPresetId
+        ? { subPresetId: spec.subPresetId }
+        : {}),
       ...(spec.sssProfile && typeof spec.sssProfile === 'object'
         ? { sssProfile: { ...spec.sssProfile } }
+        : {}),
+      ...(spec.materialProfile && typeof spec.materialProfile === 'object'
+        ? { materialProfile: { ...spec.materialProfile } }
         : {}),
     };
   }

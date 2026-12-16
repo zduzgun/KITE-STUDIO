@@ -20,9 +20,15 @@ import { buildCampaignReportHtml } from '../../../apps/shell-tauri/src/campaignR
 
 const BLENDER_CATALOG_URL = new URL('../../studio-pathtracer/src/blenderLookCatalog.js', import.meta.url).href;
 const IMAGE_COMPOSITE_URL = new URL('../../studio-pathtracer/src/imageComposite.js', import.meta.url).href;
+const MD_MOVIE_URL = new URL('../../studio-pathtracer/src/mdMovieExporter.js', import.meta.url).href;
+const MD_STORYBOARD_URL = new URL('../../studio-pathtracer/src/mdMovieStoryboard.js', import.meta.url).href;
+const MOL_GEOMETRY_URL = new URL('../../studio-pathtracer/src/molGeometry.js', import.meta.url).href;
 const STUDIO_PATHTRACER_BLENDER_REEXPORTS = `
   export * from ${JSON.stringify(BLENDER_CATALOG_URL)};
   export * from ${JSON.stringify(IMAGE_COMPOSITE_URL)};
+  export * from ${JSON.stringify(MD_MOVIE_URL)};
+  export * from ${JSON.stringify(MD_STORYBOARD_URL)};
+  export { parsePDB } from ${JSON.stringify(MOL_GEOMETRY_URL)};
   export function computeBasisFromSnapshot() {
     return { right: { x: 1, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 }, forward: { x: 0, y: 0, z: 1 } };
   }
@@ -2586,7 +2592,9 @@ test('main.js window.__KITE_STUDIO__ integrates superposeComplexes, overlay upda
             ];
             export class StudioEngine {
               async init() {}
-              async setComplexFromPdb() {}
+              async setComplexFromPdb(id) {
+                globalThis.__KITE_MD_EVENTS__.studioLoads.push(id);
+              }
               async loadPdbText() {}
               async applyPoseCoords() {}
               async setSceneAppearance() {}
@@ -3254,7 +3262,7 @@ test('Tab 4 MD Analysis UI renders session loader, analytics KPIs, interactive S
   assert.equal(events.closeCount, 1);
 });
 
-test('main.js window.__KITE_STUDIO__ integrates Tab 4 MD session lifecycle, frame seeking, analysis, and Mol* restore on tab switch', async (t) => {
+test('main.js window.__KITE_STUDIO__ integrates Tab 4 MD session lifecycle, frame seeking, analysis, and cross-tab MD frame sync', async (t) => {
   const prevWindow = globalThis.window;
   const prevDocument = globalThis.document;
   const prevRaf = globalThis.requestAnimationFrame;
@@ -3268,6 +3276,8 @@ test('main.js window.__KITE_STUDIO__ integrates Tab 4 MD session lifecycle, fram
     molstarLoads: [],
     molstarMdLoads: [],
     molstarMdFrames: [],
+    mdSnapshots: [],
+    studioLoads: [],
     closedSessions: [],
   };
 
@@ -3345,7 +3355,9 @@ test('main.js window.__KITE_STUDIO__ integrates Tab 4 MD session lifecycle, fram
             ];
             export class StudioEngine {
               async init() {}
-              async setComplexFromPdb() {}
+              async setComplexFromPdb(id) {
+                globalThis.__KITE_MD_EVENTS__.studioLoads.push(id);
+              }
               async loadPdbText() {}
               async applyPoseCoords() {}
               async setSceneAppearance() {}
@@ -3432,6 +3444,35 @@ test('main.js window.__KITE_STUDIO__ integrates Tab 4 MD session lifecycle, fram
                 globalThis.__KITE_MD_EVENTS__.closedSessions.push(id);
                 return true;
               };
+              const origLoadComplexPdb = bridge.loadComplexPdb.bind(bridge);
+              const origListComplexes = bridge.listComplexes.bind(bridge);
+              const mdSnapshotComplexes = new Map();
+              bridge.snapshotMdFrameToComplex = async (sessionId, frameIndex) => {
+                const snapId = sessionId + '_f' + frameIndex;
+                globalThis.__KITE_MD_EVENTS__.mdSnapshots.push({ sessionId, frameIndex, snapId });
+                const summary = {
+                  id: snapId,
+                  title: 'MD Snapshot Frame ' + (frameIndex + 1),
+                  ligand_res: 'LIG',
+                  protein_atoms: 2,
+                  ligand_atoms: 1,
+                };
+                mdSnapshotComplexes.set(snapId, summary);
+                return summary;
+              };
+              bridge.listComplexes = async () => {
+                const base = await origListComplexes();
+                return [...base, ...mdSnapshotComplexes.values()];
+              };
+              bridge.loadComplexPdb = async (id) => {
+                if (mdSnapshotComplexes.has(id)) {
+                  return {
+                    pdbText: 'ATOM      1  CA  ALA A   1       1.000   2.000   3.000  1.00  0.00           C\\nEND\\n',
+                    parsedComplex: null,
+                  };
+                }
+                return origLoadComplexPdb(id);
+              };
               return bridge;
             }
           `,
@@ -3497,15 +3538,21 @@ test('main.js window.__KITE_STUDIO__ integrates Tab 4 MD session lifecycle, fram
   assert.equal(report.analyzed_frames, 3);
   assert.equal(api.getMdReport().session_id, 'md_live_1');
 
-  // Switching to docking restores crystal complex in Mol*, returning to md restores MD trajectory + frame 2
+  // Switching to docking/analyze/studio preserves the active MD frame (frame 2) instead of losing the protein
   const loadsBeforeDock = events.molstarLoads.length;
   appMount.querySelector('#tab-btn-docking').click();
-  await new Promise((r) => setTimeout(r, 30));
-  assert.ok(events.molstarLoads.length > loadsBeforeDock, 'Switching back to docking restores complex in Mol*');
+  await new Promise((r) => setTimeout(r, 60));
+  assert.ok(events.molstarLoads.length > loadsBeforeDock, 'Switching to docking loads active MD frame snapshot in Mol*');
+  assert.equal(events.molstarLoads.at(-1), 'md_live_1_f2');
+  assert.equal(events.mdSnapshots.at(-1)?.frameIndex, 2);
+
+  appMount.querySelector('#tab-btn-studio').click();
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(events.studioLoads.at(-1), 'md_live_1_f2', 'Studio Render displays active MD frame 2');
 
   const mdLoadsBeforeReturn = events.molstarMdLoads.length;
   appMount.querySelector('#tab-btn-md').click();
-  await new Promise((r) => setTimeout(r, 30));
+  await new Promise((r) => setTimeout(r, 60));
   assert.equal(events.molstarMdLoads.length, mdLoadsBeforeReturn + 1);
   assert.equal(events.molstarMdFrames.at(-1).frameIndex, 2);
 

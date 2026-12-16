@@ -2,6 +2,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import {
+  applyLightRigTemplate,
+  applyMaterialSubPresetToComponent,
+  applySssSurfacePresetToAppearance,
+  applyStylePresetToAppearance,
+  createDefaultSceneAppearance,
+} from '../packages/scene/src/sceneAppearance.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const FIXTURES_DIR = path.join(ROOT, 'fixtures');
@@ -15,13 +22,312 @@ const TARGET_WIDTH = 1440;
 const TARGET_HEIGHT = 1080;
 const TARGET_SAMPLES = 96;
 
+function buildGalleryAppearance(target) {
+  let app = createDefaultSceneAppearance();
+  app.surfaceQuality = 'pub';
+  app.surfaceSmoothness = 7;
+  app.cartoonQuality = 'pub';
+  app.cartoonSmoothness = 7;
+  app.includeLabels = Boolean(target.labelConfig && target.labelConfig.scope !== 'off');
+
+  if (target.preset) {
+    app = applyStylePresetToAppearance(app, target.preset, {
+      applyVisibility: true,
+      preserveLighting: false,
+    });
+  }
+  if (target.sssPresetId) {
+    app = applySssSurfacePresetToAppearance(app, target.sssPresetId, {
+      applyVisibility: target.applySssVisibility ?? true,
+      preserveLighting: false,
+    });
+  }
+  if (target.background) {
+    app.background = target.background;
+    if (target.backgroundHex) app.backgroundHex = target.backgroundHex;
+  }
+  if (target.lighting) {
+    app.lighting = target.lighting;
+  }
+  if (target.lightRigTemplate) {
+    app.lightRig = applyLightRigTemplate(target.lightRigTemplate, app.lighting);
+  }
+  if (typeof target.surfaceCarve === 'string') {
+    app.surfaceCarve = target.surfaceCarve;
+  }
+  if (typeof target.ambientOcclusion === 'number') {
+    app.ambientOcclusion = target.ambientOcclusion;
+  }
+  if (typeof target.shadowStrength === 'number') {
+    app.shadowStrength = target.shadowStrength;
+  }
+  if (typeof target.castShadows === 'boolean') {
+    app.castShadows = target.castShadows;
+  }
+  if (target.subPresets && typeof target.subPresets === 'object') {
+    for (const [cid, spec] of Object.entries(target.subPresets)) {
+      if (spec.material) {
+        app.components[cid].material = spec.material;
+      }
+      if (typeof spec.visible === 'boolean') {
+        app.components[cid].visible = spec.visible;
+      }
+      if (spec.subPresetId) {
+        app = applyMaterialSubPresetToComponent(app, cid, spec.subPresetId, {
+          applyColor: spec.applyColor !== false,
+        });
+      }
+      if (spec.patch && typeof spec.patch === 'object') {
+        app.components[cid] = {
+          ...app.components[cid],
+          ...spec.patch,
+          ...(spec.patch.materialProfile
+            ? {
+                materialProfile: {
+                  ...(app.components[cid].materialProfile || {}),
+                  ...spec.patch.materialProfile,
+                },
+              }
+            : {}),
+        };
+      }
+    }
+  }
+  return app;
+}
+
 const GALLERY_TARGETS = [
-  { id: 1, file: '01_2HYY_waxy_sss_gold.png', complex: '2HYY', preset: 'waxy-sss' },
-  { id: 2, file: '02_2HYY_frosted_glass_metal.png', complex: '2HYY', preset: 'frosted-glass' },
-  { id: 3, file: '03_2HYY_jade_sss_copper_light.png', complex: '2HYY', preset: 'jade-sss' },
-  { id: 4, file: '04_2HYY_porcelain_publication.png', complex: '2HYY', preset: 'chimerax-porcelain' },
-  { id: 5, file: '05_4DFR_obsidian_gold_ruby.png', complex: '4DFR', preset: 'gold-obsidian' },
-  { id: 6, file: '06_3HTB_waxy_sss_gold.png', complex: '3HTB', preset: 'waxy-sss' },
+  {
+    id: 1,
+    file: '01_2HYY_optical_ice_glass.png',
+    complex: '2HYY',
+    preset: 'frosted-glass',
+    lighting: 'dark-jewel',
+    surfaceCarve: 'preset',
+    background: 'obsidian',
+    backgroundHex: '#0b1220',
+    subPresets: {
+      cartoon: {
+        visible: true,
+        material: 'satin-studio',
+        subPresetId: 'pearl-anodized-satin',
+        patch: { colorMode: 'uniform', color: '#8ab4d6', roughness: 0.28, metalness: 0.42 },
+      },
+      surface: {
+        visible: true,
+        material: 'frosted-glass',
+        subPresetId: 'optical-ice-crystal',
+        patch: {
+          roughness: 0.05,
+          materialProfile: {
+            ior: 1.28,
+            transmission: 0.98,
+            fresnelFalloff: 0.80,
+            dispersion: 0.22,
+            clearcoat: 0.90,
+          },
+        },
+      },
+      pocket: {
+        visible: true,
+        material: 'satin-studio',
+        patch: { colorMode: 'cpk', color: '#cbd5e1' },
+      },
+      ligand: {
+        visible: true,
+        material: 'polished-metal',
+        subPresetId: 'polished-gold-24k',
+        patch: { colorMode: 'cpk', color: '#f2b84b' },
+      },
+    },
+    labelConfig: { scope: 'off' },
+  },
+  {
+    id: 2,
+    file: '02_2HYY_warm_beeswax_sss.png',
+    complex: '2HYY',
+    preset: 'clay-matte-surface',
+    sssPresetId: 'warm-beeswax',
+    lighting: 'light-lab',
+    background: 'light-studio',
+    backgroundHex: '#f6f7f9',
+    surfaceCarve: 'preset',
+    ambientOcclusion: 0.62,
+    castShadows: true,
+    shadowStrength: 0.44,
+    subPresets: {
+      cartoon: { visible: false },
+      pocket: {
+        visible: true,
+        material: 'satin-studio',
+        patch: { colorMode: 'cpk', color: '#475569' },
+      },
+      ligand: {
+        visible: true,
+        material: 'glossy-enamel',
+        patch: { colorMode: 'cpk', color: '#0284c7' },
+      },
+      hbonds: {
+        visible: true,
+        material: 'satin-studio',
+        patch: { colorMode: 'uniform', color: '#0b63ce' },
+      },
+    },
+    labelConfig: {
+      scope: 'interacting',
+      format: 'title3_num',
+      style: 'pill',
+      fontSize: 12,
+      color: '#16202e',
+      showInStudio: true,
+    },
+  },
+  {
+    id: 3,
+    file: '03_2HYY_glazed_ivory_porcelain.png',
+    complex: '2HYY',
+    preset: 'chimerax-porcelain',
+    lighting: 'light-lab',
+    background: 'white',
+    backgroundHex: '#ffffff',
+    surfaceCarve: 'preset',
+    ambientOcclusion: 0.58,
+    castShadows: true,
+    shadowStrength: 0.38,
+    subPresets: {
+      cartoon: { visible: false },
+      ligand: {
+        visible: true,
+        material: 'glossy-enamel',
+        patch: { colorMode: 'cpk', color: '#0ea56c' },
+      },
+      hbonds: {
+        visible: true,
+        material: 'satin-studio',
+        patch: { colorMode: 'uniform', color: '#0284c7' },
+      },
+    },
+    labelConfig: { scope: 'off' },
+  },
+  {
+    id: 4,
+    file: '04_4DFR_sea_glass_mist.png',
+    complex: '4DFR',
+    preset: 'frosted-glass',
+    lighting: 'light-lab',
+    background: 'light-studio',
+    backgroundHex: '#f3f7fa',
+    surfaceCarve: 'preset',
+    castShadows: false,
+    subPresets: {
+      cartoon: {
+        visible: true,
+        material: 'satin-studio',
+        subPresetId: 'silk-ribbon-satin',
+        patch: { colorMode: 'uniform', color: '#2e6478', roughness: 0.32, metalness: 0.08 },
+      },
+      surface: {
+        visible: true,
+        material: 'frosted-glass',
+        subPresetId: 'sea-glass-mist',
+        patch: {
+          roughness: 0.16,
+          materialProfile: {
+            ior: 1.36,
+            transmission: 0.94,
+            fresnelFalloff: 0.68,
+            clearcoat: 0.56,
+          },
+        },
+      },
+      pocket: {
+        visible: true,
+        material: 'satin-studio',
+        patch: { colorMode: 'cpk', color: '#475569' },
+      },
+      ligand: {
+        visible: true,
+        material: 'polished-metal',
+        subPresetId: 'polished-copper-bronze',
+        patch: { colorMode: 'cpk', color: '#d97538' },
+      },
+      hbonds: {
+        visible: true,
+        material: 'satin-studio',
+        patch: { colorMode: 'uniform', color: '#0284c7' },
+      },
+    },
+    labelConfig: { scope: 'off' },
+  },
+  {
+    id: 5,
+    file: '05_4DFR_kintsugi_obsidian_gold.png',
+    complex: '4DFR',
+    preset: 'gold-obsidian',
+    lighting: 'dark-jewel',
+    lightRigTemplate: 'rembrandt',
+    background: 'obsidian',
+    backgroundHex: '#0d1118',
+    surfaceCarve: 'preset',
+    castShadows: true,
+    shadowStrength: 0.55,
+    subPresets: {
+      cartoon: { visible: false },
+      surface: {
+        visible: true,
+        material: 'porcelain',
+        subPresetId: 'kintsugi-obsidian-glaze',
+      },
+      pocket: {
+        visible: true,
+        material: 'polished-metal',
+        subPresetId: 'polished-gold-24k',
+        patch: { colorMode: 'cpk', color: '#e6c47e' },
+      },
+      ligand: {
+        visible: true,
+        material: 'glossy-enamel',
+        subPresetId: 'candy-coat-metallic',
+        patch: { colorMode: 'cpk', color: '#e11d48' },
+      },
+    },
+    labelConfig: { scope: 'off' },
+  },
+  {
+    id: 6,
+    file: '06_3HTB_celadon_jade_cutaway.png',
+    complex: '3HTB',
+    preset: 'clay-matte-surface',
+    sssPresetId: 'celadon-jade-porcelain',
+    lighting: 'sculpted-studio',
+    lightRigTemplate: 'rembrandt',
+    background: 'light-studio',
+    backgroundHex: '#f4f7f6',
+    surfaceCarve: 'preset',
+    ambientOcclusion: 0.58,
+    castShadows: true,
+    shadowStrength: 0.42,
+    subPresets: {
+      cartoon: { visible: false },
+      pocket: {
+        visible: true,
+        material: 'satin-studio',
+        patch: { colorMode: 'cpk', color: '#475569' },
+      },
+      ligand: {
+        visible: true,
+        material: 'polished-metal',
+        subPresetId: 'polished-copper-bronze',
+        patch: { colorMode: 'cpk', color: '#d97736' },
+      },
+      hbonds: {
+        visible: true,
+        material: 'satin-studio',
+        patch: { colorMode: 'uniform', color: '#0284c7' },
+      },
+    },
+    labelConfig: { scope: 'off' },
+  },
 ];
 
 function parseOnlyIds(argv) {
@@ -582,11 +888,17 @@ async function main() {
         currentComplex = item.complex;
       }
 
+      const appearance = buildGalleryAppearance(item);
+      const labelCfg = item.labelConfig || { scope: 'off' };
       await cdp.evaluate(
-        `window.__KITE_STUDIO__.setPreset(${JSON.stringify(item.preset)}, { applyVisibility: true })`
+        `(async () => {
+          await window.__KITE_STUDIO__.setResidueLabelConfig(${JSON.stringify(labelCfg)});
+          await window.__KITE_STUDIO__.setSceneAppearance(${JSON.stringify(appearance)});
+        })()`
       );
+      await sleep(350);
 
-      const st = await waitForStudioReady(cdp, item.complex, item.preset, 180000);
+      const st = await waitForStudioReady(cdp, item.complex, appearance.presetId, 180000);
       const { buffer, source } = await captureStudioFramePng(cdp);
       const dims = parsePngDimensions(buffer);
       if (dims.width !== TARGET_WIDTH || dims.height !== TARGET_HEIGHT) {

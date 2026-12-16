@@ -19,6 +19,7 @@ import {
   createDefaultResidueOverrides,
   createDefaultSceneAppearance,
   createDefaultViewOptics,
+  crystalToStudioCamera,
   extractLigandAtomsFromPdb,
   extractRepresentationsFromAppearance,
   mergeRepresentationsIntoAppearance,
@@ -36,10 +37,25 @@ import {
   COMPLEX_CONFIGS,
   PRESET_DEFINITIONS,
   StudioEngine,
+  applyCoordsToPdbText,
   blurToFstop,
+  buildMdStoryboardFromTemplate,
+  compositeMdMovieFrame,
   compositePngBytesInBrowser,
+  computeAutoScenarioCameras,
   computeBasisFromSnapshot,
+  computeMovieCameraSnapshot,
   computeStudioLightsFromRecipe,
+  createMdVideoSink,
+  createStoryboardShot,
+  detectMdKeyMoments,
+  evaluateStoryboardAtTime,
+  normalizeMdStoryboard,
+  parseMdStoryboardJson,
+  parsePDB,
+  planMdMovieFrames,
+  planStoryboardFrames,
+  serializeMdStoryboard,
 } from '@kite-studio/studio-pathtracer';
 import {
   createWorkbenchUI,
@@ -175,6 +191,9 @@ async function bootstrap() {
 
   let ligandLibrary = [];
   let molstarShowingMd = false;
+  let mdActiveViewMode = false;
+  let mdSyncedFrameKey = '';
+  let mdSyncedComplexId = '';
   let mdSession = null;
   let mdTopologyPdb = null;
   let mdReport = null;
@@ -191,6 +210,14 @@ async function bootstrap() {
   let mdSmoothWindow = 0;
   let mdPlaybackLoop = true;
   let mdLiveAlign = true;
+  let mdMovieAbortController = null;
+  let mdMovieRendering = false;
+  let mdStoryboard = { version: 1, title: 'MD Scenario', templateId: null, shots: [], totalDurationSec: 0 };
+  let mdStoryboardPreviewing = false;
+  let mdStoryboardPreviewRaf = null;
+  let mdStoryboardPreviewStartMs = 0;
+  let mdStoryboardPreviewOrigCam = null;
+  let mdStoryboardPreviewBusy = false;
   let mdSeekBusy = false;
   let mdPendingSeekIndex = null;
   let activeBatchReport = null;
@@ -510,6 +537,20 @@ async function bootstrap() {
     },
     onMdSnapshotToStudio: (idx) => snapshotMdFrameToComplex(idx, 'studio'),
     onMdSnapshotToAnalyze: (idx) => snapshotMdFrameToComplex(idx, 'analyze'),
+    onRenderMdMovie: (cfg) => void renderMdMovie(cfg),
+    onCancelMdMovie: () => cancelMdMovie(),
+    onMdStoryboardApplyTemplate: (templateId) => void applyMdStoryboardTemplate(templateId),
+    onMdStoryboardCaptureShot: () => void captureMdStoryboardShot(),
+    onMdStoryboardSelectShot: (shotId) => void focusMdStoryboardShot(shotId),
+    onMdStoryboardUpdateShot: (shotId, patch) => updateMdStoryboardShot(shotId, patch),
+    onMdStoryboardRecaptureCamera: (shotId) => void recaptureMdStoryboardShotCamera(shotId),
+    onMdStoryboardMoveShot: (shotId, delta) => moveMdStoryboardShot(shotId, delta),
+    onMdStoryboardDuplicateShot: (shotId) => duplicateMdStoryboardShot(shotId),
+    onMdStoryboardDeleteShot: (shotId) => deleteMdStoryboardShot(shotId),
+    onMdStoryboardClear: () => clearMdStoryboard(),
+    onMdStoryboardTogglePreview: () => void toggleMdStoryboardPreview(),
+    onMdStoryboardSave: () => void saveMdStoryboardJson(),
+    onMdStoryboardLoadFile: (jsonText) => loadMdStoryboardJson(jsonText),
     onToggleAiBridge: (nextEnabled) => void toggleAiBridge(nextEnabled),
     onToggleCopilot: async (nextEnabled, currentConfig) => {
       if (!bridge.isCopilotSupported()) return null;
@@ -1505,6 +1546,9 @@ async function bootstrap() {
       await logStage('initializing StudioEngine...');
       if (!isWebEdition) {
         engine.setSurfaceProvider?.(async (req) => {
+          if (req?.complex_id === '__md_movie__') {
+            return null;
+          }
           const surfaceReq =
             req?.scope === 'ligand'
               ? req
@@ -2028,6 +2072,8 @@ async function bootstrap() {
       json: { filterName: 'JSON File', extensions: ['json'] },
       txt: { filterName: 'Text File', extensions: ['txt'] },
       glb: { filterName: 'glTF Binary Model', extensions: ['glb'] },
+      mp4: { filterName: 'MP4 Video (H.264)', extensions: ['mp4'] },
+      zip: { filterName: 'ZIP Archive', extensions: ['zip'] },
     };
     return map[ext] || (ext ? { filterName: `${ext.toUpperCase()} File`, extensions: [ext] } : {});
   }
@@ -4782,14 +4828,21 @@ async function bootstrap() {
 
   async function finishOpenMdSession(summary) {
     ui.setWelcomeVisible?.(false);
+    stopMdStoryboardPreview();
     mdSession = summary;
+    mdActiveViewMode = true;
+    mdSyncedFrameKey = '';
+    mdSyncedComplexId = '';
     mdFrameIndex = 0;
     mdReport = null;
+    mdStoryboard = normalizeMdStoryboard({ title: summary.title || 'MD Scenario', shots: [] }, { totalFrames: summary.frame_count || 1 });
     mdFrameCache.clear();
     mdInflightFrames.clear();
     mdLastTickMs = 0;
     mdTopologyPdb = await bridge.getMdTopologyPdb(summary.session_id);
     ui.setMdSession?.(summary);
+    ui.setMdStoryboard?.(mdStoryboard);
+    ui.setMdStoryboardKeyMoments?.(detectMdKeyMoments(null, summary.frame_count || 1));
     if (activeTab === 'md' || molstarInitialized) {
       await ensureMdIntoMolstar();
     }
@@ -4840,21 +4893,32 @@ async function bootstrap() {
     try {
       ui.clearError();
       stopMdPlayback();
+      stopMdStoryboardPreview();
       const prevId = mdSession?.session_id;
       mdSession = null;
+      mdActiveViewMode = false;
+      mdSyncedFrameKey = '';
+      mdSyncedComplexId = '';
       mdTopologyPdb = null;
       mdReport = null;
+      mdStoryboard = { version: 1, title: 'MD Scenario', templateId: null, shots: [], totalDurationSec: 0 };
       mdFrameCache.clear();
       mdInflightFrames.clear();
       mdLastTickMs = 0;
       mdFrameIndex = 0;
       ui.setMdSession?.(null);
+      ui.setMdStoryboard?.(mdStoryboard);
+      ui.setMdStoryboardKeyMoments?.([]);
       if (prevId) {
         await bridge.closeMdSession(prevId).catch(() => false);
       }
       if (molstarInitialized && molstarShowingMd) {
         molstarShowingMd = false;
-        await loadComplexIntoMolstar(activeComplex);
+        if (activeComplex) {
+          await loadComplexIntoMolstar(activeComplex);
+        } else {
+          ui.setWelcomeVisible?.(true);
+        }
       }
       updateMolstarPill();
       return true;
@@ -4877,6 +4941,7 @@ async function bootstrap() {
       });
       mdReport = report;
       ui.setMdAnalysisReport?.(report);
+      ui.setMdStoryboardKeyMoments?.(detectMdKeyMoments(report, mdSession.frame_count || 1));
       return report;
     } catch (err) {
       reportError(err);
@@ -4901,15 +4966,107 @@ async function bootstrap() {
     }
   }
 
+  async function syncActiveMdFrameToWorkspace({ targetTab = activeTab, preserveWorldCam = null } = {}) {
+    if (!mdSession?.session_id || !mdTopologyPdb) return false;
+    const alignMode = currentMdAlignMode();
+    const frameIdx = Math.max(0, Number(mdFrameIndex) || 0);
+    const desiredKey = `${mdSession.session_id}:${frameIdx}:${alignMode}`;
+
+    // Already synced to this exact MD frame & alignment: just ensure target renderer shows it.
+    if (desiredKey === mdSyncedFrameKey && mdSyncedComplexId && activeComplex === mdSyncedComplexId) {
+      ui.setWelcomeVisible?.(false);
+      if (targetTab !== 'studio' && (!molstarInitialized || molstarShowingMd)) {
+        molstarShowingMd = false;
+        await loadComplexIntoMolstar(activeComplex);
+        await molstar.applySceneAppearance?.(activeSceneAppearance);
+        if (preserveWorldCam) {
+          molstar.setCameraSnapshot?.(preserveWorldCam, [0, 0, 0]);
+        }
+      }
+      return true;
+    }
+
+    if (typeof bridge.snapshotMdFrameToComplex === 'function') {
+      try {
+        const summary = await bridge.snapshotMdFrameToComplex(
+          mdSession.session_id,
+          frameIdx,
+          alignMode
+        );
+        if (summary?.id) {
+          const complexes = await bridge.listComplexes().catch(() => []);
+          if (Array.isArray(complexes) && complexes.length > 0) {
+            complexInventory = complexes.map((c) => ({
+              ...c,
+              title: COMPLEX_CONFIGS[c.id]?.title || c.title || c.id,
+            }));
+          }
+          ui.setComplexOptions(complexInventory, summary.id);
+          mdSyncedFrameKey = desiredKey;
+          mdSyncedComplexId = summary.id;
+          molstarShowingMd = false;
+          await selectComplex(summary.id, {
+            fromMdSync: true,
+            preserveMolstarWorldCam: preserveWorldCam,
+          });
+          return true;
+        }
+      } catch {
+        // Fall back to direct live MD frame projection below if snapshot endpoint is unavailable.
+      }
+    }
+
+    // Fallback: keep current MD frame directly visible in Mol* / Studio without blanking viewport
+    ui.setWelcomeVisible?.(false);
+    if (targetTab === 'studio') {
+      const frame = await fetchMdFrameCached(frameIdx).catch(() => null);
+      if (frame?.coords) {
+        await ensureStudioEngine();
+        const framePdb = applyCoordsToPdbText(mdTopologyPdb, frame.coords);
+        await engine.setComplexFromPdb(
+          '__md_live__',
+          { pdbText: framePdb, ligandRes: mdSession.ligand_res || undefined },
+          {
+            sceneAppearance: activeSceneAppearance,
+            resetCamera: !preserveWorldCam,
+            forceRebuild: true,
+          }
+        );
+        studioComplexId = '__md_live__';
+        studioAppliedAppearanceJson = JSON.stringify(activeSceneAppearance);
+        const c = engine.getLigandCentroid?.();
+        if (Array.isArray(c) && c.length === 3) {
+          activeLigandCentroid = c;
+        }
+        if (preserveWorldCam) {
+          const studioCam = crystalToStudioCamera(preserveWorldCam, activeLigandCentroid);
+          await engine.applyCameraSnapshot?.(studioCam);
+          hasSyncedCamera = true;
+          ui.setStudioSyncStatus('Synced from MD Frame', 'ok');
+        }
+      }
+    } else if (!molstarShowingMd) {
+      await ensureMdIntoMolstar();
+      await seekMdFrame(frameIdx).catch(() => {});
+      if (preserveWorldCam) {
+        molstar.setCameraSnapshot?.(preserveWorldCam, [0, 0, 0]);
+      }
+    }
+    return false;
+  }
+
   async function snapshotMdFrameToComplex(frameIdx = mdFrameIndex, targetTab = 'studio') {
     try {
       if (!mdSession?.session_id) return null;
       ui.clearError();
       stopMdPlayback();
+      const targetIdx = Number(frameIdx ?? mdFrameIndex) || 0;
+      const alignMode = currentMdAlignMode();
+      const prevWorldCam = molstarInitialized ? molstar.getCameraSnapshot?.([0, 0, 0]) : null;
       const summary = await bridge.snapshotMdFrameToComplex(
         mdSession.session_id,
-        Number(frameIdx ?? mdFrameIndex) || 0,
-        currentMdAlignMode()
+        targetIdx,
+        alignMode
       );
       const complexes = await bridge.listComplexes().catch(() => []);
       if (Array.isArray(complexes) && complexes.length > 0) {
@@ -4919,8 +5076,15 @@ async function bootstrap() {
         }));
       }
       ui.setComplexOptions(complexInventory, summary.id);
+      mdActiveViewMode = true;
+      mdFrameIndex = targetIdx;
+      mdSyncedFrameKey = `${mdSession.session_id}:${targetIdx}:${alignMode}`;
+      mdSyncedComplexId = summary.id;
       molstarShowingMd = false;
-      await selectComplex(summary.id);
+      await selectComplex(summary.id, {
+        fromMdSync: true,
+        preserveMolstarWorldCam: prevWorldCam,
+      });
       if (targetTab === 'studio') {
         await sendToStudio();
       } else {
@@ -4930,6 +5094,937 @@ async function bootstrap() {
     } catch (err) {
       reportError(err);
       throw err;
+    }
+  }
+
+  function cancelMdMovie() {
+    if (mdMovieAbortController) {
+      mdMovieAbortController.abort();
+      return true;
+    }
+    return false;
+  }
+
+  function captureMolstarThumbnailDataUrl() {
+    if (!molstarInitialized || !molstar.canvasEl || typeof document === 'undefined') return null;
+    try {
+      molstar._flushCanvasSync?.();
+      const cv = document.createElement('canvas');
+      cv.width = 160;
+      cv.height = 90;
+      const ctx = cv.getContext('2d');
+      if (!ctx) return null;
+      ctx.fillStyle = '#f5f7fa';
+      ctx.fillRect(0, 0, 160, 90);
+      const sw = molstar.canvasEl.width || 160;
+      const sh = molstar.canvasEl.height || 90;
+      const scale = Math.min(160 / sw, 90 / sh);
+      const dw = Math.round(sw * scale);
+      const dh = Math.round(sh * scale);
+      ctx.drawImage(molstar.canvasEl, Math.round((160 - dw) * 0.5), Math.round((90 - dh) * 0.5), dw, dh);
+      return cv.toDataURL('image/jpeg', 0.72);
+    } catch {
+      return null;
+    }
+  }
+
+  function buildShotAppearanceFromEval(baseAppearance, ev, { forStudio = false } = {}) {
+    const base = normalizeSceneAppearance(baseAppearance);
+    const nextSurfVis = Boolean(ev.surfaceVisible);
+    const nextSurfOp = nextSurfVis ? Math.max(0.08, Math.min(1.0, Number(ev.surfaceOpacity ?? 0.35))) : 0;
+    const nextSliceMode = ev.sliceMode === 'view-plane' ? 'view-plane' : 'none';
+    const nextSliceOffset = Number(ev.sliceOffset ?? 0) || 0;
+    const useGlassVeil = forStudio && nextSurfVis && nextSurfOp < 0.85;
+    let nextSurface;
+    if (useGlassVeil) {
+      const { sssProfile: _dropSss, ...surfaceRest } = base.components.surface;
+      nextSurface = {
+        ...surfaceRest,
+        visible: true,
+        material: 'frosted-glass',
+        subPresetId: 'ghost-pocket-veil',
+        color: '#f4f8fc',
+        roughness: 0.02,
+        metalness: 0.0,
+        opacity: 0.82,
+        textureScale: 1.5,
+        materialProfile: {
+          ior: 1.16,
+          transmission: 0.98,
+          thickness: 0.0,
+          attenuationDistance: 22.0,
+          fresnelFalloff: 0.92,
+          dispersion: 0.0,
+          clearcoat: 0.88,
+          clearcoatRoughness: 0.04,
+        },
+      };
+    } else {
+      nextSurface = {
+        ...base.components.surface,
+        visible: nextSurfVis,
+        opacity: nextSurfVis ? nextSurfOp : base.components.surface.opacity,
+      };
+    }
+    return normalizeSceneAppearance({
+      ...base,
+      components: {
+        ...base.components,
+        cartoon: {
+          ...base.components.cartoon,
+          visible: ev.cartoonVisible !== false,
+        },
+        surface: nextSurface,
+      },
+      viewOptics: {
+        ...base.viewOptics,
+        sliceMode: nextSliceMode,
+        sliceOffset: nextSliceOffset,
+      },
+    });
+  }
+
+  async function syncMolstarStoryboardShotAppearance(shotOrEv) {
+    if (!molstarInitialized || !shotOrEv) return;
+    const curSurf = molstar._sceneAppearance?.components?.surface;
+    const curVo = molstar._sceneAppearance?.viewOptics;
+    const wantVis = Boolean(shotOrEv.surfaceVisible && (shotOrEv.surfaceOpacity ?? 0.35) > 0.015);
+    const wantOp = wantVis ? Math.max(0.08, Math.min(1.0, Number(shotOrEv.surfaceOpacity ?? 0.35))) : 0;
+    const wantSlice = shotOrEv.sliceMode === 'view-plane' ? 'view-plane' : 'none';
+    const wantSliceOff = Number(shotOrEv.sliceOffset ?? 0) || 0;
+    const curVis = Boolean(curSurf?.visible);
+    const curOp = Number(curSurf?.opacity ?? 0.35);
+    const curSlice = curVo?.sliceMode === 'view-plane' ? 'view-plane' : 'none';
+    const curSliceOff = Number(curVo?.sliceOffset ?? 0) || 0;
+    const changed =
+      wantVis !== curVis ||
+      (wantVis && Math.abs(wantOp - curOp) > 0.05) ||
+      wantSlice !== curSlice ||
+      (wantSlice !== 'none' && Math.abs(wantSliceOff - curSliceOff) > 0.5);
+    if (changed) {
+      await molstar.applySceneAppearance?.(buildShotAppearanceFromEval(activeSceneAppearance, shotOrEv));
+    }
+  }
+
+  function syncMdStoryboardToUi(selectShotId = null) {
+    const totalFrames = Math.max(1, Number(mdSession?.frame_count ?? 1));
+    mdStoryboard = normalizeMdStoryboard(mdStoryboard, { totalFrames });
+    ui.setMdStoryboard?.(mdStoryboard, selectShotId ? { selectShotId } : {});
+    return mdStoryboard;
+  }
+
+  async function applyMdStoryboardTemplate(templateId = 'fly-in-dynamics') {
+    if (!mdSession?.session_id || !mdTopologyPdb) return null;
+    stopMdPlayback();
+    stopMdStoryboardPreview();
+    const totalFrames = Math.max(1, Number(mdSession.frame_count ?? 1));
+    if (!molstarShowingMd) {
+      await ensureMdIntoMolstar();
+    }
+    let autoCameras = null;
+    try {
+      const f0 = await fetchMdFrameCached(0);
+      const pdb0 = f0?.coords ? applyCoordsToPdbText(mdTopologyPdb, f0.coords) : mdTopologyPdb;
+      const parsed0 = parsePDB(pdb0, mdSession.ligand_res || undefined);
+      autoCameras = computeAutoScenarioCameras(parsed0, { fovDeg: 36 });
+    } catch {}
+
+    const fallbackCam = molstarInitialized ? molstar.getCameraSnapshot?.([0, 0, 0]) : null;
+    mdStoryboard = buildMdStoryboardFromTemplate(templateId, {
+      totalFrames,
+      autoCameras,
+      baseCamera: autoCameras?.overviewCamera || fallbackCam,
+      pocketCenter: autoCameras?.pocketCenter || null,
+      mdReport,
+      title: mdSession.title || mdSession.session_id || 'MD Trajectory',
+    });
+
+    const shot0 = mdStoryboard.shots[0];
+    if (shot0) {
+      await seekMdFrame(shot0.startFrame).catch(() => {});
+      await syncMolstarStoryboardShotAppearance(shot0).catch(() => {});
+      if (shot0.camera && molstarInitialized) {
+        molstar.setCameraSnapshot?.(shot0.camera, [0, 0, 0]);
+        molstar._flushCanvasSync?.();
+        await new Promise((r) =>
+          typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 16)
+        );
+      }
+      const thumb = captureMolstarThumbnailDataUrl();
+      if (thumb) {
+        shot0.thumbnail = thumb;
+      }
+    }
+
+    ui.setMdChartTab?.('storyboard');
+    return syncMdStoryboardToUi(shot0?.id || null);
+  }
+
+  async function captureMdStoryboardShot(customPatch = {}) {
+    if (!mdSession?.session_id || !mdTopologyPdb) return null;
+    stopMdStoryboardPreview();
+    const totalFrames = Math.max(1, Number(mdSession.frame_count ?? 1));
+    if (!molstarShowingMd) {
+      await ensureMdIntoMolstar();
+    }
+    const cam = molstarInitialized ? molstar.getCameraSnapshot?.([0, 0, 0]) : null;
+    const thumb = captureMolstarThumbnailDataUrl();
+    const idx = mdStoryboard.shots.length;
+    const prev = idx > 0 ? mdStoryboard.shots[idx - 1] : null;
+    const isRangeFromPrev = prev && mdFrameIndex !== prev.endFrame && mdFrameIndex !== prev.startFrame;
+    const newShot = createStoryboardShot(
+      {
+        label: `${idx + 1}. ${isRangeFromPrev ? `Dynamics #${prev.endFrame + 1}→#${mdFrameIndex + 1}` : `View Frame #${mdFrameIndex + 1}`}`,
+        caption: `${mdSession.title || 'MD'} · Shot ${idx + 1}`,
+        durationSec: isRangeFromPrev ? 4.0 : 2.5,
+        mdMode: isRangeFromPrev ? 'play' : 'hold',
+        startFrame: isRangeFromPrev ? Math.min(prev.endFrame, mdFrameIndex) : mdFrameIndex,
+        endFrame: isRangeFromPrev ? Math.max(prev.endFrame, mdFrameIndex) : mdFrameIndex,
+        camera: cam,
+        cameraTransition: 'arc',
+        cameraOrbit: 'none',
+        surfaceVisible: Boolean(activeSceneAppearance?.components?.surface?.visible),
+        surfaceOpacity: Number(activeSceneAppearance?.components?.surface?.opacity ?? 0.35),
+        thumbnail: thumb,
+        ...customPatch,
+      },
+      { totalFrames, fallbackCamera: cam, index: idx }
+    );
+    mdStoryboard = {
+      ...mdStoryboard,
+      shots: [...mdStoryboard.shots, newShot],
+    };
+    ui.setMdChartTab?.('storyboard');
+    syncMdStoryboardToUi(newShot.id);
+    return newShot;
+  }
+
+  async function focusMdStoryboardShot(shotId) {
+    const shot = mdStoryboard.shots.find((s) => s.id === shotId);
+    if (!shot || !mdSession) return false;
+    stopMdStoryboardPreview();
+    if (!molstarShowingMd) {
+      await ensureMdIntoMolstar();
+    }
+    await seekMdFrame(shot.startFrame).catch(() => {});
+    await syncMolstarStoryboardShotAppearance(shot).catch(() => {});
+    if (shot.camera && molstarInitialized) {
+      molstar.setCameraSnapshot?.(shot.camera, [0, 0, 0]);
+    }
+    return true;
+  }
+
+  function updateMdStoryboardShot(shotId, patch = {}) {
+    const idx = mdStoryboard.shots.findIndex((s) => s.id === shotId);
+    if (idx < 0) return null;
+    const totalFrames = Math.max(1, Number(mdSession?.frame_count ?? 1));
+    const cur = mdStoryboard.shots[idx];
+    const updated = createStoryboardShot({ ...cur, ...patch, id: cur.id }, { totalFrames, fallbackCamera: cur.camera, index: idx });
+    const nextShots = [...mdStoryboard.shots];
+    nextShots[idx] = updated;
+    mdStoryboard = { ...mdStoryboard, shots: nextShots };
+    return syncMdStoryboardToUi(cur.id);
+  }
+
+  async function recaptureMdStoryboardShotCamera(shotId) {
+    if (!molstarInitialized) return null;
+    const cam = molstar.getCameraSnapshot?.([0, 0, 0]);
+    const thumb = captureMolstarThumbnailDataUrl();
+    return updateMdStoryboardShot(shotId, { camera: cam, ...(thumb ? { thumbnail: thumb } : {}) });
+  }
+
+  function moveMdStoryboardShot(shotId, delta) {
+    const idx = mdStoryboard.shots.findIndex((s) => s.id === shotId);
+    const target = idx + delta;
+    if (idx < 0 || target < 0 || target >= mdStoryboard.shots.length) return null;
+    const next = [...mdStoryboard.shots];
+    const [item] = next.splice(idx, 1);
+    next.splice(target, 0, item);
+    mdStoryboard = { ...mdStoryboard, shots: next };
+    return syncMdStoryboardToUi(shotId);
+  }
+
+  function duplicateMdStoryboardShot(shotId) {
+    const idx = mdStoryboard.shots.findIndex((s) => s.id === shotId);
+    if (idx < 0) return null;
+    const src = mdStoryboard.shots[idx];
+    const copy = {
+      ...src,
+      id: `shot_${Date.now()}_${mdStoryboard.shots.length + 1}`,
+      label: `${src.label} (Copy)`.slice(0, 64),
+      camera: { ...src.camera, position: [...src.camera.position], target: [...src.camera.target], up: [...src.camera.up] },
+    };
+    const next = [...mdStoryboard.shots];
+    next.splice(idx + 1, 0, copy);
+    mdStoryboard = { ...mdStoryboard, shots: next };
+    return syncMdStoryboardToUi(copy.id);
+  }
+
+  function deleteMdStoryboardShot(shotId) {
+    const next = mdStoryboard.shots.filter((s) => s.id !== shotId);
+    mdStoryboard = { ...mdStoryboard, shots: next };
+    return syncMdStoryboardToUi(next[0]?.id || null);
+  }
+
+  function clearMdStoryboard() {
+    stopMdStoryboardPreview();
+    mdStoryboard = { ...mdStoryboard, templateId: null, autoFramed: false, shots: [], totalDurationSec: 0 };
+    if (molstarInitialized && molstarShowingMd) {
+      void molstar.applySceneAppearance?.(activeSceneAppearance).catch(() => {});
+    }
+    return syncMdStoryboardToUi(null);
+  }
+
+  async function saveMdStoryboardJson() {
+    if (!mdStoryboard.shots.length) return null;
+    const jsonText = serializeMdStoryboard(mdStoryboard);
+    const stem = String(mdStoryboard.title || mdSession?.title || 'md_scenario')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .slice(0, 42) || 'md_scenario';
+    return downloadBinaryFile(
+      `${stem}.kitemovie.json`,
+      'application/json; charset=utf-8',
+      new TextEncoder().encode(jsonText),
+      { filterName: 'KITE Movie Storyboard JSON', extensions: ['json'] }
+    );
+  }
+
+  function loadMdStoryboardJson(jsonText) {
+    try {
+      stopMdStoryboardPreview();
+      const totalFrames = Math.max(1, Number(mdSession?.frame_count ?? 1));
+      const fallbackCamera = molstarInitialized ? molstar.getCameraSnapshot?.([0, 0, 0]) : null;
+      mdStoryboard = parseMdStoryboardJson(jsonText, { totalFrames, fallbackCamera });
+      ui.setMdChartTab?.('storyboard');
+      const firstId = mdStoryboard.shots[0]?.id || null;
+      const synced = syncMdStoryboardToUi(firstId);
+      if (firstId) {
+        void focusMdStoryboardShot(firstId).catch(() => {});
+      }
+      return synced;
+    } catch (err) {
+      reportError(err);
+      return null;
+    }
+  }
+
+  function stopMdStoryboardPreview({ restoreCamera = false } = {}) {
+    if (mdStoryboardPreviewRaf !== null) {
+      cancelAnimationFrame(mdStoryboardPreviewRaf);
+      mdStoryboardPreviewRaf = null;
+    }
+    const wasPreviewing = mdStoryboardPreviewing;
+    mdStoryboardPreviewing = false;
+    mdStoryboardPreviewBusy = false;
+    ui.setMdStoryboardPreviewState?.({ active: false });
+    if (wasPreviewing && molstarInitialized) {
+      void molstar.applySceneAppearance?.(activeSceneAppearance).catch(() => {});
+      if (restoreCamera && mdStoryboardPreviewOrigCam) {
+        molstar.setCameraSnapshot?.(mdStoryboardPreviewOrigCam, [0, 0, 0]);
+      }
+    }
+    mdStoryboardPreviewOrigCam = null;
+  }
+
+  async function previewMdStoryboard() {
+    if (!mdSession?.session_id || !mdTopologyPdb || !mdStoryboard.shots.length) return false;
+    stopMdPlayback();
+    stopMdStoryboardPreview();
+    if (!molstarShowingMd) {
+      await ensureMdIntoMolstar();
+    }
+    mdStoryboardPreviewOrigCam = molstarInitialized ? molstar.getCameraSnapshot?.([0, 0, 0]) : null;
+    const ev0 = evaluateStoryboardAtTime(mdStoryboard, 0);
+    if (ev0) {
+      await seekMdFrame(ev0.mdFrameIndex).catch(() => {});
+      await syncMolstarStoryboardShotAppearance(ev0).catch(() => {});
+      if (molstarInitialized && ev0.camera) {
+        molstar.setCameraSnapshot?.(ev0.camera, [0, 0, 0]);
+      }
+    }
+    mdStoryboardPreviewing = true;
+    mdStoryboardPreviewStartMs = performance.now();
+    let lastAppliedFrame = ev0 ? ev0.mdFrameIndex : -1;
+    let lastAppSig = ev0
+      ? `${ev0.surfaceVisible ? 1 : 0}:${Math.round(ev0.surfaceOpacity * 10)}:${ev0.cartoonVisible ? 1 : 0}:${ev0.sliceMode}:${Math.round(ev0.sliceOffset)}`
+      : '';
+
+    const tick = () => {
+      if (!mdStoryboardPreviewing || !mdSession) return;
+      const elapsedSec = (performance.now() - mdStoryboardPreviewStartMs) / 1000;
+      const ev = evaluateStoryboardAtTime(mdStoryboard, elapsedSec);
+      if (!ev) {
+        stopMdStoryboardPreview();
+        return;
+      }
+
+      if (molstarInitialized && ev.camera) {
+        molstar.setCameraSnapshot?.(ev.camera, [0, 0, 0]);
+      }
+      ui.setMdStoryboardPreviewState?.({
+        active: true,
+        shotIndex: ev.shotIndex,
+        timeSec: ev.timeSec,
+        totalDurationSec: ev.totalDurationSec,
+        caption: ev.caption,
+        captionAlpha: ev.captionAlpha,
+      });
+
+      const appSig = `${ev.surfaceVisible ? 1 : 0}:${Math.round(ev.surfaceOpacity * 10)}:${ev.cartoonVisible ? 1 : 0}:${ev.sliceMode}:${Math.round(ev.sliceOffset)}`;
+      const needFrame = ev.mdFrameIndex !== lastAppliedFrame;
+      const needApp = appSig !== lastAppSig;
+      if (!mdStoryboardPreviewBusy && (needFrame || needApp)) {
+        mdStoryboardPreviewBusy = true;
+        const targetFrame = ev.mdFrameIndex;
+        if (needFrame) lastAppliedFrame = targetFrame;
+        if (needApp) lastAppSig = appSig;
+        void (async () => {
+          try {
+            if (needFrame) {
+              const frame = await fetchMdFrameCached(targetFrame);
+              if (frame && mdStoryboardPreviewing && molstarInitialized && molstarShowingMd) {
+                mdFrameIndex = targetFrame;
+                await molstar.applyMdFrame({
+                  frameIndex: targetFrame,
+                  timePs: frame.timePs,
+                  coords: frame.coords,
+                });
+                prefetchMdFrames(targetFrame, 6);
+              }
+            }
+            if (needApp && mdStoryboardPreviewing && molstarInitialized) {
+              const previewApp = buildShotAppearanceFromEval(activeSceneAppearance, ev);
+              await molstar.applySceneAppearance?.(previewApp);
+            }
+          } catch {} finally {
+            mdStoryboardPreviewBusy = false;
+          }
+        })();
+      }
+
+      if (elapsedSec >= ev.totalDurationSec) {
+        stopMdStoryboardPreview();
+        return;
+      }
+      mdStoryboardPreviewRaf = requestAnimationFrame(tick);
+    };
+    mdStoryboardPreviewRaf = requestAnimationFrame(tick);
+    return true;
+  }
+
+  async function toggleMdStoryboardPreview() {
+    if (mdStoryboardPreviewing) {
+      stopMdStoryboardPreview();
+      return false;
+    }
+    return previewMdStoryboard();
+  }
+
+  function buildMdMovieRmsdSeries(frameIndices) {
+    const frames = [];
+    if (Array.isArray(mdReport?.frames) && mdReport.frames.length > 0) {
+      for (const f of mdReport.frames) {
+        frames.push({
+          frameIndex: Number(f.frame_index ?? 0),
+          timePs: Number(f.time_ps ?? 0),
+          backbone: Number.isFinite(Number(f.backbone_rmsd_angstrom))
+            ? Number(f.backbone_rmsd_angstrom)
+            : null,
+          ligand:
+            f.ligand_rmsd_angstrom != null && Number.isFinite(Number(f.ligand_rmsd_angstrom))
+              ? Number(f.ligand_rmsd_angstrom)
+              : null,
+        });
+      }
+      return { frames, fromReport: true };
+    }
+    return { frames, fromReport: false, plannedCount: frameIndices.length };
+  }
+
+  function formatMovieEta(ms) {
+    const sec = Math.max(0, Math.round(ms / 1000));
+    if (sec < 60) return `${sec}s`;
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}m ${s}s`;
+  }
+
+  async function renderMdMovie(rawConfig = null, opts = {}) {
+    if (mdMovieRendering) {
+      return null;
+    }
+    if (!mdSession?.session_id || !mdTopologyPdb) {
+      const err = new Error('Open an MD trajectory session in Tab 4 before rendering a video.');
+      reportError(err);
+      throw err;
+    }
+
+    const totalFrames = Math.max(1, Number(mdSession.frame_count ?? 1));
+    const userCfg = rawConfig || ui.getMdMovieConfig?.() || {};
+    const plan = planMdMovieFrames(userCfg, { totalFrames });
+    const cfg = plan.config;
+    const activeSbInput = opts.storyboard || (userCfg.useStoryboard !== false && mdStoryboard.shots.length > 0 ? mdStoryboard : null);
+    const sbPlan =
+      activeSbInput && Array.isArray(activeSbInput.shots) && activeSbInput.shots.length > 0
+        ? planStoryboardFrames(activeSbInput, { fps: cfg.fps, totalFrames })
+        : null;
+    const outputFrameCount = sbPlan ? sbPlan.frameCount : plan.frameCount;
+    const plannedMdIndices = sbPlan ? sbPlan.schedule.map((s) => s.mdFrameIndex) : plan.frameIndices;
+    const totalDurationPs = Math.max(
+      0,
+      Number(mdSession.end_time_ps ?? 0) - Number(mdSession.start_time_ps ?? 0)
+    );
+    const movieTitle =
+      cfg.title ||
+      (sbPlan ? sbPlan.storyboard.title : null) ||
+      mdSession.title ||
+      mdSession.session_id ||
+      'MD Trajectory';
+
+    ui.clearError();
+    stopMdPlayback();
+    stopMdStoryboardPreview();
+
+    const abortCtrl = new AbortController();
+    mdMovieAbortController = abortCtrl;
+    mdMovieRendering = true;
+
+    const origFrameIdx = mdFrameIndex;
+    const origTab = activeTab;
+    let origMolstarCam = null;
+    let origStudioSamples = engine.maxSamples;
+    let origStudioComplex = studioComplexId;
+    let studioResized = false;
+    let sink = null;
+
+    const compCanvas = document.createElement('canvas');
+    compCanvas.width = plan.width;
+    compCanvas.height = plan.height;
+    const compCtx = compCanvas.getContext('2d');
+    if (!compCtx) {
+      mdMovieRendering = false;
+      mdMovieAbortController = null;
+      throw new Error('Failed to create 2D compositor canvas for MD movie export.');
+    }
+
+    const previewCanvas = document.createElement('canvas');
+    previewCanvas.width = 320;
+    previewCanvas.height = Math.max(180, Math.round((320 * plan.height) / Math.max(1, plan.width)));
+    const previewCtx = previewCanvas.getContext('2d');
+
+    const rmsdSeries = buildMdMovieRmsdSeries(plannedMdIndices);
+    const reportByFrame = new Map();
+    if (Array.isArray(mdReport?.frames)) {
+      for (const rf of mdReport.frames) {
+        reportByFrame.set(Number(rf.frame_index), rf);
+      }
+    }
+
+    const modeTag = sbPlan ? `Scenario (${sbPlan.storyboard.shots.length} shots)` : 'Linear';
+    ui.setMdMovieProgress?.({
+      active: true,
+      percent: 0,
+      message: `Initializing ${cfg.engine === 'studio' ? 'Studio WebGPU' : 'Mol*'} ${modeTag} (${outputFrameCount} frames @ ${plan.width}×${plan.height})...`,
+    });
+
+    const tStart = performance.now();
+
+    try {
+      sink = await createMdVideoSink({
+        format: cfg.format,
+        width: plan.width,
+        height: plan.height,
+        fps: cfg.fps,
+        bitrate: plan.bitrate,
+        manifest: {
+          title: movieTitle,
+          session_id: mdSession.session_id,
+          engine: cfg.engine,
+          mode: sbPlan ? 'storyboard' : 'linear',
+          storyboard_shots: sbPlan ? sbPlan.storyboard.shots.length : 0,
+          camera_motion: sbPlan ? 'storyboard' : cfg.cameraMotion,
+          start_frame: cfg.startFrame,
+          end_frame: cfg.endFrame,
+          stride: cfg.stride,
+          align_mode: currentMdAlignMode(),
+          smooth_window: mdSmoothWindow,
+        },
+      });
+
+      const reportProgress = (completedCount, curFrameIdx, previewDataUrl = null, shotTag = '') => {
+        const pct = Math.round((completedCount / Math.max(1, outputFrameCount)) * 100);
+        const elapsed = performance.now() - tStart;
+        const avgPerFrame = completedCount > 0 ? elapsed / completedCount : 0;
+        const remaining = Math.max(0, (outputFrameCount - completedCount) * avgPerFrame);
+        const etaTxt = completedCount > 0 && completedCount < outputFrameCount ? ` · ETA ${formatMovieEta(remaining)}` : '';
+        const shotPrefix = shotTag ? `${shotTag} · ` : '';
+        const msg = `${shotPrefix}Frame ${completedCount}/${outputFrameCount} (MD #${curFrameIdx + 1})${etaTxt}`;
+        ui.setMdMovieProgress?.({
+          active: true,
+          percent: pct,
+          message: msg,
+          ...(previewDataUrl ? { previewDataUrl } : {}),
+        });
+        opts.onProgress?.({
+          completed: completedCount,
+          total: outputFrameCount,
+          frameIndex: curFrameIdx,
+          percent: pct,
+          elapsedMs: Math.round(elapsed),
+        });
+      };
+
+      const capturePreviewDataUrl = () => {
+        if (!previewCtx) return null;
+        previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+        previewCtx.drawImage(compCanvas, 0, 0, previewCanvas.width, previewCanvas.height);
+        try {
+          return previewCanvas.toDataURL('image/jpeg', 0.78);
+        } catch {
+          return null;
+        }
+      };
+
+      if (cfg.engine === 'studio') {
+        await ensureStudioEngine();
+        origStudioSamples = engine.maxSamples;
+        origStudioComplex = studioComplexId;
+
+        const firstIdx = plannedMdIndices[0];
+        const firstFrame = await fetchMdFrameCached(firstIdx);
+        if (!firstFrame) throw new Error(`Failed to decode initial MD frame ${firstIdx}`);
+        const firstPdb = applyCoordsToPdbText(mdTopologyPdb, firstFrame.coords);
+        const firstParsed = parsePDB(firstPdb, mdSession.ligand_res || undefined);
+        const fixedCenter = [
+          firstParsed.originalCentroid.x,
+          firstParsed.originalCentroid.y,
+          firstParsed.originalCentroid.z,
+        ];
+        const lockedSecondaryStructure = firstParsed.secondaryStructure || null;
+
+        let baseCam = null;
+        if (molstarInitialized && molstarShowingMd && typeof molstar.getCameraSnapshot === 'function') {
+          baseCam = molstar.getCameraSnapshot(fixedCenter);
+        } else if (typeof engine.getCameraSnapshot === 'function') {
+          baseCam = engine.getCameraSnapshot();
+        }
+
+        const baseMovieAppearance = normalizeSceneAppearance(opts.sceneAppearance || activeSceneAppearance);
+        if (!baseMovieAppearance.components.cartoon.visible && !baseMovieAppearance.components.surface.visible) {
+          baseMovieAppearance.components.cartoon.visible = true;
+        }
+        const bgHex = baseMovieAppearance.backgroundHex || '#ffffff';
+
+        engine.setMaxSamples(cfg.studioSamples);
+        engine.setOverrideRenderSize(plan.width, plan.height);
+        studioResized = true;
+
+        let lastRenderedMdIdx = -1;
+        let lastStudioAppSig = '';
+
+        for (let k = 0; k < outputFrameCount; k += 1) {
+          if (abortCtrl.signal.aborted) {
+            throw new Error('MD movie rendering cancelled');
+          }
+          const sbEv = sbPlan ? sbPlan.schedule[k] : null;
+          const frameIdx = sbEv ? sbEv.mdFrameIndex : plannedMdIndices[k];
+          const frame = k === 0 && frameIdx === firstIdx ? firstFrame : await fetchMdFrameCached(frameIdx);
+          if (!frame) throw new Error(`Failed to decode MD frame ${frameIdx}`);
+          prefetchMdFrames(frameIdx, 4);
+
+          const repRow = reportByFrame.get(frameIdx);
+          const ligRmsd =
+            repRow?.ligand_rmsd_angstrom != null && Number.isFinite(Number(repRow.ligand_rmsd_angstrom))
+              ? Number(repRow.ligand_rmsd_angstrom)
+              : null;
+          if (!rmsdSeries.fromReport) {
+            rmsdSeries.frames.push({
+              frameIndex: frameIdx,
+              timePs: Number(frame.timePs ?? 0),
+              backbone: Number.isFinite(Number(frame.rmsdAngstrom)) ? Number(frame.rmsdAngstrom) : 0,
+              ligand: ligRmsd,
+            });
+          }
+
+          const frameAppearance = sbEv
+            ? buildShotAppearanceFromEval(baseMovieAppearance, sbEv, { forStudio: true })
+            : baseMovieAppearance;
+          const studioAppSig = sbEv
+            ? `${sbEv.surfaceVisible ? 1 : 0}:${Math.round(sbEv.surfaceOpacity * 10)}:${sbEv.cartoonVisible ? 1 : 0}:${sbEv.sliceMode}:${Math.round(sbEv.sliceOffset)}`
+            : 'base';
+
+          let frameCam = null;
+          if (sbEv?.camera) {
+            frameCam = crystalToStudioCamera(sbEv.camera, fixedCenter);
+          } else if (baseCam) {
+            const progress01 = outputFrameCount > 1 ? k / outputFrameCount : 0;
+            frameCam = computeMovieCameraSnapshot(baseCam, cfg.cameraMotion, progress01, {
+              rockAmplitudeDeg: cfg.rockAmplitudeDeg,
+            });
+          }
+
+          // Smart BVH Reuse: during Hold/Fly-In/Turntable frames with unchanged MD geometry,
+          // skip full PDB + cartoon + BVH rebuild and update only camera/material (3-4x faster!).
+          if (k === 0 || frameIdx !== lastRenderedMdIdx) {
+            const framePdb = k === 0 && frameIdx === firstIdx ? firstPdb : applyCoordsToPdbText(mdTopologyPdb, frame.coords);
+            await engine.setComplexFromPdb(
+              '__md_movie__',
+              {
+                pdbText: framePdb,
+                ligandRes: mdSession.ligand_res || undefined,
+                fixedCenter,
+                secondaryStructure: lockedSecondaryStructure,
+              },
+              {
+                sceneAppearance: frameAppearance,
+                resetCamera: !frameCam && k === 0,
+                cameraSnapshot: frameCam,
+                forceRebuild: true,
+                fixedCenter,
+                secondaryStructure: lockedSecondaryStructure,
+              }
+            );
+            lastRenderedMdIdx = frameIdx;
+            lastStudioAppSig = studioAppSig;
+          } else if (studioAppSig !== lastStudioAppSig) {
+            await engine.setSceneAppearance(frameAppearance, { resetCamera: false });
+            if (frameCam) {
+              await engine.applyCameraSnapshot(frameCam);
+            }
+            lastStudioAppSig = studioAppSig;
+          } else if (frameCam) {
+            await engine.applyCameraSnapshot(frameCam);
+          }
+
+          if (!baseCam && k === 0 && typeof engine.getCameraSnapshot === 'function') {
+            baseCam = engine.getCameraSnapshot();
+          }
+
+          await engine.waitForRenderComplete({ timeoutMs: 120000, signal: abortCtrl.signal });
+          if (engine.renderBackend === 'webgpu' && engine.pathTracer?.scene && engine.triangles > 0) {
+            engine.pathTracer.renderTo(null);
+          }
+
+          compositeMdMovieFrame(
+            compCtx,
+            engine.canvas,
+            {
+              frameIndex: frameIdx,
+              totalFrames,
+              timePs: frame.timePs,
+              totalDurationPs,
+              rmsdAngstrom: repRow?.backbone_rmsd_angstrom ?? frame.rmsdAngstrom,
+              ligandRmsdAngstrom: ligRmsd,
+              rgAngstrom: repRow?.rg_angstrom ?? frame.rgAngstrom,
+            },
+            {
+              width: plan.width,
+              height: plan.height,
+              backgroundHex: bgHex,
+              showHud: sbEv ? (cfg.showHud && sbEv.showHud) : cfg.showHud,
+              showRmsdPlot: sbEv ? (cfg.showRmsdPlot && sbEv.showRmsdPlot) : cfg.showRmsdPlot,
+              hudTheme: cfg.hudTheme,
+              title: movieTitle,
+              rmsdSeries,
+              caption: sbEv?.caption || '',
+              captionAlpha: sbEv?.captionAlpha ?? 0,
+            }
+          );
+
+          await sink.addFrame(compCanvas, k);
+          reportProgress(
+            k + 1,
+            frameIdx,
+            capturePreviewDataUrl(),
+            sbEv ? `Shot ${sbEv.shotIndex + 1}/${sbEv.shotCount}` : ''
+          );
+        }
+      } else {
+        // Fast Mol* WebGL2 3D MD movie capture
+        if (!molstarShowingMd) {
+          await ensureMdIntoMolstar();
+        }
+        origMolstarCam = molstar.getCameraSnapshot?.([0, 0, 0]) || null;
+        const baseCam = origMolstarCam;
+        let lastMolstarAppSig = '';
+        let lastMolstarMdIdx = -1;
+
+        for (let k = 0; k < outputFrameCount; k += 1) {
+          if (abortCtrl.signal.aborted) {
+            throw new Error('MD movie rendering cancelled');
+          }
+          const sbEv = sbPlan ? sbPlan.schedule[k] : null;
+          const frameIdx = sbEv ? sbEv.mdFrameIndex : plannedMdIndices[k];
+          const frame = await fetchMdFrameCached(frameIdx);
+          if (!frame) throw new Error(`Failed to decode MD frame ${frameIdx}`);
+          prefetchMdFrames(frameIdx, 6);
+
+          const repRow = reportByFrame.get(frameIdx);
+          const ligRmsd =
+            repRow?.ligand_rmsd_angstrom != null && Number.isFinite(Number(repRow.ligand_rmsd_angstrom))
+              ? Number(repRow.ligand_rmsd_angstrom)
+              : null;
+          if (!rmsdSeries.fromReport) {
+            rmsdSeries.frames.push({
+              frameIndex: frameIdx,
+              timePs: Number(frame.timePs ?? 0),
+              backbone: Number.isFinite(Number(frame.rmsdAngstrom)) ? Number(frame.rmsdAngstrom) : 0,
+              ligand: ligRmsd,
+            });
+          }
+
+          if (frameIdx !== lastMolstarMdIdx) {
+            await molstar.applyMdFrame({
+              frameIndex: frameIdx,
+              timePs: frame.timePs,
+              coords: frame.coords,
+            });
+            lastMolstarMdIdx = frameIdx;
+          }
+
+          if (sbEv) {
+            const molAppSig = `${sbEv.surfaceVisible ? 1 : 0}:${Math.round(sbEv.surfaceOpacity * 10)}:${sbEv.cartoonVisible ? 1 : 0}:${sbEv.sliceMode}:${Math.round(sbEv.sliceOffset)}`;
+            if (molAppSig !== lastMolstarAppSig) {
+              const frameApp = buildShotAppearanceFromEval(activeSceneAppearance, sbEv);
+              await molstar.applySceneAppearance?.(frameApp);
+              lastMolstarAppSig = molAppSig;
+            }
+            if (sbEv.camera) {
+              molstar.setCameraSnapshot?.(sbEv.camera, [0, 0, 0]);
+            }
+          } else if (baseCam && cfg.cameraMotion !== 'static') {
+            const progress01 = outputFrameCount > 1 ? k / outputFrameCount : 0;
+            const frameCam = computeMovieCameraSnapshot(baseCam, cfg.cameraMotion, progress01, {
+              rockAmplitudeDeg: cfg.rockAmplitudeDeg,
+            });
+            if (frameCam) {
+              molstar.setCameraSnapshot?.(frameCam, [0, 0, 0]);
+            }
+          }
+
+          molstar._flushCanvasSync?.();
+          await new Promise((r) =>
+            typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 16)
+          );
+
+          compositeMdMovieFrame(
+            compCtx,
+            molstar.canvasEl,
+            {
+              frameIndex: frameIdx,
+              totalFrames,
+              timePs: frame.timePs,
+              totalDurationPs,
+              rmsdAngstrom: repRow?.backbone_rmsd_angstrom ?? frame.rmsdAngstrom,
+              ligandRmsdAngstrom: ligRmsd,
+              rgAngstrom: repRow?.rg_angstrom ?? frame.rgAngstrom,
+            },
+            {
+              width: plan.width,
+              height: plan.height,
+              backgroundHex: '#ffffff',
+              showHud: sbEv ? (cfg.showHud && sbEv.showHud) : cfg.showHud,
+              showRmsdPlot: sbEv ? (cfg.showRmsdPlot && sbEv.showRmsdPlot) : cfg.showRmsdPlot,
+              hudTheme: cfg.hudTheme,
+              title: movieTitle,
+              rmsdSeries,
+              caption: sbEv?.caption || '',
+              captionAlpha: sbEv?.captionAlpha ?? 0,
+            }
+          );
+
+          await sink.addFrame(compCanvas, k);
+          const wantPreview = k === 0 || k === outputFrameCount - 1 || k % 6 === 0;
+          reportProgress(
+            k + 1,
+            frameIdx,
+            wantPreview ? capturePreviewDataUrl() : null,
+            sbEv ? `Shot ${sbEv.shotIndex + 1}/${sbEv.shotCount}` : ''
+          );
+        }
+      }
+
+      ui.setMdMovieProgress?.({
+        active: true,
+        percent: 99,
+        message: 'Finalizing video container...',
+      });
+      const encoded = await sink.finalize();
+      const elapsedMs = Math.round(performance.now() - tStart);
+      const safeStem = String(movieTitle || 'md_trajectory')
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 48) || 'md_trajectory';
+      const filename = `kite_md_${safeStem}_${cfg.engine}_${cfg.resolution}_${cfg.fps}fps.${encoded.extension}`;
+
+      let saveRes = { saved: false, cancelled: false, path: null, bytes_written: encoded.bytes.byteLength };
+      if (!opts.skipDownload) {
+        saveRes = await downloadBinaryFile(filename, encoded.mimeType, encoded.bytes, {
+          filterName: encoded.actualFormat === 'mp4' ? 'MP4 Video (H.264)' : 'ZIP PNG Sequence',
+          extensions: [encoded.extension],
+        });
+      }
+
+      const sizeMb = (encoded.bytes.byteLength / (1024 * 1024)).toFixed(2);
+      const noticeTxt = encoded.fallbackNotice ? ` (${encoded.fallbackNotice})` : '';
+      ui.setMdMovieProgress?.({
+        active: false,
+        done: true,
+        percent: 100,
+        savedLabel: encoded.actualFormat === 'mp4' ? 'Saved .mp4' : 'Saved .zip',
+        message: `${encoded.frameCount} frames · ${encoded.durationSec}s · ${sizeMb} MB (${(elapsedMs / 1000).toFixed(1)}s)${noticeTxt}`,
+      });
+
+      return {
+        filename,
+        ...encoded,
+        elapsedMs,
+        saveResult: saveRes,
+        ...(opts.returnBytes ? {} : { bytes: undefined, byteLength: encoded.bytes.byteLength }),
+      };
+    } catch (err) {
+      sink?.abort?.();
+      const cancelled = abortCtrl.signal.aborted || /cancelled/i.test(String(err?.message || ''));
+      if (cancelled) {
+        ui.setMdMovieProgress?.({
+          active: false,
+          cancelled: true,
+          percent: 0,
+          message: 'Video render cancelled.',
+        });
+        return { cancelled: true };
+      }
+      ui.setMdMovieProgress?.({
+        active: false,
+        error: true,
+        percent: 0,
+        message: `Render failed: ${err?.message || err}`,
+      });
+      reportError(err);
+      throw err;
+    } finally {
+      mdMovieRendering = false;
+      mdMovieAbortController = null;
+      if (studioResized) {
+        try {
+          engine.setMaxSamples(origStudioSamples);
+          engine.setOverrideRenderSize(null, null);
+          if (origStudioComplex && origStudioComplex !== '__md_movie__' && activeLoadedPayload) {
+            studioComplexId = null;
+          }
+        } catch {}
+      }
+      if (origMolstarCam && molstarInitialized && molstarShowingMd) {
+        try {
+          await molstar.applySceneAppearance?.(activeSceneAppearance).catch(() => {});
+          molstar.setCameraSnapshot?.(origMolstarCam, [0, 0, 0]);
+        } catch {}
+      }
+      if (mdSession && origTab === 'md') {
+        void seekMdFrame(origFrameIdx).catch(() => {});
+      }
     }
   }
 
@@ -5163,7 +6258,11 @@ async function bootstrap() {
     if (tab !== 'md' && mdPlaying) {
       stopMdPlayback();
     }
+    if (tab !== 'md' && mdStoryboardPreviewing) {
+      stopMdStoryboardPreview();
+    }
     const explicitCameraSnap = normalizeBookmarkCameraSnapshot(options?.cameraSnapshot);
+    const preSwitchWorldCam = molstarInitialized ? molstar.getCameraSnapshot?.([0, 0, 0]) : null;
     let preSwitchMolstarSnap = explicitCameraSnap;
     if (!preSwitchMolstarSnap && tab === 'studio' && activeComplex && molstarInitialized && !molstarShowingMd) {
       const voNow = normalizeViewOptics(activeSceneAppearance?.viewOptics);
@@ -5175,11 +6274,24 @@ async function bootstrap() {
         preSwitchMolstarSnap = molstar.getCameraSnapshot(activeLigandCentroid);
       }
     }
+    const useActiveMdFrame = Boolean(mdActiveViewMode && mdSession && mdTopologyPdb);
     activeTab = tab;
     ui.setActiveTab(tab);
 
     if (tab === 'docking' || tab === 'analyze' || tab === 'affinity') {
-      if (!activeComplex) {
+      if (useActiveMdFrame) {
+        ui.setWelcomeVisible?.(false);
+        await syncActiveMdFrameToWorkspace({ targetTab: tab, preserveWorldCam: preSwitchWorldCam });
+        if (molstarInitialized) {
+          await molstar.setGridBox({
+            center: activeGridBox.center,
+            size: activeGridBox.size,
+            visible: tab === 'docking' && activeGridBox.visible,
+          });
+          requestAnimationFrame(() => molstar.resize());
+          updateMolstarPill();
+        }
+      } else if (!activeComplex) {
         ui.setWelcomeVisible?.(true);
       } else {
         ui.setWelcomeVisible?.(false);
@@ -5198,6 +6310,7 @@ async function bootstrap() {
       }
     } else if (tab === 'md' && !isWebEdition) {
       if (mdSession && mdTopologyPdb) {
+        mdActiveViewMode = true;
         ui.setWelcomeVisible?.(false);
       } else if (!activeComplex) {
         ui.setWelcomeVisible?.(true);
@@ -5207,6 +6320,9 @@ async function bootstrap() {
         if (mdSession && mdTopologyPdb && !molstarShowingMd) {
           await ensureMdIntoMolstar();
           await seekMdFrame(mdFrameIndex).catch(() => {});
+          if (preSwitchWorldCam) {
+            molstar.setCameraSnapshot?.(preSwitchWorldCam, [0, 0, 0]);
+          }
         } else {
           await molstar.setGridBox({
             center: activeGridBox.center,
@@ -5218,7 +6334,37 @@ async function bootstrap() {
         updateMolstarPill();
       }
     } else if (tab === 'studio') {
-      if (!activeComplex) {
+      if (useActiveMdFrame) {
+        ui.setWelcomeVisible?.(false);
+        const syncedOk = await syncActiveMdFrameToWorkspace({
+          targetTab: 'studio',
+          preserveWorldCam: preSwitchWorldCam,
+        });
+        if (syncedOk && activeComplex) {
+          await ensureStudioReady({ cameraSnapshot: explicitCameraSnap || null });
+        }
+        if (studioInitialized && ui.canvas.parentElement) {
+          const rect = ui.canvas.parentElement.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0 && !FIXED_WIDTH && !FIXED_HEIGHT) {
+            engine.resize(rect.width, rect.height);
+          }
+        }
+        if (studioInitialized && explicitCameraSnap) {
+          await engine.applyCameraSnapshot(explicitCameraSnap);
+          hasSyncedCamera = true;
+          syncResidueLabels();
+          refreshSideViewProfiles('studio');
+          ui.setStudioSyncStatus('Restored from Project', 'ok');
+        } else if (studioInitialized && preSwitchWorldCam) {
+          const engCentroid = engine.getLigandCentroid?.() || activeLigandCentroid;
+          const syncedSnap = crystalToStudioCamera(preSwitchWorldCam, engCentroid);
+          await engine.applyCameraSnapshot(syncedSnap);
+          hasSyncedCamera = true;
+          syncResidueLabels();
+          refreshSideViewProfiles('studio');
+          ui.setStudioSyncStatus('Synced from MD Frame', 'ok');
+        }
+      } else if (!activeComplex) {
         ui.setWelcomeVisible?.(true);
       } else {
         ui.setWelcomeVisible?.(false);
@@ -5282,8 +6428,11 @@ async function bootstrap() {
     molstar.resize();
   }
 
-  async function selectComplex(id) {
+  async function selectComplex(id, options = {}) {
     if (!id) return;
+    if (!options?.fromMdSync) {
+      mdActiveViewMode = false;
+    }
     ui.setWelcomeVisible?.(false);
     try {
       stopPoseStream();
@@ -5379,6 +6528,9 @@ async function bootstrap() {
       if (activeTab === 'docking' || activeTab === 'analyze' || molstarInitialized) {
         await loadComplexIntoMolstar(id);
         await molstar.applySceneAppearance?.(activeSceneAppearance);
+        if (options?.preserveMolstarWorldCam) {
+          molstar.setCameraSnapshot?.(options.preserveMolstarWorldCam, [0, 0, 0]);
+        }
         if (activeSceneAppearance.ligandStyle === 'surface') {
           void refreshLigandSurfaceMesh();
         }
@@ -5431,9 +6583,13 @@ async function bootstrap() {
         await ensureStudioEngine();
         const metalAtoms =
           activeSequenceReport?.selectable_atoms?.filter((a) => a.source === 'metal') || null;
+        const syncedStudioCam = options?.preserveMolstarWorldCam
+          ? crystalToStudioCamera(options.preserveMolstarWorldCam, activeLigandCentroid)
+          : null;
         await engine.setComplexFromPdb(id, activeLoadedPayload, {
           sceneAppearance: activeSceneAppearance,
-          resetCamera: true,
+          resetCamera: !syncedStudioCam,
+          cameraSnapshot: syncedStudioCam,
           metalAtoms,
           forceRebuild: true,
         });
@@ -5889,6 +7045,20 @@ async function bootstrap() {
       getMdReport: () => mdReport,
       exportMdCsv: (kind = MdExportKind.TimeSeries) => exportMdCsv(kind),
       sendMdFrameToStudio: (frameIndex = mdFrameIndex) => snapshotMdFrameToComplex(frameIndex, 'studio'),
+      renderMdMovie: (cfg = null, opts = {}) => renderMdMovie(cfg, opts),
+      cancelMdMovie: () => cancelMdMovie(),
+      getMdStoryboard: () => mdStoryboard,
+      setMdStoryboard: (sb) => {
+        mdStoryboard = normalizeMdStoryboard(sb, { totalFrames: Math.max(1, Number(mdSession?.frame_count ?? 1)) });
+        return syncMdStoryboardToUi(mdStoryboard.shots[0]?.id || null);
+      },
+      applyMdStoryboardTemplate: (templateId) => applyMdStoryboardTemplate(templateId),
+      focusMdStoryboardShot: (shotId) => focusMdStoryboardShot(shotId),
+      getMolstarWorldCamera: () => (molstarInitialized ? molstar.getCameraSnapshot?.([0, 0, 0]) : null),
+      setMolstarWorldCamera: (cam) => (molstarInitialized ? molstar.setCameraSnapshot?.(cam, [0, 0, 0]) : false),
+      captureMdStoryboardShot: (patch) => captureMdStoryboardShot(patch),
+      previewMdStoryboard: () => previewMdStoryboard(),
+      stopMdStoryboardPreview: () => stopMdStoryboardPreview(),
       saveProject: (opts = {}) => saveProject(opts),
       openProject: (fileOrNull = null) => openProject(fileOrNull),
       getProjectAudit: () => refreshProjectAudit(),

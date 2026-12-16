@@ -8,9 +8,12 @@
   "exports": {
     ".": "./src/index.js",
     "./geometry": "./src/molGeometry.js",
-    "./engine": "./src/studioEngine.js"
+    "./engine": "./src/studioEngine.js",
+    "./md-movie": "./src/mdMovieExporter.js",
+    "./md-storyboard": "./src/mdMovieStoryboard.js"
   },
   "dependencies": {
+    "mp4-muxer": "^5.2.2",
     "oidn-webgpu": "^0.6.2",
     "three": "^0.187.0",
     "three-gpu-pathtracer": "^0.0.30",

@@ -6633,3 +6633,423 @@ body.kite-resizing-inspector * {
   background: #ffffff;
   cursor: pointer;
 }
+
+/* Tab 4 MD Movie & Video Export Card */
+.kite-seg-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--kite-surface-alt);
+  border: 1px solid var(--kite-border);
+}
+
+.kite-seg-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--kite-text-muted);
+  font-family: var(--kite-font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 8px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kite-seg-btn:hover:not(.active) {
+  color: var(--kite-text);
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.kite-seg-btn.active {
+  background: var(--kite-accent);
+  color: #ffffff;
+  border-color: var(--kite-accent);
+  box-shadow: 0 1px 2px rgba(11, 99, 206, 0.24);
+}
+
+.kite-md-movie-range-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(68px, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.kite-md-movie-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.kite-md-movie-summary {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--kite-surface-alt);
+  border: 1px solid var(--kite-border);
+  font-size: 11px;
+  color: var(--kite-text-muted);
+}
+
+.kite-md-movie-progress {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kite-md-movie-progress-text {
+  font-size: 11px;
+  color: var(--kite-text-muted);
+}
+
+.kite-md-movie-preview {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  border-radius: 6px;
+  border: 1px solid var(--kite-border);
+  background: var(--kite-surface-alt);
+}
+
+.kite-md-movie-wizard-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.kite-md-wizard-btn {
+  flex: 1 1 auto;
+  background: linear-gradient(135deg, #edf4ff 0%, #e1eeff 100%);
+  border-color: #93c5fd;
+  color: #0b63ce;
+  font-weight: 600;
+}
+
+.kite-md-wizard-btn:hover:not(:disabled) {
+  background: linear-gradient(135deg, #dbeafe 0%, #bfdbfe 100%);
+  border-color: #0b63ce;
+}
+
+.kite-md-storyboard-tab {
+  color: #0b63ce;
+  border-color: #bfdbfe;
+  background: #eff6ff;
+}
+
+.kite-md-storyboard-tab.active {
+  background: var(--kite-accent);
+  color: #ffffff;
+  border-color: var(--kite-accent);
+}
+
+.kite-md-storyboard-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.kite-sb-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kite-sb-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.kite-sb-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.kite-sb-status {
+  font-size: 11px;
+  color: var(--kite-text-muted);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--kite-surface-alt);
+  border: 1px solid var(--kite-border);
+}
+
+.kite-sb-template-hint {
+  font-size: 10.5px;
+  color: var(--kite-text-muted);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+
+.kite-sb-moments {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kite-sb-moment-chip {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.kite-sb-moment-chip:hover {
+  background: #fde68a;
+}
+
+.kite-sb-workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.kite-sb-cards {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 2px 4px;
+}
+
+.kite-sb-empty {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 16px;
+  font-size: 12px;
+  color: var(--kite-text-muted);
+  border: 1px dashed var(--kite-border-strong);
+  border-radius: 8px;
+  background: var(--kite-surface-alt);
+}
+
+.kite-sb-card {
+  flex: 0 0 156px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--kite-border);
+  background: var(--kite-surface);
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.kite-sb-card:hover {
+  border-color: #93c5fd;
+  background: #f8fbff;
+}
+
+.kite-sb-card.active {
+  border-color: var(--kite-accent);
+  box-shadow: 0 0 0 2px rgba(11, 99, 206, 0.16);
+  background: #f5f9ff;
+}
+
+.kite-sb-card.playing {
+  border-color: #059669;
+  box-shadow: 0 0 0 2px rgba(5, 150, 105, 0.24);
+  background: #ecfdf5;
+}
+
+.kite-sb-thumb {
+  width: 100%;
+  height: 58px;
+  border-radius: 5px;
+  border: 1px solid var(--kite-border);
+  background-color: var(--kite-surface-alt);
+  background-size: cover;
+  background-position: center;
+  flex-shrink: 0;
+}
+
+.kite-sb-thumb-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: #64748b;
+  background: linear-gradient(135deg, #f1f5f9 0%, #e2e8f0 100%);
+}
+
+.kite-sb-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+}
+
+.kite-sb-idx {
+  font-weight: 700;
+  color: var(--kite-accent);
+}
+
+.kite-sb-dur {
+  color: var(--kite-text-muted);
+}
+
+.kite-sb-card-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--kite-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kite-sb-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-height: 16px;
+}
+
+.kite-sb-tag {
+  font-size: 9.5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--kite-surface-alt);
+  border: 1px solid var(--kite-border);
+  color: var(--kite-text-muted);
+  white-space: nowrap;
+}
+
+.kite-sb-card-actions {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+}
+
+.kite-sb-mini {
+  flex: 1 1 0;
+  height: 20px;
+  border-radius: 4px;
+  border: 1px solid var(--kite-border);
+  background: var(--kite-surface-alt);
+  color: var(--kite-text-muted);
+  font-size: 10.5px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.kite-sb-mini:hover:not(:disabled) {
+  border-color: var(--kite-accent);
+  color: var(--kite-accent);
+  background: #eff6ff;
+}
+
+.kite-sb-mini.danger:hover:not(:disabled) {
+  border-color: #dc2626;
+  color: #dc2626;
+  background: #fef2f2;
+}
+
+.kite-sb-mini:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.kite-sb-editor {
+  flex: 0 0 284px;
+  border-left: 1px solid var(--kite-border);
+  padding-left: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-y: auto;
+}
+
+.kite-sb-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.kite-sb-editor-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--kite-text);
+}
+
+.kite-sb-ed-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 6px;
+}
+
+.kite-sb-span2 {
+  grid-column: span 2;
+}
+
+.kite-sb-ed-checks {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 12px;
+}
+
+.kite-md-caption-banner {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 16;
+  max-width: min(460px, calc(100% - 400px));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.90);
+  border: 1px solid rgba(22, 32, 46, 0.16);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+  transition: opacity 0.1s linear;
+}
+
+.kite-md-caption-banner::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #0b63ce;
+}
