@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-16
+
+### Added
+- **Dual-Engine MD Movie Export (Zero-GPL, `packages/studio-pathtracer/src/mdMovieExporter.js`, `packages/ui/src/panels/mdMoviePanel.js`):** Offline browser/WebView **H.264 `.mp4`** video encoding via WebCodecs `VideoEncoder` + MIT `mp4-muxer@5.2.2` (no external FFmpeg required) with lossless **PNG `.zip`** fallback across both **Mol\* Fast 3D (`WebGL2`)** and **Studio GPU (`WebGPU + Intel OIDN`)**, featuring BVH caching on unchanged frames, corner-sampled seamless margins, Time/RMSD/Rg HUD, animated Mini-RMSD curve, and fading chapter captions.
+- **6 Curated Auto-Framed MD Movie Storyboard Scenarios (`packages/studio-pathtracer/src/mdMovieStoryboard.js`, `packages/ui/src/panels/mdStoryboardPanel.js`):** Interactive ChimeraX-style director dock with `computeAutoScenarioCameras()` automatic protein + ligand unobstructed pocket-direction framing (`Publication Fly-In & MD Dynamics`, `360° Full Complex Turntable + MD`, `Active-Site Pocket Focus & MD`, `RMSD Peak Slow-Motion 0.25×`, `Start ↔ Final Conformation Morph`, and `Glass Shell to Active-Site Reveal`), zero-seam Arc-Fly SLERP shot chaining, translucent WebGPU Fresnel glass shell override (`ghost-pocket-veil`), key-moment jump chips, live 60+ FPS preview, and `.kitemovie.json` save/load.
+- **Kabsch–Sander (1983) DSSP & ChimeraX-Grade Cartoon Ribbons (`packages/studio-pathtracer/src/molGeometry.js`):** Deterministic backbone H-bond DSSP secondary-structure assignment for headerless PDBs and GROMACS `.gro` trajectories (`81–88%` Q3 agreement on `2HYY`/`3HTB`/`4DFR`) with Bishop parallel transport, helix local-axis alignment, and directional β-sheet arrowheads.
+- **Cross-Tab Active MD Trajectory Persistence (`apps/shell-tauri/src/main.js`):** Switching from `Tab 4: MD Analysis` to `Docking`, `Analyze & 3D`, `Studio Render`, or `Affinity` now retains the currently scrubbed MD frame and exact 3D camera seamlessly.
+
+### Changed
+- **Refreshed Studio & Blender Galleries & Automated OS-Labeled Releases (`README.md`, `docs/04_render_spike_galeri.md`, `.github/workflows/release.yml`):** Updated README showcase renders to highlight the calibrated Glass, Porcelain, Warm Beeswax SSS, Celadon Jade, and Kintsugi Obsidian finishes; added automated per-platform asset labels (`Windows`, `macOS`, `Linux`) and `SHA256SUMS.txt` publishing in the release workflow.
+
+### Fixed
+- **Mol\* Instant Camera Snap (`packages/viewer-molstar/src/molstarViewer.js`):** `setCameraSnapshot()` now cancels any in-flight `CameraTransitionManager` animation before applying `durationMs = 0`, preventing delayed camera drift when surface representations appear/disappear on storyboard shot transitions.
+- **Studio Movie Override Resize Guard (`packages/studio-pathtracer/src/studioEngine.js`):** Locked `ResizeObserver` callbacks while `setOverrideRenderSize()` is active during offline MD movie rendering so hidden Studio canvases never revert resolution mid-export.
+
 ## [0.2.1] - 2026-12-16
 
 ### Added

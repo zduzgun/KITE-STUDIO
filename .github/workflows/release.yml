@@ -9,7 +9,7 @@ on:
       tag_name:
         description: 'Release tag name (for manual dispatch draft)'
         required: false
-        default: 'v0.2.1-rc'
+        default: 'v0.2.2-rc'
 
 permissions:
   contents: write
@@ -119,3 +119,71 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+  finalize-release:
+    name: Label Platform Assets, Checksums & Publish
+    needs: build-tauri
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate SHA256SUMS, label assets by OS, and publish tag release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}
+          IS_TAG_PUSH: ${{ github.ref_type == 'tag' && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          REL_ID="$(gh api "repos/${REPO}/releases" --jq ".[] | select(.tag_name == \"${TAG_NAME}\") | .id" | head -n 1)"
+          if [ -z "${REL_ID}" ]; then
+            echo "ERROR: Release for tag ${TAG_NAME} not found" >&2
+            exit 1
+          fi
+
+          mkdir -p /tmp/release-assets
+          cd /tmp/release-assets
+          gh api "repos/${REPO}/releases/${REL_ID}/assets" --jq '.[] | select(.name != "SHA256SUMS.txt") | "\(.id)\t\(.name)"' | while IFS=$'\t' read -r AID ANAME; do
+            echo "Downloading ${ANAME} (asset ${AID})..."
+            curl -fsSL \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/octet-stream" \
+              "https://api.github.com/repos/${REPO}/releases/assets/${AID}" \
+              -o "${ANAME}"
+          done
+
+          LC_ALL=C sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+          # Remove any existing SHA256SUMS.txt before uploading fresh checksums
+          OLD_SUM_ID="$(gh api "repos/${REPO}/releases/${REL_ID}/assets" --jq '.[] | select(.name == "SHA256SUMS.txt") | .id' | head -n 1 || true)"
+          if [ -n "${OLD_SUM_ID}" ]; then
+            gh api -X DELETE "repos/${REPO}/releases/assets/${OLD_SUM_ID}"
+          fi
+          curl -fsSL -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Content-Type: text/plain; charset=utf-8" \
+            --data-binary @SHA256SUMS.txt \
+            "https://uploads.github.com/repos/${REPO}/releases/${REL_ID}/assets?name=SHA256SUMS.txt" >/dev/null
+
+          # Apply explicit OS / architecture display labels to every release asset
+          gh api "repos/${REPO}/releases/${REL_ID}/assets" --jq '.[] | "\(.id)\t\(.name)"' | while IFS=$'\t' read -r AID ANAME; do
+            case "${ANAME}" in
+              *-setup.exe)    LABEL="Windows (x64 · EXE Installer, Recommended) — ${ANAME}" ;;
+              *.msi)          LABEL="Windows (x64 · MSI Installer) — ${ANAME}" ;;
+              *.dmg)          LABEL="macOS (Universal · Apple Silicon & Intel DMG) — ${ANAME}" ;;
+              *.app.tar.gz)   LABEL="macOS (Universal · App Archive .tar.gz) — ${ANAME}" ;;
+              *.AppImage)     LABEL="Linux (x64 · Universal AppImage) — ${ANAME}" ;;
+              *.deb)          LABEL="Linux (x64 · Debian / Ubuntu .deb) — ${ANAME}" ;;
+              *.rpm)          LABEL="Linux (x64 · Fedora / RHEL .rpm) — ${ANAME}" ;;
+              SHA256SUMS.txt) LABEL="Checksums (SHA-256 · All Platforms) — SHA256SUMS.txt" ;;
+              *)              LABEL="${ANAME}" ;;
+            esac
+            echo "Labeling ${ANAME} -> ${LABEL}"
+            gh api -X PATCH "repos/${REPO}/releases/assets/${AID}" -f label="${LABEL}" >/dev/null
+          done
+
+          if [ "${IS_TAG_PUSH}" = "true" ]; then
+            echo "Publishing release ${TAG_NAME} (ID ${REL_ID})..."
+            gh api -X PATCH "repos/${REPO}/releases/${REL_ID}" -F draft=false >/dev/null
+          else
+            echo "Manual dispatch complete; leaving ${TAG_NAME} as draft."
+          fi
