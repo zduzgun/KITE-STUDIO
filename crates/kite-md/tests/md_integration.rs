@@ -817,8 +817,9 @@ ATOM      7  CG1 VAL A 121       6.500   0.000   0.000  1.00  0.00           C
 HETATM    8  N1  LIG L   1       2.000  -3.800   0.000  1.00  0.00           N
 HETATM    9  C1  LIG L   1       3.400  -3.800   0.000  1.00  0.00           C
 HETATM   10  C2  LIG L   1       4.100  -2.500   0.000  1.00  0.00           C
-HETATM   11  O1  LIG L   1       4.100  -2.500   1.400  1.00  0.00           O
-HETATM   12  O   HOH W   1       3.400  -0.500   1.400  1.00  0.00           O
+HETATM   11  C3  LIG L   1       5.500  -2.200   0.000  1.00  0.00           C
+HETATM   12  O1  LIG L   1       4.100  -2.500   1.400  1.00  0.00           O
+HETATM   13  O   HOH W   1       3.400  -0.500   1.400  1.00  0.00           O
 ENDMDL
 MODEL        2
 ATOM      1  N   THR A 199       0.000   0.000   0.000  1.00  0.00           N
@@ -831,8 +832,9 @@ ATOM      7  CG1 VAL A 121       6.500   0.000   0.000  1.00  0.00           C
 HETATM    8  N1  LIG L   1       2.000  -3.800   0.000  1.00  0.00           N
 HETATM    9  C1  LIG L   1       3.400  -3.800   0.000  1.00  0.00           C
 HETATM   10  C2  LIG L   1       4.100  -2.500   0.000  1.00  0.00           C
-HETATM   11  O1  LIG L   1       4.100  -2.500  -1.400  1.00  0.00           O
-HETATM   12  O   HOH W   1      25.000  25.000  25.000  1.00  0.00           O
+HETATM   11  C3  LIG L   1       5.500  -2.200   0.000  1.00  0.00           C
+HETATM   12  O1  LIG L   1       4.100  -2.500  -1.400  1.00  0.00           O
+HETATM   13  O   HOH W   1      25.000  25.000  25.000  1.00  0.00           O
 ENDMDL
 ";
     // Note strip_solvent=true STILL tracks water bridges from raw frame water oxygens!

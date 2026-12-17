@@ -3025,8 +3025,6 @@ pub(crate) fn newell_ring_plane(coords: &[[f64; 3]]) -> Option<([f64; 3], [f64; 
     Some((center, unit, max_dev))
 }
 
-type RingPlane = ([f64; 3], [f64; 3]);
-
 struct ProteinAromaticRing {
     chain: String,
     res_seq: i32,
@@ -3035,34 +3033,46 @@ struct ProteinAromaticRing {
     anchor: String,
     center: [f64; 3],
     unit: [f64; 3],
+    atom_indices: BTreeSet<usize>,
 }
 
-fn extract_ligand_planar_rings(
-    heavy_adj: &[Vec<usize>],
+struct LigandAromaticRing {
+    center: [f64; 3],
+    unit: [f64; 3],
+    atom_indices: BTreeSet<usize>,
+}
+
+fn extract_ligand_aromatic_rings(
+    mg: &medchem::MolGraph,
     lig_xyz64: &[[f64; 3]],
-) -> (Vec<RingPlane>, Vec<bool>) {
-    let n = heavy_adj.len();
+) -> Vec<LigandAromaticRing> {
+    let n = mg.elems.len();
     let mut seen: BTreeSet<Vec<usize>> = BTreeSet::new();
     let mut ordered_rings: Vec<Vec<usize>> = Vec::new();
-    let adj_sets: Vec<BTreeSet<usize>> = heavy_adj
+    let adj_sets: Vec<BTreeSet<usize>> = mg
+        .adj
         .iter()
-        .map(|v| v.iter().copied().collect())
+        .map(|v| v.iter().map(|&(nb, _)| nb).collect())
         .collect();
     for start in 0..n {
-        for &n1 in &heavy_adj[start] {
-            if n1 <= start {
+        if !mg.is_aromatic[start] {
+            continue;
+        }
+        for &(n1, _) in &mg.adj[start] {
+            if n1 <= start || !mg.is_aromatic[n1] {
                 continue;
             }
-            for &n2 in &heavy_adj[n1] {
-                if n2 == start || n2 <= start {
+            for &(n2, _) in &mg.adj[n1] {
+                if n2 == start || n2 <= start || !mg.is_aromatic[n2] {
                     continue;
                 }
-                for &n3 in &heavy_adj[n2] {
-                    if n3 == n1 || n3 == start || n3 <= start {
+                for &(n3, _) in &mg.adj[n2] {
+                    if n3 == n1 || n3 == start || n3 <= start || !mg.is_aromatic[n3] {
                         continue;
                     }
-                    for &n4 in &heavy_adj[n3] {
-                        if n4 == n2 || n4 == n1 || n4 == start || n4 <= start {
+                    for &(n4, _) in &mg.adj[n3] {
+                        if n4 == n2 || n4 == n1 || n4 == start || n4 <= start || !mg.is_aromatic[n4]
+                        {
                             continue;
                         }
                         if adj_sets[start].contains(&n4) {
@@ -3072,8 +3082,14 @@ fn extract_ligand_planar_rings(
                                 ordered_rings.push(vec![start, n1, n2, n3, n4]);
                             }
                         }
-                        for &n5 in &heavy_adj[n4] {
-                            if n5 == n3 || n5 == n2 || n5 == n1 || n5 == start || n5 <= start {
+                        for &(n5, _) in &mg.adj[n4] {
+                            if n5 == n3
+                                || n5 == n2
+                                || n5 == n1
+                                || n5 == start
+                                || n5 <= start
+                                || !mg.is_aromatic[n5]
+                            {
                                 continue;
                             }
                             if adj_sets[start].contains(&n5) {
@@ -3090,20 +3106,49 @@ fn extract_ligand_planar_rings(
         }
     }
 
-    let mut ring_planes = Vec::new();
-    let mut in_planar_ring = vec![false; n];
+    let mut rings = Vec::new();
     for ring in ordered_rings {
-        let pts: Vec<[f64; 3]> = ring.iter().map(|&idx| lig_xyz64[idx]).collect();
+        let orig_indices: Vec<usize> = ring.iter().map(|&gi| mg.heavy_indices[gi]).collect();
+        let pts: Vec<[f64; 3]> = orig_indices.iter().map(|&idx| lig_xyz64[idx]).collect();
         if let Some((center, unit, max_dev)) = newell_ring_plane(&pts) {
-            if max_dev <= 0.18 {
-                ring_planes.push((center, unit));
-                for idx in ring {
-                    in_planar_ring[idx] = true;
-                }
+            if max_dev <= 0.22 {
+                rings.push(LigandAromaticRing {
+                    center,
+                    unit,
+                    atom_indices: orig_indices.into_iter().collect(),
+                });
             }
         }
     }
-    (ring_planes, in_planar_ring)
+    rings
+}
+
+/// Returns `true` iff a protein carbon is strictly hydrophobic (covalently bonded ONLY to C/H,
+/// Salentin et al. 2015 / PLIP definition).
+fn is_hydrophobic_protein_carbon(res_name: &str, atom_name: &str, elem: &str) -> bool {
+    if elem != "C" {
+        return false;
+    }
+    let rn = res_name.trim().to_ascii_uppercase();
+    let an = atom_name.trim().to_ascii_uppercase();
+    if matches!(an.as_str(), "C" | "CA") {
+        return false;
+    }
+    !matches!(
+        (rn.as_str(), an.as_str()),
+        ("SER", "CB")
+            | ("THR", "CB")
+            | ("CYS" | "CYX" | "CSO" | "CME", "CB")
+            | ("MET" | "MSE", "CG" | "CE")
+            | ("ASP" | "ASH" | "ASN", "CG")
+            | ("GLU" | "GLH" | "GLN", "CD")
+            | ("LYS" | "LYN", "CE")
+            | ("ARG", "CD" | "CZ")
+            | ("HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP", "CG" | "CD2" | "CE1")
+            | ("TRP", "CD1" | "CE2")
+            | ("TYR" | "PTR", "CZ")
+            | ("PRO", "CD")
+    )
 }
 
 fn protein_polar_roles(res_name: &str, atom_name: &str, elem: &str) -> (bool, bool) {
@@ -3116,30 +3161,49 @@ fn protein_polar_roles(res_name: &str, atom_name: &str, elem: &str) -> (bool, bo
         return (false, true);
     }
     match (rn.as_str(), an.as_str()) {
-        ("SER", "OG") | ("THR", "OG1") | ("TYR", "OH") | ("HIS" | "HID" | "HIE" | "HIP", "ND1" | "NE2") => (true, true),
+        ("SER", "OG")
+        | ("THR", "OG1")
+        | ("TYR", "OH")
+        | ("CYS", "SG")
+        | ("HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP", "ND1" | "NE2") => (true, true),
         ("ASP" | "GLU", "OD1" | "OD2" | "OE1" | "OE2") => (false, true),
         ("ASH" | "GLH", "OD1" | "OD2" | "OE1" | "OE2") => (true, true),
         ("ASN", "OD1") | ("GLN", "OE1") => (false, true),
-        ("ASN", "ND2") | ("GLN", "NE2") | ("LYS", "NZ") | ("ARG", "NE" | "NH1" | "NH2") | ("TRP", "NE1") => (true, false),
+        ("ASN", "ND2")
+        | ("GLN", "NE2")
+        | ("LYS", "NZ")
+        | ("ARG", "NE" | "NH1" | "NH2")
+        | ("TRP", "NE1") => (true, false),
         _ => (matches!(elem, "N" | "O"), matches!(elem, "N" | "O")),
     }
 }
 
 fn protein_aromatic_rings(protein_atoms: &[ParsedAtom]) -> Vec<ProteinAromaticRing> {
-    let mut by_res: BTreeMap<(String, i32, char, String), Vec<&ParsedAtom>> = BTreeMap::new();
-    for p in protein_atoms {
-        if matches!(p.id.res_name.as_str(), "PHE" | "TYR" | "PTR" | "HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP" | "TRP") {
+    type ResKey = (String, i32, char, String);
+    let mut by_res: BTreeMap<ResKey, Vec<(usize, &ParsedAtom)>> = BTreeMap::new();
+    for (pi, p) in protein_atoms.iter().enumerate() {
+        if matches!(
+            p.id.res_name.as_str(),
+            "PHE" | "TYR" | "PTR" | "HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP" | "TRP"
+        ) {
             by_res
-                .entry((p.id.chain.clone(), p.id.res_seq, p.id.ins_code, p.id.res_name.clone()))
+                .entry((
+                    p.id.chain.clone(),
+                    p.id.res_seq,
+                    p.id.ins_code,
+                    p.id.res_name.clone(),
+                ))
                 .or_default()
-                .push(p);
+                .push((pi, p));
         }
     }
     let mut out = Vec::new();
     for ((chain, res_seq, ins_code, res_name), atoms) in by_res {
         let specs: &[(&[&str], &str)] = match res_name.as_str() {
             "PHE" | "TYR" | "PTR" => &[(&["CG", "CD1", "CE1", "CZ", "CE2", "CD2"], "CG")],
-            "HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP" => &[(&["CG", "ND1", "CE1", "NE2", "CD2"], "CG")],
+            "HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP" => {
+                &[(&["CG", "ND1", "CE1", "NE2", "CD2"], "CG")]
+            }
             "TRP" => &[
                 (&["CG", "CD1", "NE1", "CE2", "CD2"], "CG"),
                 (&["CD2", "CE2", "CZ2", "CH2", "CZ3", "CE3"], "CE2"),
@@ -3148,22 +3212,27 @@ fn protein_aromatic_rings(protein_atoms: &[ParsedAtom]) -> Vec<ProteinAromaticRi
         };
         for &(names, anchor) in specs {
             let mut pts = Vec::new();
+            let mut atom_indices = BTreeSet::new();
             for nm in names {
-                if let Some(a) = atoms.iter().find(|a| a.id.atom_name == *nm) {
+                if let Some(&(pi, a)) = atoms.iter().find(|(_, a)| a.id.atom_name == *nm) {
                     pts.push([f64::from(a.x), f64::from(a.y), f64::from(a.z)]);
+                    atom_indices.insert(pi);
                 }
             }
-            if let Some((center, unit, max_dev)) = newell_ring_plane(&pts) {
-                if max_dev <= 0.25 {
-                    out.push(ProteinAromaticRing {
-                        chain: chain.clone(),
-                        res_seq,
-                        ins_code,
-                        res_name: res_name.clone(),
-                        anchor: (*anchor).to_string(),
-                        center,
-                        unit,
-                    });
+            if pts.len() == names.len() {
+                if let Some((center, unit, max_dev)) = newell_ring_plane(&pts) {
+                    if max_dev <= 0.25 {
+                        out.push(ProteinAromaticRing {
+                            chain: chain.clone(),
+                            res_seq,
+                            ins_code,
+                            res_name: res_name.clone(),
+                            anchor: (*anchor).to_string(),
+                            center,
+                            unit,
+                            atom_indices,
+                        });
+                    }
                 }
             }
         }
@@ -3171,22 +3240,124 @@ fn protein_aromatic_rings(protein_atoms: &[ParsedAtom]) -> Vec<ProteinAromaticRi
     out
 }
 
-fn passes_directional_hbond(donor: [f64; 3], acceptor: [f64; 3], h_pts: &[[f64; 3]], heavy_pts: &[[f64; 3]]) -> bool {
-    let d_to_a = [acceptor[0] - donor[0], acceptor[1] - donor[1], acceptor[2] - donor[2]];
+#[inline]
+fn normalize3_f64(v: [f64; 3]) -> Option<[f64; 3]> {
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if l <= 1e-6 {
+        None
+    } else {
+        Some([v[0] / l, v[1] / l, v[2] / l])
+    }
+}
+
+#[inline]
+fn cross3_f64(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn passes_directional_hbond(
+    donor: [f64; 3],
+    acceptor: [f64; 3],
+    h_pts: &[[f64; 3]],
+    heavy_pts: &[[f64; 3]],
+    is_sp3_donor: bool,
+) -> bool {
+    const COS_MIN_DHA_100: f64 = -0.1736481777; // cos(100 deg), Hubbard & Haider / PLIP standard
+    const COS_MIN_RDA_85: f64 = 0.0871557427; // cos(85 deg) for rotatable R-XH_n cone
+
+    let check_h_pos = |h: [f64; 3]| -> bool {
+        let h_to_d = [donor[0] - h[0], donor[1] - h[1], donor[2] - h[2]];
+        let h_to_a = [acceptor[0] - h[0], acceptor[1] - h[1], acceptor[2] - h[2]];
+        vec3_dot_unit(h_to_d, h_to_a).is_some_and(|cos_a| cos_a <= COS_MIN_DHA_100)
+    };
+
     if !h_pts.is_empty() {
-        return h_pts.iter().any(|h| {
-            let h_to_d = [donor[0] - h[0], donor[1] - h[1], donor[2] - h[2]];
-            let h_to_a = [acceptor[0] - h[0], acceptor[1] - h[1], acceptor[2] - h[2]];
-            vec3_dot_unit(h_to_d, h_to_a).is_some_and(|cos_a| cos_a <= -0.5)
-        });
+        return h_pts.iter().any(|&h| check_h_pos(h));
     }
-    if heavy_pts.is_empty() {
-        return true;
+    let d_to_a = [
+        acceptor[0] - donor[0],
+        acceptor[1] - donor[1],
+        acceptor[2] - donor[2],
+    ];
+    match heavy_pts.len() {
+        0 => true,
+        1 => {
+            let r = heavy_pts[0];
+            let d_to_r = [r[0] - donor[0], r[1] - donor[1], r[2] - donor[2]];
+            vec3_dot_unit(d_to_r, d_to_a).is_some_and(|cos_a| cos_a <= COS_MIN_RDA_85)
+        }
+        2 => {
+            let Some(u1) = normalize3_f64([
+                heavy_pts[0][0] - donor[0],
+                heavy_pts[0][1] - donor[1],
+                heavy_pts[0][2] - donor[2],
+            ]) else {
+                return true;
+            };
+            let Some(u2) = normalize3_f64([
+                heavy_pts[1][0] - donor[0],
+                heavy_pts[1][1] - donor[1],
+                heavy_pts[1][2] - donor[2],
+            ]) else {
+                return true;
+            };
+            let Some(bis) = normalize3_f64([-(u1[0] + u2[0]), -(u1[1] + u2[1]), -(u1[2] + u2[2])])
+            else {
+                return false;
+            };
+            let h_planar = [
+                donor[0] + 1.01 * bis[0],
+                donor[1] + 1.01 * bis[1],
+                donor[2] + 1.01 * bis[2],
+            ];
+            if check_h_pos(h_planar) {
+                return true;
+            }
+            if is_sp3_donor {
+                if let Some(perp) = normalize3_f64(cross3_f64(u1, u2)) {
+                    // Tetrahedral NH2+ protons sit +/-54.7 deg out of the R1-N-R2 plane
+                    let c54 = 0.5773502692_f64;
+                    let s54 = 0.8164965809_f64;
+                    for sign in [-1.0_f64, 1.0_f64] {
+                        let h = [
+                            donor[0] + 1.01 * (c54 * bis[0] + sign * s54 * perp[0]),
+                            donor[1] + 1.01 * (c54 * bis[1] + sign * s54 * perp[1]),
+                            donor[2] + 1.01 * (c54 * bis[2] + sign * s54 * perp[2]),
+                        ];
+                        if check_h_pos(h) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        }
+        _ => {
+            // sp3 tertiary protonated amine R3NH+: virtual H lies along outward sum of -u_i
+            let mut sum = [0.0_f64; 3];
+            for r in heavy_pts {
+                if let Some(u) = normalize3_f64([r[0] - donor[0], r[1] - donor[1], r[2] - donor[2]])
+                {
+                    sum[0] -= u[0];
+                    sum[1] -= u[1];
+                    sum[2] -= u[2];
+                }
+            }
+            let Some(uh) = normalize3_f64(sum) else {
+                return false;
+            };
+            let h = [
+                donor[0] + 1.01 * uh[0],
+                donor[1] + 1.01 * uh[1],
+                donor[2] + 1.01 * uh[2],
+            ];
+            check_h_pos(h)
+        }
     }
-    heavy_pts.iter().any(|r| {
-        let d_to_r = [r[0] - donor[0], r[1] - donor[1], r[2] - donor[2]];
-        vec3_dot_unit(d_to_r, d_to_a).is_some_and(|cos_a| cos_a <= 0.05)
-    })
 }
 
 fn analyze_interactions_on_parsed(
@@ -3194,152 +3365,271 @@ fn analyze_interactions_on_parsed(
     metals: &[ParsedAtom],
     centered_ligand_coords: Option<&[f32]>,
 ) -> Vec<InteractionRow> {
-    let lig_xyz: Vec<[f32; 3]> = complex
-        .ligand_atoms
-        .iter()
-        .enumerate()
-        .map(|(idx, atom)| {
-            if let Some(c) = centered_ligand_coords {
-                [c[idx * 3], c[idx * 3 + 1], c[idx * 3 + 2]]
-            } else {
-                [atom.x, atom.y, atom.z]
-            }
-        })
-        .collect();
-    let lig_xyz64: Vec<[f64; 3]> = lig_xyz
-        .iter()
-        .map(|&[x, y, z]| [f64::from(x), f64::from(y), f64::from(z)])
-        .collect();
     let lig_n = complex.ligand_atoms.len();
-    let mut lig_heavy_adj: Vec<Vec<usize>> = vec![Vec::new(); lig_n];
+    let mut lig_for_graph: Vec<ParsedAtom> = Vec::with_capacity(lig_n);
+    let mut lig_xyz: Vec<[f32; 3]> = Vec::with_capacity(lig_n);
+    let mut lig_xyz64: Vec<[f64; 3]> = Vec::with_capacity(lig_n);
+    let mut lig_elems: Vec<String> = Vec::with_capacity(lig_n);
+
+    for (idx, atom) in complex.ligand_atoms.iter().enumerate() {
+        let [x, y, z] = if let Some(c) = centered_ligand_coords {
+            [c[idx * 3], c[idx * 3 + 1], c[idx * 3 + 2]]
+        } else {
+            [atom.x, atom.y, atom.z]
+        };
+        let mut cloned = atom.clone();
+        cloned.x = x;
+        cloned.y = y;
+        cloned.z = z;
+        lig_for_graph.push(cloned);
+        lig_xyz.push([x, y, z]);
+        lig_xyz64.push([f64::from(x), f64::from(y), f64::from(z)]);
+        lig_elems.push(atom.elem.trim().to_ascii_uppercase());
+    }
+
+    // Use RDKit-verified valence-constrained molecular graph for ligand chemistry, aromaticity, and implicit H
+    let mg = medchem::build_mol_graph(&lig_for_graph);
+    let mut orig_to_mg: Vec<Option<usize>> = vec![None; lig_n];
+    for (gi, &orig_idx) in mg.heavy_indices.iter().enumerate() {
+        orig_to_mg[orig_idx] = Some(gi);
+    }
+
+    // Map explicit H neighbors (if the ligand contains explicit H)
     let mut lig_h_adj: Vec<Vec<usize>> = vec![Vec::new(); lig_n];
-    let lig_elems: Vec<String> = complex
-        .ligand_atoms
-        .iter()
-        .map(|a| a.elem.trim().to_ascii_uppercase())
-        .collect();
     for i in 0..lig_n {
-        let ri = apex::prep::covalent_radius(&lig_elems[i]);
-        for j in (i + 1)..lig_n {
-            let rj = apex::prep::covalent_radius(&lig_elems[j]);
-            let d = dist3_f64(lig_xyz64[i], lig_xyz64[j]);
-            if d >= 0.40 && d <= ri + rj + 0.45 {
-                if lig_elems[j] == "H" {
-                    lig_h_adj[i].push(j);
-                } else {
-                    lig_heavy_adj[i].push(j);
-                }
-                if lig_elems[i] == "H" {
-                    lig_h_adj[j].push(i);
-                } else {
-                    lig_heavy_adj[j].push(i);
-                }
+        if lig_elems[i] != "H" && lig_elems[i] != "D" {
+            continue;
+        }
+        let mut best: Option<(f64, usize)> = None;
+        for j in 0..lig_n {
+            if j == i || lig_elems[j] == "H" || lig_elems[j] == "D" {
+                continue;
             }
+            let d = dist3_f64(lig_xyz64[i], lig_xyz64[j]);
+            if (0.40..=1.28).contains(&d) && best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, j));
+            }
+        }
+        if let Some((_, heavy_j)) = best {
+            lig_h_adj[heavy_j].push(i);
         }
     }
 
-    let (lig_ring_planes, in_planar_ring) = extract_ligand_planar_rings(&lig_heavy_adj, &lig_xyz64);
+    let lig_rings = extract_ligand_aromatic_rings(&mg, &lig_xyz64);
 
     let mut is_cationic_lig_n = vec![false; lig_n];
     let mut is_anionic_lig_o = vec![false; lig_n];
+    let mut is_hydrophobic_lig_c = vec![false; lig_n];
     let mut lig_can_donate = vec![false; lig_n];
     let mut lig_can_accept = vec![false; lig_n];
+    let mut lig_is_sp3 = vec![false; lig_n];
 
-    for i in 0..lig_n {
-        let deg = lig_heavy_adj[i].len();
-        match lig_elems[i].as_str() {
+    // Ligand charge groups for centroid-based Salt Bridge detection (<= 5.5 A)
+    struct LigChargeGroup {
+        is_positive: bool,
+        center: [f64; 3],
+        atom_indices: Vec<usize>,
+    }
+    let mut lig_charge_groups: Vec<LigChargeGroup> = Vec::new();
+    let mut grouped_pos_parent: BTreeSet<usize> = BTreeSet::new();
+    let mut grouped_neg_parent: BTreeSet<usize> = BTreeSet::new();
+
+    for (gi, &orig_idx) in mg.heavy_indices.iter().enumerate() {
+        let deg = mg.adj[gi].len();
+        let total_h = mg.implicit_h[gi] + lig_h_adj[orig_idx].len();
+        lig_is_sp3[orig_idx] = mg.hybrid[gi] == 3;
+        match mg.elems[gi].as_str() {
+            "C" => {
+                // PLIP/Salentin definition: strictly hydrophobic carbon bonded ONLY to C (and H)
+                let all_c = mg.adj[gi].iter().all(|&(nb, _)| mg.elems[nb] == "C");
+                is_hydrophobic_lig_c[orig_idx] = all_c;
+            }
             "N" => {
-                let is_amide = lig_heavy_adj[i].iter().any(|&nb| {
-                    lig_elems[nb] == "C"
-                        && lig_heavy_adj[nb].iter().any(|&o| {
-                            o != i
-                                && matches!(lig_elems[o].as_str(), "O" | "S")
-                                && lig_heavy_adj[o].len() == 1
+                let is_amide = mg.adj[gi].iter().any(|&(nb, _)| {
+                    mg.elems[nb] == "C"
+                        && mg.adj[nb].iter().any(|&(o, ord)| {
+                            o != gi
+                                && matches!(mg.elems[o].as_str(), "O" | "S")
+                                && (ord >= 2 || mg.adj[o].len() == 1)
                         })
                 });
-                let is_sulfonamide = lig_heavy_adj[i].iter().any(|&nb| {
-                    lig_elems[nb] == "S"
-                        && lig_heavy_adj[nb]
+                let is_sulfonamide = mg.adj[gi].iter().any(|&(nb, _)| {
+                    mg.elems[nb] == "S"
+                        && mg.adj[nb]
                             .iter()
-                            .filter(|&&o| lig_elems[o] == "O")
+                            .filter(|&&(o, _)| mg.elems[o] == "O")
                             .count()
                             >= 2
                 });
                 let is_nitrile = deg == 1
-                    && lig_elems[lig_heavy_adj[i][0]] == "C"
-                    && dist3_f64(lig_xyz64[i], lig_xyz64[lig_heavy_adj[i][0]]) < 1.22;
-                let o_count = lig_heavy_adj[i]
+                    && mg.elems[mg.adj[gi][0].0] == "C"
+                    && (mg.adj[gi][0].1 == 3
+                        || dist3_f64(lig_xyz64[orig_idx], lig_xyz64[mg.heavy_indices[mg.adj[gi][0].0]])
+                            < 1.22);
+                let o_count = mg.adj[gi]
                     .iter()
-                    .filter(|&&nb| lig_elems[nb] == "O")
+                    .filter(|&&(nb, _)| mg.elems[nb] == "O")
                     .count();
-                is_cationic_lig_n[i] = deg == 0
-                    || (deg <= 3
-                        && !in_planar_ring[i]
-                        && !is_amide
-                        && !is_sulfonamide
-                        && !is_nitrile
-                        && o_count < 2);
-                lig_can_donate[i] =
-                    deg == 0 || !lig_h_adj[i].is_empty() || (deg <= 3 && !is_nitrile);
-                lig_can_accept[i] = deg < 4;
+                let is_aryl_n = mg.adj[gi].iter().any(|&(nb, _)| mg.is_aromatic[nb]);
+                let amidine_parent = mg.adj[gi].iter().find_map(|&(nb, _)| {
+                    if mg.elems[nb] == "C" && !mg.is_aromatic[nb] {
+                        let n_cnt = mg.adj[nb]
+                            .iter()
+                            .filter(|&&(x, _)| mg.elems[x] == "N")
+                            .count();
+                        let os_cnt = mg.adj[nb]
+                            .iter()
+                            .filter(|&&(x, _)| matches!(mg.elems[x].as_str(), "O" | "S"))
+                            .count();
+                        if n_cnt >= 2 && os_cnt == 0 {
+                            return Some(nb);
+                        }
+                    }
+                    None
+                });
+                let is_basic_aliphatic = (1..=3).contains(&deg)
+                    && !mg.is_aromatic[gi]
+                    && !is_aryl_n
+                    && !is_amide
+                    && !is_sulfonamide
+                    && !is_nitrile
+                    && o_count == 0
+                    && mg.adj[gi].iter().all(|&(nb, ord)| ord == 1 && !mg.is_aromatic[nb]);
+                let is_quat = deg == 4 && o_count == 0;
+                let is_cationic = deg == 0
+                    || is_quat
+                    || is_basic_aliphatic
+                    || (amidine_parent.is_some() && !is_amide && !is_sulfonamide);
+                is_cationic_lig_n[orig_idx] = is_cationic;
+
+                if is_cationic {
+                    if let Some(c_parent) = amidine_parent {
+                        if grouped_pos_parent.insert(c_parent) {
+                            let ns: Vec<usize> = mg.adj[c_parent]
+                                .iter()
+                                .filter(|&&(x, _)| mg.elems[x] == "N")
+                                .map(|&(x, _)| mg.heavy_indices[x])
+                                .collect();
+                            if !ns.is_empty() {
+                                let inv = 1.0 / (ns.len() as f64);
+                                let mut c = [0.0_f64; 3];
+                                for &ni in &ns {
+                                    c[0] += lig_xyz64[ni][0];
+                                    c[1] += lig_xyz64[ni][1];
+                                    c[2] += lig_xyz64[ni][2];
+                                }
+                                lig_charge_groups.push(LigChargeGroup {
+                                    is_positive: true,
+                                    center: [c[0] * inv, c[1] * inv, c[2] * inv],
+                                    atom_indices: ns,
+                                });
+                            }
+                        }
+                    } else {
+                        lig_charge_groups.push(LigChargeGroup {
+                            is_positive: true,
+                            center: lig_xyz64[orig_idx],
+                            atom_indices: vec![orig_idx],
+                        });
+                    }
+                }
+
+                // H-bond donor: has H (implicit or explicit) OR protonatable basic aliphatic amine at pH 7.4
+                lig_can_donate[orig_idx] = deg == 0 || total_h >= 1 || is_basic_aliphatic;
+                // H-bond acceptor: lone pair available (not quat N+, not pyrrole/indole NH, not amide/sulfonamide NH)
+                lig_can_accept[orig_idx] = deg < 4
+                    && !mg.pyrrole_n[gi]
+                    && !(mg.is_aromatic[gi] && total_h >= 1)
+                    && !is_amide
+                    && !is_sulfonamide
+                    && !(mg.formal_charge[gi] > 0);
             }
             "O" => {
-                let is_anionic = if deg == 0 {
-                    true
-                } else if deg == 1 && lig_h_adj[i].is_empty() {
-                    let nb = lig_heavy_adj[i][0];
-                    let nbe = lig_elems[nb].as_str();
-                    if nbe == "C" {
-                        lig_heavy_adj[nb]
+                let anion_parent = if deg == 1 && lig_h_adj[orig_idx].is_empty() {
+                    let nb = mg.adj[gi][0].0;
+                    let nbe = mg.elems[nb].as_str();
+                    let ok = if nbe == "C" {
+                        mg.adj[nb]
                             .iter()
-                            .filter(|&&o| lig_elems[o] == "O" && lig_heavy_adj[o].len() == 1)
+                            .filter(|&&(o, _)| mg.elems[o] == "O" && mg.adj[o].len() == 1)
                             .count()
                             >= 2
                     } else if nbe == "P" {
-                        lig_heavy_adj[nb]
+                        mg.adj[nb]
                             .iter()
-                            .filter(|&&o| lig_elems[o] == "O")
+                            .filter(|&&(o, _)| mg.elems[o] == "O")
                             .count()
                             >= 2
                     } else if nbe == "S" {
-                        lig_heavy_adj[nb]
+                        mg.adj[nb]
                             .iter()
-                            .filter(|&&o| lig_elems[o] == "O")
+                            .filter(|&&(o, _)| mg.elems[o] == "O")
                             .count()
                             >= 3
                     } else {
                         false
-                    }
+                    };
+                    ok.then_some(nb)
                 } else {
-                    false
+                    None
                 };
-                is_anionic_lig_o[i] = is_anionic;
-                lig_can_accept[i] = true;
-                lig_can_donate[i] = deg == 0
-                    || !lig_h_adj[i].is_empty()
-                    || (deg == 1
-                        && !is_anionic
-                        && dist3_f64(lig_xyz64[i], lig_xyz64[lig_heavy_adj[i][0]]) >= 1.29);
+                let is_anionic = deg == 0 || anion_parent.is_some();
+                is_anionic_lig_o[orig_idx] = is_anionic;
+                if is_anionic {
+                    if let Some(parent_gi) = anion_parent {
+                        if grouped_neg_parent.insert(parent_gi) {
+                            let os: Vec<usize> = mg.adj[parent_gi]
+                                .iter()
+                                .filter(|&&(o, _)| mg.elems[o] == "O" && mg.adj[o].len() == 1)
+                                .map(|&(o, _)| mg.heavy_indices[o])
+                                .collect();
+                            if !os.is_empty() {
+                                let inv = 1.0 / (os.len() as f64);
+                                let mut c = [0.0_f64; 3];
+                                for &oi in &os {
+                                    c[0] += lig_xyz64[oi][0];
+                                    c[1] += lig_xyz64[oi][1];
+                                    c[2] += lig_xyz64[oi][2];
+                                }
+                                lig_charge_groups.push(LigChargeGroup {
+                                    is_positive: false,
+                                    center: [c[0] * inv, c[1] * inv, c[2] * inv],
+                                    atom_indices: os,
+                                });
+                            }
+                        }
+                    } else {
+                        lig_charge_groups.push(LigChargeGroup {
+                            is_positive: false,
+                            center: lig_xyz64[orig_idx],
+                            atom_indices: vec![orig_idx],
+                        });
+                    }
+                }
+                lig_can_accept[orig_idx] = deg < 3;
+                lig_can_donate[orig_idx] = deg == 0 || (!is_anionic && total_h >= 1);
             }
             _ => {}
         }
     }
 
-    // Pre-index intra-residue protein heavy and H neighbors for polar atoms
+    // Pre-index intra-residue + inter-residue peptide-bond heavy and H neighbors for protein polar atoms
     let mut p_res_atoms: BTreeMap<(u16, String, i32, char), Vec<usize>> = BTreeMap::new();
+    let mut backbone_c_by_res: BTreeMap<(u16, String, i32, char), [f64; 3]> = BTreeMap::new();
     for (pi, p) in complex.protein_atoms.iter().enumerate() {
-        p_res_atoms
-            .entry((p.id.model, p.id.chain.clone(), p.id.res_seq, p.id.ins_code))
-            .or_default()
-            .push(pi);
+        let key = (p.id.model, p.id.chain.clone(), p.id.res_seq, p.id.ins_code);
+        p_res_atoms.entry(key.clone()).or_default().push(pi);
+        if p.id.atom_name == "C" {
+            backbone_c_by_res.insert(key, [f64::from(p.x), f64::from(p.y), f64::from(p.z)]);
+        }
     }
     let prot_n = complex.protein_atoms.len();
     let mut prot_heavy_nbrs: Vec<Vec<[f64; 3]>> = vec![Vec::new(); prot_n];
     let mut prot_h_nbrs: Vec<Vec<[f64; 3]>> = vec![Vec::new(); prot_n];
-    for idxs in p_res_atoms.values() {
+    for ((model, chain, res_seq, _ins), idxs) in &p_res_atoms {
         for &pi in idxs {
             let p = &complex.protein_atoms[pi];
-            if !matches!(p.elem.as_str(), "N" | "O") {
+            if !matches!(p.elem.as_str(), "N" | "O" | "S") {
                 continue;
             }
             let p_pt = [f64::from(p.x), f64::from(p.y), f64::from(p.z)];
@@ -3354,8 +3644,19 @@ fn analyze_interactions_on_parsed(
                     if (0.75..=1.28).contains(&d) {
                         prot_h_nbrs[pi].push(q_pt);
                     }
-                } else if (1.05..=1.80).contains(&d) {
+                } else if (1.05..=1.92).contains(&d) {
                     prot_heavy_nbrs[pi].push(q_pt);
+                }
+            }
+            // Connect backbone amide N to previous residue's peptide carbonyl C(i-1)
+            if p.id.atom_name == "N" {
+                if let Some(&prev_c) =
+                    backbone_c_by_res.get(&(*model, chain.clone(), res_seq - 1, ' '))
+                {
+                    let d = dist3_f64(p_pt, prev_c);
+                    if (1.10..=1.65).contains(&d) {
+                        prot_heavy_nbrs[pi].push(prev_c);
+                    }
                 }
             }
         }
@@ -3373,10 +3674,27 @@ fn analyze_interactions_on_parsed(
     let mut metal_coords = Vec::new();
     let mut halogen_bonds = Vec::new();
     let mut pi_stackings = Vec::new();
-    let mut best_hydrophobic_per_res: BTreeMap<(String, i32, char), InteractionRow> = BTreeMap::new();
+    let mut best_hydrophobic_per_res: BTreeMap<(String, i32, char), InteractionRow> =
+        BTreeMap::new();
 
-    // 1. Metal coordination (<= 2.8 A)
-    for m in metals {
+    // 1. Metal coordination (<= 2.8 A) + record co-coordinated protein/ligand atoms per metal ion
+    let mut metal_prot_sets: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); metals.len()];
+    let mut metal_lig_sets: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); metals.len()];
+    for (mi, m) in metals.iter().enumerate() {
+        for (pi, p) in complex.protein_atoms.iter().enumerate() {
+            if !matches!(p.elem.as_str(), "N" | "O" | "S") {
+                continue;
+            }
+            let dx = m.x - p.x;
+            let dy = m.y - p.y;
+            let dz = m.z - p.z;
+            if dx.abs() <= 2.8 && dy.abs() <= 2.8 && dz.abs() <= 2.8 {
+                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+                if (0.5..=2.8).contains(&dist) {
+                    metal_prot_sets[mi].insert(pi);
+                }
+            }
+        }
         for (idx, lig) in complex.ligand_atoms.iter().enumerate() {
             if !matches!(
                 lig_elems[idx].as_str(),
@@ -3393,6 +3711,7 @@ fn analyze_interactions_on_parsed(
             }
             let dist = (dx * dx + dy * dy + dz * dz).sqrt();
             if (0.5..=2.8).contains(&dist) {
+                metal_lig_sets[mi].insert(idx);
                 metal_coords.push(InteractionRow {
                     kind: InteractionKind::MetalCoordination,
                     chain: m.id.chain.clone(),
@@ -3407,162 +3726,109 @@ fn analyze_interactions_on_parsed(
         }
     }
 
-    // 2. Salt bridges, directional H-bonds, Halogen bonds, and Hydrophobic contacts
-    for (pi, p) in complex.protein_atoms.iter().enumerate() {
-        if p.elem == "H" {
-            continue;
-        }
-        let p_pt = [f64::from(p.x), f64::from(p.y), f64::from(p.z)];
-        let (p_can_donate, p_can_accept) =
-            protein_polar_roles(&p.id.res_name, &p.id.atom_name, &p.elem);
-        let p_hal_acc = p_can_accept
-            || (p.elem == "S" && matches!(p.id.res_name.as_str(), "CYS" | "MET"));
-
-        for (idx, lig) in complex.ligand_atoms.iter().enumerate() {
-            let le = lig_elems[idx].as_str();
-            if le == "H" {
-                continue;
-            }
-            let [lx, ly, lz] = lig_xyz[idx];
-            let dx = p.x - lx;
-            if dx.abs() > 4.2 {
-                continue;
-            }
-            let dy = p.y - ly;
-            if dy.abs() > 4.2 {
-                continue;
-            }
-            let dz = p.z - lz;
-            if dz.abs() > 4.2 {
-                continue;
-            }
-            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-            let l_pt = lig_xyz64[idx];
-
-            let is_salt_pair = (is_anionic_carboxylate_oxygen(p) && is_cationic_lig_n[idx])
-                || (is_cationic_sidechain_nitrogen(p) && is_anionic_lig_o[idx]);
-
-            if is_salt_pair && (2.0..=4.0).contains(&dist) {
-                salt_bridges.push(InteractionRow {
-                    kind: InteractionKind::SaltBridge,
-                    chain: p.id.chain.clone(),
-                    res_seq: p.id.res_seq,
-                    ins_code: fmt_ins(p.id.ins_code),
-                    res_name: p.id.res_name.clone(),
-                    protein_atom: p.id.atom_name.clone(),
-                    ligand_atom: lig.id.atom_name.clone(),
-                    distance_angstrom: dist,
-                });
-            } else if (2.4..=3.5).contains(&dist)
-                && matches!(p.elem.as_str(), "N" | "O")
-                && matches!(le, "N" | "O")
-            {
-                let lig_h_pts: Vec<[f64; 3]> =
-                    lig_h_adj[idx].iter().map(|&h| lig_xyz64[h]).collect();
-                let lig_heavy_pts: Vec<[f64; 3]> =
-                    lig_heavy_adj[idx].iter().map(|&nb| lig_xyz64[nb]).collect();
-                let p_donates_ok = p_can_donate
-                    && lig_can_accept[idx]
-                    && passes_directional_hbond(p_pt, l_pt, &prot_h_nbrs[pi], &prot_heavy_nbrs[pi]);
-                let lig_donates_ok = lig_can_donate[idx]
-                    && p_can_accept
-                    && passes_directional_hbond(l_pt, p_pt, &lig_h_pts, &lig_heavy_pts);
-                if p_donates_ok || lig_donates_ok {
-                    hbonds.push(InteractionRow {
-                        kind: InteractionKind::HydrogenBond,
-                        chain: p.id.chain.clone(),
-                        res_seq: p.id.res_seq,
-                        ins_code: fmt_ins(p.id.ins_code),
-                        res_name: p.id.res_name.clone(),
-                        protein_atom: p.id.atom_name.clone(),
-                        ligand_atom: lig.id.atom_name.clone(),
-                        distance_angstrom: dist,
-                    });
+    // 2. Salt bridges (charge-center centroid distance <= 5.5 A, Barlow & Thornton / PLIP standard)
+    if !lig_charge_groups.is_empty() {
+        for ((_, chain, res_seq, ins_code), idxs) in &p_res_atoms {
+            let mut neg_atoms: Vec<usize> = Vec::new();
+            let mut pos_atoms: Vec<usize> = Vec::new();
+            let mut res_name = String::new();
+            for &pi in idxs {
+                let p = &complex.protein_atoms[pi];
+                if res_name.is_empty() {
+                    res_name = p.id.res_name.clone();
                 }
-            } else if p_hal_acc && matches!(le, "CL" | "BR" | "I") && lig_heavy_adj[idx].len() == 1 {
-                let c_idx = lig_heavy_adj[idx][0];
-                let max_d = match le {
-                    "CL" => 3.65,
-                    "BR" => 3.80,
-                    _ => 4.00,
-                };
-                if lig_elems[c_idx] == "C" && dist >= 2.75 && dist <= max_d {
-                    let x_to_c = [
-                        lig_xyz64[c_idx][0] - l_pt[0],
-                        lig_xyz64[c_idx][1] - l_pt[1],
-                        lig_xyz64[c_idx][2] - l_pt[2],
-                    ];
-                    let x_to_a = [p_pt[0] - l_pt[0], p_pt[1] - l_pt[1], p_pt[2] - l_pt[2]];
-                    if vec3_dot_unit(x_to_c, x_to_a).is_some_and(|cos_a| cos_a <= -0.7660444) {
-                        halogen_bonds.push(InteractionRow {
-                            kind: InteractionKind::HalogenBond,
-                            chain: p.id.chain.clone(),
-                            res_seq: p.id.res_seq,
-                            ins_code: fmt_ins(p.id.ins_code),
-                            res_name: p.id.res_name.clone(),
-                            protein_atom: p.id.atom_name.clone(),
-                            ligand_atom: lig.id.atom_name.clone(),
-                            distance_angstrom: dist,
-                        });
+                if is_anionic_carboxylate_oxygen(p) {
+                    neg_atoms.push(pi);
+                } else if is_cationic_sidechain_nitrogen(p) {
+                    pos_atoms.push(pi);
+                }
+            }
+            let emit_salt = |prot_is_pos: bool,
+                             p_idxs: &[usize],
+                             rows: &mut Vec<InteractionRow>| {
+                if p_idxs.is_empty() {
+                    return;
+                }
+                let inv = 1.0 / (p_idxs.len() as f64);
+                let mut pc = [0.0_f64; 3];
+                for &pi in p_idxs {
+                    let p = &complex.protein_atoms[pi];
+                    pc[0] += f64::from(p.x);
+                    pc[1] += f64::from(p.y);
+                    pc[2] += f64::from(p.z);
+                }
+                pc[0] *= inv;
+                pc[1] *= inv;
+                pc[2] *= inv;
+                for lg in &lig_charge_groups {
+                    if lg.is_positive == prot_is_pos {
+                        continue;
                     }
-                }
-            } else if (3.2..=4.2).contains(&dist) && p.elem == "C" && le == "C" {
-                let candidate = InteractionRow {
-                    kind: InteractionKind::Hydrophobic,
-                    chain: p.id.chain.clone(),
-                    res_seq: p.id.res_seq,
-                    ins_code: fmt_ins(p.id.ins_code),
-                    res_name: p.id.res_name.clone(),
-                    protein_atom: p.id.atom_name.clone(),
-                    ligand_atom: lig.id.atom_name.clone(),
-                    distance_angstrom: dist,
-                };
-                let key = (p.id.chain.clone(), p.id.res_seq, p.id.ins_code);
-                match best_hydrophobic_per_res.get_mut(&key) {
-                    Some(existing) => {
-                        let better = dist < existing.distance_angstrom
-                            || (dist == existing.distance_angstrom
-                                && (&candidate.protein_atom, &candidate.ligand_atom)
-                                    < (&existing.protein_atom, &existing.ligand_atom));
-                        if better {
-                            *existing = candidate;
+                    let cdist = dist3_f64(pc, lg.center);
+                    if !(1.5..=5.5).contains(&cdist) {
+                        continue;
+                    }
+                    // Report the closest atom names for display clarity with the exact charge-centroid distance
+                    let mut best_pair = (p_idxs[0], lg.atom_indices[0], f64::INFINITY);
+                    for &pi in p_idxs {
+                        let p = &complex.protein_atoms[pi];
+                        let ppt = [f64::from(p.x), f64::from(p.y), f64::from(p.z)];
+                        for &li in &lg.atom_indices {
+                            let d = dist3_f64(ppt, lig_xyz64[li]);
+                            if d < best_pair.2 {
+                                best_pair = (pi, li, d);
+                            }
                         }
                     }
-                    None => {
-                        best_hydrophobic_per_res.insert(key, candidate);
-                    }
+                    rows.push(InteractionRow {
+                        kind: InteractionKind::SaltBridge,
+                        chain: chain.clone(),
+                        res_seq: *res_seq,
+                        ins_code: fmt_ins(*ins_code),
+                        res_name: res_name.clone(),
+                        protein_atom: complex.protein_atoms[best_pair.0].id.atom_name.clone(),
+                        ligand_atom: complex.ligand_atoms[best_pair.1].id.atom_name.clone(),
+                        distance_angstrom: cdist as f32,
+                    });
                 }
-            }
+            };
+            emit_salt(false, &neg_atoms, &mut salt_bridges);
+            emit_salt(true, &pos_atoms, &mut salt_bridges);
         }
     }
 
-    // 3. Aromatic Pi-Pi stacking (parallel-displaced or T-shaped)
-    if !lig_ring_planes.is_empty() {
+    // 3. Aromatic Pi-Pi stacking (McGaughey 1998 / PLIP: d <= 5.5 A, gamma <= 30 or >= 60, dual-plane offset <= 2.0 A)
+    let mut pi_stacked_ring_pairs: Vec<(BTreeSet<usize>, BTreeSet<usize>)> = Vec::new();
+    if !lig_rings.is_empty() {
         let prot_rings = protein_aromatic_rings(&complex.protein_atoms);
         let mut best_pi_per_pair: BTreeMap<(String, i32, char, usize), InteractionRow> =
             BTreeMap::new();
-        for pr in prot_rings {
-            for (r_idx, &(l_center, l_unit)) in lig_ring_planes.iter().enumerate() {
+        for pr in &prot_rings {
+            for (r_idx, lr) in lig_rings.iter().enumerate() {
                 let dvec = [
-                    l_center[0] - pr.center[0],
-                    l_center[1] - pr.center[1],
-                    l_center[2] - pr.center[2],
+                    lr.center[0] - pr.center[0],
+                    lr.center[1] - pr.center[1],
+                    lr.center[2] - pr.center[2],
                 ];
                 let d = (dvec[0] * dvec[0] + dvec[1] * dvec[1] + dvec[2] * dvec[2]).sqrt();
-                if !(3.0..=5.5).contains(&d) {
+                if !(0.5..=5.5).contains(&d) {
                     continue;
                 }
-                let cos_gamma = (pr.unit[0] * l_unit[0]
-                    + pr.unit[1] * l_unit[1]
-                    + pr.unit[2] * l_unit[2])
+                let cos_gamma = (pr.unit[0] * lr.unit[0]
+                    + pr.unit[1] * lr.unit[1]
+                    + pr.unit[2] * lr.unit[2])
                     .abs()
                     .clamp(0.0, 1.0);
                 let gamma_deg = cos_gamma.acos().to_degrees();
-                let proj = dvec[0] * pr.unit[0] + dvec[1] * pr.unit[1] + dvec[2] * pr.unit[2];
-                let lat_offset = (d * d - proj * proj).max(0.0).sqrt();
-                let is_parallel = d <= 4.8 && gamma_deg <= 30.0 && lat_offset <= 2.2;
-                let is_t_shaped = d >= 3.4 && gamma_deg >= 55.0;
+                let proj_p = dvec[0] * pr.unit[0] + dvec[1] * pr.unit[1] + dvec[2] * pr.unit[2];
+                let proj_l = dvec[0] * lr.unit[0] + dvec[1] * lr.unit[1] + dvec[2] * lr.unit[2];
+                let off_p = (d * d - proj_p * proj_p).max(0.0).sqrt();
+                let off_l = (d * d - proj_l * proj_l).max(0.0).sqrt();
+                let min_offset = off_p.min(off_l);
+                let is_parallel = gamma_deg <= 30.0 && min_offset <= 2.0;
+                let is_t_shaped = gamma_deg >= 60.0 && min_offset <= 2.0;
                 if is_parallel || is_t_shaped {
+                    pi_stacked_ring_pairs.push((pr.atom_indices.clone(), lr.atom_indices.clone()));
                     let key = (pr.chain.clone(), pr.res_seq, pr.ins_code, r_idx);
                     let row = InteractionRow {
                         kind: InteractionKind::PiStacking,
@@ -3584,6 +3850,175 @@ fn analyze_interactions_on_parsed(
             }
         }
         pi_stackings.extend(best_pi_per_pair.into_values());
+    }
+
+    // 4. Directional H-bonds (independent of Salt Bridges!), Halogen bonds, and strictly Hydrophobic contacts
+    for (pi, p) in complex.protein_atoms.iter().enumerate() {
+        if p.elem == "H" || p.elem == "D" {
+            continue;
+        }
+        let p_pt = [f64::from(p.x), f64::from(p.y), f64::from(p.z)];
+        let (p_can_donate, p_can_accept) =
+            protein_polar_roles(&p.id.res_name, &p.id.atom_name, &p.elem);
+        let p_hal_acc =
+            matches!(p.elem.as_str(), "O" | "N" | "S") && prot_heavy_nbrs[pi].len() <= 1;
+        let p_is_hydroph_c = is_hydrophobic_protein_carbon(&p.id.res_name, &p.id.atom_name, &p.elem);
+        let p_is_sp3_donor = p.id.res_name == "LYS" && p.id.atom_name == "NZ";
+
+        for (idx, lig) in complex.ligand_atoms.iter().enumerate() {
+            let le = lig_elems[idx].as_str();
+            if le == "H" || le == "D" {
+                continue;
+            }
+            let [lx, ly, lz] = lig_xyz[idx];
+            let dx = p.x - lx;
+            if dx.abs() > 4.05 {
+                continue;
+            }
+            let dy = p.y - ly;
+            if dy.abs() > 4.05 {
+                continue;
+            }
+            let dz = p.z - lz;
+            if dz.abs() > 4.05 {
+                continue;
+            }
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            let l_pt = lig_xyz64[idx];
+
+            // 4a. Directional Hydrogen Bond (2.2..=3.6 A; exclude co-coordinated ligands on the same metal ion)
+            if (2.2..=3.6).contains(&dist)
+                && matches!(p.elem.as_str(), "N" | "O" | "S")
+                && matches!(le, "N" | "O")
+                && !(p.elem == "S" && p.id.res_name != "CYS")
+            {
+                let shared_metal = metal_prot_sets
+                    .iter()
+                    .zip(metal_lig_sets.iter())
+                    .any(|(ps, ls)| ps.contains(&pi) && ls.contains(&idx));
+                let his_n_metal_bound = matches!(
+                    p.id.res_name.as_str(),
+                    "HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP"
+                ) && matches!(p.id.atom_name.as_str(), "ND1" | "NE2")
+                    && metal_prot_sets.iter().any(|ps| ps.contains(&pi));
+                if !shared_metal && !his_n_metal_bound {
+                    let lig_h_pts: Vec<[f64; 3]> =
+                        lig_h_adj[idx].iter().map(|&h| lig_xyz64[h]).collect();
+                    let lig_heavy_pts: Vec<[f64; 3]> = orig_to_mg[idx]
+                        .map(|gi| {
+                            mg.adj[gi]
+                                .iter()
+                                .map(|&(nb, _)| lig_xyz64[mg.heavy_indices[nb]])
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let p_donates_ok = p_can_donate
+                        && lig_can_accept[idx]
+                        && passes_directional_hbond(
+                            p_pt,
+                            l_pt,
+                            &prot_h_nbrs[pi],
+                            &prot_heavy_nbrs[pi],
+                            p_is_sp3_donor,
+                        );
+                    let lig_donates_ok = lig_can_donate[idx]
+                        && p_can_accept
+                        && passes_directional_hbond(
+                            l_pt,
+                            p_pt,
+                            &lig_h_pts,
+                            &lig_heavy_pts,
+                            lig_is_sp3[idx],
+                        );
+                    if p_donates_ok || lig_donates_ok {
+                        hbonds.push(InteractionRow {
+                            kind: InteractionKind::HydrogenBond,
+                            chain: p.id.chain.clone(),
+                            res_seq: p.id.res_seq,
+                            ins_code: fmt_ins(p.id.ins_code),
+                            res_name: p.id.res_name.clone(),
+                            protein_atom: p.id.atom_name.clone(),
+                            ligand_atom: lig.id.atom_name.clone(),
+                            distance_angstrom: dist,
+                        });
+                    }
+                }
+            }
+
+            // 4b. Sigma-Hole Halogen Bond (Auffinger 2004 / PLIP: C-{Cl,Br,I}...A <= 4.0 A, C-X...A >= 135, Y-A...X in [90, 150])
+            if p_hal_acc
+                && matches!(le, "CL" | "BR" | "I")
+                && (2.5..=4.0).contains(&dist)
+            {
+                if let Some(gi) = orig_to_mg[idx] {
+                    if mg.adj[gi].len() == 1 && mg.elems[mg.adj[gi][0].0] == "C" {
+                        let c_orig = mg.heavy_indices[mg.adj[gi][0].0];
+                        let x_to_c = [
+                            lig_xyz64[c_orig][0] - l_pt[0],
+                            lig_xyz64[c_orig][1] - l_pt[1],
+                            lig_xyz64[c_orig][2] - l_pt[2],
+                        ];
+                        let x_to_a = [p_pt[0] - l_pt[0], p_pt[1] - l_pt[1], p_pt[2] - l_pt[2]];
+                        let don_ok = vec3_dot_unit(x_to_c, x_to_a)
+                            .is_some_and(|cos_a| cos_a <= -std::f64::consts::FRAC_1_SQRT_2); // >= 135 deg
+                        let acc_ok = if let Some(&y_pt) = prot_heavy_nbrs[pi].first() {
+                            let a_to_y = [y_pt[0] - p_pt[0], y_pt[1] - p_pt[1], y_pt[2] - p_pt[2]];
+                            let a_to_x = [l_pt[0] - p_pt[0], l_pt[1] - p_pt[1], l_pt[2] - p_pt[2]];
+                            vec3_dot_unit(a_to_y, a_to_x)
+                                .is_some_and(|cos_a| (-0.8660254038..=0.0).contains(&cos_a)) // 90..=150 deg
+                        } else {
+                            true
+                        };
+                        if don_ok && acc_ok {
+                            halogen_bonds.push(InteractionRow {
+                                kind: InteractionKind::HalogenBond,
+                                chain: p.id.chain.clone(),
+                                res_seq: p.id.res_seq,
+                                ins_code: fmt_ins(p.id.ins_code),
+                                res_name: p.id.res_name.clone(),
+                                protein_atom: p.id.atom_name.clone(),
+                                ligand_atom: lig.id.atom_name.clone(),
+                                distance_angstrom: dist,
+                            });
+                        }
+                    }
+                }
+            }
+
+            // 4c. Hydrophobic contact (PLIP/Salentin: strictly apolar C-C <= 4.0 A, excluding Pi-stacked ring pairs)
+            if p_is_hydroph_c && is_hydrophobic_lig_c[idx] && (2.0..=4.0).contains(&dist) {
+                let in_pi_pair = pi_stacked_ring_pairs
+                    .iter()
+                    .any(|(pr_set, lr_set)| pr_set.contains(&pi) && lr_set.contains(&idx));
+                if !in_pi_pair {
+                    let candidate = InteractionRow {
+                        kind: InteractionKind::Hydrophobic,
+                        chain: p.id.chain.clone(),
+                        res_seq: p.id.res_seq,
+                        ins_code: fmt_ins(p.id.ins_code),
+                        res_name: p.id.res_name.clone(),
+                        protein_atom: p.id.atom_name.clone(),
+                        ligand_atom: lig.id.atom_name.clone(),
+                        distance_angstrom: dist,
+                    };
+                    let key = (p.id.chain.clone(), p.id.res_seq, p.id.ins_code);
+                    match best_hydrophobic_per_res.get_mut(&key) {
+                        Some(existing) => {
+                            let better = dist < existing.distance_angstrom
+                                || (dist == existing.distance_angstrom
+                                    && (&candidate.protein_atom, &candidate.ligand_atom)
+                                        < (&existing.protein_atom, &existing.ligand_atom));
+                            if better {
+                                *existing = candidate;
+                            }
+                        }
+                        None => {
+                            best_hydrophobic_per_res.insert(key, candidate);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     let hydrophobics: Vec<InteractionRow> = best_hydrophobic_per_res.into_values().collect();
@@ -4119,14 +4554,14 @@ HETATM   20  O   HOH A 601      22.000  22.000  22.000  1.00 25.00           O  
 
             for hb in &hbonds {
                 assert!(
-                    (2.4..=3.5).contains(&hb.distance_angstrom),
+                    (2.2..=3.6).contains(&hb.distance_angstrom),
                     "H-bond out of range: {}",
                     hb.distance_angstrom
                 );
             }
             for hy in &hydros {
                 assert!(
-                    (3.2..=4.2).contains(&hy.distance_angstrom),
+                    (2.0..=4.0).contains(&hy.distance_angstrom),
                     "Hydrophobic out of range: {}",
                     hy.distance_angstrom
                 );

@@ -23,11 +23,11 @@ use crate::topology::MdTopology;
 use crate::trajectory::TrajectoryIndex;
 
 const HYDROPHOBIC_CUT_SQ: f32 = 4.0 * 4.0;
-const SALT_BRIDGE_CUT_SQ: f32 = 4.5 * 4.5;
+const SALT_BRIDGE_CUT_SQ: f32 = 5.5 * 5.5;
 const PI_STACK_CENTROID_CUT_SQ: f32 = 5.5 * 5.5;
-const PI_STACK_MAX_OFFSET_SQ: f32 = 4.2 * 4.2;
-const HALOGEN_CUT_SQ: f32 = 3.7 * 3.7;
-const HALOGEN_MIN_COS: f64 = -0.7660444431; // cos(140 deg)
+const PI_STACK_MAX_OFFSET_SQ: f32 = 2.0 * 2.0;
+const HALOGEN_CUT_SQ: f32 = 4.0 * 4.0;
+const HALOGEN_MIN_COS: f64 = -std::f64::consts::FRAC_1_SQRT_2; // cos(135 deg), Auffinger/PLIP standard
 const WATER_BRIDGE_CUT_SQ: f32 = 3.5 * 3.5;
 
 #[derive(Debug, Clone)]
@@ -274,13 +274,22 @@ impl InteractionTimelineAccum {
                 if matches!(elem.as_str(), "N" | "O") {
                     polar_atoms.push(si);
                 }
-                // Hydrophobic carbons: aliphatic/aromatic sidechain carbons (exclude backbone carbonyl C & polar carboxyl/guanidinium carbons)
+                // Hydrophobic carbons: strictly apolar carbons bonded ONLY to C/H (Salentin 2015 / PLIP standard)
                 if elem == "C" && name != "C" && name != "CA" {
                     let is_polar_c = matches!(
                         (res_up.as_str(), name.as_str()),
-                        ("ASP" | "ASN", "CG")
-                            | ("GLU" | "GLN", "CD")
-                            | ("ARG", "CZ")
+                        ("SER", "CB")
+                            | ("THR", "CB")
+                            | ("CYS" | "CYX" | "CSO" | "CME", "CB")
+                            | ("MET" | "MSE", "CG" | "CE")
+                            | ("ASP" | "ASH" | "ASN", "CG")
+                            | ("GLU" | "GLH" | "GLN", "CD")
+                            | ("LYS" | "LYN", "CE")
+                            | ("ARG", "CD" | "CZ")
+                            | ("HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP", "CG" | "CD2" | "CE1")
+                            | ("TRP", "CD1" | "CE2")
+                            | ("TYR" | "PTR", "CZ")
+                            | ("PRO", "CD")
                     );
                     if !is_polar_c {
                         hydrophobic_carbons.push(si);
@@ -333,13 +342,13 @@ impl InteractionTimelineAccum {
                 let polar_nbrs = nbrs
                     .iter()
                     .filter(|&&ni| {
-                        matches!(
+                        !matches!(
                             topo.solute_atoms[lig_heavy[ni]].elem.as_str(),
-                            "N" | "O" | "F" | "CL" | "BR" | "I"
+                            "C" | "H" | "D"
                         )
                     })
                     .count();
-                if polar_nbrs <= 1 {
+                if polar_nbrs == 0 {
                     lig_hydrophobic.push(si);
                 }
             } else if matches!(elem.as_str(), "CL" | "BR" | "I") {
@@ -567,7 +576,7 @@ impl InteractionTimelineAccum {
                     mask |= MD_INTER_BIT_SALT_BRIDGE;
                 }
 
-                // Pi-Pi Stacking (centroid <= 5.5 A, angle <= 35 deg or 60..90 deg, offset <= 4.2 A)
+                // Pi-Pi Stacking (McGaughey 1998 / PLIP: centroid <= 5.5 A, angle <= 30 or >= 60 deg, dual-plane offset <= 2.0 A)
                 if !r.aromatic_rings.is_empty() && !lig_ring_geom.is_empty() {
                     'pi: for pr in &r.aromatic_rings {
                         if let Some((pc, pn)) = ring_centroid_and_normal(unwrapped_coords, pr) {
@@ -575,18 +584,18 @@ impl InteractionTimelineAccum {
                                 let vx = lc[0] - pc[0];
                                 let vy = lc[1] - pc[1];
                                 let vz = lc[2] - pc[2];
-                                let d2 = (vx * vx + vy * vy + vz * vz) as f32;
-                                if d2 > PI_STACK_CENTROID_CUT_SQ {
+                                let d2 = vx * vx + vy * vy + vz * vz;
+                                if (d2 as f32) > PI_STACK_CENTROID_CUT_SQ {
                                     continue;
                                 }
                                 let cos_ang = (pn[0] * ln[0] + pn[1] * ln[1] + pn[2] * ln[2]).abs().clamp(0.0, 1.0);
                                 let ang_deg = cos_ang.acos().to_degrees();
-                                if ang_deg <= 35.0 || ang_deg >= 60.0 {
-                                    let proj = vx * pn[0] + vy * pn[1] + vz * pn[2];
-                                    let ox = vx - proj * pn[0];
-                                    let oy = vy - proj * pn[1];
-                                    let oz = vz - proj * pn[2];
-                                    if (ox * ox + oy * oy + oz * oz) as f32 <= PI_STACK_MAX_OFFSET_SQ {
+                                if ang_deg <= 30.0 || ang_deg >= 60.0 {
+                                    let proj_p = vx * pn[0] + vy * pn[1] + vz * pn[2];
+                                    let proj_l = vx * ln[0] + vy * ln[1] + vz * ln[2];
+                                    let off_p2 = (d2 - proj_p * proj_p).max(0.0) as f32;
+                                    let off_l2 = (d2 - proj_l * proj_l).max(0.0) as f32;
+                                    if off_p2.min(off_l2) <= PI_STACK_MAX_OFFSET_SQ {
                                         mask |= MD_INTER_BIT_PI_STACKING;
                                         break 'pi;
                                     }

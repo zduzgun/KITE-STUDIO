@@ -13,7 +13,7 @@ use kite_proto::{
 use crate::{analysis, formats, CoreError, ParsedAtom, ParsedComplex, StudioCore};
 
 const INF_DIST2: f32 = 1.0e9;
-const SHRAKE_RUPLEY_POINTS: usize = 92;
+const SHRAKE_RUPLEY_POINTS: usize = 192;
 const SPATIAL_CELL_ANGSTROM: f32 = 6.0;
 
 /// Returns Bondi/Mantina van der Waals radius (Å) for common biological elements.
