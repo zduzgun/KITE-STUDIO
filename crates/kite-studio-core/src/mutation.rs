@@ -541,7 +541,7 @@ fn to_vina_atom(atom: &ParsedAtom, is_metal: bool) -> Option<VinaAtom> {
         return None;
     }
     let vdw = vina_xs_radius(&elem, is_metal);
-    let is_polar = matches!(elem.as_str(), "N" | "O" | "F")
+    let is_polar = matches!(elem.as_str(), "N" | "O")
         || (elem == "S" && atom.id.atom_name.to_ascii_uppercase().starts_with("SG"));
     let is_hydrophobic = matches!(elem.as_str(), "C" | "S" | "CL" | "BR" | "I") && !is_polar;
     Some(VinaAtom {
@@ -794,7 +794,7 @@ fn evaluate_sidechain_ligand_score(
 
     for sc in sidechain {
         let r_sc = vina_xs_radius(sc.elem, false);
-        let is_polar = matches!(sc.elem, "N" | "O" | "F") || (sc.elem == "S" && sc.name == "SG");
+        let is_polar = matches!(sc.elem, "N" | "O") || (sc.elem == "S" && sc.name == "SG");
         let is_hydrophobic = matches!(sc.elem, "C" | "S") && !is_polar;
         for l in lig_vina {
             let dx = l.xyz[0] - sc.xyz[0];

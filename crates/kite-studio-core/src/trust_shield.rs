@@ -142,56 +142,183 @@ fn is_sulfonyl_sulfur(g: &MolGraph, u: usize) -> bool {
     ox_count >= 2
 }
 
-/// Evaluates Fourier torsion energy (kcal/mol above nearest minimum) & ideal dihedral for bond `(j, k)`.
+/// Checks whether atom `u` is a tetrahedral hypervalent center (`S(=O)2`, `S=O`, `P(=O)`),
+/// which has `max_order == 2` in `MolGraph` yet physically tetrahedral `sp3` (`109.5°`) geometry.
+fn is_tetrahedral_hypervalent(g: &MolGraph, u: usize) -> bool {
+    matches!(g.elems[u].as_str(), "S" | "P") && g.adj[u].len() >= 3
+}
+
+/// Effective hybridization for conformational strain (`S(=O)2` and `P(=O)` are tetrahedral `3`, not planar `2`).
+fn effective_strain_hybrid(g: &MolGraph, u: usize) -> u8 {
+    if is_tetrahedral_hypervalent(g, u) {
+        3
+    } else {
+        g.hybrid[u]
+    }
+}
+
+/// Checks whether atom `u` is a rotationally symmetric terminal cap (e.g. `-CF3`, `-CCl3`, `-C(CH3)3`,
+/// `-SO3-`, `-PO3--`) relative to attachment bond `(u, other)` (not counted as a rotatable torsion in RDKit).
+fn is_terminal_symmetric_cap(g: &MolGraph, u: usize, other: usize) -> bool {
+    if g.adj[u].len() < 3 {
+        return false;
+    }
+    let others: Vec<usize> = g
+        .adj[u]
+        .iter()
+        .map(|&(nbr, _)| nbr)
+        .filter(|&nbr| nbr != other)
+        .collect();
+    if others.len() == 3
+        && others.iter().all(|&nbr| g.adj[nbr].len() == 1)
+        && others.iter().all(|&nbr| g.elems[nbr] == g.elems[others[0]])
+    {
+        return true;
+    }
+    // Primary sulfonamide -SO2NH2 or methylsulfone -SO2CH3 where the non-oxo substituent is terminal (deg==1)
+    if is_sulfonyl_sulfur(g, u) {
+        let non_oxo_heavy = others
+            .iter()
+            .filter(|&&nbr| !(g.elems[nbr] == "O" && g.adj[nbr].len() == 1))
+            .all(|&nbr| g.adj[nbr].len() == 1);
+        if non_oxo_heavy {
+            return true;
+        }
+    }
+    false
+}
+
+/// Evaluates Fourier torsion energy (kcal/mol above nearest minimum) & ideal dihedral for bond `(j, k)`
+/// calibrated against the CSD Torsion Library (Gu et al. 2021) and MMFF94 barrier scales.
 fn evaluate_torsion_energy(g: &MolGraph, j: usize, k: usize, phi_deg: f64) -> (&'static str, f64, f64) {
     let rad = phi_deg / RAD_TO_DEG;
-    let is_amide_ester = (is_carbonyl_carbon(g, j) && matches!(g.elems[k].as_str(), "N" | "O"))
-        || (is_carbonyl_carbon(g, k) && matches!(g.elems[j].as_str(), "N" | "O"));
+    let hj = effective_strain_hybrid(g, j);
+    let hk = effective_strain_hybrid(g, k);
 
-    if is_amide_ester {
-        // Planar amide / ester bond: minima at 0° (cis) and 180° (trans), barrier ~8.5 kcal/mol
+    let is_amide = (is_carbonyl_carbon(g, j) && g.elems[k] == "N")
+        || (is_carbonyl_carbon(g, k) && g.elems[j] == "N");
+    if is_amide {
+        // Planar amide bond: minima at 0° (cis) and 180° (trans), barrier ~8.5 kcal/mol
         let energy = 0.5 * 8.5 * (1.0 - (2.0 * rad).cos());
         let ideal = if phi_deg.abs() <= 90.0 { 0.0 } else { 180.0 };
         return ("sp2-sp2-amide", energy, ideal);
     }
 
-    if g.is_aromatic[j] && g.is_aromatic[k] {
-        // Biaryl bond: unhindered hetero-biaryls (e.g. pyrimidine-pyridine) allow shallow 0-35° twists;
-        // ortho-substituted biphenyls prefer ±42° / ±138°.
-        let ortho_sub = g.adj[j].iter().filter(|&&(n, _)| n != k && g.adj[n].len() >= 3).count()
-            + g.adj[k].iter().filter(|&&(n, _)| n != j && g.adj[n].len() >= 3).count();
-        let candidates: &[f64] = if ortho_sub >= 2 {
-            &[-138.0, -42.0, 42.0, 138.0]
-        } else {
-            &[-180.0, -25.0, 0.0, 25.0, 180.0]
-        };
-        let mut best_ideal = 0.0;
+    let is_ester = (is_carbonyl_carbon(g, j) && g.elems[k] == "O")
+        || (is_carbonyl_carbon(g, k) && g.elems[j] == "O");
+    if is_ester {
+        // Planar ester/carbamate bond: minima at 0° / 180°, barrier ~4.8 kcal/mol
+        let energy = 0.5 * 4.8 * (1.0 - (2.0 * rad).cos());
+        let ideal = if phi_deg.abs() <= 90.0 { 0.0 } else { 180.0 };
+        return ("sp2-sp2-ester", energy, ideal);
+    }
+
+    // Sulfonyl bonds (`aryl-SO2` or `SO2-N/C`): tetrahedral sulfur prefers perpendicular/staggered geometry
+    if is_sulfonyl_sulfur(g, j) || is_sulfonyl_sulfur(g, k) {
+        let other = if is_sulfonyl_sulfur(g, j) { k } else { j };
+        if g.is_aromatic[other] {
+            // Aryl-SO2-X: substituent X (N or C) sits near ±90° out of the phenyl plane (CSD/MMFF94)
+            let energy = 0.5 * 1.4 * (1.0 + (2.0 * rad).cos());
+            let ideal = if phi_deg >= 0.0 { 90.0 } else { -90.0 };
+            return ("sulfonyl-aryl", energy, ideal);
+        }
+        // SO2-NH-R / SO2-C: very shallow staggered torsional potential (~1.0 kcal/mol)
+        let energy = 0.5 * 1.0 * (1.0 + (3.0 * rad).cos());
+        let candidates = [-180.0_f64, -60.0, 60.0, 180.0];
+        let mut best_ideal = 60.0;
         let mut best_diff = 180.0_f64;
-        for &c in candidates {
+        for &c in &candidates {
             let d = ((phi_deg - c + 540.0) % 360.0 - 180.0).abs();
             if d < best_diff {
                 best_diff = d;
                 best_ideal = c;
             }
         }
-        let energy = 1.9 * (best_diff / 52.0).powi(2).min(1.6);
-        return ("biaryl", energy, best_ideal);
+        return ("sulfonyl", energy, best_ideal);
     }
 
-    if g.hybrid[j] == 2 && g.hybrid[k] == 2 {
-        // Conjugated sp2-sp2 bond (e.g., aryl-carbonyl, aryl-NH-aryl): minima at 0° / 180°
-        let energy = 0.5 * 3.0 * (1.0 - (2.0 * rad).cos());
+    if g.is_aromatic[j] && g.is_aromatic[k] {
+        // Biaryl bond: ortho-H / ortho-substituent repulsion governs preferred twist window
+        let ortho_sub = g.adj[j].iter().filter(|&&(n, _)| n != k && g.adj[n].len() >= 3).count()
+            + g.adj[k].iter().filter(|&&(n, _)| n != j && g.adj[n].len() >= 3).count();
+        let (min_ang, max_ang, barrier) = if ortho_sub >= 2 {
+            // Hindered biaryls (e.g. Celecoxib diaryl-pyrazole): broad comfortable basin 38°..142°
+            (38.0_f64, 142.0_f64, 1.8_f64)
+        } else if ortho_sub == 1 {
+            (18.0, 162.0, 1.6)
+        } else {
+            // Unhindered hetero-biaryls (e.g. pyrimidine-pyridine): 0°..40° / 140°..180°
+            (0.0, 40.0, 1.7)
+        };
+        let abs_phi = phi_deg.abs();
+        let (excess, ideal) = if ortho_sub == 0 {
+            let d0 = abs_phi;
+            let d180 = 180.0 - abs_phi;
+            if d0 <= d180 {
+                ((d0 - max_ang).max(0.0), 0.0)
+            } else {
+                ((d180 - max_ang).max(0.0), 180.0)
+            }
+        } else if (min_ang..=max_ang).contains(&abs_phi) {
+            (0.0, phi_deg.signum() * abs_phi.clamp(45.0, 135.0))
+        } else if abs_phi < min_ang {
+            (min_ang - abs_phi, phi_deg.signum() * min_ang)
+        } else {
+            (abs_phi - max_ang, phi_deg.signum() * max_ang)
+        };
+        let energy = barrier * (excess / 50.0).powi(2).min(1.5);
+        return ("biaryl", energy, ideal);
+    }
+
+    // Aryl-O-R (anisole / alkoxy-quinazoline): planar 0°/180° unless ortho-hindered
+    let is_aryl_o = (g.is_aromatic[j] && g.elems[k] == "O") || (g.is_aromatic[k] && g.elems[j] == "O");
+    if is_aryl_o {
+        let ar = if g.is_aromatic[j] { j } else { k };
+        let o_atom = if ar == j { k } else { j };
+        let ortho_sub = g.adj[ar]
+            .iter()
+            .filter(|&&(n, _)| n != o_atom && g.adj[n].len() >= 3)
+            .count();
+        if ortho_sub >= 2 {
+            // Di-ortho substituted aryl ether prefers ±90° out of plane
+            let energy = 0.5 * 1.4 * (1.0 + (2.0 * rad).cos());
+            let ideal = if phi_deg >= 0.0 { 90.0 } else { -90.0 };
+            return ("aryl-ether", energy, ideal);
+        }
+        // Standard unhindered aryl ether (e.g. Gefitinib/Erlotinib): planar 0°/180° (barrier ~1.8 kcal/mol)
+        let energy = 0.5 * 1.8 * (1.0 - (2.0 * rad).cos());
         let ideal = if phi_deg.abs() <= 90.0 { 0.0 } else { 180.0 };
-        return ("conjugate", energy, ideal);
+        return ("aryl-ether", energy, ideal);
     }
 
-    if g.hybrid[j] == 2 || g.hybrid[k] == 2 {
-        // sp2-sp3 bond: modest barrier (~1.6 kcal/mol) with minima near ±90° (or ±60°/180° for heteroatom)
+    if hj == 2 && hk == 2 {
+        // Conjugated non-amide sp2-sp2 (aryl-NH-aryl, aryl-C(=O)-aryl, aryl-NH-C(=O)):
+        // Ortho-H steric clash gives a broad flat basin within ±42° of 0°/180°, peaking at ±90°.
+        let abs_phi = phi_deg.abs();
+        let dev = abs_phi.min(180.0 - abs_phi);
+        let ideal = if abs_phi <= 90.0 { 0.0 } else { 180.0 };
+        let energy = if dev <= 38.0 {
+            0.25 * (dev / 38.0).powi(2)
+        } else {
+            0.25 + 2.15 * ((dev - 38.0) / 52.0).powi(2)
+        };
+        return ("conjugate", energy.min(2.6), ideal);
+    }
+
+    if hj == 2 || hk == 2 {
+        // sp2-sp3 bond: distinguish branched sp3 carbon, heteroatom sp3, and unbranched aryl-CH2
+        let sp3_atom = if hj == 3 { j } else { k };
         let has_hetero = matches!(g.elems[j].as_str(), "N" | "O" | "S")
             || matches!(g.elems[k].as_str(), "N" | "O" | "S");
         if has_hetero {
-            let candidates = [-180.0_f64, -60.0, 0.0, 60.0, 180.0];
-            let mut best_ideal = 0.0;
+            // Aryl-S-R, aryl-NH-CH2, C(=O)-C-O, etc.: shallow 2-fold/3-fold basin (~1.1 kcal/mol)
+            let energy = 0.5 * 1.1 * (1.0 - (2.0 * rad).cos());
+            let ideal = if phi_deg.abs() <= 90.0 { 0.0 } else { 180.0 };
+            return ("sp2-sp3", energy, ideal);
+        } else if g.adj[sp3_atom].len() >= 3 {
+            // Branched aryl-CH(R1)(R2) or C(=O)-CH(R1)(R2): heavy substituents prefer ±60° / ±120°
+            let candidates = [-120.0_f64, -60.0, 60.0, 120.0];
+            let mut best_ideal = 60.0;
             let mut best_diff = 180.0_f64;
             for &c in &candidates {
                 let d = ((phi_deg - c + 540.0) % 360.0 - 180.0).abs();
@@ -200,18 +327,24 @@ fn evaluate_torsion_energy(g: &MolGraph, j: usize, k: usize, phi_deg: f64) -> (&
                     best_ideal = c;
                 }
             }
-            let energy = 0.5 * 1.8 * (1.0 - (3.0 * rad).cos().abs());
-            return ("sp2-sp3", energy.min(1.8), best_ideal);
+            let energy = 1.2 * (best_diff / 60.0).powi(2).min(1.3);
+            return ("sp2-sp3", energy, best_ideal);
         } else {
-            // Aryl-CH2 prefers ~±90°
-            let energy = 0.5 * 1.5 * (1.0 + (2.0 * rad).cos());
+            // Unbranched aryl-CH2-R prefers ~±90° (or shallow ~1.2 kcal/mol)
+            let energy = 0.5 * 1.2 * (1.0 + (2.0 * rad).cos());
             let ideal = if phi_deg >= 0.0 { 90.0 } else { -90.0 };
             return ("sp2-sp3", energy, ideal);
         }
     }
 
-    // Default sp3-sp3 aliphatic single bond: staggered minima at ±60°, 180°, barrier ~2.9 kcal/mol
-    let energy = 0.5 * 2.9 * (1.0 + (3.0 * rad).cos());
+    // Default sp3-sp3 aliphatic single bond: staggered minima at ±60°, 180°.
+    // Ethane C-C barrier = 2.9 kcal/mol; C-O / C-N / C-S single bonds have lower ~1.2 kcal/mol barrier (MMFF94).
+    let barrier = if g.elems[j] == "C" && g.elems[k] == "C" {
+        2.9
+    } else {
+        1.2
+    };
+    let energy = 0.5 * barrier * (1.0 + (3.0 * rad).cos());
     let candidates = [-180.0_f64, -60.0, 60.0, 180.0];
     let mut best_ideal = 180.0;
     let mut best_diff = 180.0_f64;
@@ -232,18 +365,33 @@ fn ideal_bond_length(ea: &str, eb: &str, order: u8, aromatic: bool) -> f64 {
     if aromatic && ((ea == "C" && eb == "N") || (ea == "N" && eb == "C")) {
         return 1.345;
     }
+    if aromatic && ((ea == "C" && eb == "S") || (ea == "S" && eb == "C")) {
+        return 1.72;
+    }
+    if aromatic && ((ea == "C" && eb == "O") || (ea == "O" && eb == "C")) {
+        return 1.36;
+    }
+    if aromatic && ea == "N" && eb == "N" {
+        return 1.35;
+    }
     match (ea, eb, order) {
         ("C", "O", 2) | ("O", "C", 2) => 1.23,
         ("C", "N", 2) | ("N", "C", 2) => 1.29,
+        ("C", "S", 2) | ("S", "C", 2) => 1.66,
         ("C", "C", 2) => 1.34,
         ("C", "C", 3) => 1.20,
         ("C", "N", 3) | ("N", "C", 3) => 1.16,
         ("C", "C", _) => 1.52,
-        ("C", "N", _) | ("N", "C", _) => 1.45,
-        ("C", "O", _) | ("O", "C", _) => 1.42,
-        ("C", "S", _) | ("S", "C", _) => 1.80,
+        ("C", "N", _) | ("N", "C", _) => 1.43,
+        ("C", "O", _) | ("O", "C", _) => 1.40,
+        ("C", "S", _) | ("S", "C", _) => 1.79,
+        ("S", "N", _) | ("N", "S", _) => 1.63,
+        ("S", "S", _) => 2.04,
+        ("N", "N", _) => 1.39,
+        ("N", "O", _) | ("O", "N", _) => 1.39,
+        ("P", "N", _) | ("N", "P", _) => 1.65,
         ("C", "F", _) | ("F", "C", _) => 1.35,
-        ("C", "CL", _) | ("CL", "C", _) => 1.76,
+        ("C", "CL", _) | ("CL", "C", _) => 1.75,
         ("C", "BR", _) | ("BR", "C", _) => 1.91,
         ("C", "I", _) | ("I", "C", _) => 2.12,
         ("S", "O", _) | ("O", "S", _) => 1.44,
@@ -276,13 +424,23 @@ fn compute_topological_distances(g: &MolGraph) -> Vec<Vec<u8>> {
     dists
 }
 
-fn classify_trust_badge(total_strain: f64, strained_torsions: usize) -> (&'static str, String) {
-    if total_strain < 2.5 && strained_torsions == 0 {
+fn classify_trust_badge(
+    total_strain: f64,
+    geom_strain: f64,
+    clash_strain: f64,
+    strained_torsions: usize,
+    n_rot: usize,
+) -> (&'static str, String) {
+    // Size-calibrated bioactive strain budget (Perola & Charifson 2004; Gu et al. 2021):
+    // larger flexible drugs naturally accumulate ~0.35 kcal/mol thermal/pocket strain per rotatable bond.
+    let trusted_lim = 2.5 + 0.35 * (n_rot as f64);
+    let caution_lim = 5.5 + 0.55 * (n_rot as f64);
+    if total_strain < trusted_lim && strained_torsions == 0 && clash_strain < 0.8 && geom_strain < 1.2 {
         (
             "trusted",
-            format!("Low internal conformational strain ({total_strain:.2} kcal/mol). Geometry and torsions are physically well-relaxed."),
+            format!("Low internal conformational strain ({total_strain:.2} kcal/mol across {n_rot} rotatable bond(s)). Geometry and torsions are physically well-relaxed."),
         )
-    } else if total_strain < 5.5 && strained_torsions <= 2 {
+    } else if total_strain < caution_lim && strained_torsions <= 2 && clash_strain < 2.5 {
         (
             "caution",
             format!("Moderate conformational strain ({total_strain:.2} kcal/mol, {strained_torsions} strained torsion(s)). Verify dihedral fit before trusting score ranking."),
@@ -317,6 +475,9 @@ fn evaluate_single_pose_strain(
                 continue;
             }
             if g.adj[j].len() < 2 || g.adj[k].len() < 2 {
+                continue;
+            }
+            if is_terminal_symmetric_cap(&g, j, k) || is_terminal_symmetric_cap(&g, k, j) {
                 continue;
             }
             if bond_is_in_ring(&g, j, k) {
@@ -393,7 +554,7 @@ fn evaluate_single_pose_strain(
         }
         // Valence angles around non-ring atoms (ring angles naturally deviate in 3/4/5-membered rings)
         if !g.in_ring[j] && g.adj[j].len() >= 2 {
-            let ideal_ang = match g.hybrid[j] {
+            let ideal_ang = match effective_strain_hybrid(&g, j) {
                 1 => 180.0,
                 2 => 120.0,
                 _ => 109.5,
@@ -459,7 +620,8 @@ pub fn analyze_pose_strain(
         .unwrap_or_else(|| complex.summary.ligand_res.clone());
     let (total, tors_e, geom_e, clash_e, strained_cnt, torsions) =
         evaluate_single_pose_strain(&lig_atoms, complex.centroid);
-    let (badge, summary) = classify_trust_badge(total, strained_cnt);
+    let (badge, summary) =
+        classify_trust_badge(total, geom_e, clash_e, strained_cnt, torsions.len());
 
     let mut pose_summaries = Vec::new();
     pose_summaries.push(PoseStrainSummary {
@@ -483,8 +645,8 @@ pub fn analyze_pose_strain(
             atom.y = cand.centered_coords[i * 3 + 1];
             atom.z = cand.centered_coords[i * 3 + 2];
         }
-        let (ct, cte, cge, cce, csc, _) = evaluate_single_pose_strain(&cloned, complex.centroid);
-        let (cb, _) = classify_trust_badge(ct, csc);
+        let (ct, cte, cge, cce, csc, ctors) = evaluate_single_pose_strain(&cloned, complex.centroid);
+        let (cb, _) = classify_trust_badge(ct, cge, cce, csc, ctors.len());
         pose_summaries.push(PoseStrainSummary {
             pose_rank: cand.pose_rank,
             label: cand.label.clone(),
@@ -535,6 +697,38 @@ fn henderson_hasselbalch_fprot(ph: f64, pka: f64) -> f64 {
     1.0 / (1.0 + 10.0_f64.powf(ph - pka))
 }
 
+/// Checks whether aromatic atom `u` belongs to a 5-membered aromatic ring containing at least one other aromatic `N`.
+fn is_in_5_membered_imidazole_ring(g: &MolGraph, start: usize) -> bool {
+    if !g.is_aromatic[start] || g.elems[start] != "N" {
+        return false;
+    }
+    // DFS for simple 5-cycles through `start` made purely of aromatic atoms
+    let mut stack: Vec<(usize, Vec<usize>)> = vec![(start, vec![start])];
+    while let Some((cur, path)) = stack.pop() {
+        let len = path.len();
+        for &(nbr, _) in &g.adj[cur] {
+            if nbr == start && len == 5 {
+                // Must be a 5-membered aromatic ring with 2 aromatic N's separated by 1 C (imidazole/benzimidazole/triazole)
+                // and must have an ionizable/tautomeric N-H site (at least one aromatic N with implicit_h >= 1 or 2-atom N-C-N in a 5-ring).
+                let arom_ns: Vec<usize> = path
+                    .iter()
+                    .copied()
+                    .filter(|&a| g.elems[a] == "N" && g.is_aromatic[a])
+                    .collect();
+                let has_nh_tautomer = arom_ns.iter().any(|&a| g.implicit_h[a] >= 1);
+                if arom_ns.len() == 2 && has_nh_tautomer {
+                    return true;
+                }
+            } else if len < 5 && g.is_aromatic[nbr] && !path.contains(&nbr) {
+                let mut next = path.clone();
+                next.push(nbr);
+                stack.push((nbr, next));
+            }
+        }
+    }
+    false
+}
+
 fn detect_ligand_ionizable_sites(
     lig_atoms: &[ParsedAtom],
     g: &MolGraph,
@@ -573,13 +767,22 @@ fn detect_ligand_ionizable_sites(
                 });
                 continue;
             }
-            // Amidine / Guanidine: sp2 C bonded to >=2 non-amide nitrogens
-            let n_nbrs: Vec<usize> = g.adj[i]
+            // Amidine / Guanidine: sp2 non-carbonyl C bonded to >=2 non-amide nitrogens (strictly excludes ureas/thioureas!)
+            let has_term_o_or_s = g.adj[i]
                 .iter()
-                .filter(|&&(nbr, _)| g.elems[nbr] == "N" && !g.is_aromatic[nbr])
-                .map(|&(nbr, _)| nbr)
+                .any(|&(nbr, _)| matches!(g.elems[nbr].as_str(), "O" | "S") && g.adj[nbr].len() == 1);
+            let n_nbrs: Vec<(usize, u8)> = g.adj[i]
+                .iter()
+                .copied()
+                .filter(|&(nbr, _)| g.elems[nbr] == "N" && !g.is_aromatic[nbr])
                 .collect();
-            if !g.is_aromatic[i] && n_nbrs.len() >= 2 {
+            let has_c_dbl_n = n_nbrs.iter().any(|&(_, ord)| ord >= 2);
+            if !g.is_aromatic[i]
+                && !has_term_o_or_s
+                && !is_carbonyl_carbon(g, i)
+                && n_nbrs.len() >= 2
+                && (has_c_dbl_n || n_nbrs.len() >= 3)
+            {
                 sites.push(DetectedIonizable {
                     owner: "ligand".to_string(),
                     site_label: format!("Ligand {name} (Amidine/Guanidine)"),
@@ -595,44 +798,71 @@ fn detect_ligand_ionizable_sites(
             }
         }
 
-        // 2. Nitrogen sites: aliphatic amine, sulfonamide, pyridine, imidazole/benzimidazole, lactam
+        // 2. Nitrogen sites: aliphatic amine, primary/secondary sulfonamide, pyridine, 5-ring imidazole, NH-lactam
         if e == "N" {
             let bonded_carbonyl = g.adj[i].iter().any(|&(nbr, _)| is_carbonyl_carbon(g, nbr));
             let bonded_sulfonyl = g.adj[i].iter().any(|&(nbr, _)| is_sulfonyl_sulfur(g, nbr));
+            let has_multiple_bond = g.adj[i].iter().any(|&(_, ord)| ord >= 2);
 
             if bonded_sulfonyl {
-                sites.push(DetectedIonizable {
-                    owner: "ligand".to_string(),
-                    site_label: format!("Ligand {name} (Sulfonamide)"),
-                    group_type: "sulfonamide".to_string(),
-                    pka: 8.2,
-                    is_base: false,
-                    is_tautomer: false,
-                    ligand_atom_idx: Some(g.heavy_indices[i]),
-                    pocket_res_key: None,
-                    coords: crystal,
-                });
-            } else if bonded_carbonyl && g.in_ring[i] {
-                sites.push(DetectedIonizable {
-                    owner: "ligand".to_string(),
-                    site_label: format!("Ligand {name} (Lactam/Lactim Tautomer)"),
-                    group_type: "lactam_tautomer".to_string(),
-                    pka: 7.4,
-                    is_base: false,
-                    is_tautomer: true,
-                    ligand_atom_idx: Some(g.heavy_indices[i]),
-                    pocket_res_key: None,
-                    coords: crystal,
-                });
-            } else if !bonded_carbonyl && !g.is_aromatic[i] {
-                // Check if aniline (attached to aromatic C) vs basic aliphatic / piperazine amine
-                let on_arom = g.adj[i].iter().any(|&(nbr, _)| g.is_aromatic[nbr]);
-                if on_arom {
+                // Only primary (-SO2NH2, deg=1) and secondary (-SO2NHR, deg=2) sulfonamides have an ionizable N-H proton!
+                if g.adj[i].len() <= 2 {
+                    let pka = if g.adj[i].len() == 1 { 9.0 } else { 8.2 };
                     sites.push(DetectedIonizable {
                         owner: "ligand".to_string(),
-                        site_label: format!("Ligand {name} (Aniline/Arylamine)"),
-                        group_type: "pyridine".to_string(),
-                        pka: 4.8,
+                        site_label: format!("Ligand {name} (Sulfonamide)"),
+                        group_type: "sulfonamide".to_string(),
+                        pka,
+                        is_base: false,
+                        is_tautomer: false,
+                        ligand_atom_idx: Some(g.heavy_indices[i]),
+                        pocket_res_key: None,
+                        coords: crystal,
+                    });
+                }
+            } else if bonded_carbonyl && g.in_ring[i] {
+                // Lactam/lactim tautomerism requires an NH proton (deg == 2); tertiary cyclic amides (deg == 3) cannot tautomerize.
+                if g.adj[i].len() == 2 {
+                    sites.push(DetectedIonizable {
+                        owner: "ligand".to_string(),
+                        site_label: format!("Ligand {name} (Lactam/Lactim Tautomer)"),
+                        group_type: "lactam_tautomer".to_string(),
+                        pka: 7.4,
+                        is_base: false,
+                        is_tautomer: true,
+                        ligand_atom_idx: Some(g.heavy_indices[i]),
+                        pocket_res_key: None,
+                        coords: crystal,
+                    });
+                }
+            } else if !bonded_carbonyl
+                && !g.is_aromatic[i]
+                && !has_multiple_bond
+                && g.formal_charge[i] <= 0
+            {
+                // Must be sp3 single-bonded N (strictly excludes nitriles -C#N, imines C=N, and nitro groups)
+                let on_arom = g.adj[i].iter().any(|&(nbr, _)| g.is_aromatic[nbr]);
+                let is_imine_like = g.adj[i].len() == 2
+                    && g.adj[i].iter().any(|&(nbr, _)| {
+                        !g.is_aromatic[nbr]
+                            && g.elems[nbr] == "C"
+                            && g.hybrid[nbr] == 2
+                            && g.adj[nbr].len() == 3
+                            && norm3(sub3(g.coords[i], g.coords[nbr])) <= 1.38
+                    });
+                if on_arom || is_imine_like {
+                    sites.push(DetectedIonizable {
+                        owner: "ligand".to_string(),
+                        site_label: format!(
+                            "Ligand {name} ({})",
+                            if is_imine_like { "Imine N" } else { "Aniline/Arylamine" }
+                        ),
+                        group_type: if is_imine_like {
+                            "pyridine".to_string()
+                        } else {
+                            "aniline".to_string()
+                        },
+                        pka: 4.6,
                         is_base: true,
                         is_tautomer: false,
                         ligand_atom_idx: Some(g.heavy_indices[i]),
@@ -660,17 +890,13 @@ fn detect_ligand_ionizable_sites(
                         coords: crystal,
                     });
                 }
-            } else if g.is_aromatic[i] && g.adj[i].len() == 2 {
-                // Check if part of an imidazole-like 5-membered ring (2 N's separated by 1 aromatic C)
-                let shares_c_with_arom_n = g.adj[i].iter().any(|&(c, _)| {
-                    g.elems[c] == "C"
-                        && g.is_aromatic[c]
-                        && g.adj[c].iter().any(|&(n2, _)| n2 != i && g.elems[n2] == "N" && g.is_aromatic[n2])
-                });
-                if shares_c_with_arom_n {
+            } else if g.is_aromatic[i] && g.adj[i].len() == 2 && g.implicit_h[i] == 0 {
+                // Only true 5-membered imidazole/benzimidazole rings have pKa ~6.7 & NH tautomerism;
+                // 6-membered pyrimidine/quinazoline rings are very weak bases (pKa ~1.5-3.5, neutral at pH 7.4).
+                if is_in_5_membered_imidazole_ring(g, i) {
                     sites.push(DetectedIonizable {
                         owner: "ligand".to_string(),
-                        site_label: format!("Ligand {name} (Imidazole/Pyrimidine N)"),
+                        site_label: format!("Ligand {name} (Imidazole N)"),
                         group_type: "imidazole".to_string(),
                         pka: 6.7,
                         is_base: true,
@@ -680,25 +906,46 @@ fn detect_ligand_ionizable_sites(
                         coords: crystal,
                     });
                 } else {
-                    sites.push(DetectedIonizable {
-                        owner: "ligand".to_string(),
-                        site_label: format!("Ligand {name} (Pyridine N)"),
-                        group_type: "pyridine".to_string(),
-                        pka: 5.3,
-                        is_base: true,
-                        is_tautomer: false,
-                        ligand_atom_idx: Some(g.heavy_indices[i]),
-                        pocket_res_key: None,
-                        coords: crystal,
+                    let shares_c_with_arom_n = g.adj[i].iter().any(|&(c, _)| {
+                        g.elems[c] == "C"
+                            && g.is_aromatic[c]
+                            && g.adj[c]
+                                .iter()
+                                .any(|&(n2, _)| n2 != i && g.elems[n2] == "N" && g.is_aromatic[n2])
                     });
+                    if shares_c_with_arom_n {
+                        sites.push(DetectedIonizable {
+                            owner: "ligand".to_string(),
+                            site_label: format!("Ligand {name} (Pyrimidine/Quinazoline N)"),
+                            group_type: "pyrimidine".to_string(),
+                            pka: 2.5,
+                            is_base: true,
+                            is_tautomer: false,
+                            ligand_atom_idx: Some(g.heavy_indices[i]),
+                            pocket_res_key: None,
+                            coords: crystal,
+                        });
+                    } else {
+                        sites.push(DetectedIonizable {
+                            owner: "ligand".to_string(),
+                            site_label: format!("Ligand {name} (Pyridine N)"),
+                            group_type: "pyridine".to_string(),
+                            pka: 5.3,
+                            is_base: true,
+                            is_tautomer: false,
+                            ligand_atom_idx: Some(g.heavy_indices[i]),
+                            pocket_res_key: None,
+                            coords: crystal,
+                        });
+                    }
                 }
             }
         }
 
-        // 3. Phenol OH: terminal O on aromatic C
+        // 3. Phenol OH: terminal SINGLE-bonded O on aromatic C (strictly excludes pyridone/pyrimidone C=O!)
         if e == "O" && g.adj[i].len() == 1 {
-            let nbr = g.adj[i][0].0;
-            if g.is_aromatic[nbr] && g.elems[nbr] == "C" {
+            let (nbr, ord) = g.adj[i][0];
+            if ord == 1 && g.is_aromatic[nbr] && g.elems[nbr] == "C" {
                 sites.push(DetectedIonizable {
                     owner: "ligand".to_string(),
                     site_label: format!("Ligand {name} (Phenol OH)"),

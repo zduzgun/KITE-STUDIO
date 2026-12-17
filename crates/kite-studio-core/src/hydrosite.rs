@@ -171,9 +171,9 @@ fn evaluate_water_thermodynamics(
             hbond_energy -= 4.4;
             hbond_count += 1;
             partners.push((d, format!("{} (metal)", pa.res_label)));
-        } else if pa.is_polar && (2.35..=3.65).contains(&d) {
-            // Distance-weighted directional H-bond (optimal ~2.85 Å, smooth tail to 3.65 Å)
-            let gauss = (-((d - 2.85) / 0.58).powi(2)).exp();
+        } else if pa.is_polar && (2.40..=3.40).contains(&d) {
+            // Distance-weighted directional H-bond (optimal ~2.85 Å, smooth tail to 3.40 Å matching probe grid)
+            let gauss = (-((d - 2.85) / 0.50).powi(2)).exp();
             let strength = if pa.is_charged { 3.15 } else { 2.55 } * gauss;
             hbond_energy -= strength;
             hbond_count += 1;
@@ -210,7 +210,7 @@ fn evaluate_water_thermodynamics(
     let delta_h_ww = lost_ww_hbonds * 1.08;
 
     // Net enthalpy ΔH = ΔH_sw (protein H-bonds + steric) + ΔH_ww (desolvation of water from bulk)
-    let dispersion = -(total_near * 0.11).min(1.55);
+    let dispersion = -(total_near * 0.06).min(0.90);
     let delta_h = hbond_energy + dispersion + lj_steric + delta_h_ww;
 
     // Inhomogeneous solvation entropy penalty (-TΔS >= 0):

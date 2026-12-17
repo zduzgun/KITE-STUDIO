@@ -14,10 +14,10 @@ use crate::analysis::resolve_active_ligand;
 use crate::surface::vdw_radius;
 use crate::{CoreError, StudioCore};
 
-const PROBE_SMALL: f32 = 1.35; // solvent/drug minimum clearance above vdW surface (A)
-const PROBE_MAX_CLEARANCE: f32 = 5.4; // upper distance from protein surface for pocket voxels
+const PROBE_SMALL: f32 = 1.15; // solvent/drug minimum clearance above vdW surface (A); preserves tight cavities like T4L L99A
+const PROBE_MAX_CLEARANCE: f32 = 4.4; // upper distance from protein surface for pocket voxels (prevents solvent-groove bleed)
 const RAY_MAX_DIST: f32 = 12.5; // burial ray length (A)
-const MIN_BURIAL_AXES: u8 = 5; // minimum protein-sandwiched axes out of 13 to qualify as pocket
+const MIN_BURIAL_AXES: u8 = 6; // minimum protein-sandwiched axes out of 13 (canonical LIGSITE threshold)
 
 /// The 13 unique grid directions (each tested in `+d` and `-d` = 26 rays, LIGSITE algorithm).
 const RAY_DIRS: [[isize; 3]; 13] = [
@@ -88,7 +88,6 @@ pub(crate) fn discover_pockets_from_atoms(
     if atoms.len() < 20 {
         return Vec::new();
     }
-    let h = spacing.clamp(0.8, 1.5);
     let mut bmin = [f32::INFINITY; 3];
     let mut bmax = [f32::NEG_INFINITY; 3];
     for a in atoms {
@@ -98,6 +97,11 @@ pub(crate) fn discover_pockets_from_atoms(
         }
     }
     let pad = 3.5_f32;
+    let max_span = (bmax[0] - bmin[0])
+        .max(bmax[1] - bmin[1])
+        .max(bmax[2] - bmin[2]);
+    // Adapt grid spacing smoothly for huge multimeric receptors (>175 A) so no region is ever truncated.
+    let h = spacing.clamp(0.8, 1.5).max((max_span + 2.0 * pad) / 176.0);
     let origin = [bmin[0] - pad, bmin[1] - pad, bmin[2] - pad];
     let nx = (((bmax[0] - bmin[0] + 2.0 * pad) / h).ceil() as usize + 1).clamp(4, 180);
     let ny = (((bmax[1] - bmin[1] + 2.0 * pad) / h).ceil() as usize + 1).clamp(4, 180);
@@ -280,32 +284,44 @@ pub(crate) fn discover_pockets_from_atoms(
     for comp in components {
         let volume = (comp.len() as f32) * voxel_vol;
         let mut csum = [0.0_f64; 3];
+        let mut wsum = 0.0_f64;
         let mut pmin = [f32::INFINITY; 3];
         let mut pmax = [f32::NEG_INFINITY; 3];
         let mut burial_sum = 0.0_f64;
-        let mut pts: Vec<([f32; 3], f32)> = Vec::with_capacity(comp.len());
+        let mut pts: Vec<([f32; 3], f32, u8)> = Vec::with_capacity(comp.len());
+        let max_bur = comp.iter().map(|c| c.4).max().unwrap_or(MIN_BURIAL_AXES);
+        let core_bur_floor = max_bur.saturating_sub(2).max(MIN_BURIAL_AXES);
 
         for &(ix, iy, iz, ds, bur) in &comp {
             let x = origin[0] + (ix as f32) * h;
             let y = origin[1] + (iy as f32) * h;
             let z = origin[2] + (iz as f32) * h;
-            csum[0] += f64::from(x);
-            csum[1] += f64::from(y);
-            csum[2] += f64::from(z);
+            let b_frac = f64::from(bur) / 13.0;
+            // Weight pocket center strongly toward the deeply enclosed binding core (prevents drift into shallow solvent lobes)
+            let w = if bur >= core_bur_floor {
+                b_frac.powi(4) * f64::from(ds.clamp(0.8, 2.8))
+            } else {
+                0.05 * b_frac.powi(4)
+            };
+            csum[0] += f64::from(x) * w;
+            csum[1] += f64::from(y) * w;
+            csum[2] += f64::from(z) * w;
+            wsum += w;
             pmin[0] = pmin[0].min(x);
             pmin[1] = pmin[1].min(y);
             pmin[2] = pmin[2].min(z);
             pmax[0] = pmax[0].max(x);
             pmax[1] = pmax[1].max(y);
             pmax[2] = pmax[2].max(z);
-            burial_sum += f64::from(bur) / 13.0;
-            pts.push(([x, y, z], ds));
+            burial_sum += b_frac;
+            pts.push(([x, y, z], ds, bur));
         }
         let nf = comp.len() as f64;
+        let denom = wsum.max(1e-9);
         let center = [
-            (csum[0] / nf) as f32,
-            (csum[1] / nf) as f32,
-            (csum[2] / nf) as f32,
+            (csum[0] / denom) as f32,
+            (csum[1] / denom) as f32,
+            (csum[2] / denom) as f32,
         ];
         let grid_box_size = [
             (pmax[0] - pmin[0] + 6.0).clamp(14.0, 36.0),
@@ -314,10 +330,14 @@ pub(crate) fn discover_pockets_from_atoms(
         ];
         let enclosure = (burial_sum / nf) as f32;
 
-        // Extract greedy non-overlapping representative alpha-spheres (largest clearance first)
-        pts.sort_by(|a, b| b.1.total_cmp(&a.1));
+        // Extract greedy non-overlapping representative alpha-spheres (deepest burial & clearance first)
+        pts.sort_by(|a, b| {
+            let sa = (f32::from(a.2) / 13.0) * 1.4 + a.1.min(3.2) * 0.35;
+            let sb = (f32::from(b.2) / 13.0) * 1.4 + b.1.min(3.2) * 0.35;
+            sb.total_cmp(&sa)
+        });
         let mut alpha_spheres: Vec<PocketAlphaSphere> = Vec::new();
-        for &(pt, ds) in &pts {
+        for &(pt, ds, _) in &pts {
             if alpha_spheres.len() >= 40 {
                 break;
             }
