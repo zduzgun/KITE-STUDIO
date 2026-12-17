@@ -41,7 +41,7 @@
 
 ## Quick Start
 
-> **Note:** Release `v0.3.0` — download cross-platform desktop installers from GitHub Releases or build from a cloned checkout below (Windows x64 verified on hardware; Linux and macOS artifacts remain unvalidated on physical hardware).
+> **Note:** Release `v0.3.1` — download cross-platform desktop installers from GitHub Releases or build from a cloned checkout below (Windows x64 verified on hardware; Linux and macOS artifacts remain unvalidated on physical hardware).
 
 ### 1. Clone & Launch Desktop App
 
@@ -181,7 +181,7 @@ npm run tauri -- dev
 
 ## 2D Pocket Interaction Gallery
 
-KITE Studio generates 2D ligand–pocket diagrams without a Python or cheminformatics runtime (`crates/kite-studio-core/src/diagram2d.rs` + `packages/ui/src/diagram2d.js`), using template-based ring/scaffold layout (stereo wedges, bridged cages, and large macrocycles remain known `v0.3.0` layout constraints). All exports include an opaque white plate for legibility across light and dark themes and offer five customizable pastel palettes inspired by scientific illustration conventions (no journal endorsement implied).
+KITE Studio generates 2D ligand–pocket diagrams without a Python or cheminformatics runtime (`crates/kite-studio-core/src/diagram2d.rs` + `packages/ui/src/diagram2d.js`), using template-based ring/scaffold layout (stereo wedges, bridged cages, and large macrocycles remain known `v0.3.1` layout constraints). All exports include an opaque white plate for legibility across light and dark themes and offer five customizable pastel palettes inspired by scientific illustration conventions (no journal endorsement implied).
 
 <p align="center">
   <a href="docs/assets/diagrams/2HYY_imatinib_2d.svg">
@@ -279,7 +279,7 @@ For cover-grade structural figures requiring **Oren-Nayar `Diffuse Roughness` + 
 
 ---
 
-## Where KITE Studio Fits & Known Limitations (`v0.3.0`)
+## Where KITE Studio Fits & Known Limitations (`v0.3.1`)
 
 | Workflow Need | Recommended Tool |
 | --- | --- |
@@ -288,9 +288,9 @@ For cover-grade structural figures requiring **Oren-Nayar `Diffuse Roughness` + 
 | GUI workflow with bundled AutoDock Vina | **PyRx** |
 | **Permissively licensed desktop workbench linking multi-protein docking &rarr; contact inspection &rarr; 2D diagram &rarr; WebGPU/Cycles figure &rarr; streaming MD preview &rarr; AI Co-Pilot** | **KITE Studio** |
 
-**Not in `v0.3.0`:** In-process Python scripting API, full quantum-mechanical DFT/ab-initio or alchemical FEP+ dynamics, `.trr` / `.psf` / AMBER NetCDF trajectory readers, or hardware ray-tracing (`DXR`/`RTX`) acceleration (WebGPU compute path tracing only). (Bundled AutoDock Vina `v1.2.7` handles built-in docking via `fetch:vina`, while optional GPU 3-CNN and Boltz-2 affinity ensembles use external `kite` / `kite-apex-plus-aff` executables.)
+**Not in `v0.3.1`:** In-process Python scripting API, full quantum-mechanical DFT/ab-initio or alchemical FEP+ dynamics, `.trr` / `.psf` / AMBER NetCDF trajectory readers, or hardware ray-tracing (`DXR`/`RTX`) acceleration (WebGPU compute path tracing only). (Bundled AutoDock Vina `v1.2.7` handles built-in docking via `fetch:vina`, while optional GPU 3-CNN and Boltz-2 affinity ensembles use external `kite` / `kite-apex-plus-aff` executables.)
 
-**Scientific Validation (`v0.3.0`):** Full 5-stage cross-validation benchmarks against **RDKit `2026.09.3`**, **wwPDB Validation XML** (`30` X-ray complexes), **C++ FreeSASA**, **PLIP `3.0.2`**, **MDTraj `1.11.2`** (`3 × 1,001` GROMACS trajectories), and **Biopython `1.89`** — plus calibration of all 4 exploratory discovery modules — are documented with exact reproduction commands in [`docs/08_SCIENTIFIC_VALIDATION_REPORT.md`](docs/08_SCIENTIFIC_VALIDATION_REPORT.md).
+**Scientific Validation (`v0.3.1`):** Full 5-stage cross-validation benchmarks against **RDKit `2026.09.3`**, **wwPDB Validation XML** (`30` X-ray complexes), **C++ FreeSASA**, **PLIP `3.0.2`**, **MDTraj `1.11.2`** (`3 × 1,001` GROMACS trajectories), and **Biopython `1.89`** — plus calibration of all 4 exploratory discovery modules — are documented with exact reproduction commands in [`docs/08_SCIENTIFIC_VALIDATION_REPORT.md`](docs/08_SCIENTIFIC_VALIDATION_REPORT.md).
 
 ---
 
@@ -399,7 +399,7 @@ npm run audit:licenses
 
 ---
 
-## Platform Status & Roadmap (`v0.3.0`)
+## Platform Status & Roadmap (`v0.3.1`)
 
 | Platform | Desktop Build | Tabs 1 / 2 / 4 | Tab 3 (WebGPU + OIDN) | Verification Status |
 | --- | --- | --- | --- | --- |
@@ -421,7 +421,7 @@ If you use KITE Studio in academic work, please cite [`CITATION.cff`](CITATION.c
   title   = {KITE Studio: Open-Source Molecular Docking, Boltz-2 GPU Affinity, 2D/3D Structural Analysis, MD Trajectory, and WebGPU/Cycles Rendering Workbench},
   author  = {D{\"u}zg{\"u}n, Zekeriya},
   year    = {2026},
-  version = {0.3.0},
+  version = {0.3.1},
   license = {Apache-2.0},
   url     = {https://github.com/zduzgun/KITE-STUDIO}
 }

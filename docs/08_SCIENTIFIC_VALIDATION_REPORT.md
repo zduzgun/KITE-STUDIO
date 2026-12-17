@@ -1,7 +1,7 @@
-# KITE Studio v0.3.0 — Comprehensive Scientific Validation & Parity Report
+# KITE Studio v0.3.1 — Comprehensive Scientific Validation & Parity Report
 
 - **Date:** 2026-12-17
-- **Software Version:** KITE Studio `v0.3.0` (Zero-GPL Pure-Rust Scientific Core: `crates/kite-studio-core`, `crates/kite-md`, `crates/kite-proto`)
+- **Software Version:** KITE Studio `v0.3.1` (Zero-GPL Pure-Rust Scientific Core: `crates/kite-studio-core`, `crates/kite-md`, `crates/kite-proto`)
 - **Validation Scope:** 5 independent quantitative validation stages spanning **MedChem descriptors**, **X-ray electron density validation**, **molecular surface SASA & protein–ligand interactions**, **GROMACS MD trajectory analysis & 3D superposition**, and **4 exploratory drug-discovery modules**.
 - **Governance & Licensing:** 100% Apache-2.0 / MIT / BSD / ISC dependency tree (`0` GPL/LGPL/AGPL across Cargo and npm). Every validated subsystem is guarded by permanent offline Rust integration parity suites running on every GitHub Actions CI push (Linux & Windows).
 

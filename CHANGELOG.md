@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-17
+
+### Scientific Validation & Calibration (5-Stage Cross-Validation Parity)
+Full 5-stage cross-validation report, before/after benchmarks, and reproduction commands are published in [`docs/08_SCIENTIFIC_VALIDATION_REPORT.md`](docs/08_SCIENTIFIC_VALIDATION_REPORT.md).
+
+### Added
+- **Permanent Offline Scientific Parity Suites (CI-Guarded on Linux & Windows):** Added [`medchem_rdkit_parity.rs`](crates/kite-studio-core/tests/medchem_rdkit_parity.rs) (`60` FDA drugs vs RDKit `2026.09.3`), [`sasa_interactions_parity.rs`](crates/kite-studio-core/tests/sasa_interactions_parity.rs) (C++ FreeSASA & PLIP `3.0.2`), [`md_scientific_parity.rs`](crates/kite-md/tests/md_scientific_parity.rs) (MDTraj `1.11.2` DSSP/Rg + analytical PCA/DCCM/Kabsch/PBC), [`superpose_scientific_parity.rs`](crates/kite-studio-core/tests/superpose_scientific_parity.rs) (Biopython `1.89` SO(3)/TM-score), and [`discovery_scientific_parity.rs`](crates/kite-studio-core/tests/discovery_scientific_parity.rs) (Pocket Hunter, Trust Shield, Mutation Lab, HydroSite), alongside 5 `#[ignore]` external gold benchmark harnesses.
+- **Open-Core / Apache-2.0 Governance (`CLA.md`, `.github/pull_request_template.md`):** Added Apache-style Contributor License Agreement, PR checklist template, and explicit `Beta` badges across exploratory discovery panels.
+
+### Changed
+- **MedChem 2D/3D Descriptors (`crates/kite-studio-core/src/medchem.rs`):** Upgraded 3D bond-order perception, full 68-type Wildman–Crippen (1999) `cLogP`, and Ertl (2000) `TPSA` to achieve `60/60` exact formula & aromatic ring match, `cLogP` MAE `0.0000` (`r = 1.00000`), `TPSA` MAE `0.0000 Å²` (`r = 1.00000`), and MW MAE `0.0010 Da` vs official RDKit `2026.09.3`.
+- **Density Studio Real-Space Calibration (`crates/kite-studio-core/src/density.rs`):** Upgraded to 5-Gaussian Cromer–Mann (`e⁻/Å³`) atomic form factors, native CCP4/MRC grid sampling with periodic wrap, crystal environment + metal/water/altloc modeling, pocket-protein `(a, b)` calibration, and honest `LDS` (*Local Density Support*) labeling — achieving RSCC Med `|Δ| = 0.0145` (`r = 0.8615`), RSR Med `|Δ| = 0.0370` (`r = 0.7589`), `EDIAm ↔ LDS` Spearman `ρ = 0.9109`, and `30/30` (100%) decoy shift/flip discrimination across `30` X-ray complexes (`0.90–3.42 Å`) vs official wwPDB Validation XML.
+- **192-Point SASA & PLIP-Calibrated Interactions (`surface.rs`, `lib.rs`, `kite-md/src/interactions.rs`):** Upgraded Shrake–Rupley SASA quadrature to `192` Fibonacci points (`0.11%` median error, `r = 0.999999` vs C++ FreeSASA; buried `ΔSASA` `1.14%`, `r = 0.998814`) and connected `medchem::build_mol_graph` into interaction perception (`Hydrophobic F1: 0.532 → 0.903`, `Pi-Stacking F1: 0.824 → 0.897`, `H-Bond F1: 0.742 → 0.800` / `0.952` recall, `Salt Bridge F1: 0.435 → 0.741` / `0.909` recall, `Halogen 6/6 = 100%`, `Metal 1.000` vs PLIP `3.0.2`).
+- **HydroSite Static Honesty Guard & Contrast Calibration (`hydrosite.rs`):** Restricted static `crystal_probe_grid` mode to strictly unitless frustration scores (`site_score ∈ [-1, +1]`, zero `kcal/mol` claims outside explicit-solvent MD-GIST) and harmonized H-bond/dispersion weights (`66.7%` `≤ 1.5 Å` / `87.5%` `≤ 2.0 Å` zero-HOH blind tight-water recall; structural vs hydrophobic-displaced separation `Δ = +0.682`, `+71%`).
+
+### Fixed
+- **Kabsch–Sander DSSP & COM PBC Unwrapping (`crates/kite-md/src/{dssp.rs, analysis.rs}`):** Fixed reversed antiparallel wide-pair β-bridge H-bond direction, added β-bulge ladder merging and canonical priority order (`DSSP Q3: 91.5–93.0% → 98.91–99.53%` [mean `99.20%`], `Q8: 99.14%` vs MDTraj `1.11.2` across `3 × 1,001` GROMACS frames), and anchored whole-molecule PBC unwrapping to the protein Cα centroid (`gmx trjconv -pbc mol -center`, drifting ligand RMSD `r: 0.696–0.898 → 0.956–0.959`).
+- **Pocket Hunter Adaptive Grid & Cryptic Cavity Recovery (`pockets.rs`):** Eliminated large-multimer grid truncation (`>175 Å`, fixing `2HU4`), tightened LIGSITE enclosure (`6/13` axes, `1.15–4.4 Å`) with burial-core weighted centroids — raising full-ASU Top-3 `DCA ≤ 4 Å` from `46.7% → 80.0%` (target-chain Top-1 `83.3%`, Top-3 `86.7%`, Top-3 overlap `≥ 25%` `93.3%`) and recovering T4L L99A (`3HTB`) at `0.57 Å`.
+- **Trust Shield Tetrahedral Sulfonyls & pH 7.4 Organic Chemistry (`trust_shield.rs`):** Fixed tetrahedral `S(=O)2`/`P(=O)` geometry (`109.5°`, `S–N 1.63 Å`), CSD/MMFF94 torsion barriers and size-aware badges (`15/30 → 0/30` false `high_strain` alerts on clean X-ray crystals; `30/30` clashed decoy rejection), and 5 protonation rules (urea≠amidine, 6-ring pyrimidine≠5-ring imidazole, tertiary sulfonamide/lactam, nitrile/imine, aromatic carbonyl → `30/30` exact pH `7.4` formal charge parity vs RDKit CCD SMARTS).
+- **Mutation Lab Vina Polarity (`mutation.rs`):** Excluded fluorine (`F`) from Vina H-bond atoms per Trott & Olson (2010) (`20`-AA `CA–CB` max err `0.0274 Å`, self-mutation `0.000000 kcal/mol`, clinical gatekeepers `T315I +2.33`, `T670I +2.87`, `T790M +0.73`).
+
+### Removed
+- **Living `.html` Export:** Removed the experimental `Living .html` topbar button and `livingFigureExport.js` module to keep publication exports focused on `.png`, `.svg`, `.glb`, and `.kiteproj`.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added
