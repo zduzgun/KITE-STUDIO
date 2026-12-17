@@ -462,11 +462,11 @@ Optional enterprise support, custom integrations, and managed deployment service
 
 ### Trademark
 
-The Apache-2.0 software license does not grant rights to use `KITE`, `KITE Studio`, `KITE Apex`, `KITE Affinity`, or `AssayHub` names, logos, or branding beyond reasonable nominative attribution permitted by applicable law and Section 6 of the license. See [`TRADEMARK_POLICY.md`](TRADEMARK_POLICY.md).
+The Apache-2.0 software license does not grant rights to use `KITE` or `KITE Studio` names, logos, or branding beyond reasonable nominative attribution permitted by applicable law and Section 6 of the license. See [`TRADEMARK.md`](TRADEMARK.md).
 
 ## Governance & Contributing
 
-- **License & Trademarks:** [Apache License, Version 2.0](LICENSE) · [`TRADEMARK_POLICY.md`](TRADEMARK_POLICY.md) · [`TRADEMARK.md`](TRADEMARK.md)
+- **License & Trademarks:** [Apache License, Version 2.0](LICENSE) · [`TRADEMARK.md`](TRADEMARK.md)
 - **Contributor License Agreement & DCO (`git commit -s`):** [`CLA.md`](CLA.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)
 - **Citation Metadata, Notices & Changelog:** [`CITATION.cff`](CITATION.cff) · [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) · [`CHANGELOG.md`](CHANGELOG.md)
 

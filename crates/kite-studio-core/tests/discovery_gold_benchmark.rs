@@ -300,9 +300,9 @@ fn make_clashed_ligand_coords(lig_atoms: &[kite_studio_core::ParsedAtom]) -> Vec
 #[test]
 #[ignore]
 fn run_discovery_30_complex_gold_benchmark() {
-    let scratch_root = PathBuf::from(
-        r"C:\Users\Zekeriya\.gemini\antigravity\brain\d9395a5f-d249-45db-8e95-f243e1670778\scratch",
-    );
+    let scratch_root = PathBuf::from(std::env::var("KITE_DISCOVERY_BENCH_DIR").expect(
+        "Set KITE_DISCOVERY_BENCH_DIR to benchmark scratch directory containing density_benchmark/manifest_30.json and sasa_inter_bench/filtered_pdbs",
+    ));
     let manifest_path = scratch_root.join("density_benchmark").join("manifest_30.json");
     let filt_dir = scratch_root.join("sasa_inter_bench").join("filtered_pdbs");
     let out_dir = scratch_root.join("discovery_bench");

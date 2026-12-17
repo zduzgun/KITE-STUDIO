@@ -85,4 +85,4 @@ Corporate / Institutional CLA Confirmation Template:
 
 ---
 
-> *Notice:* This CLA is adapted from standard Apache Software Foundation ICLA/CCLA open-source contribution terms for the KITE Studio project. Trademark rights remain separately governed by [`TRADEMARK_POLICY.md`](TRADEMARK_POLICY.md) and [`TRADEMARK.md`](TRADEMARK.md).
+> *Notice:* This CLA is adapted from standard Apache Software Foundation ICLA/CCLA open-source contribution terms for the KITE Studio project. Trademark rights remain separately governed by [`TRADEMARK.md`](TRADEMARK.md).

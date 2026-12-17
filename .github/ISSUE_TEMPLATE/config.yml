@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Report
+    url: https://github.com/zduzgun/KITE-STUDIO/blob/main/SECURITY.md
+    about: Please report security issues privately per SECURITY.md rather than opening a public issue.
+  - name: Scientific Validation Report
+    url: https://github.com/zduzgun/KITE-STUDIO/blob/main/docs/08_SCIENTIFIC_VALIDATION_REPORT.md
+    about: Inspect our 5-stage cross-validation benchmarks against RDKit, wwPDB, FreeSASA, PLIP, MDTraj, and Biopython.

@@ -54,7 +54,7 @@ On Windows PowerShell 5.1, replace `&&` with `;` and invoke npm via `cmd /c npm 
 - **Open-Source Apache-2.0 Core:** KITE Studio is licensed under the [Apache License, Version 2.0](LICENSE) with **zero GPL-only dependencies**.
 - **Contributor License Agreement (`CLA.md`):** Before any external Pull Request can be merged, Contributors must agree to the [**KITE Studio Contributor License Agreement (`CLA.md`)**](CLA.md) (non-exclusive copyright and patent license grant; You retain copyright ownership of Your Contributions while keeping KITE Studio permanently Zero-GPL and legally clean for both Apache-2.0 releases and optional open-core commercial/enterprise extensions). Corporate/institutional contributors may execute the CCLA confirmation template in [`CLA.md`](CLA.md).
 - **Developer Certificate of Origin (DCO 1.1):** In addition to the CLA checkbox in the Pull Request template, all commits must be signed off with `git commit -s` (`Signed-off-by: Your Name <email>`) in accordance with [developercertificate.org](https://developercertificate.org/).
-- **Trademarks:** All contributions remain subject to [`TRADEMARK_POLICY.md`](TRADEMARK_POLICY.md), [`TRADEMARK.md`](TRADEMARK.md), and Apache-2.0 Section 6; repository branding and official KITE Studio icons are reserved for unmodified official releases.
+- **Trademarks:** All contributions remain subject to [`TRADEMARK.md`](TRADEMARK.md) and Apache-2.0 Section 6; repository branding and official KITE Studio icons are reserved for unmodified official releases.
 
 ## Submitting Changes
 
