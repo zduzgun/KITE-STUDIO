@@ -1,6 +1,7 @@
 export * from './workbench.js';
 export * from './diagram2d.js';
 export * from './mdCharts.js';
+export * from './mdAdvancedCharts.js';
 export * from './affinityCharts.js';
 export * from './welcomeScenes.js';
 export * from './panels/sideViewHud.js';

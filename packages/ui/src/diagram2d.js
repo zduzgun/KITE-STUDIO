@@ -510,6 +510,30 @@ export function renderInteractionDiagram2dSvg(report, options = {}) {
   const activeFilter = options.activeFilter || null;
   const selectedResidueKey = options.selectedResidueKey || null;
   const labelConfig = options.labelConfig || { format: 'title3_num' };
+  const mdOccupancyRaw = options.mdOccupancyMap || null;
+  const getMdOccForRes = (resKey) => {
+    if (!mdOccupancyRaw || !resKey) return null;
+    const k = String(resKey).toUpperCase();
+    return mdOccupancyRaw instanceof Map ? mdOccupancyRaw.get(k) || null : mdOccupancyRaw[k] || null;
+  };
+  const hasMdOcc = Boolean(
+    mdOccupancyRaw &&
+      ((mdOccupancyRaw instanceof Map && mdOccupancyRaw.size > 0) ||
+        (typeof mdOccupancyRaw === 'object' && Object.keys(mdOccupancyRaw).length > 0))
+  );
+  const formatOccSuffix = (occ, styleKey) => {
+    if (!occ) return '';
+    let pct = occ.anyPct;
+    if (styleKey === 'hbond' && occ.hbondPct > 0) pct = occ.hbondPct;
+    else if (styleKey === 'hydro' && occ.hydrophobicPct > 0) pct = occ.hydrophobicPct;
+    else if (styleKey === 'salt' && occ.saltPct > 0) pct = occ.saltPct;
+    else if (styleKey === 'pipi' && occ.piPct > 0) pct = occ.piPct;
+    else if (styleKey === 'halogen' && occ.halogenPct > 0) pct = occ.halogenPct;
+    else if (styleKey === 'metal' && occ.metalPct > 0) pct = occ.metalPct;
+    else if (styleKey === 'water' && occ.waterPct > 0) pct = occ.waterPct;
+    const rounded = Math.round(Number(pct || 0));
+    return rounded >= 1 ? ` · ${rounded}%` : '';
+  };
   const rootDims = isExport
     ? `width="${width}" height="${height}" style="background:${theme.paper};display:block;"`
     : `width="100%" style="background:${theme.paper};border:1px solid ${theme.border};border-radius:8px;height:auto;display:block;"`;
@@ -727,7 +751,10 @@ export function renderInteractionDiagram2dSvg(report, options = {}) {
     const uy = outDy / outLen;
     const tx = -uy;
     const ty = ux;
-    const pillW = Math.max(54, r.formatted.length * 7.8 + 16);
+    const resOcc = hasMdOcc ? getMdOccForRes(r.key) : null;
+    const resOccRounded = resOcc ? Math.round(Number(resOcc.anyPct || 0)) : 0;
+    const pillPlainText = resOccRounded >= 1 ? `${r.formatted} ${resOccRounded}%` : r.formatted;
+    const pillW = Math.max(54, pillPlainText.length * 7.6 + 16);
     const pillH = 22;
     const labelCandidates = [
       { cx: r.ca.x + ux * 24, cy: r.ca.y + uy * 24, w: pillW, h: pillH, penalty: 0 },
@@ -756,7 +783,7 @@ export function renderInteractionDiagram2dSvg(report, options = {}) {
       pendingContactDraws.push({ r, c, chPal, isDimmed });
     }
 
-    const resSummary = `${r.formatted} · ${primary ? kindFullName(primaryStyle) : 'Contact'} ${Number(r.min_distance_angstrom || 0).toFixed(2)} Å`;
+    const resSummary = `${r.formatted}${resOccRounded >= 1 ? ` (${resOccRounded}% MD)` : ''} · ${primary ? kindFullName(primaryStyle) : 'Contact'} ${Number(r.min_distance_angstrom || 0).toFixed(2)} Å`;
     const targetAtomIdx = primary?.ligand_atom_index ?? '';
 
     let sidechainGeometryHtml = '';
@@ -848,7 +875,7 @@ export function renderInteractionDiagram2dSvg(report, options = {}) {
       `<g transform="translate(${fmtNum(resBox.cx)},${fmtNum(resBox.cy)})">` +
       selRing +
       `<rect x="${fmtNum(-pillW * 0.5)}" y="-11" width="${fmtNum(pillW)}" height="22" rx="11" fill="#ffffff" stroke="${isSelected ? '#0b63ce' : caStroke}" stroke-width="${isSelected ? '2' : '1.3'}" />` +
-      `<text y="4" text-anchor="middle" font-size="12" font-weight="700" fill="${theme.text}">${escapeXml(r.formatted)}</text>` +
+      `<text y="4" text-anchor="middle" font-size="12" font-weight="700" fill="${theme.text}">${escapeXml(r.formatted)}${resOccRounded >= 1 ? `<tspan dx="4" font-size="10.5" font-weight="700" fill="#0b63ce">${resOccRounded}%</tspan>` : ''}</text>` +
       `</g>` +
       `</g>`
     );
@@ -1031,23 +1058,43 @@ export function renderInteractionDiagram2dSvg(report, options = {}) {
 
     const showDist = isPinned || distanceMode === 'all' || (distanceMode === 'polar' && styleKey !== 'hydro');
     if (showDist) {
-      const distStr = Number(c.distance_angstrom || 0).toFixed(1);
-      const tw = Math.max(26, distStr.length * 7.2 + 8);
-      const th = 16;
-      const cands = [];
-      for (const tFrac of [0.44, 0.32, 0.56, 0.22, 0.68]) {
-        const bx = startPt.x + (tgt.x - startPt.x) * tFrac;
-        const by = startPt.y + (tgt.y - startPt.y) * tFrac;
-        const tPen = Math.abs(tFrac - 0.44) * 8;
-        cands.push(
-          { cx: bx + cnx * 10, cy: by + cny * 10, w: tw, h: th, penalty: tPen + 0 },
-          { cx: bx - cnx * 10, cy: by - cny * 10, w: tw, h: th, penalty: tPen + 0.5 },
-          { cx: bx, cy: by, w: tw, h: th, penalty: tPen + 2 },
-          { cx: bx + cnx * 18, cy: by + cny * 18, w: tw, h: th, penalty: tPen + 3 },
-          { cx: bx - cnx * 18, cy: by - cny * 18, w: tw, h: th, penalty: tPen + 3 }
-        );
+      const baseDistStr = Number(c.distance_angstrom || 0).toFixed(1);
+      const occ = hasMdOcc ? getMdOccForRes(r.key) : null;
+      const occSuffix = formatOccSuffix(occ, styleKey);
+      const fullDistStr = `${baseDistStr}${occSuffix}`;
+      const buildDistCands = (tw) => {
+        const th = 16;
+        const cands = [];
+        for (const tFrac of [0.44, 0.32, 0.56, 0.22, 0.68]) {
+          const bx = startPt.x + (tgt.x - startPt.x) * tFrac;
+          const by = startPt.y + (tgt.y - startPt.y) * tFrac;
+          const tPen = Math.abs(tFrac - 0.44) * 8;
+          cands.push(
+            { cx: bx + cnx * 10, cy: by + cny * 10, w: tw, h: th, penalty: tPen + 0 },
+            { cx: bx - cnx * 10, cy: by - cny * 10, w: tw, h: th, penalty: tPen + 0.5 },
+            { cx: bx, cy: by, w: tw, h: th, penalty: tPen + 2 },
+            { cx: bx + cnx * 18, cy: by + cny * 18, w: tw, h: th, penalty: tPen + 3 },
+            { cx: bx - cnx * 18, cy: by - cny * 18, w: tw, h: th, penalty: tPen + 3 },
+            { cx: bx + cnx * 26, cy: by + cny * 26, w: tw, h: th, penalty: tPen + 4.5 },
+            { cx: bx - cnx * 26, cy: by - cny * 26, w: tw, h: th, penalty: tPen + 4.5 }
+          );
+        }
+        return cands;
+      };
+      let distStr = fullDistStr;
+      let tw = Math.max(26, distStr.length * 6.9 + 8);
+      let bestDist = findBestBoxWithOverlap(buildDistCands(tw), placedBoxes, 28, width - 28, 14, 304);
+      if (bestDist.overlap > 0 && occSuffix && !isPinned) {
+        // Fallback to compact MD % badge on very short/crowded pocket bonds so occupancy stays readable.
+        const compactStr = occSuffix.replace(/^\s*·\s*/, '');
+        const compactTw = Math.max(26, compactStr.length * 6.9 + 8);
+        const compactBest = findBestBoxWithOverlap(buildDistCands(compactTw), placedBoxes, 28, width - 28, 14, 304);
+        if (compactBest.overlap < bestDist.overlap) {
+          distStr = compactStr;
+          tw = compactTw;
+          bestDist = compactBest;
+        }
       }
-      const bestDist = findBestBoxWithOverlap(cands, placedBoxes, 28, width - 28, 14, 304);
       if (bestDist.overlap === 0 || isPinned) {
         const dBox = bestDist.box;
         placedBoxes.push(dBox);
@@ -1536,7 +1583,7 @@ export function renderInteractionDiagram2dSvg(report, options = {}) {
     chainEntries.push({ ch, pal });
   }
   const chainLegendParts = [];
-  let metaRightText = 'Dist: Å';
+  let metaRightText = hasMdOcc ? 'Dist: Å · MD %' : 'Dist: Å';
   if (hiddenCount > 0) {
     metaRightText += ` · +${hiddenCount} ${hiddenCount === 1 ? 'contact' : 'contacts'}`;
   }

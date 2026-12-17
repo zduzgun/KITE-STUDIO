@@ -8,7 +8,10 @@ use kite_proto::{
     MdHBondOccupancy, MdMetalCoordinationSeries, MdMetalDonorOccupancy, MdRmsfPoint,
 };
 
+use crate::dssp::DsspTimelineAccum;
+use crate::dynamics::compute_dynamics_suite;
 use crate::error::MdError;
+use crate::interactions::InteractionTimelineAccum;
 use crate::topology::{AtomRole, MdTopology};
 use crate::trajectory::TrajectoryIndex;
 
@@ -87,6 +90,12 @@ fn min_image_shift(diff: [f64; 3], box_mat: &[f32; 9], inv: &[[f64; 3]; 3]) -> [
         -(s0 * f64::from(box_mat[1]) + s1 * f64::from(box_mat[4]) + s2 * f64::from(box_mat[7])),
         -(s0 * f64::from(box_mat[2]) + s1 * f64::from(box_mat[5]) + s2 * f64::from(box_mat[8])),
     ]
+}
+
+pub(crate) fn min_image_shift_for_box(diff: [f64; 3], box_mat: Option<[f32; 9]>) -> Option<[f64; 3]> {
+    let bm = box_mat?;
+    let inv = invert_3x3(&bm)?;
+    Some(min_image_shift(diff, &bm, &inv))
 }
 
 /// Unwraps contiguous chains/ligands across periodic box boundaries and centers molecules around the receptor anchor.
@@ -857,6 +866,25 @@ pub fn analyze_trajectory(
 
     let mut frames_out = Vec::with_capacity(frame_indices.len());
     let mut pos_in_list = 0usize;
+    let mut sid_accum = InteractionTimelineAccum::new(topo, &ref_solute, frame_indices.len());
+    let mut hbond_res_flags = vec![false; topo.residues.len()];
+    let mut metal_res_flags = vec![false; topo.residues.len()];
+
+    // Faz B accumulators: aligned Cα coordinates (for PCA/FEL, GROMOS Clustering, DCCM) & DSSP timeline
+    let ca_res_indices: Vec<usize> = res_ca_refs.iter().map(|&(ri, _)| ri).collect();
+    let mut ca_frames: Vec<Vec<f32>> = if req.compute_advanced_dynamics && ca_res_indices.len() >= 3 {
+        Vec::with_capacity(frame_indices.len())
+    } else {
+        Vec::new()
+    };
+    let mut dyn_frame_indices: Vec<usize> = Vec::with_capacity(frame_indices.len());
+    let mut dyn_frame_times: Vec<f32> = Vec::with_capacity(frame_indices.len());
+    let mut dssp_accum = if req.compute_advanced_dynamics {
+        Some(DsspTimelineAccum::new(topo, frame_indices.len()))
+    } else {
+        None
+    };
+    let total_target_frames = frame_indices.len();
 
     let mut sum_bb_rmsd = 0.0f64;
     let mut max_bb_rmsd = 0.0f32;
@@ -877,48 +905,6 @@ pub fn analyze_trajectory(
     traj.stream_frames(&frame_indices, |raw| {
         let mut coords = topo.slice_solute_coords(&raw.coords_angstrom)?;
         unwrap_pbc_solute_coords(topo, &mut coords, raw.box_angstrom);
-        if !fit_indices.is_empty() {
-            kabsch_transform_in_place(&ref_solute, &mut coords, fit_indices);
-        }
-
-        let bb_rmsd = compute_rmsd_subset(&ref_solute, &coords, rmsd_backbone_indices).unwrap_or(0.0);
-        let lig_rmsd = compute_rmsd_subset(&ref_solute, &coords, &topo.ligand_indices);
-        let rg = compute_mass_weighted_rg_subset(&coords, rg_indices, &solute_masses);
-
-        sum_bb_rmsd += f64::from(bb_rmsd);
-        max_bb_rmsd = max_bb_rmsd.max(bb_rmsd);
-        if let Some(lr) = lig_rmsd {
-            sum_lig_rmsd += f64::from(lr);
-            max_lig_rmsd = max_lig_rmsd.max(lr);
-            lig_rmsd_count += 1;
-        }
-        sum_rg += f64::from(rg);
-
-        for &(ri, rref) in &res_ca_refs {
-            if let Some(ca) = topo.residues[ri].ca_solute_idx {
-                let o = ca * 3;
-                let dx = f64::from(coords[o]) - rref[0];
-                let dy = f64::from(coords[o + 1]) - rref[1];
-                let dz = f64::from(coords[o + 2]) - rref[2];
-                res_dx_sum[ri][0] += dx;
-                res_dx_sum[ri][1] += dy;
-                res_dx_sum[ri][2] += dz;
-                res_dx2_sum[ri] += dx * dx + dy * dy + dz * dz;
-            }
-        }
-
-        let (total_sasa, buried_sasa) = if sasa_mask[pos_in_list] {
-            let (ts, bs) = compute_protein_sasa_pair(topo, &coords, 1.4);
-            sum_sasa += f64::from(ts);
-            sasa_count += 1;
-            if let Some(b) = bs {
-                sum_buried += f64::from(b);
-                buried_count += 1;
-            }
-            (Some(ts), bs)
-        } else {
-            (None, None)
-        };
 
         let passes_md_hbond_geom = |ai: usize, bi: usize, frame_coords: &[f32]| -> bool {
             let (da, aa) = md_atom_da_flags(ai);
@@ -956,7 +942,9 @@ pub fn analyze_trajectory(
             (da && ab && check_dir(ai, bi)) || (db && aa && check_dir(bi, ai))
         };
 
-        // H-bond count + occupancy
+        // H-bond count + occupancy (rigid-body invariant: computed on unwrapped PBC frame before Kabsch)
+        hbond_res_flags.fill(false);
+        metal_res_flags.fill(false);
         let mut hbond_count = 0u32;
         if has_lig_polar {
             for &pi in &topo.protein_polar_indices {
@@ -969,6 +957,9 @@ pub fn analyze_trajectory(
                     let d2 = dx * dx + dy * dy + dz * dz;
                     if d2 <= hbond_cut2 && passes_md_hbond_geom(pi, li, &coords) {
                         hbond_count += 1;
+                        if let Some(ri) = sid_accum.residue_index_for_atom(pi) {
+                            hbond_res_flags[ri] = true;
+                        }
                         let entry = hbond_accum.entry((pi, li)).or_insert((0.0, 0));
                         entry.0 += f64::from(d2.sqrt());
                         entry.1 += 1;
@@ -1006,11 +997,13 @@ pub fn analyze_trajectory(
             }
         }
 
-        // Metal coordination tracking
+        // Metal coordination tracking (also marks protein residues bridging metal <-> ligand for SID)
         let mut metal_coord_total = 0u32;
         for (mi, &m_idx) in topo.metal_indices.iter().enumerate() {
             let mo = m_idx * 3;
             let mut cn = 0u32;
+            let mut metal_touches_lig = false;
+            let mut metal_prot_residues: Vec<usize> = Vec::new();
             for &di in &candidate_donors {
                 let d_o = di * 3;
                 let dx = coords[mo] - coords[d_o];
@@ -1020,6 +1013,11 @@ pub fn analyze_trajectory(
                 if d2 <= metal_cut2 {
                     let dist = d2.sqrt();
                     cn += 1;
+                    if topo.solute_atoms[di].role == AtomRole::Ligand {
+                        metal_touches_lig = true;
+                    } else if let Some(ri) = sid_accum.residue_index_for_atom(di) {
+                        metal_prot_residues.push(ri);
+                    }
                     let entry = metal_donor_accum[mi]
                         .entry(di)
                         .or_insert((0.0, f32::INFINITY, 0.0, 0));
@@ -1029,9 +1027,92 @@ pub fn analyze_trajectory(
                     entry.3 += 1;
                 }
             }
+            if metal_touches_lig {
+                for ri in metal_prot_residues {
+                    metal_res_flags[ri] = true;
+                }
+            }
             metal_cn_series[mi].push(cn);
             metal_coord_total += cn;
         }
+
+        // Maestro-SID 7-class per-residue interaction timeline & water bridges (same unwrapped PBC box frame as raw coords)
+        if sid_accum.is_enabled() {
+            sid_accum.record_frame(
+                topo,
+                &coords,
+                &raw.coords_angstrom,
+                raw.box_angstrom,
+                &hbond_res_flags,
+                &metal_res_flags,
+            );
+        }
+
+        if !fit_indices.is_empty() {
+            kabsch_transform_in_place(&ref_solute, &mut coords, fit_indices);
+        }
+
+        let bb_rmsd = compute_rmsd_subset(&ref_solute, &coords, rmsd_backbone_indices).unwrap_or(0.0);
+        let lig_rmsd = compute_rmsd_subset(&ref_solute, &coords, &topo.ligand_indices);
+        let rg = compute_mass_weighted_rg_subset(&coords, rg_indices, &solute_masses);
+
+        sum_bb_rmsd += f64::from(bb_rmsd);
+        max_bb_rmsd = max_bb_rmsd.max(bb_rmsd);
+        if let Some(lr) = lig_rmsd {
+            sum_lig_rmsd += f64::from(lr);
+            max_lig_rmsd = max_lig_rmsd.max(lr);
+            lig_rmsd_count += 1;
+        }
+        sum_rg += f64::from(rg);
+
+        let mut ca_frame_vec = if req.compute_advanced_dynamics && ca_res_indices.len() >= 3 {
+            Vec::with_capacity(ca_res_indices.len() * 3)
+        } else {
+            Vec::new()
+        };
+        for &(ri, rref) in &res_ca_refs {
+            if let Some(ca) = topo.residues[ri].ca_solute_idx {
+                let o = ca * 3;
+                let dx = f64::from(coords[o]) - rref[0];
+                let dy = f64::from(coords[o + 1]) - rref[1];
+                let dz = f64::from(coords[o + 2]) - rref[2];
+                res_dx_sum[ri][0] += dx;
+                res_dx_sum[ri][1] += dy;
+                res_dx_sum[ri][2] += dz;
+                res_dx2_sum[ri] += dx * dx + dy * dy + dz * dz;
+                if req.compute_advanced_dynamics && ca_res_indices.len() >= 3 {
+                    ca_frame_vec.push(coords[o]);
+                    ca_frame_vec.push(coords[o + 1]);
+                    ca_frame_vec.push(coords[o + 2]);
+                }
+            }
+        }
+        if !ca_frame_vec.is_empty() {
+            ca_frames.push(ca_frame_vec);
+            dyn_frame_indices.push(raw.frame_index);
+            dyn_frame_times.push(raw.time_ps);
+        }
+        if let Some(dssp) = dssp_accum.as_mut() {
+            dssp.record_frame(
+                raw.frame_index,
+                raw.time_ps,
+                &coords,
+                pos_in_list + 1 >= total_target_frames,
+            );
+        }
+
+        let (total_sasa, buried_sasa) = if sasa_mask[pos_in_list] {
+            let (ts, bs) = compute_protein_sasa_pair(topo, &coords, 1.4);
+            sum_sasa += f64::from(ts);
+            sasa_count += 1;
+            if let Some(b) = bs {
+                sum_buried += f64::from(b);
+                buried_count += 1;
+            }
+            (Some(ts), bs)
+        } else {
+            (None, None)
+        };
 
         frames_out.push(MdFrameMetricPoint {
             frame_index: raw.frame_index,
@@ -1143,6 +1224,25 @@ pub fn analyze_trajectory(
         })
         .collect();
 
+    let dynamics = if req.compute_advanced_dynamics && !ca_frames.is_empty() {
+        compute_dynamics_suite(
+            topo,
+            &ca_res_indices,
+            &dyn_frame_indices,
+            &dyn_frame_times,
+            &ca_frames,
+            req.cluster_cutoff_angstrom,
+            req.fel_temperature_k,
+        )
+    } else {
+        crate::dynamics::DynamicsOutput {
+            pca_fel: None,
+            clustering: None,
+            dccm: None,
+        }
+    };
+    let dssp_timeline = dssp_accum.and_then(|d| d.finalize());
+
     Ok(MdAnalysisReport {
         session_id: session_id.to_string(),
         align_mode: req.align_mode,
@@ -1165,6 +1265,11 @@ pub fn analyze_trajectory(
         rmsf,
         hbonds,
         metals,
+        interaction_timeline: sid_accum.finalize(),
+        pca_fel: dynamics.pca_fel,
+        clustering: dynamics.clustering,
+        dccm: dynamics.dccm,
+        dssp_timeline,
     })
 }
 
@@ -1258,6 +1363,106 @@ pub fn export_md_csv(
                 }
             }
             "contacts"
+        }
+        MdExportKind::InteractionTimeline => {
+            out.push_str(
+                "residue_key,chain,res_seq,res_name,code1,any_contact_pct,total_fraction,dominant_kind,hbond_pct,hydrophobic_pct,salt_bridge_pct,pi_stacking_pct,halogen_bond_pct,metal_pct,water_bridge_pct,mean_min_distance_angstrom\r\n",
+            );
+            if let Some(tl) = &report.interaction_timeline {
+                for r in &tl.residues {
+                    let dom = format!("{:?}", r.dominant_kind).to_ascii_lowercase();
+                    let _ = write!(
+                        out,
+                        "{},{},{},{},{},{:.2},{:.4},{},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.3}\r\n",
+                        csv_escape(&r.residue_key),
+                        csv_escape(&r.chain),
+                        r.res_seq,
+                        csv_escape(&r.res_name),
+                        csv_escape(&r.code1),
+                        r.any_contact_pct,
+                        r.total_fraction,
+                        dom,
+                        r.hbond_pct,
+                        r.hydrophobic_pct,
+                        r.salt_bridge_pct,
+                        r.pi_stacking_pct,
+                        r.halogen_bond_pct,
+                        r.metal_pct,
+                        r.water_bridge_pct,
+                        r.mean_min_distance_angstrom,
+                    );
+                }
+            }
+            "interaction_timeline"
+        }
+        MdExportKind::Pca => {
+            out.push_str("frame_index,time_ps,pc1_angstrom,pc2_angstrom,pc3_angstrom,cluster_id\r\n");
+            if let Some(pca) = &report.pca_fel {
+                for f in &pca.frames {
+                    let _ = write!(
+                        out,
+                        "{},{:.4},{:.4},{:.4},{:.4},{}\r\n",
+                        f.frame_index, f.time_ps, f.pc1, f.pc2, f.pc3, f.cluster_id
+                    );
+                }
+            }
+            "pca_fel"
+        }
+        MdExportKind::Clusters | MdExportKind::ClusterMedoidsPdb => {
+            out.push_str("cluster_id,size,population_pct,medoid_frame_index,medoid_time_ps,mean_intra_rmsd_angstrom\r\n");
+            if let Some(cl) = &report.clustering {
+                for c in &cl.clusters {
+                    let _ = write!(
+                        out,
+                        "{},{},{:.2},{},{:.4},{:.4}\r\n",
+                        c.cluster_id,
+                        c.size,
+                        c.population_pct,
+                        c.medoid_frame_index,
+                        c.medoid_time_ps,
+                        c.mean_intra_rmsd_angstrom
+                    );
+                }
+            }
+            "clusters"
+        }
+        MdExportKind::Dssp => {
+            out.push_str("frame_index,time_ps,helix_pct,sheet_pct,turn_pct,coil_pct\r\n");
+            if let Some(dssp) = &report.dssp_timeline {
+                for f in &dssp.frame_summaries {
+                    let _ = write!(
+                        out,
+                        "{},{:.4},{:.2},{:.2},{:.2},{:.2}\r\n",
+                        f.frame_index, f.time_ps, f.helix_pct, f.sheet_pct, f.turn_pct, f.coil_pct
+                    );
+                }
+            }
+            "dssp_timeline"
+        }
+        MdExportKind::Dccm => {
+            out.push_str("res_i_key,res_i_label,res_j_key,res_j_label,correlation\r\n");
+            if let Some(dccm) = &report.dccm {
+                for p in dccm
+                    .top_correlated
+                    .iter()
+                    .chain(dccm.top_anticorrelated.iter())
+                {
+                    let _ = write!(
+                        out,
+                        "{},{},{},{},{:.4}\r\n",
+                        csv_escape(&p.res_i_key),
+                        csv_escape(&p.res_i_label),
+                        csv_escape(&p.res_j_key),
+                        csv_escape(&p.res_j_label),
+                        p.corr
+                    );
+                }
+            }
+            "dccm_pairs"
+        }
+        MdExportKind::BindingEnergy => {
+            out.push_str("frame_index,time_ps,cluster_id,score_kcal_mol,cnn_score,cnn_affinity_pk\r\n");
+            "binding_energy"
         }
     };
 

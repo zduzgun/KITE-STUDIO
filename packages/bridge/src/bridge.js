@@ -320,6 +320,22 @@ export class KiteBridge {
     return this.transport.analyzeMdTrajectory(req);
   }
 
+  computeMdGeometrySeries(req) {
+    return this.transport.computeMdGeometrySeries(req);
+  }
+
+  scoreMdBindingEnergy(req) {
+    return this.transport.scoreMdBindingEnergy(req);
+  }
+
+  parseMdThermodynamics(req) {
+    return this.transport.parseMdThermodynamics(req);
+  }
+
+  compareMdReports(req) {
+    return this.transport.compareMdReports(req);
+  }
+
   exportMdCsv(sessionId, kind = MdExportKind.TimeSeries) {
     return this.transport.exportMdCsv(sessionId, kind);
   }

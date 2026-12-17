@@ -2,7 +2,9 @@ use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 use kite_proto::{
-    encode_trajectory_frame, MdAlignMode, MdAnalysisReport, MdAnalyzeRequest, MdSessionSummary,
+    encode_trajectory_frame, MdAlignMode, MdAnalysisReport, MdAnalyzeRequest,
+    MdBindingEnergyReport, MdBindingEnergyRequest, MdGeometrySeriesReport, MdGeometrySeriesRequest,
+    MdSessionSummary,
 };
 
 use crate::analysis::{
@@ -10,6 +12,8 @@ use crate::analysis::{
     kabsch_transform_in_place, unwrap_pbc_solute_coords,
 };
 use crate::error::MdError;
+use crate::interactions::{compute_geometry_series, suggest_geometry_presets};
+use crate::scoring::compute_binding_energy_builtin;
 use crate::topology::MdTopology;
 use crate::trajectory::{TrajectoryIndex, TrajectorySource};
 
@@ -96,8 +100,32 @@ impl MdSession {
         strip_solvent: bool,
         ligand_res: Option<&str>,
     ) -> Result<Self, MdError> {
+        Self::open_files_with_options(
+            session_id,
+            topology_path,
+            trajectory_path,
+            strip_solvent,
+            ligand_res,
+            None,
+        )
+    }
+
+    /// Opens a topology + trajectory file pair from disk with optional active-site water retention.
+    pub fn open_files_with_options(
+        session_id: String,
+        topology_path: &Path,
+        trajectory_path: Option<&Path>,
+        strip_solvent: bool,
+        ligand_res: Option<&str>,
+        keep_pocket_waters_angstrom: Option<f32>,
+    ) -> Result<Self, MdError> {
         let traj_target = trajectory_path.unwrap_or(topology_path);
-        let topology = MdTopology::from_file(topology_path, strip_solvent, ligand_res)?;
+        let topology = MdTopology::from_file_with_options(
+            topology_path,
+            strip_solvent,
+            ligand_res,
+            keep_pocket_waters_angstrom,
+        )?;
         let trajectory = TrajectoryIndex::open_path(traj_target)?;
         Self::finish_open(
             session_id,
@@ -139,8 +167,37 @@ impl MdSession {
         strip_solvent: bool,
         ligand_res: Option<&str>,
     ) -> Result<Self, MdError> {
-        let topology =
-            MdTopology::from_text(topology_filename, topology_text, strip_solvent, ligand_res)?;
+        Self::open_memory_with_options(
+            session_id,
+            topology_filename,
+            topology_text,
+            trajectory_filename,
+            trajectory_bytes,
+            strip_solvent,
+            ligand_res,
+            None,
+        )
+    }
+
+    /// Opens an in-memory MD session with optional active-site water retention.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_memory_with_options(
+        session_id: String,
+        topology_filename: &str,
+        topology_text: &str,
+        trajectory_filename: Option<&str>,
+        trajectory_bytes: Option<Vec<u8>>,
+        strip_solvent: bool,
+        ligand_res: Option<&str>,
+        keep_pocket_waters_angstrom: Option<f32>,
+    ) -> Result<Self, MdError> {
+        let topology = MdTopology::from_text_with_options(
+            topology_filename,
+            topology_text,
+            strip_solvent,
+            ligand_res,
+            keep_pocket_waters_angstrom,
+        )?;
         let traj = match (trajectory_filename, trajectory_bytes) {
             (Some(name), Some(bytes)) if !bytes.is_empty() => {
                 TrajectoryIndex::open_memory(name, Arc::new(bytes))?
@@ -261,7 +318,23 @@ impl MdSession {
             chain_ids: self.topology.chain_ids.clone(),
             ligand_res: self.topology.ligand_res.clone(),
             metal_labels: self.topology.metal_labels.clone(),
+            has_solvent_waters: !self.topology.water_oxygen_raw_indices.is_empty(),
+            geometry_presets: suggest_geometry_presets(&self.topology, &self.ref_solute_coords),
         }
+    }
+
+    /// Computes a custom Distance (2 atoms), Angle (3 atoms), or Dihedral (4 atoms) time series & histogram.
+    pub fn compute_geometry_series(
+        &self,
+        req: &MdGeometrySeriesRequest,
+    ) -> Result<MdGeometrySeriesReport, MdError> {
+        compute_geometry_series(
+            &self.session_id,
+            &self.topology,
+            &self.trajectory,
+            &self.ref_solute_coords,
+            req,
+        )
     }
 
     /// Emits canonical solute PDB records matching streamed coordinate indices `0..solute_atoms`.
@@ -426,6 +499,72 @@ impl MdSession {
         .map_err(MdError::from)
     }
 
+    /// Computes an empirical Vina binding energy curve across sampled MD frames or cluster medoids.
+    pub fn compute_binding_energy_builtin(
+        &self,
+        req: &MdBindingEnergyRequest,
+    ) -> Result<MdBindingEnergyReport, MdError> {
+        let last = self.last_report();
+        compute_binding_energy_builtin(
+            &self.session_id,
+            &self.topology,
+            &self.trajectory,
+            &self.ref_solute_coords,
+            req,
+            last.as_ref(),
+        )
+    }
+
+    /// Exports top GROMOS conformational cluster medoids as a multi-MODEL canonical PDB file.
+    pub fn export_cluster_medoids_pdb(
+        &self,
+        align_mode: MdAlignMode,
+        max_clusters: usize,
+    ) -> Result<(String, String, Vec<u8>), MdError> {
+        use std::fmt::Write as _;
+        let report = self.last_report().ok_or_else(|| {
+            MdError::InvalidInput("run trajectory analytics before exporting cluster medoids".to_string())
+        })?;
+        let clustering = report.clustering.as_ref().ok_or_else(|| {
+            MdError::InvalidInput("no GROMOS clustering results available in latest MD report".to_string())
+        })?;
+        if clustering.clusters.is_empty() {
+            return Err(MdError::InvalidInput("clustering produced zero clusters".to_string()));
+        }
+        let mut out = String::with_capacity(65536);
+        let _ = writeln!(
+            out,
+            "REMARK   1 KITE STUDIO GROMOS CLUSTER MEDOIDS (cutoff={:.2} A, clusters={})",
+            clustering.cutoff_angstrom,
+            clustering.clusters.len()
+        );
+        for c in clustering.clusters.iter().take(max_clusters.clamp(1, 10)) {
+            let _ = writeln!(
+                out,
+                "REMARK   2 MODEL {:>2}: Cluster #{}, pop={:.1}% ({} frames), frame={}, time={:.2} ps, intra_rmsd={:.2} A",
+                c.cluster_id,
+                c.cluster_id,
+                c.population_pct,
+                c.size,
+                c.medoid_frame_index + 1,
+                c.medoid_time_ps,
+                c.mean_intra_rmsd_angstrom
+            );
+            let _ = writeln!(out, "MODEL     {:>4}", c.cluster_id);
+            let snap = self.snapshot_pdb(c.medoid_frame_index, align_mode)?;
+            for line in snap.lines() {
+                if line.starts_with("ATOM") || line.starts_with("HETATM") || line.starts_with("TER") {
+                    out.push_str(line);
+                    out.push('\n');
+                }
+            }
+            out.push_str("ENDMDL\n");
+        }
+        out.push_str("END\n");
+        let filename = format!("{}_cluster_medoids.pdb", self.session_id);
+        Ok((filename, "chemical/x-pdb; charset=utf-8".to_string(), out.into_bytes()))
+    }
+
     /// Emits a full canonical PDB snapshot of `frame_index` for Studio Render or docking handoff.
     pub fn snapshot_pdb(
         &self,
@@ -506,6 +645,11 @@ END
             rmsf: Vec::new(),
             hbonds: Vec::new(),
             metals: Vec::new(),
+            interaction_timeline: None,
+            pca_fel: None,
+            clustering: None,
+            dccm: None,
+            dssp_timeline: None,
         };
 
         let sess = MdSession::open_detached(

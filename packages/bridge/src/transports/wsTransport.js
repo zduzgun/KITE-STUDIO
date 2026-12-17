@@ -15,6 +15,8 @@ import {
   normalizeBridgeError,
   normalizeDockingSpec,
   normalizeMdAnalyzeRequest,
+  normalizeMdBindingEnergyRequest,
+  normalizeMdGeometrySeriesRequest,
   normalizeMeasureGeometryRequest,
   normalizeMultiProteinBatchSpec,
   normalizeSuperposeRequest,
@@ -702,15 +704,26 @@ export class WsTransport {
   }
 
   async openMdSession(req) {
+    const keepRaw = req?.keep_pocket_waters_angstrom ?? req?.keepPocketWatersAngstrom ?? null;
+    const keepPocket =
+      keepRaw != null && Number.isFinite(Number(keepRaw)) && Number(keepRaw) > 0
+        ? Number(keepRaw)
+        : null;
     return this._postJson('/api/md/open', {
       topology_path: String(req?.topology_path ?? req?.topologyPath ?? '').trim(),
       trajectory_path: req?.trajectory_path ?? req?.trajectoryPath ?? null,
       strip_solvent: req?.strip_solvent ?? req?.stripSolvent ?? true,
       ligand_res: req?.ligand_res ?? req?.ligandRes ?? null,
+      keep_pocket_waters_angstrom: keepPocket,
     });
   }
 
   async uploadMdSession(req) {
+    const keepRaw = req?.keep_pocket_waters_angstrom ?? req?.keepPocketWatersAngstrom ?? null;
+    const keepPocket =
+      keepRaw != null && Number.isFinite(Number(keepRaw)) && Number(keepRaw) > 0
+        ? Number(keepRaw)
+        : null;
     return this._postJson('/api/md/upload', {
       topology_filename: String(req?.topology_filename ?? req?.topologyFilename ?? 'topology.pdb'),
       topology_content: String(req?.topology_content ?? req?.topologyContent ?? ''),
@@ -718,6 +731,7 @@ export class WsTransport {
       trajectory_base64: req?.trajectory_base64 ?? req?.trajectoryBase64 ?? null,
       strip_solvent: req?.strip_solvent ?? req?.stripSolvent ?? true,
       ligand_res: req?.ligand_res ?? req?.ligandRes ?? null,
+      keep_pocket_waters_angstrom: keepPocket,
     });
   }
 
@@ -747,14 +761,31 @@ export class WsTransport {
     return this._postJson('/api/md/analyze', normalizeMdAnalyzeRequest(req));
   }
 
+  async computeMdGeometrySeries(req) {
+    return this._postJson('/api/md/geometry', normalizeMdGeometrySeriesRequest(req));
+  }
+
+  async scoreMdBindingEnergy(req) {
+    return this._postJson('/api/md/score-frames', normalizeMdBindingEnergyRequest(req));
+  }
+
+  async parseMdThermodynamics(req) {
+    return this._postJson('/api/md/thermodynamics', req || {});
+  }
+
+  async compareMdReports(req) {
+    return this._postJson('/api/md/compare', req || {});
+  }
+
   async exportMdCsv(sessionId, kind = MdExportKind.TimeSeries) {
     const k = Object.values(MdExportKind).includes(kind) ? kind : MdExportKind.TimeSeries;
     const buf = await this._getBuffer(
       `/api/md/sessions/${encodeURIComponent(sessionId)}/export/${encodeURIComponent(k)}`
     );
+    const isPdb = k === MdExportKind.ClusterMedoidsPdb;
     return {
-      filename: `${sessionId}_${k}.csv`,
-      mimeType: 'text/csv; charset=utf-8',
+      filename: isPdb ? `${sessionId}_cluster_medoids.pdb` : `${sessionId}_${k}.csv`,
+      mimeType: isPdb ? 'chemical/x-pdb; charset=utf-8' : 'text/csv; charset=utf-8',
       bytes: new Uint8Array(buf),
     };
   }

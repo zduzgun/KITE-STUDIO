@@ -20,7 +20,9 @@ use kite_proto::{
     DockingCapabilities, DockingJobResult,
     DockingJobSpec, DockingProgressEvent, GridBox, InteractionDiagram2dReport, InteractionRow,
     KiteErrorCode, LigandLibraryItem, LocalCliFlavor, MdAlignMode, MdAnalysisReport,
-    MdAnalyzeRequest, MdExportKind, MdOpenRequest, MdSessionSummary,
+    MdAnalyzeRequest, MdBindingEnergyReport, MdBindingEnergyRequest, MdComparisonReport,
+    MdComparisonRequest, MdExportKind, MdGeometrySeriesReport, MdGeometrySeriesRequest,
+    MdOpenRequest, MdSessionSummary, MdThermodynamicsReport, MdThermodynamicsRequest,
     MdUploadRequest, MeasureGeometryRequest, MeasurementResult, MolecularSurfaceRequest,
     MultiProteinBatchProgressEvent, MultiProteinBatchReport, MultiProteinBatchSpec,
     PendingApprovalSummary, PoseComparisonReport, PoseComparisonRequest, PrepConfig,
@@ -1650,16 +1652,22 @@ async fn pick_md_file(
     kind: String,
     window: tauri::WebviewWindow,
 ) -> Result<Option<String>, StructuredError> {
-    let is_traj = kind.trim().eq_ignore_ascii_case("trajectory");
+    let k = kind.trim().to_ascii_lowercase();
+    let is_traj = k == "trajectory";
+    let is_thermo = k == "thermodynamics" || k == "edr" || k == "xvg";
     let mut dialog = rfd::AsyncFileDialog::new()
         .set_parent(&window)
         .set_title(if is_traj {
             "Select MD Trajectory File"
+        } else if is_thermo {
+            "Select GROMACS Energy File (.edr / .xvg)"
         } else {
             "Select MD Topology File"
         });
     if is_traj {
         dialog = dialog.add_filter("MD Trajectories", &["xtc", "dcd", "pdb"]);
+    } else if is_thermo {
+        dialog = dialog.add_filter("GROMACS Energy / Grace", &["edr", "xvg"]);
     } else {
         dialog = dialog.add_filter("MD Topologies", &["gro", "pdb", "cif", "mmcif"]);
     }
@@ -1752,6 +1760,54 @@ async fn md_analyze_trajectory(
     tauri::async_runtime::spawn_blocking(move || core.analyze_md_trajectory(req))
         .await
         .map_err(|e| join_err_to_structured("MD analyze worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn md_geometry_series(
+    req: MdGeometrySeriesRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<MdGeometrySeriesReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.compute_md_geometry_series(req))
+        .await
+        .map_err(|e| join_err_to_structured("MD geometry worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn md_score_binding_energy(
+    req: MdBindingEnergyRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<MdBindingEnergyReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.score_md_binding_energy(req))
+        .await
+        .map_err(|e| join_err_to_structured("MD binding energy worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn md_parse_thermodynamics(
+    req: MdThermodynamicsRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<MdThermodynamicsReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.parse_md_thermodynamics(req))
+        .await
+        .map_err(|e| join_err_to_structured("MD thermodynamics worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn md_compare_reports(
+    req: MdComparisonRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<MdComparisonReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.compare_md_reports(req))
+        .await
+        .map_err(|e| join_err_to_structured("MD comparison worker join error", e))?
         .map_err(|e| e.to_structured_error())
 }
 
@@ -2628,6 +2684,10 @@ pub fn run() {
             md_get_topology_pdb,
             md_get_frame,
             md_analyze_trajectory,
+            md_geometry_series,
+            md_score_binding_energy,
+            md_parse_thermodynamics,
+            md_compare_reports,
             md_export_csv,
             md_snapshot_to_complex,
             get_interaction_diagram_2d,

@@ -25,17 +25,23 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kite_md::{export_md_csv, MdError, MdSession};
+use kite_md::{
+    compare_md_reports, export_md_csv, finalize_binding_energy_report, parse_thermodynamics_bytes,
+    parse_thermodynamics_file, MdError, MdSession,
+};
 use kite_proto::{
     encode_frame, encode_pose_frame, fnv1a32, ApexCalibrateRequest, ApexCalibrationReport,
     ApexCiteRequest, ApexCiteResponse, ApexDoctorReport, ApexDoctorRequest, ApexLicensesRequest,
-    ApexLicensesResponse, ApexScoreReport, ApexScoreRequest, ApexTypeRawReport,
+    ApexLicensesResponse, ApexScoreMode, ApexScoreReport, ApexScoreRequest, ApexTypeRawReport,
     ApexTypeRawRequest, ApexVerifyScoresReport, ApexVerifyScoresRequest, BatchDockingReport,
     BatchDockingSpec, BatchExportFormat, BatchProgressEvent, ComplexSequenceReport, ComplexSummary,
     DockingCapabilities, DockingJobResult, DockingJobSpec, DockingProgressEvent, FrameKind,
     GridBox, InteractionDiagram2dReport, InteractionKind, InteractionRow, KiteErrorCode,
-    LigandLibraryItem, MdAlignMode, MdAnalysisReport, MdAnalyzeRequest, MdExportKind,
-    MdOpenRequest, MdSessionSummary, MdUploadRequest, MeasureGeometryRequest, MeasurementResult,
+    LigandLibraryItem, MdAlignMode, MdAnalysisReport, MdAnalyzeRequest, MdBindingEnergyReport,
+    MdBindingEnergyRequest, MdBindingScoreEngine, MdComparisonReport, MdComparisonRequest,
+    MdExportKind, MdGeometrySeriesReport, MdGeometrySeriesRequest, MdOpenRequest, MdSessionSummary,
+    MdThermodynamicsReport, MdThermodynamicsRequest, MdUploadRequest, MeasureGeometryRequest,
+    MeasurementResult,
     MolecularSurfaceRequest, MultiProteinBatchProgressEvent, MultiProteinBatchReport,
     MultiProteinBatchSpec, PosePayload, PrepConfig, ProvenanceActor, ProvenanceEntry,
     ReceptorFormat, ReceptorPrepReport, ResolvedMatrixPlan, RuntimeManifest, StructuredError,
@@ -1934,12 +1940,13 @@ impl StudioCore {
             .map(PathBuf::from);
         let session_id = self.next_md_session_id(top_raw);
         let session = Arc::new(
-            MdSession::open_files(
+            MdSession::open_files_with_options(
                 session_id.clone(),
                 top_path,
                 traj_path_opt.as_deref(),
                 req.strip_solvent,
                 req.ligand_res.as_deref(),
+                req.keep_pocket_waters_angstrom,
             )
             .map_err(map_md_error)?,
         );
@@ -1970,7 +1977,7 @@ impl StudioCore {
         };
         let session_id = self.next_md_session_id(&req.topology_filename);
         let session = Arc::new(
-            MdSession::open_memory(
+            MdSession::open_memory_with_options(
                 session_id.clone(),
                 &req.topology_filename,
                 &req.topology_content,
@@ -1978,6 +1985,7 @@ impl StudioCore {
                 traj_bytes,
                 req.strip_solvent,
                 req.ligand_res.as_deref(),
+                req.keep_pocket_waters_angstrom,
             )
             .map_err(map_md_error)?,
         );
@@ -2046,7 +2054,91 @@ impl StudioCore {
         session.analyze(&req).map_err(map_md_error)
     }
 
-    /// Exports cached (or freshly computed) MD analysis tables as `(filename, mime, csv_bytes)`.
+    /// Computes a custom Distance (2 atoms), Angle (3 atoms), or Dihedral (4 atoms) time series & histogram.
+    pub fn compute_md_geometry_series(
+        &self,
+        req: MdGeometrySeriesRequest,
+    ) -> Result<MdGeometrySeriesReport, CoreError> {
+        let session = self.get_md_session(&req.session_id)?;
+        session.compute_geometry_series(&req).map_err(map_md_error)
+    }
+
+    /// Evaluates protein-ligand binding energy along sampled MD snapshots or GROMOS cluster medoids.
+    pub fn score_md_binding_energy(
+        &self,
+        req: MdBindingEnergyRequest,
+    ) -> Result<MdBindingEnergyReport, CoreError> {
+        let t0 = std::time::Instant::now();
+        let session = self.get_md_session(&req.session_id)?;
+        let mut base = session
+            .compute_binding_energy_builtin(&req)
+            .map_err(map_md_error)?;
+
+        if req.engine == MdBindingScoreEngine::KiteApex {
+            let mut scored_points = Vec::with_capacity(base.points.len());
+            for mut pt in base.points {
+                let snap = self.snapshot_md_frame_to_complex(
+                    &req.session_id,
+                    pt.frame_index,
+                    req.align_mode,
+                )?;
+                let score_res = self.run_apex_score(ApexScoreRequest {
+                    complex_id: snap.id.clone(),
+                    mode: ApexScoreMode::ScoreReference,
+                    ..Default::default()
+                });
+                if let Ok(mut reg) = self.registry.write() {
+                    reg.remove_receptor(&snap.id);
+                }
+                let apex_rep = score_res?;
+                if let Some(first) = apex_rep.poses.first() {
+                    pt.cnn_score = Some(first.cnn_score);
+                    pt.cnn_affinity_pk = Some(first.cnn_affinity_pk);
+                }
+                scored_points.push(pt);
+            }
+            base = finalize_binding_energy_report(
+                &req.session_id,
+                "KITE Apex 3-CNN + Vina Empirical",
+                scored_points,
+                t0.elapsed().as_millis().min(u128::from(u32::MAX)) as u32,
+            );
+        }
+        Ok(base)
+    }
+
+    /// Parses a GROMACS `.edr` (XDR binary) or `.xvg` (Grace text) thermodynamics file.
+    pub fn parse_md_thermodynamics(
+        &self,
+        req: MdThermodynamicsRequest,
+    ) -> Result<MdThermodynamicsReport, CoreError> {
+        if let Some(path_str) = req.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            return parse_thermodynamics_file(Path::new(path_str)).map_err(map_md_error);
+        }
+        if let Some(b64) = req
+            .content_base64
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let bytes = decode_base64_standard(b64)?;
+            let name = req.filename.as_deref().unwrap_or("energy.xvg");
+            return parse_thermodynamics_bytes(name, &bytes).map_err(map_md_error);
+        }
+        Err(CoreError::InvalidMdInput(
+            "either path or content_base64 must be provided for thermodynamics parsing".to_string(),
+        ))
+    }
+
+    /// Compares 2-8 MD analysis reports into an ensemble Mean ± SD envelope and per-residue ΔRMSF profile.
+    pub fn compare_md_reports(
+        &self,
+        req: MdComparisonRequest,
+    ) -> Result<MdComparisonReport, CoreError> {
+        compare_md_reports(&req).map_err(map_md_error)
+    }
+
+    /// Exports cached (or freshly computed) MD analysis tables as `(filename, mime, bytes)`.
     pub fn export_md_csv(
         &self,
         session_id: &str,
@@ -2062,6 +2154,11 @@ impl StudioCore {
                 })
                 .map_err(map_md_error)?,
         };
+        if kind == MdExportKind::ClusterMedoidsPdb {
+            return session
+                .export_cluster_medoids_pdb(report.align_mode, 5)
+                .map_err(map_md_error);
+        }
         Ok(export_md_csv(&report, kind))
     }
 

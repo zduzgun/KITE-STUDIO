@@ -46,6 +46,7 @@ import {
   renderMdRgSasaChartSvg,
   renderMdRmsdChartSvg,
   renderMdRmsfChartSvg,
+  renderMdSidChartSvg,
   updateMdChartCursor,
 } from './mdCharts.js';
 import {
@@ -71,6 +72,24 @@ import {
   renderMdStoryboardDockHtml,
   attachMdStoryboardPanel,
 } from './panels/mdStoryboardPanel.js';
+import {
+  renderMdGeometryDockHtml,
+  renderMd2dOccupancyDockHtml,
+  attachMdGeometryAnd2dPanels,
+} from './panels/mdGeometryPanel.js';
+import {
+  renderMdEnergyDockHtml,
+  renderMdCompareDockHtml,
+  attachMdAdvancedPanels,
+} from './panels/mdAdvancedPanels.js';
+import {
+  renderMdPcaFelChartSvg,
+  renderMdClustersChartSvg,
+  renderMdDccmChartSvg,
+  renderMdDsspChartSvg,
+  buildMdPublicationFigureSvg,
+  buildMdPublicationReportHtml,
+} from './mdAdvancedCharts.js';
 import {
   CARTOON_QUALITY_OPTIONS,
   CRYSTAL_LIGAND_STYLE_OPTIONS,
@@ -409,6 +428,12 @@ export function createWorkbenchUI({
   onMdPlayToggle,
   onMdPlaybackSettingsChange,
   onMdAnalyze,
+  onMdComputeGeometry,
+  onMdToggleRmsfHeatmap,
+  onMdRequest2dOccupancy,
+  onMdScoreBindingEnergy,
+  onMdLoadThermodynamics,
+  onMdCompareRuns,
   onMdExportCsv,
   onMdFocusResidue,
   onMdSnapshotToStudio,
@@ -2224,6 +2249,7 @@ export function createWorkbenchUI({
               <div class="kite-check-row" style="margin-top:8px;">
                 <label class="kite-check"><input id="md-strip-solvent" type="checkbox" checked /> <span>Strip SOL/ions</span></label>
                 <label class="kite-check"><input id="md-unwrap-pbc" type="checkbox" checked /> <span>Unwrap PBC</span></label>
+                <label class="kite-check" title="Retain water molecules within 5 Å of ligand in Frame 0 for 3D visualization"><input id="md-keep-pocket-waters" type="checkbox" /> <span>Keep pocket HOH (5 Å)</span></label>
               </div>
               <div class="kite-action-row" style="margin-top:10px;">
                 <button id="btn-md-open" class="kite-btn primary" type="button">Open Trajectory</button>
@@ -2274,6 +2300,14 @@ export function createWorkbenchUI({
                   <span>Metal Cutoff (Å)</span>
                   <input id="md-metal-cutoff" class="kite-text-input mono" type="number" min="1.8" max="4.5" step="0.1" value="2.8" />
                 </label>
+                <label class="kite-field">
+                  <span>Cluster Cutoff (Å)</span>
+                  <input id="md-cluster-cutoff" class="kite-text-input mono" type="number" min="0.2" max="10.0" step="0.1" value="1.5" />
+                </label>
+                <label class="kite-field">
+                  <span>FEL Temp (K)</span>
+                  <input id="md-fel-temp" class="kite-text-input mono" type="number" min="50" max="1000" step="10" value="300" />
+                </label>
               </div>
               <div class="kite-check-row" style="margin-top:8px;">
                 <label class="kite-check"><input id="md-compute-sasa" type="checkbox" checked /> <span>Shrake-Rupley SASA &amp; ΔSASA</span></label>
@@ -2322,7 +2356,14 @@ export function createWorkbenchUI({
                 <button id="btn-md-export-rmsf" class="kite-btn sm" type="button" disabled>RMSF .csv</button>
                 <button id="btn-md-export-hbonds" class="kite-btn sm" type="button" disabled>H-Bonds .csv</button>
                 <button id="btn-md-export-metals" class="kite-btn sm" type="button" disabled>Metals .csv</button>
+                <button id="btn-md-export-sid" class="kite-btn sm" type="button" disabled>SID Timeline .csv</button>
+                <button id="btn-md-export-medoids" class="kite-btn sm" type="button" disabled title="Export top GROMOS conformational cluster medoids as multi-MODEL PDB">Medoids .pdb</button>
+                <button id="btn-md-export-pca" class="kite-btn sm" type="button" disabled>PCA .csv</button>
+                <button id="btn-md-export-dssp" class="kite-btn sm" type="button" disabled>DSSP .csv</button>
                 <button id="btn-md-export-chart-svg" class="kite-btn sm" type="button" disabled>Active Chart .svg</button>
+                <button id="btn-md-export-pub-svg" class="kite-btn sm soft" type="button" disabled title="Composite 6-panel A–F publication vector figure">Pub Figure .svg</button>
+                <button id="btn-md-export-pub-png" class="kite-btn sm soft" type="button" disabled title="Composite 6-panel A–F 300 DPI PNG">Pub Figure .png</button>
+                <button id="btn-md-export-pub-html" class="kite-btn sm primary" type="button" disabled title="Self-contained printable HTML publication report">Pub Report .html</button>
               </div>
               <div class="kite-action-row" style="margin-top:8px;">
                 <button id="btn-md-send-studio" class="kite-btn primary sm" type="button" disabled>Send Frame to Studio Render</button>
@@ -2383,6 +2424,12 @@ export function createWorkbenchUI({
               <div class="kite-viewport-top-actions">
                 <button type="button" class="kite-sideview-pill-btn" id="btn-molstar-sideview" aria-pressed="false" title="Toggle Chimera-style interactive Side View Slab &amp; Depth Fog HUD">Side View</button>
                 <div class="kite-viewport-pill" id="molstar-pill">Initializing Mol*...</div>
+              </div>
+              <div class="kite-md-rmsf-colorbar" id="md-rmsf-colorbar" style="display:none;" aria-label="3D RMSF Flexibility Heatmap Legend">
+                <span class="kite-md-cb-title">RMSF (3D)</span>
+                <span class="kite-md-cb-val mono" id="md-rmsf-cb-min">0.4 Å</span>
+                <span class="kite-md-cb-bar"></span>
+                <span class="kite-md-cb-val mono" id="md-rmsf-cb-max">2.8 Å</span>
               </div>
               <div class="kite-sideview-mount" id="molstar-sideview-mount"></div>
               <div class="kite-viewport-legend" id="molstar-legend">
@@ -2487,15 +2534,38 @@ export function createWorkbenchUI({
                 </div>
                 <div class="kite-md-chart-bar">
                   <div class="kite-md-chart-tabs" id="md-chart-tabs" role="tablist">
-                    <button type="button" class="kite-chip sm kite-md-chart-tab active" data-md-chart="rmsd">RMSD</button>
-                    <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="rmsf">RMSF</button>
-                    <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="rg_sasa">Rg &amp; SASA</button>
-                    <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="contacts">H-Bond &amp; Metal</button>
-                    <button type="button" class="kite-chip sm kite-md-chart-tab kite-md-storyboard-tab" data-md-chart="storyboard">✦ Movie Storyboard</button>
+                    <button type="button" class="kite-chip sm kite-md-chart-tab active" data-md-chart="rmsd" title="Backbone &amp; Ligand RMSD">RMSD</button>
+                    <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="rmsf" title="Per-Residue Cα RMSF">RMSF</button>
+                    <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="rg_sasa" title="Radius of Gyration &amp; SASA">Rg/SASA</button>
+                    <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="contacts" title="7-Class Maestro SID Interaction Fraction &amp; Timeline">SID</button>
+                    <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="diagram2d" title="2D Pocket Diagram Annotated with % MD Occupancy">2D %</button>
+                    <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="geometry" title="Custom Distance / Angle / Dihedral Monitor">CV</button>
+                    <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="pca_fel" title="Cα PCA &amp; 2D Boltzmann Free Energy Landscape">PCA/FEL</button>
+                    <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="clusters" title="GROMOS RMSD Conformational Clustering &amp; Medoids">Clusters</button>
+                    <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="dccm" title="Dynamic Cross-Correlation Matrix (C_ij)">DCCM</button>
+                    <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="dssp" title="Kabsch–Sander DSSP Secondary Structure Timeline">DSSP</button>
+                    <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="energy" title="Trajectory Binding Energy (ΔG) &amp; GROMACS .edr/.xvg">Energy</button>
+                    <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="compare" title="Multi-Replica &amp; Apo-vs-Holo Ensemble Mean ± SD + ΔRMSF">Compare</button>
+                    <button type="button" class="kite-chip sm kite-md-chart-tab kite-md-storyboard-tab" data-md-chart="storyboard" title="MD Movie Storyboard &amp; Video Export">✦ Movie</button>
                   </div>
-                  <span class="kite-md-chart-note" id="md-chart-note">Click any time column to seek frame or residue bar to focus 3D.</span>
+                  <div class="kite-md-chart-right">
+                    <button type="button" class="kite-chip sm kite-md-rmsf-btn" id="btn-md-rmsf-3d" aria-pressed="false" disabled title="Color 3D protein cartoon by per-residue RMSF flexibility (blue rigid → red flexible)">3D RMSF</button>
+                    <span class="kite-md-chart-note" id="md-chart-note">Click any time column to seek frame or residue bar to focus 3D.</span>
+                  </div>
                 </div>
                 <div class="kite-md-chart-host" id="md-chart-host"></div>
+                <div class="kite-md-subdock-host" id="md-geometry-host" style="display:none;">
+                  ${renderMdGeometryDockHtml()}
+                </div>
+                <div class="kite-md-subdock-host" id="md-2d-occupancy-host" style="display:none;">
+                  ${renderMd2dOccupancyDockHtml()}
+                </div>
+                <div class="kite-md-subdock-host" id="md-energy-host" style="display:none;">
+                  ${renderMdEnergyDockHtml()}
+                </div>
+                <div class="kite-md-subdock-host" id="md-compare-host" style="display:none;">
+                  ${renderMdCompareDockHtml()}
+                </div>
                 <div class="kite-md-storyboard-host" id="md-storyboard-host" style="display:none;">
                   ${renderMdStoryboardDockHtml()}
                 </div>
@@ -4957,6 +5027,9 @@ export function createWorkbenchUI({
   const mdSasaSamples = mount.querySelector('#md-sasa-samples');
   const mdHbondCutoff = mount.querySelector('#md-hbond-cutoff');
   const mdMetalCutoff = mount.querySelector('#md-metal-cutoff');
+  const mdClusterCutoff = mount.querySelector('#md-cluster-cutoff');
+  const mdFelTemp = mount.querySelector('#md-fel-temp');
+  const mdKeepPocketWaters = mount.querySelector('#md-keep-pocket-waters');
   const btnMdAnalyze = mount.querySelector('#btn-md-analyze');
 
   const mdHbondsTbody = mount.querySelector('#md-hbonds-tbody');
@@ -4965,12 +5038,43 @@ export function createWorkbenchUI({
   const btnMdExportRmsf = mount.querySelector('#btn-md-export-rmsf');
   const btnMdExportHbonds = mount.querySelector('#btn-md-export-hbonds');
   const btnMdExportMetals = mount.querySelector('#btn-md-export-metals');
+  const btnMdExportSid = mount.querySelector('#btn-md-export-sid');
+  const btnMdExportMedoids = mount.querySelector('#btn-md-export-medoids');
+  const btnMdExportPca = mount.querySelector('#btn-md-export-pca');
+  const btnMdExportDssp = mount.querySelector('#btn-md-export-dssp');
   const btnMdExportChartSvg = mount.querySelector('#btn-md-export-chart-svg');
+  const btnMdExportPubSvg = mount.querySelector('#btn-md-export-pub-svg');
+  const btnMdExportPubPng = mount.querySelector('#btn-md-export-pub-png');
+  const btnMdExportPubHtml = mount.querySelector('#btn-md-export-pub-html');
+  const btnMdRmsf3d = mount.querySelector('#btn-md-rmsf-3d');
+  const mdRmsfColorbar = mount.querySelector('#md-rmsf-colorbar');
+  const mdRmsfCbMin = mount.querySelector('#md-rmsf-cb-min');
+  const mdRmsfCbMax = mount.querySelector('#md-rmsf-cb-max');
   const btnMdSendStudio = mount.querySelector('#btn-md-send-studio');
   const btnMdOpenAnalyze = mount.querySelector('#btn-md-open-analyze');
+  const mdGeometryHost = mount.querySelector('#md-geometry-host');
+  const md2dOccupancyHost = mount.querySelector('#md-2d-occupancy-host');
+  const mdEnergyHost = mount.querySelector('#md-energy-host');
+  const mdCompareHost = mount.querySelector('#md-compare-host');
   const mdStoryboardHost = mount.querySelector('#md-storyboard-host');
   const mdChartNote = mount.querySelector('#md-chart-note');
   const mdCaptionBanner = mount.querySelector('#md-storyboard-caption-banner');
+  let mdRmsfHeatmapActive = false;
+  const mdGeometryAnd2dPanel = attachMdGeometryAnd2dPanels(mount, {
+    onComputeGeometry: onMdComputeGeometry,
+    onSeekFrame: (idx) => onMdSeekFrame?.(idx),
+    onRequest2dOccupancy: onMdRequest2dOccupancy,
+    onFocusResidue: onMdFocusResidue,
+    onDownloadArtifact,
+  });
+  const mdAdvancedPanel = attachMdAdvancedPanels(mount, {
+    onScoreBindingEnergy: onMdScoreBindingEnergy,
+    onLoadThermodynamicsFile: onMdLoadThermodynamics,
+    onCompareMdRuns: onMdCompareRuns,
+    onSeekFrame: (idx) => onMdSeekFrame?.(idx),
+    onFocusResidue: onMdFocusResidue,
+    onDownloadArtifact,
+  });
   const mdStoryboardPanel = attachMdStoryboardPanel(mount, {
     onApplyTemplate: onMdStoryboardApplyTemplate,
     onCaptureShot: onMdStoryboardCaptureShot,
@@ -5046,7 +5150,31 @@ export function createWorkbenchUI({
       return renderMdRgSasaChartSvg(mdReportState, { activeFrame });
     }
     if (tab === 'contacts') {
-      return renderMdContactsChartSvg(mdReportState);
+      return renderMdSidChartSvg(mdReportState, { activeFrame, selectedResKey: mdSelectedResKey });
+    }
+    if (tab === 'pca_fel') {
+      return renderMdPcaFelChartSvg(mdReportState, { activeFrame });
+    }
+    if (tab === 'clusters') {
+      return renderMdClustersChartSvg(mdReportState, { activeFrame });
+    }
+    if (tab === 'dccm') {
+      return renderMdDccmChartSvg(mdReportState, { selectedResKey: mdSelectedResKey });
+    }
+    if (tab === 'dssp') {
+      return renderMdDsspChartSvg(mdReportState, { activeFrame });
+    }
+    if (tab === 'geometry') {
+      return mdGeometryAnd2dPanel.getGeometrySvg();
+    }
+    if (tab === 'diagram2d') {
+      return mdGeometryAnd2dPanel.get2dOccupancySvg() || renderMdSidChartSvg(mdReportState, { activeFrame });
+    }
+    if (tab === 'energy') {
+      return mdAdvancedPanel.getEnergySvg();
+    }
+    if (tab === 'compare') {
+      return mdAdvancedPanel.getCompareSvg();
     }
     return renderMdRmsdChartSvg(mdReportState, { activeFrame });
   }
@@ -5056,14 +5184,35 @@ export function createWorkbenchUI({
       btn.classList.toggle('active', btn.dataset.mdChart === mdChartTab);
     });
     const isSb = mdChartTab === 'storyboard';
-    if (mdChartHost) mdChartHost.style.display = isSb ? 'none' : '';
+    const isGeo = mdChartTab === 'geometry';
+    const isD2 = mdChartTab === 'diagram2d';
+    const isEn = mdChartTab === 'energy';
+    const isCmp = mdChartTab === 'compare';
+    const isStdChart = !isSb && !isGeo && !isD2 && !isEn && !isCmp;
+    if (mdChartHost) mdChartHost.style.display = isStdChart ? '' : 'none';
+    if (mdGeometryHost) mdGeometryHost.style.display = isGeo ? 'flex' : 'none';
+    if (md2dOccupancyHost) md2dOccupancyHost.style.display = isD2 ? 'flex' : 'none';
+    if (mdEnergyHost) mdEnergyHost.style.display = isEn ? 'flex' : 'none';
+    if (mdCompareHost) mdCompareHost.style.display = isCmp ? 'flex' : 'none';
     if (mdStoryboardHost) mdStoryboardHost.style.display = isSb ? 'flex' : 'none';
     if (mdChartNote) {
       mdChartNote.textContent = isSb
-        ? 'Frame 3D above, click + Capture View or Apply Template, preview live, then Render Video.'
-        : 'Click any time column to seek frame or residue bar to focus 3D.';
+        ? 'Frame 3D above, Apply Template, then Render Video.'
+        : isGeo
+          ? 'Preset or 2–4 atoms → time series + distribution.'
+          : isD2
+            ? '2D pocket annotated with % MD occupancy.'
+            : isEn
+              ? 'Vina/KITE ΔG trajectory curve or .edr/.xvg.'
+              : isCmp
+                ? 'Multi-replica Mean ± SD & Holo−Apo ΔRMSF.'
+                : mdChartTab === 'pca_fel'
+                  ? 'Click any FEL basin pin to jump 3D.'
+                  : mdChartTab === 'clusters'
+                    ? 'Click any cluster bar to jump to medoid.'
+                    : 'Click frame or residue to inspect 3D.';
     }
-    if (isSb || !mdChartHost) return;
+    if (!isStdChart || !mdChartHost) return;
     mdChartHost.innerHTML = buildMdChartSvgString(mdChartTab);
     mdChartHost.querySelectorAll('[data-md-frame]').forEach((el) => {
       el.addEventListener('click', () => {
@@ -5111,7 +5260,15 @@ export function createWorkbenchUI({
     if (btnMdExportRmsf) btnMdExportRmsf.disabled = mdBusy || !hasReport;
     if (btnMdExportHbonds) btnMdExportHbonds.disabled = mdBusy || !hasReport;
     if (btnMdExportMetals) btnMdExportMetals.disabled = mdBusy || !hasReport;
+    if (btnMdExportSid) btnMdExportSid.disabled = mdBusy || !hasReport;
+    if (btnMdExportMedoids) btnMdExportMedoids.disabled = mdBusy || !hasReport || !(mdReportState?.clustering?.clusters?.length > 0);
+    if (btnMdExportPca) btnMdExportPca.disabled = mdBusy || !hasReport || !mdReportState?.pca_fel;
+    if (btnMdExportDssp) btnMdExportDssp.disabled = mdBusy || !hasReport || !mdReportState?.dssp_timeline;
     if (btnMdExportChartSvg) btnMdExportChartSvg.disabled = !hasReport;
+    if (btnMdExportPubSvg) btnMdExportPubSvg.disabled = mdBusy || !hasReport;
+    if (btnMdExportPubPng) btnMdExportPubPng.disabled = mdBusy || !hasReport;
+    if (btnMdExportPubHtml) btnMdExportPubHtml.disabled = mdBusy || !hasReport;
+    if (btnMdRmsf3d) btnMdRmsf3d.disabled = mdBusy || !hasReport || !(mdReportState?.rmsf?.length > 0);
     if (btnMdSendStudio) btnMdSendStudio.disabled = mdBusy || !hasSession;
     if (btnMdOpenAnalyze) btnMdOpenAnalyze.disabled = mdBusy || !hasSession;
     mdMoviePanel?.setExternalBusy?.(mdBusy);
@@ -5130,6 +5287,9 @@ export function createWorkbenchUI({
       sasa_max_samples: Math.max(5, Math.min(500, parseInt(mdSasaSamples?.value || '40', 10) || 40)),
       hbond_cutoff_angstrom: Math.max(2.0, Math.min(6.0, Number(mdHbondCutoff?.value || 3.5))),
       metal_cutoff_angstrom: Math.max(1.8, Math.min(4.5, Number(mdMetalCutoff?.value || 2.8))),
+      compute_advanced_dynamics: true,
+      cluster_cutoff_angstrom: Math.max(0.2, Math.min(10.0, Number(mdClusterCutoff?.value || 1.5))),
+      fel_temperature_k: Math.max(50, Math.min(1000, Number(mdFelTemp?.value || 300))),
     };
   }
 
@@ -5306,7 +5466,9 @@ export function createWorkbenchUI({
     const trajVal = mdTrajPathInput?.value?.trim() || '';
     const ligandRes = mdLigandResInput?.value?.trim() || null;
     const stripSolvent = Boolean(mdStripSolvent?.checked ?? true);
+    const keepPocketWaters = stripSolvent && Boolean(mdKeepPocketWaters?.checked) ? 5.0 : null;
     const unwrapPbc = Boolean(mdUnwrapPbc?.checked ?? true);
+    const pocketWaterField = keepPocketWaters != null ? { keep_pocket_waters_angstrom: keepPocketWaters } : {};
     if (mdPickedTopoUpload && (!topoVal || topoVal === mdPickedTopoUpload.filename)) {
       onMdUploadSession?.({
         topology_filename: mdPickedTopoUpload.filename,
@@ -5321,6 +5483,7 @@ export function createWorkbenchUI({
             : null,
         strip_solvent: stripSolvent,
         ligand_res: ligandRes,
+        ...pocketWaterField,
       });
     } else {
       onMdOpenSession?.({
@@ -5328,6 +5491,7 @@ export function createWorkbenchUI({
         trajectory_path: trajVal || null,
         strip_solvent: stripSolvent,
         ligand_res: ligandRes,
+        ...pocketWaterField,
       });
     }
     const playbackOpts = {
@@ -5395,17 +5559,58 @@ export function createWorkbenchUI({
   mdLiveAlignCheck?.addEventListener('change', emitPlaybackOpts);
   mdUnwrapPbc?.addEventListener('change', emitPlaybackOpts);
 
+  function ensureMdDockHeightForTab(tab) {
+    const hasSidTimeline = Boolean(mdReportState?.interaction_timeline?.residues?.length);
+    const minComfort =
+      tab === 'diagram2d'
+        ? 410
+        : (tab === 'contacts' && hasSidTimeline) ||
+            ['geometry', 'pca_fel', 'clusters', 'dccm', 'dssp', 'energy', 'compare'].includes(tab)
+          ? 360
+          : tab === 'storyboard'
+            ? 320
+            : 0;
+    if (minComfort > 0 && mdDockHeight < minComfort) {
+      applyMdDockHeight(minComfort);
+    }
+  }
+
   mount.querySelectorAll('.kite-md-chart-tab[data-md-chart]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      mdChartTab = btn.dataset.mdChart || 'rmsd';
+      const nextTab = btn.dataset.mdChart || 'rmsd';
+      mdChartTab = nextTab;
+      ensureMdDockHeightForTab(nextTab);
       renderMdChartView();
+      if (nextTab === 'diagram2d' && mdSessionState?.session_id) {
+        onMdRequest2dOccupancy?.({ autoOnly: true });
+      } else if (nextTab === 'geometry' && mdSessionState?.session_id) {
+        onMdComputeGeometry?.({ autoPresetOnly: true });
+      } else if (nextTab === 'energy' && mdSessionState?.session_id && mdSessionState?.ligand_atoms > 0) {
+        if (!mdAdvancedPanel.getBindingEnergyReport()) {
+          onMdScoreBindingEnergy?.({
+            session_id: mdSessionState.session_id,
+            engine: 'built_in_vina_empirical',
+            sample_count: 12,
+            use_cluster_medoids: false,
+          });
+        }
+      }
     });
+  });
+
+  btnMdRmsf3d?.addEventListener('click', () => {
+    if (!mdReportState?.rmsf?.length) return;
+    onMdToggleRmsfHeatmap?.(!mdRmsfHeatmapActive);
   });
 
   btnMdExportTs?.addEventListener('click', () => onMdExportCsv?.('time_series'));
   btnMdExportRmsf?.addEventListener('click', () => onMdExportCsv?.('rmsf'));
   btnMdExportHbonds?.addEventListener('click', () => onMdExportCsv?.('hbonds'));
   btnMdExportMetals?.addEventListener('click', () => onMdExportCsv?.('metals'));
+  btnMdExportSid?.addEventListener('click', () => onMdExportCsv?.('interaction_timeline'));
+  btnMdExportMedoids?.addEventListener('click', () => onMdExportCsv?.('cluster_medoids_pdb'));
+  btnMdExportPca?.addEventListener('click', () => onMdExportCsv?.('pca'));
+  btnMdExportDssp?.addEventListener('click', () => onMdExportCsv?.('dssp'));
   btnMdExportChartSvg?.addEventListener('click', async () => {
     const svgText = buildMdChartSvgString(mdChartTab);
     const base = (mdSessionState?.title || mdSessionState?.session_id || 'md_trajectory')
@@ -5417,6 +5622,60 @@ export function createWorkbenchUI({
       bytes: new TextEncoder().encode(svgText),
       filterName: 'SVG Vector Image',
       extensions: ['svg'],
+    });
+  });
+  const composePubFigure = () =>
+    buildMdPublicationFigureSvg({
+      session: mdSessionState,
+      report: mdReportState,
+      energyReport: mdAdvancedPanel.getBindingEnergyReport(),
+      diagram2dSvg: mdGeometryAnd2dPanel.get2dOccupancySvg(),
+    });
+  btnMdExportPubSvg?.addEventListener('click', async () => {
+    if (!mdReportState) return;
+    const base = (mdSessionState?.title || mdSessionState?.session_id || 'md_trajectory')
+      .replace(/[^A-Za-z0-9_-]+/g, '_')
+      .slice(0, 32);
+    await onDownloadArtifact?.({
+      filename: `${base}_pub_figure.svg`,
+      mimeType: 'image/svg+xml;charset=utf-8',
+      bytes: new TextEncoder().encode(composePubFigure()),
+      filterName: 'Publication SVG Figure',
+      extensions: ['svg'],
+    });
+  });
+  btnMdExportPubPng?.addEventListener('click', async () => {
+    if (!mdReportState) return;
+    const base = (mdSessionState?.title || mdSessionState?.session_id || 'md_trajectory')
+      .replace(/[^A-Za-z0-9_-]+/g, '_')
+      .slice(0, 32);
+    const bytes = await svgMarkupToPngBytes(composePubFigure(), 2);
+    await onDownloadArtifact?.({
+      filename: `${base}_pub_figure_300dpi.png`,
+      mimeType: 'image/png',
+      bytes,
+      filterName: 'PNG Image (300 DPI)',
+      extensions: ['png'],
+    });
+  });
+  btnMdExportPubHtml?.addEventListener('click', async () => {
+    if (!mdReportState) return;
+    const base = (mdSessionState?.title || mdSessionState?.session_id || 'md_trajectory')
+      .replace(/[^A-Za-z0-9_-]+/g, '_')
+      .slice(0, 32);
+    const html = buildMdPublicationReportHtml({
+      session: mdSessionState,
+      report: mdReportState,
+      energyReport: mdAdvancedPanel.getBindingEnergyReport(),
+      diagram2dSvg: mdGeometryAnd2dPanel.get2dOccupancySvg(),
+      comparisonReport: mdAdvancedPanel.getComparisonReport(),
+    });
+    await onDownloadArtifact?.({
+      filename: `${base}_md_report.html`,
+      mimeType: 'text/html; charset=utf-8',
+      bytes: new TextEncoder().encode(html),
+      filterName: 'HTML Publication Report',
+      extensions: ['html'],
     });
   });
   btnMdSendStudio?.addEventListener('click', () => onMdSnapshotToStudio?.(Number(mdFrameState.frameIndex ?? 0)));
@@ -9689,6 +9948,16 @@ export function createWorkbenchUI({
       syncMdControlsState();
       mdMoviePanel?.setSession?.(mdSessionState);
       mdStoryboardPanel?.setSession?.(mdSessionState);
+      mdGeometryAnd2dPanel?.setSession?.(mdSessionState);
+      mdAdvancedPanel?.setSession?.(mdSessionState);
+      if (!summary) {
+        mdRmsfHeatmapActive = false;
+        if (btnMdRmsf3d) {
+          btnMdRmsf3d.classList.remove('active');
+          btnMdRmsf3d.setAttribute('aria-pressed', 'false');
+        }
+        if (mdRmsfColorbar) mdRmsfColorbar.style.display = 'none';
+      }
     },
     setMdFrameState(frameInfo = {}) {
       mdFrameState = {
@@ -9703,10 +9972,17 @@ export function createWorkbenchUI({
       }
       renderMdFrameReadout();
       syncMdControlsState();
+      mdGeometryAnd2dPanel?.setActiveFrame?.(mdFrameState.frameIndex, { rerender: mdChartTab === 'geometry' });
+      mdAdvancedPanel?.setActiveFrame?.(mdFrameState.frameIndex, { rerender: mdChartTab === 'energy' });
       if (mdReportState && (mdChartTab === 'rmsd' || mdChartTab === 'rg_sasa')) {
         if (!updateMdChartCursor(mdChartHost, mdFrameState.frameIndex)) {
           renderMdChartView();
         }
+      } else if (
+        ['contacts', 'pca_fel', 'clusters', 'dssp'].includes(mdChartTab) &&
+        mdReportState
+      ) {
+        renderMdChartView();
       }
     },
     setMdAnalysisReport(report) {
@@ -9716,21 +9992,84 @@ export function createWorkbenchUI({
       syncMdControlsState();
       mdMoviePanel?.setSession?.(mdSessionState);
       mdStoryboardPanel?.setSession?.(mdSessionState);
+      mdGeometryAnd2dPanel?.setMdReport?.(mdReportState);
+      mdAdvancedPanel?.setMdReport?.(mdReportState);
+    },
+    setMdGeometryReport(report) {
+      mdGeometryAnd2dPanel?.setGeometryReport?.(report || null);
+    },
+    setMdBindingEnergyReport(report) {
+      mdAdvancedPanel?.setBindingEnergyReport?.(report || null);
+    },
+    setMdThermodynamicsReport(report) {
+      mdAdvancedPanel?.setThermodynamicsReport?.(report || null);
+    },
+    pinMdComparisonRun(runEntry) {
+      mdAdvancedPanel?.pinRun?.(runEntry);
+    },
+    setMdComparisonReport(report) {
+      mdAdvancedPanel?.setComparisonReport?.(report || null);
+    },
+    getMdPublicationFigureSvg() {
+      return composePubFigure();
+    },
+    getMdPublicationReportHtml() {
+      return buildMdPublicationReportHtml({
+        session: mdSessionState,
+        report: mdReportState,
+        energyReport: mdAdvancedPanel.getBindingEnergyReport(),
+        diagram2dSvg: mdGeometryAnd2dPanel.get2dOccupancySvg(),
+        comparisonReport: mdAdvancedPanel.getComparisonReport(),
+      });
+    },
+    setMd2dOccupancyDiagram(diagram, meta = null) {
+      mdGeometryAnd2dPanel?.set2dOccupancyDiagram?.(diagram || null, meta);
+    },
+    getMd2dOccupancySvg() {
+      return mdGeometryAnd2dPanel?.get2dOccupancySvg?.() || '';
+    },
+    setMdRmsfHeatmapState({ active = false, minRmsf = 0, maxRmsf = 0 } = {}) {
+      mdRmsfHeatmapActive = Boolean(active);
+      if (btnMdRmsf3d) {
+        btnMdRmsf3d.classList.toggle('active', mdRmsfHeatmapActive);
+        btnMdRmsf3d.setAttribute('aria-pressed', mdRmsfHeatmapActive ? 'true' : 'false');
+      }
+      if (mdRmsfColorbar) {
+        mdRmsfColorbar.style.display = mdRmsfHeatmapActive ? 'inline-flex' : 'none';
+      }
+      if (mdRmsfCbMin) mdRmsfCbMin.textContent = `${Number(minRmsf).toFixed(2)} Å`;
+      if (mdRmsfCbMax) mdRmsfCbMax.textContent = `${Number(maxRmsf).toFixed(2)} Å`;
     },
     setMdBusy(isBusy, label = null) {
       mdBusy = Boolean(isBusy);
       if (mdAnalyzeBadge && label) {
         mdAnalyzeBadge.textContent = label;
         mdAnalyzeBadge.className = `kite-badge ${mdBusy ? 'accent' : 'ok'}`;
+      } else if (!mdBusy) {
+        renderMdReportDetails();
       }
       syncMdControlsState();
     },
     setMdChartTab(tab) {
-      if (['rmsd', 'rmsf', 'rg_sasa', 'contacts', 'storyboard'].includes(tab)) {
+      if (
+        [
+          'rmsd',
+          'rmsf',
+          'rg_sasa',
+          'contacts',
+          'diagram2d',
+          'geometry',
+          'pca_fel',
+          'clusters',
+          'dccm',
+          'dssp',
+          'energy',
+          'compare',
+          'storyboard',
+        ].includes(tab)
+      ) {
         mdChartTab = tab;
-        if (tab === 'storyboard' && mdDockHeight < 300) {
-          applyMdDockHeight(310);
-        }
+        ensureMdDockHeightForTab(tab);
         renderMdChartView();
       }
       return mdChartTab;

@@ -59,6 +59,10 @@ pub(crate) async fn tool_md(
                     .and_then(|v| v.as_bool())
                     .unwrap_or(true),
                 ligand_res: arg_str(&args, "ligand_res").map(|s| s.to_string()),
+                keep_pocket_waters_angstrom: args
+                    .get("keep_pocket_waters_angstrom")
+                    .and_then(|v| v.as_f64())
+                    .map(|v| v as f32),
             };
             let core = Arc::clone(&broker.core);
             let summary = tokio::task::spawn_blocking(move || core.open_md_session(req))
@@ -143,6 +147,7 @@ pub(crate) async fn tool_md(
                     .get("metal_cutoff_angstrom")
                     .and_then(|v| v.as_f64())
                     .unwrap_or(2.8) as f32,
+                ..Default::default()
             };
 
             let job = match broker.create_job("md_analyze", None).await {

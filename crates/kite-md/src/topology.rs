@@ -66,6 +66,7 @@ pub struct MdTopology {
     pub metal_indices: Vec<usize>,
     pub protein_polar_indices: Vec<usize>,
     pub ligand_polar_indices: Vec<usize>,
+    pub water_oxygen_raw_indices: Vec<usize>,
     pub residues: Vec<ResidueMeta>,
     pub chain_ids: Vec<String>,
     pub ligand_res: Option<String>,
@@ -83,6 +84,17 @@ impl MdTopology {
         text: &str,
         strip_solvent: bool,
         ligand_res_override: Option<&str>,
+    ) -> Result<Self, MdError> {
+        Self::from_text_with_options(filename_hint, text, strip_solvent, ligand_res_override, None)
+    }
+
+    /// Parses topology text with optional active-site pocket water retention radius (Å).
+    pub fn from_text_with_options(
+        filename_hint: &str,
+        text: &str,
+        strip_solvent: bool,
+        ligand_res_override: Option<&str>,
+        keep_pocket_waters_angstrom: Option<f32>,
     ) -> Result<Self, MdError> {
         let format = detect_topology_format(filename_hint, text)?;
         let (title, raw_atoms, ss_records, raw_box) = match format {
@@ -115,6 +127,7 @@ impl MdTopology {
             raw_box,
             strip_solvent,
             ligand_res_override,
+            keep_pocket_waters_angstrom,
         )?;
         topo.source_filename = filename_hint.to_string();
         topo.raw_text = std::sync::Arc::new(text.to_string());
@@ -127,6 +140,16 @@ impl MdTopology {
         strip_solvent: bool,
         ligand_res_override: Option<&str>,
     ) -> Result<Self, MdError> {
+        Self::from_file_with_options(path, strip_solvent, ligand_res_override, None)
+    }
+
+    /// Parses topology from disk with optional active-site pocket water retention radius (Å).
+    pub fn from_file_with_options(
+        path: &Path,
+        strip_solvent: bool,
+        ligand_res_override: Option<&str>,
+        keep_pocket_waters_angstrom: Option<f32>,
+    ) -> Result<Self, MdError> {
         let text = std::fs::read_to_string(path).map_err(|source| MdError::Io {
             path: path.display().to_string(),
             source,
@@ -135,7 +158,13 @@ impl MdTopology {
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("topology.pdb");
-        Self::from_text(hint, &text, strip_solvent, ligand_res_override)
+        Self::from_text_with_options(
+            hint,
+            &text,
+            strip_solvent,
+            ligand_res_override,
+            keep_pocket_waters_angstrom,
+        )
     }
 
     /// Emits canonical PDB records matching `0..solute_atoms.len()` for 1:1 Mol* coordinate updates.
@@ -313,11 +342,18 @@ fn is_nucleic_res(res: &str) -> bool {
     )
 }
 
-fn is_solvent_or_monovalent_ion(res: &str) -> bool {
+fn is_water_res(res: &str) -> bool {
     matches!(
         res,
         "HOH" | "DOD" | "WAT" | "SOL" | "TIP" | "TIP3" | "TIP4" | "SPC" | "SPCE" | "OPC" | "H2O"
-            | "NA" | "SOD" | "NA+" | "CL" | "CLA" | "CL-" | "K" | "POT" | "K+" | "CS" | "RB"
+    )
+}
+
+fn is_solvent_or_monovalent_ion(res: &str) -> bool {
+    is_water_res(res)
+        || matches!(
+            res,
+            "NA" | "SOD" | "NA+" | "CL" | "CLA" | "CL-" | "K" | "POT" | "K+" | "CS" | "RB"
             | "LI" | "BR" | "IOD" | "F"
     )
 }
@@ -916,6 +952,7 @@ pub fn cell_params_to_matrix(
     ]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_topology(
     title: String,
     format: MdFormat,
@@ -924,6 +961,7 @@ fn build_topology(
     raw_box_angstrom: Option<[f32; 9]>,
     strip_solvent: bool,
     ligand_res_override: Option<&str>,
+    keep_pocket_waters_angstrom: Option<f32>,
 ) -> Result<MdTopology, MdError> {
     let total_atoms = raw_atoms.len();
     let lig_override = ligand_res_override
@@ -950,6 +988,36 @@ fn build_topology(
             .map(|(res, _)| res)
     });
 
+    // Optional active-site water retention: keep water residues within `radius` Å of ligand in Frame 0
+    let mut kept_water_residues: BTreeSet<(String, i32)> = BTreeSet::new();
+    if strip_solvent {
+        if let (Some(rad), Some(lig_name)) = (keep_pocket_waters_angstrom, detected_ligand_res.as_deref()) {
+            if rad > 0.5 {
+                let rad_sq = rad.min(12.0) * rad.min(12.0);
+                let lig_pts: Vec<[f32; 3]> = raw_atoms
+                    .iter()
+                    .filter(|a| a.res_name == lig_name && !a.elem.eq_ignore_ascii_case("H"))
+                    .map(|a| a.xyz)
+                    .collect();
+                if !lig_pts.is_empty() {
+                    for a in &raw_atoms {
+                        if is_water_res(&a.res_name) && a.elem.trim().eq_ignore_ascii_case("O") {
+                            let near = lig_pts.iter().any(|lp| {
+                                let dx = a.xyz[0] - lp[0];
+                                let dy = a.xyz[1] - lp[1];
+                                let dz = a.xyz[2] - lp[2];
+                                dx * dx + dy * dy + dz * dz <= rad_sq
+                            });
+                            if near {
+                                kept_water_residues.insert((a.chain.clone(), a.res_seq));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let mut solute_atoms = Vec::with_capacity(raw_atoms.len());
     let mut solute_to_raw = Vec::with_capacity(raw_atoms.len());
 
@@ -960,6 +1028,7 @@ fn build_topology(
     let mut metal_indices = Vec::new();
     let mut protein_polar_indices = Vec::new();
     let mut ligand_polar_indices = Vec::new();
+    let mut water_oxygen_raw_indices = Vec::new();
     let mut chain_set = BTreeSet::new();
     let mut metal_label_set = BTreeSet::new();
 
@@ -981,8 +1050,19 @@ fn build_topology(
             AtomRole::Protein
         };
 
+        if role == AtomRole::Solvent
+            && is_water_res(&a.res_name)
+            && a.elem.trim().eq_ignore_ascii_case("O")
+        {
+            water_oxygen_raw_indices.push(raw_idx);
+        }
+
         if strip_solvent && role == AtomRole::Solvent {
-            continue;
+            let keep_this_water = is_water_res(&a.res_name)
+                && kept_water_residues.contains(&(a.chain.clone(), a.res_seq));
+            if !keep_this_water {
+                continue;
+            }
         }
 
         let s_idx = solute_atoms.len();
@@ -1112,6 +1192,7 @@ fn build_topology(
         metal_indices,
         protein_polar_indices,
         ligand_polar_indices,
+        water_oxygen_raw_indices,
         residues,
         chain_ids: chain_set.into_iter().collect(),
         ligand_res: detected_ligand_res,

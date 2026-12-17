@@ -175,6 +175,7 @@ fn gro_plus_xtc_streaming_pbc_kabsch_rmsd_rmsf_sasa_hbonds_and_proto_packet() {
         sasa_max_samples: 10,
         hbond_cutoff_angstrom: 3.5,
         metal_cutoff_angstrom: 2.8,
+        ..Default::default()
     };
     let report = session.analyze(&req).unwrap();
     assert_eq!(report.analyzed_frames, 5);
@@ -493,6 +494,7 @@ fn local_md_samples_when_present() {
                 sasa_max_samples: 20,
                 hbond_cutoff_angstrom: 3.5,
                 metal_cutoff_angstrom: 2.8,
+                ..Default::default()
             })
             .unwrap_or_else(|e| panic!("{name} analyze failed: {e}"));
 
@@ -561,5 +563,377 @@ fn local_md_samples_when_present() {
             metal_donors,
             report.compute_ms
         );
+
+        let tl = report
+            .interaction_timeline
+            .as_ref()
+            .unwrap_or_else(|| panic!("{name} expected Maestro SID interaction_timeline"));
+        assert!(
+            !tl.residues.is_empty(),
+            "{name} expected non-empty SID interacting residues"
+        );
+        assert_eq!(tl.per_frame_total_contacts.len(), report.analyzed_frames);
+        let top_sid: Vec<String> = tl
+            .residues
+            .iter()
+            .take(5)
+            .map(|r| format!("{}({:.0}%:{:?})", r.residue_key, r.any_contact_pct, r.dominant_kind))
+            .collect();
+        println!(
+            "[LOCAL MD SID] {name}: residues={}, presets={}, top={:?}",
+            tl.residues.len(),
+            summary.geometry_presets.len(),
+            top_sid
+        );
+
+        if let Some(first_preset) = summary.geometry_presets.first() {
+            let geo = session
+                .compute_geometry_series(&kite_proto::MdGeometrySeriesRequest {
+                    session_id: summary.session_id.clone(),
+                    kind: first_preset.kind,
+                    atoms: first_preset.atoms.clone(),
+                    label: Some(first_preset.label.clone()),
+                    align_mode: MdAlignMode::Backbone,
+                    start_frame: 0,
+                    end_frame: None,
+                    stride: 5,
+                })
+                .unwrap_or_else(|e| panic!("{name} geometry series failed: {e}"));
+            assert!(geo.points.len() >= 100);
+            assert_eq!(geo.histogram.len(), 24);
+            assert!(geo.mean.is_finite() && geo.std_dev.is_finite());
+        }
+
+        // Faz B assertions on real 100 ns trajectories: PCA/FEL, GROMOS Clustering, DCCM, DSSP
+        let pca = report.pca_fel.as_ref().expect("pca_fel");
+        assert!(pca.explained_variance_pct.len() >= 2);
+        assert_eq!(pca.frames.len(), report.analyzed_frames);
+        assert!(!pca.basins.is_empty(), "{name} expected >= 1 FEL basin");
+
+        let cl = report.clustering.as_ref().expect("clustering");
+        assert!(!cl.clusters.is_empty(), "{name} expected >= 1 GROMOS cluster");
+        assert_eq!(cl.frame_cluster_ids.len(), report.analyzed_frames);
+
+        let dccm = report.dccm.as_ref().expect("dccm");
+        assert!(dccm.grid_size >= 16);
+        assert_eq!(dccm.matrix.len(), dccm.grid_size * dccm.grid_size);
+
+        let dssp = report.dssp_timeline.as_ref().expect("dssp_timeline");
+        assert!(!dssp.frame_summaries.is_empty());
+        assert!(
+            dssp.mean_sheet_pct > 15.0,
+            "{name} carbonic anhydrase β-barrel expected >15% β-sheet, got {:.1}%",
+            dssp.mean_sheet_pct
+        );
+
+        // Faz C assertions: Built-in Vina Empirical binding energy & Multi-MODEL medoids PDB
+        let energy = session
+            .compute_binding_energy_builtin(&kite_proto::MdBindingEnergyRequest {
+                session_id: summary.session_id.clone(),
+                engine: kite_proto::MdBindingScoreEngine::BuiltInVinaEmpirical,
+                sample_count: 10,
+                use_cluster_medoids: false,
+                align_mode: MdAlignMode::Backbone,
+            })
+            .unwrap_or_else(|e| panic!("{name} binding energy failed: {e}"));
+        assert_eq!(energy.points.len(), 10);
+        assert!(energy.mean_kcal_mol.is_finite());
+
+        let (mpdb_name, _mime, mpdb_bytes) = session
+            .export_cluster_medoids_pdb(MdAlignMode::Backbone, 3)
+            .expect("cluster medoids pdb");
+        assert!(mpdb_name.ends_with("_cluster_medoids.pdb"));
+        let mpdb_str = String::from_utf8(mpdb_bytes).unwrap();
+        assert!(mpdb_str.contains("MODEL") && mpdb_str.contains("ENDMDL"));
+
+        println!(
+            "[LOCAL MD FAZ B+C] {name}: PC1={:.1}%, PC2={:.1}%, basins={}, clusters={} (top={:.1}%), DSSP(H={:.1}%/E={:.1}%), Vina={:.2}±{:.2} kcal/mol ({} ms)",
+            pca.explained_variance_pct[0],
+            pca.explained_variance_pct[1],
+            pca.basins.len(),
+            cl.clusters.len(),
+            cl.clusters[0].population_pct,
+            dssp.mean_helix_pct,
+            dssp.mean_sheet_pct,
+            energy.mean_kcal_mol,
+            energy.std_kcal_mol,
+            energy.compute_ms
+        );
     }
+}
+
+#[test]
+fn faz_b_and_c_pca_clustering_dccm_dssp_edr_xvg_compare_and_pocket_waters() {
+    // 1. Test GROMACS .xvg parser
+    let xvg = "\
+# GROMACS energy output
+@ xaxis label \"Time (ps)\"
+@ yaxis label \"kJ/mol\"
+@ s0 legend \"Potential\"
+@ s1 legend \"Temperature\"
+0.0   -450120.5  298.2
+10.0  -451010.2  300.4
+20.0  -450500.0  301.1
+";
+    let thermo = kite_md::parse_gromacs_xvg("energy.xvg", xvg).expect("parse xvg");
+    assert_eq!(thermo.format, "xvg");
+    assert_eq!(thermo.frame_count, 3);
+    assert_eq!(thermo.series.len(), 2);
+    assert_eq!(thermo.series[0].name, "Potential");
+    assert!((thermo.series[1].mean - 299.9).abs() < 0.2);
+
+    // 2. Test multi-replica / Apo-vs-Holo comparison + ΔRMSF
+    let make_report = |sid: &str, rmsd_off: f32, rmsf_vals: [f32; 3]| kite_proto::MdAnalysisReport {
+        session_id: sid.to_string(),
+        align_mode: MdAlignMode::Ca,
+        reference_frame: 0,
+        analyzed_frames: 3,
+        total_frames: 3,
+        stride: 1,
+        mean_backbone_rmsd_angstrom: 1.0 + rmsd_off,
+        max_backbone_rmsd_angstrom: 1.5 + rmsd_off,
+        mean_ligand_rmsd_angstrom: None,
+        max_ligand_rmsd_angstrom: None,
+        mean_rg_angstrom: 16.0,
+        mean_sasa_angstrom2: Some(12000.0),
+        mean_buried_sasa_angstrom2: None,
+        compute_ms: 10,
+        frames: vec![
+            kite_proto::MdFrameMetricPoint {
+                frame_index: 0,
+                step: 0,
+                time_ps: 0.0,
+                backbone_rmsd_angstrom: 0.5 + rmsd_off,
+                ligand_rmsd_angstrom: None,
+                rg_angstrom: 15.8,
+                total_sasa_angstrom2: None,
+                buried_sasa_angstrom2: None,
+                hbond_count: 1,
+                metal_coord_count: 0,
+            },
+            kite_proto::MdFrameMetricPoint {
+                frame_index: 1,
+                step: 100,
+                time_ps: 50.0,
+                backbone_rmsd_angstrom: 1.0 + rmsd_off,
+                ligand_rmsd_angstrom: None,
+                rg_angstrom: 16.0,
+                total_sasa_angstrom2: None,
+                buried_sasa_angstrom2: None,
+                hbond_count: 2,
+                metal_coord_count: 0,
+            },
+            kite_proto::MdFrameMetricPoint {
+                frame_index: 2,
+                step: 200,
+                time_ps: 100.0,
+                backbone_rmsd_angstrom: 1.5 + rmsd_off,
+                ligand_rmsd_angstrom: None,
+                rg_angstrom: 16.2,
+                total_sasa_angstrom2: None,
+                buried_sasa_angstrom2: None,
+                hbond_count: 2,
+                metal_coord_count: 0,
+            },
+        ],
+        rmsf: (0..3)
+            .map(|i| kite_proto::MdRmsfPoint {
+                chain: "A".to_string(),
+                res_seq: (i as i32) + 10,
+                res_name: "ALA".to_string(),
+                code1: "A".to_string(),
+                rmsf_angstrom: rmsf_vals[i],
+                is_pocket: i == 1,
+            })
+            .collect(),
+        hbonds: Vec::new(),
+        metals: Vec::new(),
+        interaction_timeline: None,
+        pca_fel: None,
+        clustering: None,
+        dccm: None,
+        dssp_timeline: None,
+    };
+
+    let cmp = kite_md::compare_md_reports(&kite_proto::MdComparisonRequest {
+        runs: vec![
+            kite_proto::MdCompareRunInput {
+                run_id: "apo".to_string(),
+                label: "Apo".to_string(),
+                role: "apo".to_string(),
+                report: make_report("apo", 0.0, [1.2, 2.0, 0.9]),
+            },
+            kite_proto::MdCompareRunInput {
+                run_id: "holo".to_string(),
+                label: "Holo".to_string(),
+                role: "holo".to_string(),
+                report: make_report("holo", 0.4, [1.1, 0.8, 1.3]),
+            },
+        ],
+        base_run_id: Some("apo".to_string()),
+        target_run_id: Some("holo".to_string()),
+    })
+    .expect("compare_md_reports");
+    assert_eq!(cmp.runs.len(), 2);
+    assert!(!cmp.rmsd_ensemble.is_empty());
+    assert_eq!(cmp.delta_rmsf.len(), 3);
+    // Pocket residue A:11 stabilized by -1.2 A upon ligand binding (0.8 - 2.0)
+    assert!((cmp.delta_rmsf[1].delta_rmsf - (-1.2)).abs() < 1e-4);
+    assert!(cmp.delta_rmsf[1].is_pocket);
+
+    // 3. Test Pocket Water Retention (keep_pocket_waters_angstrom = Some(5.0))
+    let pdb = "\
+ATOM      1  CA  THR A 199       0.000   0.000   0.000  1.00  0.00           C
+HETATM    2  C1  LIG L   1       2.000   0.000   0.000  1.00  0.00           C
+HETATM    3  C2  LIG L   1       3.400   0.000   0.000  1.00  0.00           C
+HETATM    4  C3  LIG L   1       4.100   1.200   0.000  1.00  0.00           C
+HETATM    5  O1  LIG L   1       2.000   1.400   0.000  1.00  0.00           O
+HETATM    6  O   HOH W   1       2.000   3.800   0.000  1.00  0.00           O
+HETATM    7  O   HOH W   2      30.000  30.000  30.000  1.00  0.00           O
+END
+";
+    let topo_strip = kite_md::MdTopology::from_text_with_options("w.pdb", pdb, true, Some("LIG"), None).unwrap();
+    let topo_keep5 = kite_md::MdTopology::from_text_with_options("w.pdb", pdb, true, Some("LIG"), Some(5.0)).unwrap();
+    assert_eq!(topo_strip.solute_atoms.len(), 5);
+    assert_eq!(topo_keep5.solute_atoms.len(), 6, "near pocket water W:1 retained while bulk water W:2 stripped");
+}
+
+#[test]
+fn sid_timeline_water_bridges_and_custom_geometry_cv_series() {
+    // 2-frame multi-MODEL PDB with:
+    //   - THR A:199 (polar OG1 -> H-bond & Water Bridge)
+    //   - VAL A:121 (hydrophobic CG1 -> Hydrophobic contact with LIG C1)
+    //   - LIG L:1 (4 atoms N1-C1-C2-O1 for Distance, Angle & Dihedral wraparound + polar O1)
+    //   - HOH W:1 (bridging water at 2.8 A from both THR199.OG1 and LIG.O1 in Frame 1, moved far in Frame 2)
+    let pdb = "\
+MODEL        1
+ATOM      1  N   THR A 199       0.000   0.000   0.000  1.00  0.00           N
+ATOM      2  CA  THR A 199       1.450   0.000   0.000  1.00  0.00           C
+ATOM      3  C   THR A 199       2.000   1.400   0.000  1.00  0.00           C
+ATOM      4  O   THR A 199       1.300   2.400   0.000  1.00  0.00           O
+ATOM      5  OG1 THR A 199       2.000  -1.000   0.000  1.00  0.00           O
+ATOM      6  CA  VAL A 121       8.000   0.000   0.000  1.00  0.00           C
+ATOM      7  CG1 VAL A 121       6.500   0.000   0.000  1.00  0.00           C
+HETATM    8  N1  LIG L   1       2.000  -3.800   0.000  1.00  0.00           N
+HETATM    9  C1  LIG L   1       3.400  -3.800   0.000  1.00  0.00           C
+HETATM   10  C2  LIG L   1       4.100  -2.500   0.000  1.00  0.00           C
+HETATM   11  O1  LIG L   1       4.100  -2.500   1.400  1.00  0.00           O
+HETATM   12  O   HOH W   1       3.400  -0.500   1.400  1.00  0.00           O
+ENDMDL
+MODEL        2
+ATOM      1  N   THR A 199       0.000   0.000   0.000  1.00  0.00           N
+ATOM      2  CA  THR A 199       1.450   0.000   0.000  1.00  0.00           C
+ATOM      3  C   THR A 199       2.000   1.400   0.000  1.00  0.00           C
+ATOM      4  O   THR A 199       1.300   2.400   0.000  1.00  0.00           O
+ATOM      5  OG1 THR A 199       2.000  -1.000   0.000  1.00  0.00           O
+ATOM      6  CA  VAL A 121       8.000   0.000   0.000  1.00  0.00           C
+ATOM      7  CG1 VAL A 121       6.500   0.000   0.000  1.00  0.00           C
+HETATM    8  N1  LIG L   1       2.000  -3.800   0.000  1.00  0.00           N
+HETATM    9  C1  LIG L   1       3.400  -3.800   0.000  1.00  0.00           C
+HETATM   10  C2  LIG L   1       4.100  -2.500   0.000  1.00  0.00           C
+HETATM   11  O1  LIG L   1       4.100  -2.500  -1.400  1.00  0.00           O
+HETATM   12  O   HOH W   1      25.000  25.000  25.000  1.00  0.00           O
+ENDMDL
+";
+    // Note strip_solvent=true STILL tracks water bridges from raw frame water oxygens!
+    let sess = MdSession::open_memory(
+        "md_sid_cv".to_string(),
+        "bridge.pdb",
+        pdb,
+        None,
+        None,
+        true,
+        Some("LIG"),
+    )
+    .expect("open_memory");
+    let summary = sess.summary();
+    assert!(summary.has_solvent_waters);
+    assert!(!summary.geometry_presets.is_empty());
+
+    let report = sess
+        .analyze(&MdAnalyzeRequest {
+            session_id: "md_sid_cv".to_string(),
+            align_mode: MdAlignMode::None,
+            compute_sasa: false,
+            ..Default::default()
+        })
+        .expect("analyze");
+    let tl = report.interaction_timeline.as_ref().expect("SID timeline");
+    assert!(tl.water_bridge_enabled);
+    let thr = tl
+        .residues
+        .iter()
+        .find(|r| r.residue_key == "A:199")
+        .expect("THR199 in SID");
+    assert!((thr.hbond_pct - 100.0).abs() < 1e-3, "THR199 H-bond 100%");
+    assert!(
+        (thr.water_bridge_pct - 50.0).abs() < 1e-3,
+        "THR199 water bridge active in 1/2 frames (50%), got {}",
+        thr.water_bridge_pct
+    );
+    let val = tl
+        .residues
+        .iter()
+        .find(|r| r.residue_key == "A:121")
+        .expect("VAL121 hydrophobic in SID");
+    assert!((val.hydrophobic_pct - 100.0).abs() < 1e-3);
+
+    // Export InteractionTimeline CSV
+    let (fname, _mime, csv_bytes) = export_md_csv(&report, MdExportKind::InteractionTimeline);
+    assert!(fname.ends_with("_interaction_timeline.csv"));
+    let csv_txt = String::from_utf8(csv_bytes).unwrap();
+    assert!(csv_txt.contains("A:199") && csv_txt.contains("water_bridge_pct"));
+
+    // Custom Distance series: THR199:OG1 <-> LIG:N1 = exact 2.80 A in both frames
+    let dist_rep = sess
+        .compute_geometry_series(&kite_proto::MdGeometrySeriesRequest {
+            session_id: "md_sid_cv".to_string(),
+            kind: kite_proto::MdGeometryKind::Distance,
+            atoms: vec![
+                kite_proto::MdAtomSelector {
+                    chain: Some("A".to_string()),
+                    res_seq: Some(199),
+                    atom_name: Some("OG1".to_string()),
+                    ..Default::default()
+                },
+                kite_proto::MdAtomSelector {
+                    res_name: Some("LIG".to_string()),
+                    atom_name: Some("N1".to_string()),
+                    ..Default::default()
+                },
+            ],
+            label: Some("THR199-LIG".to_string()),
+            align_mode: MdAlignMode::None,
+            start_frame: 0,
+            end_frame: None,
+            stride: 1,
+        })
+        .expect("distance series");
+    assert_eq!(dist_rep.points.len(), 2);
+    assert!((dist_rep.mean - 2.8).abs() < 1e-3, "got {}", dist_rep.mean);
+    assert_eq!(dist_rep.histogram.len(), 24);
+
+    // Custom Dihedral series: LIG N1-C1-C2-O1 flips from +90 deg to -90 deg
+    let dih_rep = sess
+        .compute_geometry_series(&kite_proto::MdGeometrySeriesRequest {
+            session_id: "md_sid_cv".to_string(),
+            kind: kite_proto::MdGeometryKind::Dihedral,
+            atoms: ["N1", "C1", "C2", "O1"]
+                .into_iter()
+                .map(|a| kite_proto::MdAtomSelector {
+                    res_name: Some("LIG".to_string()),
+                    atom_name: Some(a.to_string()),
+                    ..Default::default()
+                })
+                .collect(),
+            label: None,
+            align_mode: MdAlignMode::None,
+            start_frame: 0,
+            end_frame: None,
+            stride: 1,
+        })
+        .expect("dihedral series");
+    assert_eq!(dih_rep.points.len(), 2);
+    assert!((dih_rep.points[0].value.abs() - 90.0).abs() < 2.0);
+    assert!((dih_rep.points[0].value + dih_rep.points[1].value).abs() < 2.0);
 }

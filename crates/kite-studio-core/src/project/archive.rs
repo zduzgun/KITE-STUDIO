@@ -1014,6 +1014,8 @@ impl StudioCore {
                 chain_ids: Vec::new(),
                 ligand_res: m.ligand_res_override.clone(),
                 metal_labels: Vec::new(),
+                has_solvent_waters: false,
+                geometry_presets: Vec::new(),
             })
             .collect();
 
@@ -1440,6 +1442,7 @@ END
                 trajectory_path: Some(xtc_path.to_string_lossy().into_owned()),
                 strip_solvent: false,
                 ligand_res: None,
+                keep_pocket_waters_angstrom: None,
             })
             .expect("open md session");
         let (archive_bytes, _) = core

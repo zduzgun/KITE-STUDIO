@@ -581,3 +581,474 @@ export function renderMdContactsChartSvg(report, opts = {}) {
     '</svg>',
   ].join('');
 }
+
+const SID_COLORS = Object.freeze({
+  hbond: { bit: 1 << 0, label: 'H-Bond', color: '#0ea5e9' },
+  hydrophobic: { bit: 1 << 1, label: 'Hydroph.', color: '#65a30d' },
+  salt_bridge: { bit: 1 << 2, label: 'Salt', color: '#dc2626' },
+  pi_stacking: { bit: 1 << 3, label: 'π–π', color: '#0284c7' },
+  halogen_bond: { bit: 1 << 4, label: 'Halogen', color: '#0d9488' },
+  metal: { bit: 1 << 5, label: 'Metal', color: '#7c3aed' },
+  water_bridge: { bit: 1 << 6, label: 'Water Br.', color: '#6366f1' },
+});
+
+const SID_ORDER = ['hbond', 'hydrophobic', 'salt_bridge', 'pi_stacking', 'halogen_bond', 'metal', 'water_bridge'];
+const SID_PRIORITY = ['metal', 'salt_bridge', 'hbond', 'pi_stacking', 'halogen_bond', 'water_bridge', 'hydrophobic'];
+
+/**
+ * Builds a Map<"CHAIN:RESSEQ", occupancyRecord> from `MdAnalysisReport.interaction_timeline`
+ * (falling back to `hbonds`/`metals` when timeline is absent) for 2D diagram % annotation.
+ */
+export function buildMdOccupancyMap(report) {
+  const map = new Map();
+  const tl = report?.interaction_timeline;
+  if (tl && Array.isArray(tl.residues) && tl.residues.length > 0) {
+    for (const r of tl.residues) {
+      const key = String(r.residue_key || `${r.chain}:${r.res_seq}`).toUpperCase();
+      map.set(key, {
+        anyPct: Number(r.any_contact_pct ?? 0),
+        hbondPct: Number(r.hbond_pct ?? 0),
+        hydrophobicPct: Number(r.hydrophobic_pct ?? 0),
+        saltPct: Number(r.salt_bridge_pct ?? 0),
+        piPct: Number(r.pi_stacking_pct ?? 0),
+        halogenPct: Number(r.halogen_bond_pct ?? 0),
+        metalPct: Number(r.metal_pct ?? 0),
+        waterPct: Number(r.water_bridge_pct ?? 0),
+        dominantKind: String(r.dominant_kind || 'hbond'),
+      });
+    }
+    return map;
+  }
+  for (const hb of report?.hbonds || []) {
+    const key = `${hb.protein_chain}:${hb.protein_res_seq}`.toUpperCase();
+    const pct = Number(hb.occupancy_pct ?? 0);
+    const prev = map.get(key) || { anyPct: 0, hbondPct: 0, hydrophobicPct: 0, saltPct: 0, piPct: 0, halogenPct: 0, metalPct: 0, waterPct: 0, dominantKind: 'hbond' };
+    prev.hbondPct = Math.max(prev.hbondPct, pct);
+    prev.anyPct = Math.max(prev.anyPct, pct);
+    map.set(key, prev);
+  }
+  return map;
+}
+
+function lerpChannel(a, b, t) {
+  return Math.round(a + (b - a) * t);
+}
+
+function rgbToHex(r, g, b) {
+  const to2 = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+  return `#${to2(r)}${to2(g)}${to2(b)}`;
+}
+
+/**
+ * Maps normalized RMSF t in [0, 1] onto a perceptual scientific thermal palette
+ * (Cobalt rigid -> Cyan -> Soft Ice median -> Warm Amber -> Crimson flexible).
+ */
+export function rmsfScalarToHex(t) {
+  const x = Math.max(0, Math.min(1, Number(t) || 0));
+  const stops = [
+    [0.0, [29, 78, 216]],   // #1d4ed8 Cobalt (rigid)
+    [0.25, [6, 182, 212]],  // #06b6d4 Cyan
+    [0.5, [226, 232, 240]], // #e2e8f0 Soft Ice (median)
+    [0.75, [245, 158, 11]], // #f59e0b Amber
+    [1.0, [220, 38, 38]],   // #dc2626 Crimson (flexible)
+  ];
+  for (let i = 0; i < stops.length - 1; i += 1) {
+    const [t0, c0] = stops[i];
+    const [t1, c1] = stops[i + 1];
+    if (x <= t1 || i === stops.length - 2) {
+      const u = t1 > t0 ? (x - t0) / (t1 - t0) : 0;
+      return rgbToHex(
+        lerpChannel(c0[0], c1[0], u),
+        lerpChannel(c0[1], c1[1], u),
+        lerpChannel(c0[2], c1[2], u)
+      );
+    }
+  }
+  return '#dc2626';
+}
+
+/**
+ * Computes per-residue 3D overpaint hex colors (`Record<"CHAIN:RESSEQ", "#rrggbb">`)
+ * from `MdAnalysisReport.rmsf` using robust 5th–95th percentile normalization.
+ */
+export function computeRmsfHeatmapColors(report) {
+  const pts = Array.isArray(report?.rmsf) ? report.rmsf : [];
+  if (!pts.length) {
+    return { colors: {}, minRmsf: 0, maxRmsf: 0, p05: 0, p95: 0, residueCount: 0 };
+  }
+  const vals = pts
+    .map((p) => Number(p.rmsf_angstrom ?? 0))
+    .filter(Number.isFinite)
+    .sort((a, b) => a - b);
+  const minRmsf = vals[0] ?? 0;
+  const maxRmsf = vals[vals.length - 1] ?? 1;
+  const p05 = vals[Math.floor((vals.length - 1) * 0.05)] ?? minRmsf;
+  const p95 = vals[Math.floor((vals.length - 1) * 0.95)] ?? maxRmsf;
+  const lo = p05;
+  const hi = p95 > lo + 0.05 ? p95 : Math.max(lo + 0.1, maxRmsf);
+  const span = Math.max(0.05, hi - lo);
+  const colors = {};
+  for (const p of pts) {
+    const key = `${String(p.chain || 'A').toUpperCase()}:${p.res_seq}`;
+    const v = Number(p.rmsf_angstrom ?? 0);
+    const t = Math.max(0, Math.min(1, (v - lo) / span));
+    colors[key] = rmsfScalarToHex(t);
+  }
+  return {
+    colors,
+    minRmsf,
+    maxRmsf,
+    p05: lo,
+    p95: hi,
+    residueCount: pts.length,
+  };
+}
+
+/**
+ * Renders Maestro-SID-style dual-panel Interaction Analysis SVG:
+ *   Left  (40%): Stacked Contact Fraction bars across all 7 non-covalent classes
+ *   Right (60%): Total Contacts sparkline + clickable Residue x Time Contact Heatmap
+ *
+ * @param {object | null} report
+ * @param {{ width?: number, height?: number, activeFrame?: number, selectedResKey?: string | null }} [opts]
+ * @returns {string}
+ */
+export function renderMdSidChartSvg(report, opts = {}) {
+  const width = clampDim(opts.width, 980, 420);
+  const height = clampDim(opts.height, 232, 160);
+  const tl = report?.interaction_timeline;
+  const frames = Array.isArray(report?.frames) ? report.frames : [];
+  const residues = Array.isArray(tl?.residues) ? tl.residues : [];
+
+  if (!residues.length || !frames.length) {
+    // Gracefully fall back to classic H-bond/metal summary if no ligand timeline exists (e.g. apo MD)
+    return renderMdContactsChartSvg(report, { width, height });
+  }
+
+  const visible = residues.slice(0, 10);
+  const axis = computeTimeAxis(frames);
+  const activeSlot = findClosestFrameSlot(frames, opts.activeFrame ?? 0);
+
+  const leftPad = 88;
+  const midGap = 44;
+  const rightPad = 14;
+  const stackW = Math.max(120, Math.round((width - leftPad - midGap - rightPad) * 0.30));
+  const heatLeft = leftPad + stackW + midGap;
+  const heatW = Math.max(200, width - heatLeft - rightPad);
+
+  const legendY = 18;
+  const sparkTop = 28;
+  const sparkH = 24;
+  const gridTop = sparkTop + sparkH + 8;
+  const gridBottom = height - 22;
+  const gridH = Math.max(60, gridBottom - gridTop);
+  const rowH = gridH / visible.length;
+
+  // Max stacked fraction for left bar axis (usually 1.0 or >1.0 when multiple classes co-occur)
+  let maxFrac = 1.0;
+  for (const r of visible) {
+    const f = Number(r.total_fraction ?? 0);
+    if (f > maxFrac) maxFrac = f;
+  }
+  maxFrac = Math.ceil(maxFrac * 4) / 4; // neat 0.25 increments
+
+  // Top sparkline: per-frame total contacts
+  const totals = Array.isArray(tl.per_frame_total_contacts) ? tl.per_frame_total_contacts : [];
+  const maxTot = Math.max(1, ...totals);
+  const nFrames = frames.length;
+  const maxCols = Math.min(nFrames, Math.max(40, Math.floor(heatW / 3)));
+  const colW = heatW / maxCols;
+
+  const sparkPts = [];
+  for (let c = 0; c < maxCols; c += 1) {
+    const f0 = Math.floor((c / maxCols) * nFrames);
+    const f1 = Math.max(f0 + 1, Math.floor(((c + 1) / maxCols) * nFrames));
+    let sum = 0;
+    for (let f = f0; f < Math.min(f1, totals.length); f += 1) {
+      sum += Number(totals[f] ?? 0);
+    }
+    const avg = sum / Math.max(1, Math.min(f1, totals.length) - f0);
+    const x = heatLeft + (c + 0.5) * colW;
+    const y = sparkTop + sparkH - (avg / maxTot) * (sparkH - 2);
+    sparkPts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+  }
+
+  // Stacked bars + Residue x Time heatmap cells
+  const barEls = [];
+  const heatEls = [];
+  const selKey = String(opts.selectedResKey || '').toUpperCase();
+
+  for (let ri = 0; ri < visible.length; ri += 1) {
+    const r = visible[ri];
+    const y = gridTop + ri * rowH;
+    const bh = Math.max(7, rowH - 3.5);
+    const by = y + (rowH - bh) * 0.5;
+    const rKey = String(r.residue_key || `${r.chain}:${r.res_seq}`);
+    const isSel = selKey && selKey === rKey.toUpperCase();
+    const labelText = `${r.res_name} ${r.chain}:${r.res_seq}`;
+
+    // Left residue label + stacked bar background
+    barEls.push(
+      `<text x="${leftPad - 6}" y="${(by + bh * 0.78).toFixed(1)}" text-anchor="end" font-family="Inter,Segoe UI,sans-serif" font-size="10" font-weight="${isSel ? '700' : '500'}" fill="${isSel ? PALETTE.blue : PALETTE.ink}">${escapeXml(labelText)}</text>`,
+      `<rect x="${leftPad}" y="${by.toFixed(1)}" width="${stackW}" height="${bh.toFixed(1)}" rx="2" fill="#f1f5f9" />`
+    );
+
+    let cursorX = leftPad;
+    const segs = [
+      ['hbond', Number(r.hbond_pct ?? 0) / 100],
+      ['hydrophobic', Number(r.hydrophobic_pct ?? 0) / 100],
+      ['salt_bridge', Number(r.salt_bridge_pct ?? 0) / 100],
+      ['pi_stacking', Number(r.pi_stacking_pct ?? 0) / 100],
+      ['halogen_bond', Number(r.halogen_bond_pct ?? 0) / 100],
+      ['metal', Number(r.metal_pct ?? 0) / 100],
+      ['water_bridge', Number(r.water_bridge_pct ?? 0) / 100],
+    ];
+    for (const [k, frac] of segs) {
+      if (frac <= 0.004) continue;
+      const wSeg = Math.max(1.5, (frac / maxFrac) * stackW);
+      const clampedW = Math.min(wSeg, leftPad + stackW - cursorX);
+      if (clampedW > 0.3) {
+        barEls.push(
+          `<rect x="${cursorX.toFixed(1)}" y="${by.toFixed(1)}" width="${clampedW.toFixed(1)}" height="${bh.toFixed(1)}" fill="${SID_COLORS[k].color}" />`
+        );
+        cursorX += clampedW;
+      }
+    }
+
+    // Percentage tag at right edge of bar
+    barEls.push(
+      `<text x="${(leftPad + stackW + 5).toFixed(1)}" y="${(by + bh * 0.80).toFixed(1)}" font-family="JetBrains Mono,monospace" font-size="9.5" fill="${PALETTE.muted}">${Math.round(Number(r.any_contact_pct ?? 0))}%</text>`,
+      `<rect class="kite-md-hit-row" data-md-res="${escapeXml(rKey)}" data-md-chain="${escapeXml(r.chain)}" data-md-resseq="${r.res_seq}" x="0" y="${y.toFixed(1)}" width="${leftPad + stackW + 34}" height="${rowH.toFixed(1)}" fill="transparent" style="cursor:pointer"><title>${escapeXml(labelText)} · Any ${fmtNum(r.any_contact_pct, 1)}% (H-Bond ${fmtNum(r.hbond_pct, 0)}%, Hydroph ${fmtNum(r.hydrophobic_pct, 0)}%, Salt ${fmtNum(r.salt_bridge_pct, 0)}%, π–π ${fmtNum(r.pi_stacking_pct, 0)}%, Metal ${fmtNum(r.metal_pct, 0)}%${tl.water_bridge_enabled ? `, Water ${fmtNum(r.water_bridge_pct, 0)}%` : ''})</title></rect>`
+    );
+
+    // Right heatmap strip for this residue
+    const masks = Array.isArray(r.timeline_bitmasks) ? r.timeline_bitmasks : [];
+    heatEls.push(
+      `<rect x="${heatLeft}" y="${by.toFixed(1)}" width="${heatW}" height="${bh.toFixed(1)}" fill="#f8fafc" />`
+    );
+    for (let c = 0; c < maxCols; c += 1) {
+      const f0 = Math.floor((c / maxCols) * nFrames);
+      const f1 = Math.max(f0 + 1, Math.floor(((c + 1) / maxCols) * nFrames));
+      let unionMask = 0;
+      let activeCount = 0;
+      const span = Math.max(1, Math.min(f1, masks.length) - f0);
+      for (let f = f0; f < Math.min(f1, masks.length); f += 1) {
+        const m = Number(masks[f] ?? 0);
+        if (m !== 0) {
+          unionMask |= m;
+          activeCount += 1;
+        }
+      }
+      if (unionMask === 0) continue;
+      let fillCol = SID_COLORS.hydrophobic.color;
+      for (const pk of SID_PRIORITY) {
+        if ((unionMask & SID_COLORS[pk].bit) !== 0) {
+          fillCol = SID_COLORS[pk].color;
+          break;
+        }
+      }
+      const opacity = (0.35 + 0.65 * (activeCount / span)).toFixed(2);
+      const cx = heatLeft + c * colW;
+      heatEls.push(
+        `<rect x="${cx.toFixed(1)}" y="${by.toFixed(1)}" width="${Math.max(1.2, colW + 0.3).toFixed(1)}" height="${bh.toFixed(1)}" fill="${fillCol}" fill-opacity="${opacity}" />`
+      );
+    }
+  }
+
+  // Clickable time columns across the heatmap & sparkline
+  const hitCols = [];
+  for (let c = 0; c < maxCols; c += 1) {
+    const fSlot = Math.min(nFrames - 1, Math.floor(((c + 0.5) / maxCols) * nFrames));
+    const fi = Number(frames[fSlot]?.frame_index ?? fSlot);
+    const tVal = axis.xValue(frames[fSlot], fSlot);
+    const tLabel = axis.useFrameIndex ? `Frame #${fi + 1}` : `${fmtNum(tVal, 1)} ${axis.unit}`;
+    const cx = heatLeft + c * colW;
+    hitCols.push(
+      `<rect class="kite-md-hit-col" data-md-frame="${fi}" x="${cx.toFixed(1)}" y="${sparkTop}" width="${Math.max(2, colW).toFixed(1)}" height="${(gridBottom - sparkTop).toFixed(1)}" fill="transparent" style="cursor:pointer"><title>${escapeXml(tLabel)} · ${Number(totals[fSlot] ?? 0)} contacts</title></rect>`
+    );
+  }
+
+  const activeX = activeSlot >= 0
+    ? heatLeft + (activeSlot / Math.max(1, nFrames - 1)) * heatW
+    : heatLeft;
+
+  const activeLegendKinds = SID_ORDER.filter((k) => {
+    if (k === 'water_bridge' && !tl.water_bridge_enabled) return false;
+    return true;
+  });
+  const legendSpans = activeLegendKinds
+    .map(
+      (k, i) =>
+        `<tspan${i > 0 ? ' dx="8"' : ''} fill="${SID_COLORS[k].color}">■ ${SID_COLORS[k].label}</tspan>`
+    )
+    .join('');
+
+  const xLabelStart = axis.useFrameIndex ? 'Frame 1' : `${fmtNum(axis.xValue(frames[0], 0), 1)} ${axis.unit}`;
+  const xLabelEnd = axis.useFrameIndex
+    ? `Frame ${nFrames}`
+    : `${fmtNum(axis.xValue(frames[nFrames - 1], nFrames - 1), 1)} ${axis.unit}`;
+
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" data-md-chart="sid">`,
+    `<rect x="0" y="0" width="${width}" height="${height}" rx="6" fill="${PALETTE.bg}" stroke="${PALETTE.border}" />`,
+    `<text x="12" y="${legendY}" font-family="Inter,Segoe UI,sans-serif" font-size="11.5" font-weight="600" fill="${PALETTE.ink}">Interaction SID · Contact Fraction &amp; Timeline</text>`,
+    `<text x="${width - 12}" y="${legendY}" text-anchor="end" font-family="Inter,Segoe UI,sans-serif" font-size="10" fill="${PALETTE.muted}">${legendSpans}</text>`,
+    // Top sparkline frame
+    `<rect x="${heatLeft}" y="${sparkTop}" width="${heatW}" height="${sparkH}" rx="2" fill="${PALETTE.plotBg}" stroke="${PALETTE.grid}" />`,
+    sparkPts.length > 1
+      ? `<polyline fill="none" stroke="${PALETTE.ink}" stroke-width="1.35" points="${sparkPts.join(' ')}" />`
+      : '',
+    `<rect x="${heatLeft + 4}" y="${sparkTop + 2}" width="118" height="12" rx="2" fill="${PALETTE.plotBg}" fill-opacity="0.82" />`,
+    `<text x="${heatLeft + 7}" y="${sparkTop + 11}" font-family="Inter,Segoe UI,sans-serif" font-size="9" font-weight="600" fill="${PALETTE.muted}">Total contacts (max ${maxTot})</text>`,
+    // Stacked bar axis header
+    `<text x="${leftPad}" y="${sparkTop + 16}" font-family="JetBrains Mono,monospace" font-size="9.5" fill="${PALETTE.muted}">0.0</text>`,
+    `<text x="${leftPad + stackW}" y="${sparkTop + 16}" text-anchor="end" font-family="JetBrains Mono,monospace" font-size="9.5" fill="${PALETTE.muted}">${fmtNum(maxFrac, 1)} frac</text>`,
+    barEls.join(''),
+    heatEls.join(''),
+    `<rect x="${heatLeft}" y="${gridTop}" width="${heatW}" height="${gridH}" fill="none" stroke="${PALETTE.grid}" />`,
+    `<line x1="${activeX.toFixed(1)}" y1="${sparkTop}" x2="${activeX.toFixed(1)}" y2="${gridBottom}" stroke="${PALETTE.cursor}" stroke-width="1.4" stroke-dasharray="3 2" />`,
+    `<text x="${heatLeft}" y="${height - 7}" font-family="JetBrains Mono,monospace" font-size="9.5" fill="${PALETTE.muted}">${escapeXml(xLabelStart)}</text>`,
+    `<text x="${heatLeft + heatW}" y="${height - 7}" text-anchor="end" font-family="JetBrains Mono,monospace" font-size="9.5" fill="${PALETTE.muted}">${escapeXml(xLabelEnd)}</text>`,
+    `<text x="${leftPad}" y="${height - 7}" font-family="Inter,Segoe UI,sans-serif" font-size="9.5" fill="${PALETTE.muted}">Top ${visible.length}/${residues.length} residues (click to focus 3D)</text>`,
+    hitCols.join(''),
+    '</svg>',
+  ].join('');
+}
+
+/**
+ * Renders a custom MD collective-variable (Distance / Angle / Dihedral) time-series
+ * with Mean ± SD band on the left and a Y-aligned 24-bin distribution histogram on the right.
+ *
+ * @param {object | null} geoReport
+ * @param {{ width?: number, height?: number, activeFrame?: number }} [opts]
+ * @returns {string}
+ */
+export function renderMdGeometrySeriesSvg(geoReport, opts = {}) {
+  const width = clampDim(opts.width, 980, 400);
+  const height = clampDim(opts.height, 196, 140);
+  const points = Array.isArray(geoReport?.points) ? geoReport.points : [];
+  if (!points.length) {
+    return renderEmptyChartSvg({
+      title: 'Distance / Angle / Dihedral Time Series',
+      message: 'Pick a preset chip above or enter 2–4 atoms and click Compute Series.',
+      width,
+      height,
+      kind: 'geometry',
+    });
+  }
+
+  const unit = String(geoReport.unit || 'Å');
+  const isDihedral = geoReport.kind === 'dihedral';
+  const histBins = Array.isArray(geoReport.histogram) ? geoReport.histogram : [];
+  const axis = computeTimeAxis(points);
+  const activeSlot = findClosestFrameSlot(points, opts.activeFrame ?? 0);
+
+  const margin = { top: 28, right: 14, bottom: 26, left: 52 };
+  const histGap = 14;
+  const histW = Math.max(88, Math.round((width - margin.left - margin.right) * 0.24));
+  const plotW = Math.max(180, width - margin.left - margin.right - histGap - histW);
+  const plotRight = margin.left + plotW;
+  const histLeft = plotRight + histGap;
+  const plotH = Math.max(60, height - margin.top - margin.bottom);
+
+  const vals = points.map((p) => Number(p.value ?? 0));
+  let yMin = isDihedral ? -180 : Math.min(...vals);
+  let yMax = isDihedral ? 180 : Math.max(...vals);
+  if (!isDihedral) {
+    const span = Math.max(0.2, yMax - yMin);
+    yMin = Math.max(0, yMin - span * 0.08);
+    yMax = yMax + span * 0.08;
+  }
+
+  const xAtSlot = (slot) =>
+    points.length === 1 ? margin.left + plotW * 0.5 : margin.left + (slot / (points.length - 1)) * plotW;
+  const yAt = (v) => margin.top + plotH - ((v - yMin) / Math.max(1e-6, yMax - yMin)) * plotH;
+
+  const mean = Number(geoReport.mean ?? 0);
+  const sd = Number(geoReport.std_dev ?? 0);
+  const yMean = yAt(mean);
+  const yBandTop = yAt(Math.min(yMax, mean + sd));
+  const yBandBot = yAt(Math.max(yMin, mean - sd));
+
+  // For dihedrals, break polyline on +/-180 wraparound jumps > 180 deg so plot stays crisp!
+  const segments = [];
+  let curSeg = [];
+  for (let i = 0; i < points.length; i += 1) {
+    if (isDihedral && i > 0 && Math.abs(vals[i] - vals[i - 1]) > 180) {
+      if (curSeg.length > 0) segments.push(curSeg);
+      curSeg = [];
+    }
+    curSeg.push(`${xAtSlot(i).toFixed(1)},${yAt(vals[i]).toFixed(1)}`);
+  }
+  if (curSeg.length > 0) segments.push(curSeg);
+  const strokeCol = isDihedral ? PALETTE.violet : geoReport.kind === 'angle' ? PALETTE.amber : PALETTE.blue;
+  const lineMarkup = segments
+    .map((pts) =>
+      pts.length > 1
+        ? `<polyline fill="none" stroke="${strokeCol}" stroke-width="1.5" points="${pts.join(' ')}" />`
+        : ''
+    )
+    .join('');
+
+  // Y ticks
+  const yTicks = isDihedral ? [-180, -90, 0, 90, 180] : [yMin, (yMin + yMax) * 0.5, yMax];
+  const gridEls = yTicks.map((v) => {
+    const yy = yAt(v);
+    return [
+      `<line x1="${margin.left}" y1="${yy.toFixed(1)}" x2="${plotRight}" y2="${yy.toFixed(1)}" stroke="${PALETTE.grid}" stroke-width="1" />`,
+      `<text x="${margin.left - 6}" y="${(yy + 3.5).toFixed(1)}" text-anchor="end" font-family="JetBrains Mono,monospace" font-size="9.5" fill="${PALETTE.muted}">${fmtNum(v, isDihedral ? 0 : 1)}</text>`,
+    ].join('');
+  });
+
+  // Y-aligned 24-bin histogram on the right
+  const maxFrac = Math.max(0.01, ...histBins.map((b) => Number(b.fraction ?? 0)));
+  const histEls = histBins.map((b) => {
+    const y1 = yAt(Number(b.bin_end ?? 0));
+    const y2 = yAt(Number(b.bin_start ?? 0));
+    const top = Math.min(y1, y2);
+    const bh = Math.max(1.5, Math.abs(y2 - y1) - 0.8);
+    const bw = (Number(b.fraction ?? 0) / maxFrac) * (histW - 6);
+    if (bw <= 0.4) return '';
+    return `<rect x="${histLeft}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.5" fill="${strokeCol}" fill-opacity="0.78"><title>${fmtNum(b.bin_start, 1)}–${fmtNum(b.bin_end, 1)} ${escapeXml(unit)}: ${(Number(b.fraction) * 100).toFixed(1)}% (${b.count})</title></rect>`;
+  });
+
+  const activeCx = activeSlot >= 0 ? xAtSlot(activeSlot) : margin.left;
+  const activeCy = activeSlot >= 0 ? yAt(vals[activeSlot]) : margin.top;
+  const xLabelStart = axis.useFrameIndex ? 'Frame 1' : `${fmtNum(axis.xValue(points[0], 0), 1)} ${axis.unit}`;
+  const xLabelEnd = axis.useFrameIndex
+    ? `Frame ${points.length}`
+    : `${fmtNum(axis.xValue(points[points.length - 1], points.length - 1), 1)} ${axis.unit}`;
+  const statsText = `Mean ${fmtNum(mean, isDihedral ? 1 : 2)} ± ${fmtNum(sd, isDihedral ? 1 : 2)} ${unit} · Med ${fmtNum(geoReport.median, 1)} · [${fmtNum(geoReport.min, 1)}..${fmtNum(geoReport.max, 1)}]`;
+
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" data-md-chart="geometry">`,
+    `<rect x="0" y="0" width="${width}" height="${height}" rx="6" fill="${PALETTE.bg}" stroke="${PALETTE.border}" />`,
+    `<text x="12" y="18" font-family="Inter,Segoe UI,sans-serif" font-size="11" font-weight="600" fill="${PALETTE.ink}">${escapeXml(geoReport.label || 'Geometry Monitor')} (${escapeXml(unit)})</text>`,
+    `<text x="${width - 12}" y="18" text-anchor="end" font-family="JetBrains Mono,monospace" font-size="9.5" fill="${PALETTE.muted}">${escapeXml(statsText)}</text>`,
+    `<rect x="${margin.left}" y="${margin.top}" width="${plotW}" height="${plotH}" fill="${PALETTE.plotBg}" stroke="${PALETTE.grid}" />`,
+    `<rect x="${histLeft}" y="${margin.top}" width="${histW}" height="${plotH}" fill="${PALETTE.plotBg}" stroke="${PALETTE.grid}" />`,
+    !isDihedral
+      ? `<rect x="${margin.left}" y="${yBandTop.toFixed(1)}" width="${plotW}" height="${Math.max(1, yBandBot - yBandTop).toFixed(1)}" fill="${strokeCol}" fill-opacity="0.10" />`
+      : '',
+    gridEls.join(''),
+    `<line x1="${margin.left}" y1="${yMean.toFixed(1)}" x2="${plotRight}" y2="${yMean.toFixed(1)}" stroke="${strokeCol}" stroke-width="1" stroke-dasharray="4 3" opacity="0.7" />`,
+    lineMarkup,
+    histEls.join(''),
+    activeSlot >= 0
+      ? `<circle cx="${activeCx.toFixed(1)}" cy="${activeCy.toFixed(1)}" r="3.8" fill="${strokeCol}" stroke="#ffffff" stroke-width="1.3" />`
+      : '',
+    `<text x="${margin.left}" y="${height - 7}" font-family="JetBrains Mono,monospace" font-size="9.5" fill="${PALETTE.muted}">${escapeXml(xLabelStart)}</text>`,
+    `<text x="${plotRight}" y="${height - 7}" text-anchor="end" font-family="JetBrains Mono,monospace" font-size="9.5" fill="${PALETTE.muted}">${escapeXml(xLabelEnd)}</text>`,
+    `<text x="${histLeft + histW * 0.5}" y="${height - 7}" text-anchor="middle" font-family="Inter,Segoe UI,sans-serif" font-size="9.5" fill="${PALETTE.muted}">Distribution</text>`,
+    renderTimeCursorAndHitCols({
+      frames: points,
+      xAtSlot,
+      plotLeft: margin.left,
+      plotRight,
+      plotTop: margin.top,
+      plotHeight: plotH,
+      activeSlot,
+    }),
+    '</svg>',
+  ].join('');
+}

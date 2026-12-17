@@ -1787,6 +1787,38 @@ export class StaticFallbackTransport {
     });
   }
 
+  async computeMdGeometrySeries() {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InvalidMdInput,
+      message: 'MD trajectory analysis requires the Rust backend (Tauri desktop or kite-studiod)',
+      field: 'md',
+    });
+  }
+
+  async scoreMdBindingEnergy() {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InvalidMdInput,
+      message: 'MD trajectory binding energy scoring requires the Rust backend (Tauri desktop or kite-studiod)',
+      field: 'md',
+    });
+  }
+
+  async parseMdThermodynamics() {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InvalidMdInput,
+      message: 'MD thermodynamics parsing (.edr/.xvg) requires the Rust backend (Tauri desktop or kite-studiod)',
+      field: 'md',
+    });
+  }
+
+  async compareMdReports() {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InvalidMdInput,
+      message: 'MD multi-replica comparison requires the Rust backend (Tauri desktop or kite-studiod)',
+      field: 'md',
+    });
+  }
+
   async exportMdCsv() {
     throw new KiteStudioError({
       code: KiteErrorCode.InvalidMdInput,

@@ -90,6 +90,16 @@ impl SessionRegistry {
         self.receptors.get(&id.to_ascii_uppercase())
     }
 
+    /// Removes a user-uploaded receptor by ID (case-insensitive).
+    pub fn remove_receptor(&mut self, id: &str) -> bool {
+        let key = id.to_ascii_uppercase();
+        let removed = self.receptors.remove(&key).is_some();
+        if removed {
+            self.receptor_order.retain(|item| item != &key);
+        }
+        removed
+    }
+
     /// Lists uploaded receptor summaries in registration order.
     pub fn list_receptor_summaries(&self) -> Vec<ComplexSummary> {
         self.receptor_order

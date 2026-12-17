@@ -196,6 +196,7 @@ fn kiteproj_full_round_trip_with_run_manifest_batch_and_md_policies() {
             trajectory_path: Some(small_xtc.display().to_string()),
             strip_solvent: true,
             ligand_res: Some("STI".to_string()),
+            keep_pocket_waters_angstrom: None,
         })
         .expect("open small MD");
     let md_ext = core_a
@@ -204,6 +205,7 @@ fn kiteproj_full_round_trip_with_run_manifest_batch_and_md_policies() {
             trajectory_path: Some(ext_xtc.display().to_string()),
             strip_solvent: true,
             ligand_res: Some("STI".to_string()),
+            keep_pocket_waters_angstrom: None,
         })
         .expect("open external MD");
     let ext_report = core_a

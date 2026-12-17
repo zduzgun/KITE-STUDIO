@@ -58,6 +58,7 @@ import {
   serializeMdStoryboard,
 } from '@kite-studio/studio-pathtracer';
 import {
+  computeRmsfHeatmapColors,
   createWorkbenchUI,
   renderInteractionDiagram2dSvg,
   svgMarkupToPngBytes,
@@ -220,6 +221,10 @@ async function bootstrap() {
   let mdStoryboardPreviewBusy = false;
   let mdSeekBusy = false;
   let mdPendingSeekIndex = null;
+  let mdGeometryReport = null;
+  let md2dOccupancyDiagram = null;
+  let mdRmsfHeatmapActive = false;
+  let mdRmsfPrevResidueColors = null;
   let activeBatchReport = null;
   let activeBatchId = null;
   let activeBatchLigandId = null;
@@ -528,6 +533,12 @@ async function bootstrap() {
     onMdPlayToggle: (playing) => setMdPlaying(playing),
     onMdPlaybackSettingsChange: (opts) => updateMdPlaybackSettings(opts),
     onMdAnalyze: (req) => analyzeMdTrajectory(req),
+    onMdComputeGeometry: (req) => void computeMdGeometrySeries(req),
+    onMdToggleRmsfHeatmap: (enabled) => void setMdRmsfHeatmap(enabled),
+    onMdRequest2dOccupancy: (opts) => void refreshMd2dOccupancyDiagram(opts),
+    onMdScoreBindingEnergy: (req) => void scoreMdBindingEnergy(req),
+    onMdLoadThermodynamics: (opts) => void loadMdThermodynamics(opts),
+    onMdCompareRuns: (req) => void compareMdRuns(req),
     onMdExportCsv: (kind) => exportMdCsv(kind),
     onMdFocusResidue: (res) => {
       if (res?.chain && res?.res_seq != null) {
@@ -4902,6 +4913,11 @@ async function bootstrap() {
       mdTopologyPdb = null;
       mdReport = null;
       mdStoryboard = { version: 1, title: 'MD Scenario', templateId: null, shots: [], totalDurationSec: 0 };
+      mdGeometryReport = null;
+      md2dOccupancyDiagram = null;
+      if (mdRmsfHeatmapActive) {
+        await setMdRmsfHeatmap(false);
+      }
       mdFrameCache.clear();
       mdInflightFrames.clear();
       mdLastTickMs = 0;
@@ -4942,6 +4958,9 @@ async function bootstrap() {
       mdReport = report;
       ui.setMdAnalysisReport?.(report);
       ui.setMdStoryboardKeyMoments?.(detectMdKeyMoments(report, mdSession.frame_count || 1));
+      if (mdRmsfHeatmapActive) {
+        void setMdRmsfHeatmap(true);
+      }
       return report;
     } catch (err) {
       reportError(err);
@@ -4951,15 +4970,214 @@ async function bootstrap() {
     }
   }
 
+  async function computeMdGeometrySeries(req = {}) {
+    try {
+      if (!mdSession?.session_id) return null;
+      if (req?.autoPresetOnly) {
+        if (mdGeometryReport) return mdGeometryReport;
+        const firstPreset = mdSession.geometry_presets?.[0];
+        if (!firstPreset) return null;
+        req = {
+          session_id: mdSession.session_id,
+          kind: firstPreset.kind,
+          atoms: firstPreset.atoms,
+          label: firstPreset.label,
+        };
+      }
+      if (typeof bridge.computeMdGeometrySeries !== 'function') return null;
+      ui.clearError();
+      const baseCfg = ui.getMdAnalyzeConfig ? ui.getMdAnalyzeConfig() : {};
+      const report = await bridge.computeMdGeometrySeries({
+        align_mode: baseCfg.align_mode || currentMdAlignMode(),
+        start_frame: baseCfg.start_frame ?? 0,
+        end_frame: baseCfg.end_frame ?? null,
+        stride: baseCfg.stride ?? 1,
+        ...req,
+        session_id: mdSession.session_id,
+      });
+      mdGeometryReport = report;
+      ui.setMdGeometryReport?.(report);
+      return report;
+    } catch (err) {
+      reportError(err);
+      throw err;
+    }
+  }
+
+  async function setMdRmsfHeatmap(enabled = true) {
+    const want = Boolean(enabled);
+    if (want) {
+      if (!mdReport?.rmsf?.length) return false;
+      const hm = computeRmsfHeatmapColors(mdReport);
+      if (!mdRmsfHeatmapActive) {
+        mdRmsfPrevResidueColors = { ...(activeSceneAppearance?.residueOverrides?.colors || {}) };
+      }
+      mdRmsfHeatmapActive = true;
+      activeSceneAppearance = normalizeSceneAppearance({
+        ...activeSceneAppearance,
+        residueOverrides: {
+          ...(activeSceneAppearance?.residueOverrides || createDefaultResidueOverrides()),
+          colors: hm.colors,
+        },
+      });
+      if (molstarInitialized) {
+        const camBefore = molstar.getCameraSnapshot?.([0, 0, 0]);
+        await molstar.applySceneAppearance?.(activeSceneAppearance).catch(() => {});
+        if (camBefore) molstar.setCameraSnapshot?.(camBefore, [0, 0, 0]);
+      }
+      ui.setMdRmsfHeatmapState?.({ active: true, minRmsf: hm.p05, maxRmsf: hm.p95 });
+      return hm;
+    }
+    if (!mdRmsfHeatmapActive) {
+      ui.setMdRmsfHeatmapState?.({ active: false });
+      return false;
+    }
+    mdRmsfHeatmapActive = false;
+    activeSceneAppearance = normalizeSceneAppearance({
+      ...activeSceneAppearance,
+      residueOverrides: {
+        ...(activeSceneAppearance?.residueOverrides || createDefaultResidueOverrides()),
+        colors: mdRmsfPrevResidueColors || {},
+      },
+    });
+    mdRmsfPrevResidueColors = null;
+    if (molstarInitialized) {
+      const camBefore = molstar.getCameraSnapshot?.([0, 0, 0]);
+      await molstar.applySceneAppearance?.(activeSceneAppearance).catch(() => {});
+      if (camBefore) molstar.setCameraSnapshot?.(camBefore, [0, 0, 0]);
+    }
+    ui.setMdRmsfHeatmapState?.({ active: false });
+    return true;
+  }
+
+  async function refreshMd2dOccupancyDiagram({ autoOnly = false } = {}) {
+    try {
+      if (!mdSession?.session_id) return null;
+      if (autoOnly && md2dOccupancyDiagram) return md2dOccupancyDiagram;
+      if (
+        typeof bridge.snapshotMdFrameToComplex !== 'function' ||
+        typeof bridge.getInteractionDiagram2d !== 'function'
+      ) {
+        return null;
+      }
+      ui.clearError();
+      const targetIdx = Math.max(0, Number(mdFrameIndex) || 0);
+      const snap = await bridge.snapshotMdFrameToComplex(
+        mdSession.session_id,
+        targetIdx,
+        currentMdAlignMode()
+      );
+      if (!snap?.id) return null;
+      const diagram = await bridge.getInteractionDiagram2d(snap.id, {
+        ligandId: null,
+        centeredCoords: null,
+      });
+      md2dOccupancyDiagram = diagram || null;
+      ui.setMd2dOccupancyDiagram?.(md2dOccupancyDiagram, { frameIndex: targetIdx });
+      return md2dOccupancyDiagram;
+    } catch (err) {
+      reportError(err);
+      return null;
+    }
+  }
+
+  async function scoreMdBindingEnergy(req = {}) {
+    try {
+      if (!mdSession?.session_id) return null;
+      if (typeof bridge.scoreMdBindingEnergy !== 'function') return null;
+      ui.clearError();
+      ui.setMdBusy?.(true, 'Scoring ΔG...');
+      const rep = await bridge.scoreMdBindingEnergy({
+        session_id: mdSession.session_id,
+        engine: req?.engine || 'built_in_vina_empirical',
+        sample_count: Number(req?.sample_count ?? 12) || 12,
+        use_cluster_medoids: Boolean(req?.use_cluster_medoids),
+        align_mode: currentMdAlignMode(),
+      });
+      ui.setMdBindingEnergyReport?.(rep);
+      return rep;
+    } catch (err) {
+      reportError(err);
+      return null;
+    } finally {
+      ui.setMdBusy?.(false);
+    }
+  }
+
+  async function loadMdThermodynamics(opts = {}) {
+    try {
+      if (typeof bridge.parseMdThermodynamics !== 'function') return null;
+      ui.clearError();
+      if (opts?.openPicker) {
+        if (typeof bridge.pickMdFile === 'function') {
+          const pickedPath = await bridge.pickMdFile('thermodynamics');
+          if (!pickedPath) return null;
+          const rep = await bridge.parseMdThermodynamics({ path: pickedPath });
+          ui.setMdThermodynamicsReport?.(rep);
+          return rep;
+        }
+        opts.fileInput?.click?.();
+        return null;
+      }
+      const rep = await bridge.parseMdThermodynamics({
+        path: opts?.path || null,
+        filename: opts?.filename || null,
+        content_base64: opts?.content_base64 || null,
+      });
+      ui.setMdThermodynamicsReport?.(rep);
+      return rep;
+    } catch (err) {
+      reportError(err);
+      return null;
+    }
+  }
+
+  async function compareMdRuns(req = {}) {
+    try {
+      if (typeof bridge.compareMdReports !== 'function') return null;
+      const runs = Array.isArray(req?.runs) ? req.runs : [];
+      if (runs.length < 2) return null;
+      ui.clearError();
+      const rep = await bridge.compareMdReports({
+        runs,
+        base_run_id: req?.base_run_id || null,
+        target_run_id: req?.target_run_id || null,
+      });
+      ui.setMdComparisonReport?.(rep);
+      return rep;
+    } catch (err) {
+      reportError(err);
+      return null;
+    }
+  }
+
   async function exportMdCsv(kind = MdExportKind.TimeSeries) {
     try {
       if (!mdSession?.session_id) return null;
       ui.clearError();
-      const out = await bridge.exportMdCsv(mdSession.session_id, kind);
-      return await downloadBinaryFile(out.filename, out.mimeType || 'text/csv; charset=utf-8', out.bytes, {
-        filterName: 'CSV Spreadsheet',
-        extensions: ['csv'],
-      });
+      const map = {
+        hbonds: MdExportKind.Contacts,
+        metals: MdExportKind.Contacts,
+        interaction_timeline: MdExportKind.InteractionTimeline,
+        sid: MdExportKind.InteractionTimeline,
+        pca: MdExportKind.Pca,
+        clusters: MdExportKind.Clusters,
+        cluster_medoids_pdb: MdExportKind.ClusterMedoidsPdb,
+        dssp: MdExportKind.Dssp,
+        dccm: MdExportKind.Dccm,
+        binding_energy: MdExportKind.BindingEnergy,
+      };
+      const mappedKind = map[kind] || kind;
+      const out = await bridge.exportMdCsv(mdSession.session_id, mappedKind);
+      const isPdb = mappedKind === MdExportKind.ClusterMedoidsPdb;
+      return await downloadBinaryFile(
+        out.filename,
+        out.mimeType || (isPdb ? 'chemical/x-pdb; charset=utf-8' : 'text/csv; charset=utf-8'),
+        out.bytes,
+        isPdb
+          ? { filterName: 'Multi-MODEL PDB Structure', extensions: ['pdb'] }
+          : { filterName: 'CSV Spreadsheet', extensions: ['csv'] }
+      );
     } catch (err) {
       reportError(err);
       throw err;
@@ -7043,6 +7261,18 @@ async function bootstrap() {
       setMdPlaying: (playing) => setMdPlaying(playing),
       analyzeMdTrajectory: (req = {}) => analyzeMdTrajectory(req),
       getMdReport: () => mdReport,
+      computeMdGeometrySeries: (req = {}) => computeMdGeometrySeries(req),
+      getMdGeometryReport: () => mdGeometryReport,
+      setMdRmsfHeatmap: (enabled = true) => setMdRmsfHeatmap(enabled),
+      refreshMd2dOccupancyDiagram: (opts = {}) => refreshMd2dOccupancyDiagram(opts),
+      getMd2dOccupancySvg: () => ui.getMd2dOccupancySvg?.() || '',
+      scoreMdBindingEnergy: (req = {}) => scoreMdBindingEnergy(req),
+      loadMdThermodynamics: (opts = {}) => loadMdThermodynamics(opts),
+      compareMdRuns: (req = {}) => compareMdRuns(req),
+      pinMdComparisonRun: (runEntry) => ui.pinMdComparisonRun?.(runEntry),
+      getMdPublicationFigureSvg: () => ui.getMdPublicationFigureSvg?.() || '',
+      getMdPublicationReportHtml: () => ui.getMdPublicationReportHtml?.() || '',
+      setMdChartTab: (tab) => ui.setMdChartTab?.(tab),
       exportMdCsv: (kind = MdExportKind.TimeSeries) => exportMdCsv(kind),
       sendMdFrameToStudio: (frameIndex = mdFrameIndex) => snapshotMdFrameToComplex(frameIndex, 'studio'),
       renderMdMovie: (cfg = null, opts = {}) => renderMdMovie(cfg, opts),

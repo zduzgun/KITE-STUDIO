@@ -85,7 +85,77 @@ export const MdExportKind = Object.freeze({
   TimeSeries: 'time_series',
   Rmsf: 'rmsf',
   Contacts: 'contacts',
+  InteractionTimeline: 'interaction_timeline',
+  Pca: 'pca',
+  Clusters: 'clusters',
+  ClusterMedoidsPdb: 'cluster_medoids_pdb',
+  Dssp: 'dssp',
+  Dccm: 'dccm',
+  BindingEnergy: 'binding_energy',
 });
+
+export const MdBindingScoreEngine = Object.freeze({
+  BuiltInVinaEmpirical: 'built_in_vina_empirical',
+  KiteApex: 'kite_apex',
+  AutoDockVina: 'auto_dock_vina',
+});
+
+export const MdGeometryKind = Object.freeze({
+  Distance: 'distance',
+  Angle: 'angle',
+  Dihedral: 'dihedral',
+});
+
+export const MdInteractionKind = Object.freeze({
+  Hbond: 'hbond',
+  Hydrophobic: 'hydrophobic',
+  SaltBridge: 'salt_bridge',
+  PiStacking: 'pi_stacking',
+  HalogenBond: 'halogen_bond',
+  Metal: 'metal',
+  WaterBridge: 'water_bridge',
+});
+
+export function normalizeMdGeometrySeriesRequest(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const kind = Object.values(MdGeometryKind).includes(src.kind)
+    ? src.kind
+    : MdGeometryKind.Distance;
+  const align_mode = Object.values(MdAlignMode).includes(src.align_mode)
+    ? src.align_mode
+    : MdAlignMode.Ca;
+  const atoms = Array.isArray(src.atoms)
+    ? src.atoms.map((a) => ({
+        solute_index:
+          a?.solute_index != null && Number.isFinite(Number(a.solute_index))
+            ? Math.max(0, Math.round(Number(a.solute_index)))
+            : null,
+        chain: a?.chain ? String(a.chain).trim() : null,
+        res_seq:
+          a?.res_seq != null && Number.isFinite(Number(a.res_seq))
+            ? Math.round(Number(a.res_seq))
+            : null,
+        res_name: a?.res_name ? String(a.res_name).trim().toUpperCase() : null,
+        atom_name: a?.atom_name ? String(a.atom_name).trim().toUpperCase() : null,
+      }))
+    : [];
+  const start_frame = Math.max(0, Math.round(Number(src.start_frame ?? 0) || 0));
+  const end_frame =
+    src.end_frame != null && Number.isFinite(Number(src.end_frame))
+      ? Math.max(start_frame, Math.round(Number(src.end_frame)))
+      : null;
+  const stride = Math.max(1, Math.round(Number(src.stride ?? 1) || 1));
+  return {
+    session_id: String(src.session_id || ''),
+    kind,
+    atoms,
+    label: src.label ? String(src.label).trim() : null,
+    align_mode,
+    start_frame,
+    end_frame,
+    stride,
+  };
+}
 
 export const MdTrajectoryPolicy = Object.freeze({
   AutoThreshold: 'auto_threshold',
@@ -2143,6 +2213,22 @@ export function normalizeMdAnalyzeRequest(input = {}) {
     ? Math.max(1.8, Math.min(4.5, metalRaw))
     : 2.8;
 
+  const advRaw =
+    src.compute_advanced_dynamics !== undefined
+      ? src.compute_advanced_dynamics
+      : src.computeAdvancedDynamics;
+  const computeAdvancedDynamics = advRaw !== undefined ? Boolean(advRaw) : true;
+
+  const clCutRaw = Number(src.cluster_cutoff_angstrom ?? src.clusterCutoffAngstrom ?? 1.5);
+  const clusterCutoff = Number.isFinite(clCutRaw)
+    ? Math.max(0.2, Math.min(10.0, clCutRaw))
+    : 1.5;
+
+  const tempRaw = Number(src.fel_temperature_k ?? src.felTemperatureK ?? 300.0);
+  const felTemperatureK = Number.isFinite(tempRaw)
+    ? Math.max(10.0, Math.min(2000.0, tempRaw))
+    : 300.0;
+
   return {
     session_id: sessionId,
     align_mode: alignMode,
@@ -2154,5 +2240,26 @@ export function normalizeMdAnalyzeRequest(input = {}) {
     sasa_max_samples: sasaMaxSamples,
     hbond_cutoff_angstrom: hbondCutoff,
     metal_cutoff_angstrom: metalCutoff,
+    compute_advanced_dynamics: computeAdvancedDynamics,
+    cluster_cutoff_angstrom: clusterCutoff,
+    fel_temperature_k: felTemperatureK,
+  };
+}
+
+export function normalizeMdBindingEnergyRequest(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const engine = Object.values(MdBindingScoreEngine).includes(src.engine)
+    ? src.engine
+    : MdBindingScoreEngine.BuiltInVinaEmpirical;
+  const align_mode = Object.values(MdAlignMode).includes(src.align_mode)
+    ? src.align_mode
+    : MdAlignMode.Backbone;
+  const sample_count = Math.max(2, Math.min(60, Math.round(Number(src.sample_count ?? 12) || 12)));
+  return {
+    session_id: String(src.session_id ?? src.sessionId ?? '').trim(),
+    engine,
+    sample_count,
+    use_cluster_medoids: Boolean(src.use_cluster_medoids ?? src.useClusterMedoids ?? false),
+    align_mode,
   };
 }

@@ -34,7 +34,10 @@ use kite_proto::{
     BlenderBridgeScriptInfo, BlenderRenderResult, BlenderSceneManifest, ComplexSequenceReport,
     ComplexSummary, DockingCapabilities, DockingJobResult, DockingJobSpec, DockingProgressEvent,
     GridBox, InteractionDiagram2dReport, InteractionRow, KiteErrorCode, LigandLibraryItem,
-    MdAlignMode, MdAnalysisReport, MdAnalyzeRequest, MdExportKind, MdOpenRequest, MdSessionSummary,
+    MdAlignMode, MdAnalysisReport, MdAnalyzeRequest, MdBindingEnergyReport, MdBindingEnergyRequest,
+    MdComparisonReport, MdComparisonRequest, MdExportKind, MdGeometrySeriesReport,
+    MdGeometrySeriesRequest, MdOpenRequest, MdSessionSummary, MdThermodynamicsReport,
+    MdThermodynamicsRequest,
     MdUploadRequest, MeasureGeometryRequest, MeasurementResult, MolecularSurfaceRequest,
     MultiProteinBatchProgressEvent, MultiProteinBatchReport, MultiProteinBatchSpec,
     PoseComparisonReport, PoseComparisonRequest, PrepConfig, ProjectAuditSnapshot,
@@ -380,6 +383,10 @@ fn build_router_full(
         .route("/api/md/sessions/{id}/topology", get(handle_md_topology))
         .route("/api/md/sessions/{id}/frame/{index}", get(handle_md_frame))
         .route("/api/md/analyze", post(handle_md_analyze))
+        .route("/api/md/geometry", post(handle_md_geometry))
+        .route("/api/md/score-frames", post(handle_md_score_frames))
+        .route("/api/md/thermodynamics", post(handle_md_thermodynamics))
+        .route("/api/md/compare", post(handle_md_compare))
         .route("/api/md/sessions/{id}/export/{kind}", get(handle_md_export))
         .route("/api/md/sessions/{id}/snapshot/{index}", post(handle_md_snapshot))
         .route("/api/dock/capabilities", get(handle_dock_capabilities))
@@ -1547,6 +1554,54 @@ async fn handle_md_analyze(
     }
 }
 
+async fn handle_md_geometry(
+    State(state): State<DaemonState>,
+    Json(req): Json<MdGeometrySeriesRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.compute_md_geometry_series(req)).await {
+        Ok(Ok(report)) => Json::<MdGeometrySeriesReport>(report).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(join_err) => internal_join_error("MD geometry worker join error", join_err),
+    }
+}
+
+async fn handle_md_score_frames(
+    State(state): State<DaemonState>,
+    Json(req): Json<MdBindingEnergyRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.score_md_binding_energy(req)).await {
+        Ok(Ok(report)) => Json::<MdBindingEnergyReport>(report).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(join_err) => internal_join_error("MD binding energy worker join error", join_err),
+    }
+}
+
+async fn handle_md_thermodynamics(
+    State(state): State<DaemonState>,
+    Json(req): Json<MdThermodynamicsRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.parse_md_thermodynamics(req)).await {
+        Ok(Ok(report)) => Json::<MdThermodynamicsReport>(report).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(join_err) => internal_join_error("MD thermodynamics worker join error", join_err),
+    }
+}
+
+async fn handle_md_compare(
+    State(state): State<DaemonState>,
+    Json(req): Json<MdComparisonRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.compare_md_reports(req)).await {
+        Ok(Ok(report)) => Json::<MdComparisonReport>(report).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(join_err) => internal_join_error("MD comparison worker join error", join_err),
+    }
+}
+
 async fn handle_md_export(
     State(state): State<DaemonState>,
     AxumPath((id, kind_str)): AxumPath<(String, String)>,
@@ -1555,9 +1610,16 @@ async fn handle_md_export(
         "time_series" | "timeseries" => MdExportKind::TimeSeries,
         "rmsf" => MdExportKind::Rmsf,
         "contacts" | "hbonds" => MdExportKind::Contacts,
+        "interaction_timeline" | "sid" => MdExportKind::InteractionTimeline,
+        "pca" | "pca_fel" => MdExportKind::Pca,
+        "clusters" => MdExportKind::Clusters,
+        "cluster_medoids_pdb" | "medoids_pdb" => MdExportKind::ClusterMedoidsPdb,
+        "dssp" | "dssp_timeline" => MdExportKind::Dssp,
+        "dccm" => MdExportKind::Dccm,
+        "binding_energy" | "energy" => MdExportKind::BindingEnergy,
         other => {
             return core_error_response(CoreError::InvalidMdInput(format!(
-                "unsupported MD export kind {other:?}; expected time_series, rmsf, or contacts"
+                "unsupported MD export kind {other:?}"
             )));
         }
     };
