@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-17
+
+### Added
+- **Maestro-SID-Grade MD Interaction Timeline & Water Bridges (Phase A, `crates/kite-md/src/interactions.rs`, `packages/ui/src/mdCharts.js`):** Pure-Rust frame-by-frame tracking of **7 non-covalent interaction classes** (`H-Bond`, `Hydrophobic`, `Salt Bridge`, `π–π Stacking`, `Halogen Bond`, `Metal Coordination`, and PBC-exact active-site `Water Bridges` computed from raw solvent oxygens even when `strip_solvent: true`), rendered as dual-panel stacked contact fraction bars + clickable `Residue × Time` heatmap + total-contacts sparkline, with `SID Timeline .csv` export.
+- **% MD Occupancy-Annotated 2D Pocket Diagram (`packages/ui/src/diagram2d.js`, `packages/ui/src/panels/mdGeometryPanel.js`):** Renders the active MD snapshot across all 5 publication themes annotated with trajectory-wide `%` occupancy badges on pocket residue pills and interaction distance labels (`Dist: Å · MD %`), with 300 DPI `.png` and vector `.svg` export.
+- **Custom Distance / Angle / Dihedral (CV) Monitor & 3D RMSF Flexibility Heatmap (`crates/kite-md`, `apps/shell-tauri/src/main.js`):** Auto-suggested Frame-0 collective variables (`Metal–Ligand`, `Key H-Bond`, rotatable `Ligand Torsion τ1/τ2`, `Pocket Width Cα–Cα`) + custom 2–4 atom selector syntax, circular dihedral statistics (`±180°` wraparound break), Y-aligned 24-bin distribution histogram, CSV export, and one-click `3D RMSF` perceptual Cobalt → Crimson 3D protein heatmap coloring with floating colorbar legend synced across Mol\* and Studio Render.
+- **Conformational Dynamics Suite (Phase B, `crates/kite-md/src/{dynamics.rs, dssp.rs}`, `packages/ui/src/mdAdvancedCharts.js`):**
+  - **Cα PCA & 2D Boltzmann Free Energy Landscape (`PCA/FEL`):** Deterministic block subspace iteration + Rayleigh–Ritz Jacobi eigen-decomposition, 32×32 KDE-smoothed $\Delta G = -k_B T \ln(P / P_{\max})$ surface, and up to 5 clickable local energy basins (`B1–B5`) that jump 3D Mol\* directly to the representative minimum-energy frame.
+  - **Daura (1999) GROMOS RMSD Clustering (`Clusters`):** Configurable cutoff (`Cluster Cutoff Å`), population bars + membership swimlane timeline, one-click medoid jump, and **Multi-MODEL `.pdb`** medoid export (`Medoids .pdb`).
+  - **Dynamic Cross-Correlation Matrix (`DCCM`):** Divergent Blue–White–Red $C_{ij} \in [-1, +1]$ allostery heatmap with clickable top correlated & anti-correlated non-local residue pairs.
+  - **Kabsch–Sander (1983) DSSP Secondary Structure Timeline (`DSSP`):** Time-resolved `% α-Helix / β-Sheet / Turn / Coil` curves, `Residue × Time` DSSP matrix, and dynamic transition-count residue ranking.
+- **Trajectory Binding Energy Curve, GROMACS `.edr/.xvg`, Multi-Replica Compare & 6-Panel Publication Report (Phase C, `crates/kite-md/src/{scoring.rs, edr.rs, compare.rs}`, `packages/ui/src/panels/mdAdvancedPanels.js`):**
+  - **Binding Energy Curve (`Energy`):** Pure-Rust **AutoDock Vina (Trott & Olson 2010)** empirical ΔG + 6-term decomposition (`Gauss1`, `Gauss2`, `Hydrophobic`, `H-Bond`, `Metal`, `Repulsion`) and optional **KITE Apex 3-CNN (`CNNscore` + `pK`)** scoring across uniformly sampled frames or GROMOS cluster medoids.
+  - **GROMACS `.edr` (XDR binary) & `.xvg` Parser:** Reads `Potential`, `Kinetic En.`, `Total Energy`, `Temperature`, `Pressure`, `Volume`, and `Density` curves directly in Rust.
+  - **Multi-Replica & Apo–Holo Comparison (`Compare`):** Pin 2–8 MD runs for shaded `Mean ± SD` ensemble RMSD envelopes and per-residue divergent **ΔRMSF (`Holo − Apo`)** profiles.
+  - **One-Click 6-Panel Publication Figure & Report (`Pub Figure .svg`, `Pub Figure .png`, `Pub Report .html`):** Composes an 1800×1140 A–F vector figure (RMSD, RMSF, SID, 2D FEL, 2D % Occupancy/Clusters, Binding Energy/DSSP) plus a self-contained printable HTML summary report, alongside optional `Keep pocket HOH (5 Å)` active-site water retention.
+
 ## [0.2.2] - 2026-12-16
 
 ### Added
