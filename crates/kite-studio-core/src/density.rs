@@ -51,6 +51,8 @@ pub struct ParsedCcp4Map {
     pub origin: [f64; 3],
     pub mean: f32,
     pub rms: f32,
+    /// Fractional-to-orthogonal 3x3 matrix (`r = origin + frac_to_cart * frac`).
+    pub frac_to_cart: [[f64; 3]; 3],
     /// Orthogonal-to-fractional 3x3 matrix (`frac = cart_to_frac * (r - origin)`).
     pub cart_to_frac: [[f64; 3]; 3],
     /// Flat voxel array indexed as `c + nx * (r + ny * s)`.
@@ -110,8 +112,15 @@ fn read_f32(bytes: &[u8], word: usize, le: bool) -> f32 {
     }
 }
 
-/// Builds the inverse orthogonalization matrix (`Cartesian -> fractional`) from unit-cell parameters.
-fn build_cart_to_frac(a: f64, b: f64, c: f64, alpha_deg: f64, beta_deg: f64, gamma_deg: f64) -> [[f64; 3]; 3] {
+/// Builds both orthogonalization (`frac -> cart`) and inverse (`cart -> frac`) matrices from unit-cell parameters.
+fn build_cell_matrices(
+    a: f64,
+    b: f64,
+    c: f64,
+    alpha_deg: f64,
+    beta_deg: f64,
+    gamma_deg: f64,
+) -> ([[f64; 3]; 3], [[f64; 3]; 3]) {
     let deg = std::f64::consts::PI / 180.0;
     let a = a.max(1e-3);
     let b = b.max(1e-3);
@@ -138,11 +147,9 @@ fn build_cart_to_frac(a: f64, b: f64, c: f64, alpha_deg: f64, beta_deg: f64, gam
     let inv12 = -o12 * inv11 * inv22;
     let inv02 = (o01 * o12 - o02 * o11) * inv00 * inv11 * inv22;
 
-    [
-        [inv00, inv01, inv02],
-        [0.0, inv11, inv12],
-        [0.0, 0.0, inv22],
-    ]
+    let f2c = [[o00, o01, o02], [0.0, o11, o12], [0.0, 0.0, o22]];
+    let c2f = [[inv00, inv01, inv02], [0.0, inv11, inv12], [0.0, 0.0, inv22]];
+    (f2c, c2f)
 }
 
 /// Parses a binary CCP4 or MRC2014 electron-density / cryo-EM map into [`ParsedCcp4Map`].
@@ -377,7 +384,7 @@ pub fn parse_ccp4_mrc_bytes(bytes: &[u8], label: &str) -> Result<ParsedCcp4Map, 
     let cell_b = if cell_b.is_finite() && cell_b > 0.1 { cell_b } else { my as f32 };
     let cell_c = if cell_c.is_finite() && cell_c > 0.1 { cell_c } else { mz as f32 };
 
-    let cart_to_frac = build_cart_to_frac(
+    let (frac_to_cart, cart_to_frac) = build_cell_matrices(
         f64::from(cell_a),
         f64::from(cell_b),
         f64::from(cell_c),
@@ -404,6 +411,7 @@ pub fn parse_ccp4_mrc_bytes(bytes: &[u8], label: &str) -> Result<ParsedCcp4Map, 
         origin,
         mean,
         rms,
+        frac_to_cart,
         cart_to_frac,
         data,
     })
@@ -465,9 +473,21 @@ impl ParsedCcp4Map {
         let c0 = (c_f.floor() as usize).min(self.nx - 1);
         let r0 = (r_f.floor() as usize).min(self.ny - 1);
         let s0 = (s_f.floor() as usize).min(self.nz - 1);
-        let c1 = (c0 + 1).min(self.nx - 1);
-        let r1 = (r0 + 1).min(self.ny - 1);
-        let s1 = (s0 + 1).min(self.nz - 1);
+        let c1 = if allow_wrap && self.nx == m_xyz[self.mapc - 1].max(0) as usize {
+            (c0 + 1) % self.nx
+        } else {
+            (c0 + 1).min(self.nx - 1)
+        };
+        let r1 = if allow_wrap && self.ny == m_xyz[self.mapr - 1].max(0) as usize {
+            (r0 + 1) % self.ny
+        } else {
+            (r0 + 1).min(self.ny - 1)
+        };
+        let s1 = if allow_wrap && self.nz == m_xyz[self.maps - 1].max(0) as usize {
+            (s0 + 1) % self.nz
+        } else {
+            (s0 + 1).min(self.nz - 1)
+        };
 
         let fc = (c_f - c0 as f64) as f32;
         let fr = (r_f - r0 as f64) as f32;
@@ -500,6 +520,111 @@ impl ParsedCcp4Map {
     pub fn sample_sigma(&self, x: f64, y: f64, z: f64) -> Option<f32> {
         self.sample_raw(x, y, z)
             .map(|v| (v - self.mean) / self.rms.max(1e-6))
+    }
+
+    /// Collects all native CCP4/MRC map voxel nodes falling inside Cartesian bounding box `[bmin, bmax]`,
+    /// returning `(cartesian_coords, raw_density_values)` with zero trilinear peak-blurring.
+    pub fn sample_native_grid_in_box(
+        &self,
+        bmin: [f64; 3],
+        bmax: [f64; 3],
+    ) -> (Vec<[f64; 3]>, Vec<f64>) {
+        let mut gmin = [i64::MAX; 3];
+        let mut gmax = [i64::MIN; 3];
+        let m_xyz = [self.mx.max(1), self.my.max(1), self.mz.max(1)];
+        for &x in &[bmin[0], bmax[0]] {
+            for &y in &[bmin[1], bmax[1]] {
+                for &z in &[bmin[2], bmax[2]] {
+                    let dx = x - self.origin[0];
+                    let dy = y - self.origin[1];
+                    let dz = z - self.origin[2];
+                    let u = self.cart_to_frac[0][0] * dx
+                        + self.cart_to_frac[0][1] * dy
+                        + self.cart_to_frac[0][2] * dz;
+                    let v = self.cart_to_frac[1][1] * dy + self.cart_to_frac[1][2] * dz;
+                    let w = self.cart_to_frac[2][2] * dz;
+                    let gs = [
+                        u * f64::from(m_xyz[0]),
+                        v * f64::from(m_xyz[1]),
+                        w * f64::from(m_xyz[2]),
+                    ];
+                    for k in 0..3 {
+                        gmin[k] = gmin[k].min(gs[k].floor() as i64);
+                        gmax[k] = gmax[k].max(gs[k].ceil() as i64);
+                    }
+                }
+            }
+        }
+        // Guard against absurd bounding boxes
+        let span_x = (gmax[0] - gmin[0] + 1).clamp(0, 128) as usize;
+        let span_y = (gmax[1] - gmin[1] + 1).clamp(0, 128) as usize;
+        let span_z = (gmax[2] - gmin[2] + 1).clamp(0, 128) as usize;
+        if span_x == 0 || span_y == 0 || span_z == 0 {
+            return (Vec::new(), Vec::new());
+        }
+        let allow_wrap = self.ispg > 0
+            || (self.origin[0].abs() < 1e-6
+                && self.origin[1].abs() < 1e-6
+                && self.origin[2].abs() < 1e-6);
+
+        let inv_m = [
+            1.0 / f64::from(m_xyz[0]),
+            1.0 / f64::from(m_xyz[1]),
+            1.0 / f64::from(m_xyz[2]),
+        ];
+        let map_idx = |g: i64, start: i32, n_stored: usize, m_cell: i32| -> Option<usize> {
+            let local = g - i64::from(start);
+            if local >= 0 && (local as usize) < n_stored {
+                return Some(local as usize);
+            }
+            if allow_wrap && m_cell > 0 {
+                let w = local.rem_euclid(i64::from(m_cell));
+                if w >= 0 && (w as usize) < n_stored {
+                    return Some(w as usize);
+                }
+            }
+            None
+        };
+
+        let mut pts = Vec::with_capacity((span_x * span_y * span_z).min(16_384));
+        let mut vals = Vec::with_capacity((span_x * span_y * span_z).min(16_384));
+        for gz in gmin[2]..=(gmin[2] + span_z as i64 - 1) {
+            let w_frac = gz as f64 * inv_m[2];
+            for gy in gmin[1]..=(gmin[1] + span_y as i64 - 1) {
+                let v_frac = gy as f64 * inv_m[1];
+                for gx in gmin[0]..=(gmin[0] + span_x as i64 - 1) {
+                    let g_arr = [gx, gy, gz];
+                    let Some(ic) =
+                        map_idx(g_arr[self.mapc - 1], self.ncstart, self.nx, m_xyz[self.mapc - 1])
+                    else {
+                        continue;
+                    };
+                    let Some(ir) =
+                        map_idx(g_arr[self.mapr - 1], self.nrstart, self.ny, m_xyz[self.mapr - 1])
+                    else {
+                        continue;
+                    };
+                    let Some(is_) =
+                        map_idx(g_arr[self.maps - 1], self.nsstart, self.nz, m_xyz[self.maps - 1])
+                    else {
+                        continue;
+                    };
+                    let u_frac = gx as f64 * inv_m[0];
+                    let cx = self.origin[0]
+                        + self.frac_to_cart[0][0] * u_frac
+                        + self.frac_to_cart[0][1] * v_frac
+                        + self.frac_to_cart[0][2] * w_frac;
+                    let cy = self.origin[1]
+                        + self.frac_to_cart[1][1] * v_frac
+                        + self.frac_to_cart[1][2] * w_frac;
+                    let cz = self.origin[2] + self.frac_to_cart[2][2] * w_frac;
+                    let val = f64::from(self.data[ic + self.nx * (ir + self.ny * is_)]);
+                    pts.push([cx, cy, cz]);
+                    vals.push(val);
+                }
+            }
+        }
+        (pts, vals)
     }
 }
 
@@ -573,100 +698,647 @@ fn classify_density_verdict(rscc: f32, mean_sigma: f32, unsupported_frac: f32) -
     }
 }
 
-/// Evaluates RSCC, RSR, EDIA, and per-atom support for a ligand heavy-atom coordinate set in crystal Å.
-fn evaluate_ligand_density(
+/// International Tables Vol. C (Cromer-Mann / Waasmaier-Kirfel) 5-Gaussian atomic form factors `(a_k, b_k)`.
+/// Real-space density integrates to exact atomic number `Z` in physical `e⁻/Å³` units:
+/// `ρ(r) = occ · Σ_k a_k · (4π / (b_k + B_eff))^(3/2) · exp(-4π² r² / (b_k + B_eff))`.
+fn cromer_mann_params(elem: &str) -> Option<([f64; 5], [f64; 5])> {
+    match elem.trim().to_ascii_uppercase().as_str() {
+        "C" => Some((
+            [2.3100, 1.0200, 1.5886, 0.8650, 0.2156],
+            [20.8439, 10.2075, 0.5687, 51.6512, 0.0],
+        )),
+        "N" => Some((
+            [12.2126, 3.1322, 2.0125, 1.1663, -11.5290],
+            [0.0057, 9.8933, 28.9975, 0.5826, 0.0],
+        )),
+        "O" => Some((
+            [3.0485, 2.2868, 1.5463, 0.8670, 0.2508],
+            [13.2771, 5.7011, 0.3239, 32.9089, 0.0],
+        )),
+        "F" => Some((
+            [3.5392, 2.6412, 1.5170, 1.0243, 0.2776],
+            [10.2825, 4.2944, 0.2615, 26.1476, 0.0],
+        )),
+        "NA" => Some((
+            [4.7626, 3.1736, 1.2674, 1.1128, 0.6760],
+            [3.2850, 8.8422, 0.3136, 129.4240, 0.0],
+        )),
+        "MG" => Some((
+            [5.4204, 2.1735, 1.2269, 2.3073, 0.8584],
+            [2.8275, 79.2611, 0.3808, 7.1937, 0.0],
+        )),
+        "P" => Some((
+            [6.4345, 4.1791, 1.7800, 1.4908, 1.1149],
+            [1.9067, 27.1570, 0.5260, 68.1645, 0.0],
+        )),
+        "S" => Some((
+            [6.9053, 5.2034, 1.4379, 1.5863, 0.8669],
+            [1.4679, 22.2151, 0.2536, 56.1720, 0.0],
+        )),
+        "CL" => Some((
+            [11.4604, 7.1964, 6.2556, 1.6455, -9.5574],
+            [0.0104, 1.1662, 18.5194, 47.7784, 0.0],
+        )),
+        "K" => Some((
+            [8.2186, 7.4398, 1.0519, 0.8659, 1.4228],
+            [12.7949, 0.7748, 213.1870, 41.6841, 0.0],
+        )),
+        "CA" => Some((
+            [8.6266, 7.3873, 1.5899, 1.0211, 1.3751],
+            [10.4421, 0.6599, 85.7484, 178.4370, 0.0],
+        )),
+        "MN" => Some((
+            [11.2819, 7.3573, 3.0193, 2.2441, 1.0896],
+            [5.3409, 0.3432, 17.8674, 83.7543, 0.0],
+        )),
+        "FE" => Some((
+            [11.7695, 7.3573, 3.5222, 2.3045, 1.0369],
+            [4.7611, 0.3072, 15.3535, 76.8805, 0.0],
+        )),
+        "CU" => Some((
+            [13.3380, 7.1676, 5.6158, 1.6735, 1.1910],
+            [3.5828, 0.2470, 11.3966, 64.8126, 0.0],
+        )),
+        "ZN" => Some((
+            [14.0743, 7.0318, 5.1652, 2.4100, 1.3041],
+            [3.2655, 0.2333, 10.3163, 58.7097, 0.0],
+        )),
+        "BR" => Some((
+            [17.1789, 5.2358, 5.6377, 3.9851, 2.9557],
+            [2.1723, 16.5796, 0.2609, 41.4328, 0.0],
+        )),
+        "I" => Some((
+            [20.1472, 18.9949, 7.5138, 2.2735, 4.0712],
+            [4.3470, 0.3814, 27.7660, 66.8776, 0.0],
+        )),
+        _ => None,
+    }
+}
+
+/// Crystal model atom with occupancy and isotropic B-factor for physical `Fc` real-space electron density.
+#[derive(Debug, Clone)]
+struct DensityModelAtom {
+    elem: String,
+    pos: [f64; 3],
+    occ: f64,
+    b_factor: f64,
+    is_protein_backbone: bool,
+}
+
+/// Extracted crystallographic context (resolution, full environment atoms including metals/waters/altlocs).
+#[derive(Debug, Clone, Default)]
+struct DensityModelContext {
+    resolution_angstrom: Option<f64>,
+    all_atoms: Vec<DensityModelAtom>,
+}
+
+/// Precomputed real-space Gaussian kernel term for fast `ρ_calc` evaluation.
+struct RealSpaceGaussian {
+    pos: [f64; 3],
+    weight: f64,
+    inv_var: f64, // 4π² / (b_k + B_eff)
+    cut2: f64,
+}
+
+fn compile_cromer_mann_kernels(atoms: &[DensityModelAtom], d_min: f64) -> Vec<RealSpaceGaussian> {
+    let four_pi = 4.0 * std::f64::consts::PI;
+    let four_pi2 = four_pi * std::f64::consts::PI;
+    // Resolution PSF broadening σ_psf ≈ 0.20 * d_min -> B_res = 8π² σ_psf²
+    let b_res = 2.0 * four_pi2 * (0.20 * d_min).powi(2);
+    let mut kernels = Vec::with_capacity(atoms.len() * 5);
+
+    for a in atoms {
+        if a.occ <= 1e-4 {
+            continue;
+        }
+        let b_eff = a.b_factor.clamp(4.0, 150.0) + b_res;
+        if let Some((aks, bks)) = cromer_mann_params(&a.elem) {
+            for k in 0..5 {
+                let ak = aks[k];
+                if ak.abs() < 1e-6 {
+                    continue;
+                }
+                let btot = (bks[k] + b_eff).max(3.0);
+                let inv_var = four_pi2 / btot;
+                let weight = a.occ * ak * (four_pi / btot).powf(1.5);
+                // Truncate where exp(-d² * inv_var) < 1e-4 => d² > 9.21 / inv_var
+                let cut2 = (9.21 / inv_var).min(25.0);
+                kernels.push(RealSpaceGaussian {
+                    pos: a.pos,
+                    weight,
+                    inv_var,
+                    cut2,
+                });
+            }
+        } else {
+            let btot = (12.0 + b_eff).max(3.0);
+            let inv_var = four_pi2 / btot;
+            let weight = a.occ * atomic_number(&a.elem) * (four_pi / btot).powf(1.5);
+            let cut2 = (9.21 / inv_var).min(25.0);
+            kernels.push(RealSpaceGaussian {
+                pos: a.pos,
+                weight,
+                inv_var,
+                cut2,
+            });
+        }
+    }
+    kernels
+}
+
+#[inline]
+fn eval_kernels_at(kernels: &[RealSpaceGaussian], p: [f64; 3]) -> f64 {
+    let mut sum = 0.0_f64;
+    for k in kernels {
+        let dx = p[0] - k.pos[0];
+        let dy = p[1] - k.pos[1];
+        let dz = p[2] - k.pos[2];
+        let d2 = dx * dx + dy * dy + dz * dz;
+        if d2 <= k.cut2 {
+            sum += k.weight * (-d2 * k.inv_var).exp();
+        }
+    }
+    sum
+}
+
+/// Extracts crystallographic resolution (`REMARK 2` / `_refine.ls_d_res_high`) and all crystal heavy atoms
+/// (including occupancy, B-factors, metals, waters, and partial-occupancy `altloc` conformers) from raw PDB/mmCIF.
+fn extract_density_model_context(
+    core: &StudioCore,
+    complex: &ParsedComplex,
+) -> DensityModelContext {
+    let raw_text: Option<String> = core
+        .registry()
+        .read()
+        .ok()
+        .and_then(|reg| reg.get_receptor(&complex.summary.id).map(|r| r.raw_text.clone()))
+        .or_else(|| {
+            core.load_receptor_bundle(&complex.summary.id)
+                .ok()
+                .and_then(|b| b.raw_pdb_path)
+                .and_then(|p| fs::read_to_string(p).ok())
+        });
+
+    if let Some(raw) = raw_text {
+        let mut resolution = None;
+        let mut all_atoms = Vec::new();
+        for line in raw.lines() {
+            if resolution.is_none() && line.starts_with("REMARK   2 RESOLUTION.") {
+                if let Some(tok) = line.get(22..).and_then(|s| s.split_whitespace().next()) {
+                    if let Ok(r) = tok.parse::<f64>() {
+                        if (0.4..=12.0).contains(&r) {
+                            resolution = Some(r);
+                        }
+                    }
+                }
+            } else if resolution.is_none() && line.starts_with("_refine.ls_d_res_high") {
+                if let Some(tok) = line.split_whitespace().nth(1) {
+                    if let Ok(r) = tok.parse::<f64>() {
+                        if (0.4..=12.0).contains(&r) {
+                            resolution = Some(r);
+                        }
+                    }
+                }
+            }
+            if (line.starts_with("ATOM  ") || line.starts_with("HETATM")) && line.len() >= 54 {
+                let elem_raw = line.get(76..78).unwrap_or("").trim().to_ascii_uppercase();
+                let aname = line.get(12..16).unwrap_or("").trim().to_ascii_uppercase();
+                let elem = if !elem_raw.is_empty() {
+                    elem_raw
+                } else {
+                    aname
+                        .chars()
+                        .find(|c| c.is_ascii_alphabetic())
+                        .map(|c| c.to_string())
+                        .unwrap_or_else(|| "C".to_string())
+                };
+                if elem == "H" || elem == "D" {
+                    continue;
+                }
+                let Ok(x) = line[30..38].trim().parse::<f64>() else {
+                    continue;
+                };
+                let Ok(y) = line[38..46].trim().parse::<f64>() else {
+                    continue;
+                };
+                let Ok(z) = line[46..54].trim().parse::<f64>() else {
+                    continue;
+                };
+                let occ = line
+                    .get(54..60)
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .unwrap_or(1.0)
+                    .clamp(0.0, 1.0);
+                let b_factor = line
+                    .get(60..66)
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .unwrap_or(25.0)
+                    .clamp(2.0, 200.0);
+                let is_protein_backbone = line.starts_with("ATOM  ")
+                    && matches!(aname.as_str(), "N" | "CA" | "C" | "O")
+                    && occ >= 0.95;
+                all_atoms.push(DensityModelAtom {
+                    elem,
+                    pos: [x, y, z],
+                    occ,
+                    b_factor,
+                    is_protein_backbone,
+                });
+            }
+        }
+        if !all_atoms.is_empty() {
+            return DensityModelContext {
+                resolution_angstrom: resolution,
+                all_atoms,
+            };
+        }
+    }
+
+    // Fallback when raw PDB/mmCIF is absent: build environment from ParsedComplex + aux metals/waters.
+    let mut all_atoms = Vec::with_capacity(complex.protein_atoms.len() + complex.ligand_atoms.len());
+    for a in &complex.protein_atoms {
+        let e = a.elem.trim().to_ascii_uppercase();
+        if e == "H" || e == "D" {
+            continue;
+        }
+        let aname = a.id.atom_name.trim().to_ascii_uppercase();
+        all_atoms.push(DensityModelAtom {
+            elem: e,
+            pos: [
+                f64::from(a.x) + complex.centroid[0],
+                f64::from(a.y) + complex.centroid[1],
+                f64::from(a.z) + complex.centroid[2],
+            ],
+            occ: 1.0,
+            b_factor: 25.0,
+            is_protein_backbone: matches!(aname.as_str(), "N" | "CA" | "C" | "O"),
+        });
+    }
+    if let Ok(bundle) = core.load_receptor_bundle(&complex.summary.id) {
+        for m in &bundle.aux.metal_atoms {
+            all_atoms.push(DensityModelAtom {
+                elem: m.elem.to_ascii_uppercase(),
+                pos: [
+                    m.x + complex.centroid[0],
+                    m.y + complex.centroid[1],
+                    m.z + complex.centroid[2],
+                ],
+                occ: 1.0,
+                b_factor: 20.0,
+                is_protein_backbone: false,
+            });
+        }
+        for w in &bundle.aux.waters {
+            all_atoms.push(DensityModelAtom {
+                elem: "O".to_string(),
+                pos: [
+                    w.x + complex.centroid[0],
+                    w.y + complex.centroid[1],
+                    w.z + complex.centroid[2],
+                ],
+                occ: 1.0,
+                b_factor: 30.0,
+                is_protein_backbone: false,
+            });
+        }
+    }
+    DensityModelContext {
+        resolution_angstrom: None,
+        all_atoms,
+    }
+}
+
+/// Calibrates global map scale `a` and solvent offset `b` (`ρ_obs ≈ a · ρ_calc + b`) on well-ordered
+/// pocket protein backbone voxels strictly outside the ligand mask, preventing local overfitting on weak ligands.
+fn calibrate_pocket_map_scale(
+    map_2fofc: &ParsedCcp4Map,
+    lig_coords: &[[f64; 3]],
+    ctx: &DensityModelContext,
+    d_min: f64,
+    mask_r: f64,
+) -> Option<(f64, f64)> {
+    if lig_coords.is_empty() || ctx.all_atoms.is_empty() {
+        return None;
+    }
+    let mut lmin = [f64::INFINITY; 3];
+    let mut lmax = [f64::NEG_INFINITY; 3];
+    let mut ctr = [0.0_f64; 3];
+    for p in lig_coords {
+        for k in 0..3 {
+            lmin[k] = lmin[k].min(p[k]);
+            lmax[k] = lmax[k].max(p[k]);
+            ctr[k] += p[k];
+        }
+    }
+    let nf = lig_coords.len() as f64;
+    ctr = [ctr[0] / nf, ctr[1] / nf, ctr[2] / nf];
+
+    let near_bb: Vec<[f64; 3]> = ctx
+        .all_atoms
+        .iter()
+        .filter(|a| {
+            a.is_protein_backbone
+                && (a.pos[0] - ctr[0]).powi(2)
+                    + (a.pos[1] - ctr[1]).powi(2)
+                    + (a.pos[2] - ctr[2]).powi(2)
+                    <= 100.0
+        })
+        .map(|a| a.pos)
+        .collect();
+    if near_bb.len() < 8 {
+        return None;
+    }
+
+    let cal_lo = [lmin[0] - 6.0, lmin[1] - 6.0, lmin[2] - 6.0];
+    let cal_hi = [lmax[0] + 6.0, lmax[1] + 6.0, lmax[2] + 6.0];
+    let (gpts, gobs) = map_2fofc.sample_native_grid_in_box(cal_lo, cal_hi);
+    if gpts.is_empty() {
+        return None;
+    }
+
+    let mask_r2 = mask_r * mask_r;
+    let mut cal_pts = Vec::new();
+    let mut cal_obs = Vec::new();
+    for (p, o) in gpts.into_iter().zip(gobs) {
+        let in_bb = near_bb.iter().any(|b| {
+            (p[0] - b[0]).powi(2) + (p[1] - b[1]).powi(2) + (p[2] - b[2]).powi(2) <= mask_r2
+        });
+        if !in_bb {
+            continue;
+        }
+        let in_lig = lig_coords.iter().any(|l| {
+            (p[0] - l[0]).powi(2) + (p[1] - l[1]).powi(2) + (p[2] - l[2]).powi(2) <= mask_r2
+        });
+        if in_lig {
+            continue;
+        }
+        cal_pts.push(p);
+        cal_obs.push(o);
+    }
+    if cal_pts.len() < 24 {
+        return None;
+    }
+
+    // Evenly subsample up to 1000 calibration points for <15 ms performance.
+    let stride = (cal_pts.len() / 1000).max(1);
+    let mut sub_pts = Vec::with_capacity(1000);
+    let mut sub_obs = Vec::with_capacity(1000);
+    let mut pmin = [f64::INFINITY; 3];
+    let mut pmax = [f64::NEG_INFINITY; 3];
+    for idx in (0..cal_pts.len()).step_by(stride).take(1000) {
+        let p = cal_pts[idx];
+        for k in 0..3 {
+            pmin[k] = pmin[k].min(p[k] - 4.0);
+            pmax[k] = pmax[k].max(p[k] + 4.0);
+        }
+        sub_pts.push(p);
+        sub_obs.push(cal_obs[idx]);
+    }
+
+    let cal_atoms: Vec<DensityModelAtom> = ctx
+        .all_atoms
+        .iter()
+        .filter(|a| {
+            a.pos[0] >= pmin[0]
+                && a.pos[0] <= pmax[0]
+                && a.pos[1] >= pmin[1]
+                && a.pos[1] <= pmax[1]
+                && a.pos[2] >= pmin[2]
+                && a.pos[2] <= pmax[2]
+        })
+        .cloned()
+        .collect();
+    if cal_atoms.is_empty() {
+        return None;
+    }
+    let kernels = compile_cromer_mann_kernels(&cal_atoms, d_min);
+    let sub_calc: Vec<f64> = sub_pts.iter().map(|&p| eval_kernels_at(&kernels, p)).collect();
+
+    let n = sub_obs.len() as f64;
+    let mo = sub_obs.iter().sum::<f64>() / n;
+    let mc = sub_calc.iter().sum::<f64>() / n;
+    let mut cov = 0.0_f64;
+    let mut varc = 0.0_f64;
+    for (&o, &c) in sub_obs.iter().zip(sub_calc.iter()) {
+        cov += (o - mo) * (c - mc);
+        varc += (c - mc) * (c - mc);
+    }
+    if varc <= 1e-12 || cov <= 0.0 {
+        return None;
+    }
+    let a = cov / varc;
+    let b = mo - a * mc;
+    Some((a, b))
+}
+
+/// Evaluates crystallographic RSCC, RSR, Local Density Support (LDS), and per-atom metrics using
+/// 5-Gaussian Cromer-Mann atomic density on native CCP4 map grid voxels with surrounding crystal environment.
+#[allow(clippy::too_many_arguments)]
+fn evaluate_ligand_density_with_context(
     map_2fofc: &ParsedCcp4Map,
     map_fofc: Option<&ParsedCcp4Map>,
     atoms: &[(String, String, [f64; 3])],
+    ctx: Option<&DensityModelContext>,
+    calibrated_ab: Option<(f64, f64)>,
+    exclude_crystal_lig_coords: Option<&[[f64; 3]]>,
 ) -> (f32, f32, f32, f32, f32, usize, usize, Vec<DensityAtomSupport>) {
     if atoms.is_empty() {
         return (0.0, 1.0, 0.0, 0.0, 0.0, 0, 0, Vec::new());
     }
 
-    // Bounding box around ligand atoms (+2.0 Å pad) sampled at 0.50 Å isotropic resolution.
+    let vox = map_2fofc.voxel_spacing_angstrom();
+    let mean_vox = f64::from(vox[0] + vox[1] + vox[2]) / 3.0;
+    let d_min = ctx
+        .and_then(|c| c.resolution_angstrom)
+        .unwrap_or_else(|| (mean_vox * 2.10).clamp(0.8, 4.5));
+    let mask_r = (1.35 + 0.20 * d_min).clamp(1.45, 2.30);
+    let mask_r2 = mask_r * mask_r;
+    let atom_r2 = (mask_r * 0.90).clamp(1.40, 1.95).powi(2);
+
     let mut bmin = [f64::INFINITY; 3];
     let mut bmax = [f64::NEG_INFINITY; 3];
     for (_, _, p) in atoms {
         for k in 0..3 {
-            bmin[k] = bmin[k].min(p[k] - 2.0);
-            bmax[k] = bmax[k].max(p[k] + 2.0);
+            bmin[k] = bmin[k].min(p[k] - mask_r);
+            bmax[k] = bmax[k].max(p[k] + mask_r);
         }
     }
-    let step = 0.50_f64;
-    let nx = (((bmax[0] - bmin[0]) / step).ceil() as usize + 1).clamp(2, 64);
-    let ny = (((bmax[1] - bmin[1]) / step).ceil() as usize + 1).clamp(2, 64);
-    let nz = (((bmax[2] - bmin[2]) / step).ceil() as usize + 1).clamp(2, 64);
 
-    // Gaussian width σ_atom ≈ 0.65 Å matches ~2.0 Å crystallographic maps.
-    let inv_2sig2 = 1.0 / (2.0 * 0.65_f64 * 0.65_f64);
-    let mask_r2 = 1.85_f64 * 1.85_f64;
-    let atom_r2 = 1.60_f64 * 1.60_f64;
+    // Build model atoms (ligand atoms matched to their PDB B-factor/occupancy + nearby crystal environment).
+    let mut model_atoms: Vec<DensityModelAtom> = Vec::with_capacity(atoms.len() + 128);
+    let mut default_b = 25.0_f64;
+    if let Some(c) = ctx {
+        // Estimate typical pocket B-factor for docked candidate poses lacking explicit B-factors.
+        let mut b_sum = 0.0_f64;
+        let mut b_cnt = 0usize;
+        for a in &c.all_atoms {
+            if a.pos[0] >= bmin[0] - 4.0
+                && a.pos[0] <= bmax[0] + 4.0
+                && a.pos[1] >= bmin[1] - 4.0
+                && a.pos[1] <= bmax[1] + 4.0
+                && a.pos[2] >= bmin[2] - 4.0
+                && a.pos[2] <= bmax[2] + 4.0
+            {
+                b_sum += a.b_factor;
+                b_cnt += 1;
+            }
+        }
+        if b_cnt > 0 {
+            default_b = (b_sum / b_cnt as f64).clamp(10.0, 90.0);
+        }
+    }
 
-    let mut all_obs = Vec::with_capacity(2048);
-    let mut all_calc = Vec::with_capacity(2048);
-    let mut atom_obs: Vec<Vec<f64>> = vec![Vec::with_capacity(48); atoms.len()];
-    let mut atom_calc: Vec<Vec<f64>> = vec![Vec::with_capacity(48); atoms.len()];
+    for (_, elem, r) in atoms {
+        let mut occ = 1.0_f64;
+        let mut b_factor = default_b;
+        if let Some(c) = ctx {
+            // Match exact crystal ligand atom occupancy & B-factor when evaluating crystal pose.
+            if let Some(m) = c.all_atoms.iter().find(|a| {
+                (a.pos[0] - r[0]).powi(2) + (a.pos[1] - r[1]).powi(2) + (a.pos[2] - r[2]).powi(2)
+                    < 0.04
+            }) {
+                occ = m.occ;
+                b_factor = m.b_factor;
+            }
+        }
+        model_atoms.push(DensityModelAtom {
+            elem: elem.clone(),
+            pos: *r,
+            occ,
+            b_factor,
+            is_protein_backbone: false,
+        });
+    }
 
-    for iz in 0..nz {
-        let pz = bmin[2] + iz as f64 * step;
-        for iy in 0..ny {
-            let py = bmin[1] + iy as f64 * step;
-            for ix in 0..nx {
-                let px = bmin[0] + ix as f64 * step;
-                let mut within_mask = false;
-                let mut rho_calc = 0.0_f64;
-                for (_, elem, r) in atoms {
-                    let dx = px - r[0];
-                    let dy = py - r[1];
-                    let dz = pz - r[2];
-                    let d2 = dx * dx + dy * dy + dz * dz;
-                    if d2 <= 9.0 {
-                        if d2 <= mask_r2 {
-                            within_mask = true;
-                        }
-                        rho_calc += atomic_number(elem) * (-d2 * inv_2sig2).exp();
+    // Append all nearby crystal environment atoms (protein, metals like Zn2+, cofactors, waters, altlocs)
+    // excluding atoms that duplicate either the scored ligand or the displaced crystal ligand.
+    if let Some(c) = ctx {
+        let env_pad = 5.5_f64;
+        for a in &c.all_atoms {
+            if a.pos[0] < bmin[0] - env_pad
+                || a.pos[0] > bmax[0] + env_pad
+                || a.pos[1] < bmin[1] - env_pad
+                || a.pos[1] > bmax[1] + env_pad
+                || a.pos[2] < bmin[2] - env_pad
+                || a.pos[2] > bmax[2] + env_pad
+            {
+                continue;
+            }
+            let dup_active = atoms.iter().any(|(_, _, r)| {
+                (a.pos[0] - r[0]).powi(2) + (a.pos[1] - r[1]).powi(2) + (a.pos[2] - r[2]).powi(2)
+                    < 0.04
+            });
+            if dup_active {
+                continue;
+            }
+            if let Some(excl) = exclude_crystal_lig_coords {
+                let dup_cryst = excl.iter().any(|r| {
+                    (a.pos[0] - r[0]).powi(2)
+                        + (a.pos[1] - r[1]).powi(2)
+                        + (a.pos[2] - r[2]).powi(2)
+                        < 0.04
+                });
+                if dup_cryst {
+                    continue;
+                }
+            }
+            model_atoms.push(a.clone());
+        }
+    }
+
+    let kernels = compile_cromer_mann_kernels(&model_atoms, d_min);
+
+    // Sample native CCP4 voxel grid nodes inside the ligand mask (zero trilinear peak blurring).
+    let (native_pts, native_obs) = map_2fofc.sample_native_grid_in_box(bmin, bmax);
+    let mut masked_pts = Vec::with_capacity(native_pts.len().min(4096));
+    let mut all_obs = Vec::with_capacity(native_pts.len().min(4096));
+    for (p, o) in native_pts.into_iter().zip(native_obs) {
+        let in_mask = atoms.iter().any(|(_, _, r)| {
+            (p[0] - r[0]).powi(2) + (p[1] - r[1]).powi(2) + (p[2] - r[2]).powi(2) <= mask_r2
+        });
+        if in_mask {
+            masked_pts.push(p);
+            all_obs.push(o);
+        }
+    }
+
+    // Fallback to fine isotropic Cartesian grid only if map grid is too coarse (<16 voxels in mask).
+    if masked_pts.len() < 16 {
+        masked_pts.clear();
+        all_obs.clear();
+        let step = 0.40_f64;
+        let nx = (((bmax[0] - bmin[0]) / step).ceil() as usize + 1).clamp(2, 64);
+        let ny = (((bmax[1] - bmin[1]) / step).ceil() as usize + 1).clamp(2, 64);
+        let nz = (((bmax[2] - bmin[2]) / step).ceil() as usize + 1).clamp(2, 64);
+        for iz in 0..nz {
+            let pz = bmin[2] + iz as f64 * step;
+            for iy in 0..ny {
+                let py = bmin[1] + iy as f64 * step;
+                for ix in 0..nx {
+                    let px = bmin[0] + ix as f64 * step;
+                    let in_mask = atoms.iter().any(|(_, _, r)| {
+                        (px - r[0]).powi(2) + (py - r[1]).powi(2) + (pz - r[2]).powi(2) <= mask_r2
+                    });
+                    if !in_mask {
+                        continue;
                     }
-                }
-                if !within_mask {
-                    continue;
-                }
-                let Some(obs_sig) = map_2fofc.sample_sigma(px, py, pz) else {
-                    continue;
-                };
-                let obs = f64::from(obs_sig);
-                all_obs.push(obs);
-                all_calc.push(rho_calc);
-                for (ai, (_, _, r)) in atoms.iter().enumerate() {
-                    let dx = px - r[0];
-                    let dy = py - r[1];
-                    let dz = pz - r[2];
-                    if dx * dx + dy * dy + dz * dz <= atom_r2 {
-                        atom_obs[ai].push(obs);
-                        atom_calc[ai].push(rho_calc);
+                    if let Some(raw_v) = map_2fofc.sample_raw(px, py, pz) {
+                        masked_pts.push([px, py, pz]);
+                        all_obs.push(f64::from(raw_v));
                     }
                 }
             }
         }
     }
 
+    let mut all_calc = Vec::with_capacity(masked_pts.len());
+    let mut atom_obs: Vec<Vec<f64>> = vec![Vec::with_capacity(48); atoms.len()];
+    let mut atom_calc: Vec<Vec<f64>> = vec![Vec::with_capacity(48); atoms.len()];
+
+    for (&p, &obs) in masked_pts.iter().zip(all_obs.iter()) {
+        let rho_calc = eval_kernels_at(&kernels, p);
+        all_calc.push(rho_calc);
+        for (ai, (_, _, r)) in atoms.iter().enumerate() {
+            let dx = p[0] - r[0];
+            let dy = p[1] - r[1];
+            let dz = p[2] - r[2];
+            if dx * dx + dy * dy + dz * dz <= atom_r2 {
+                atom_obs[ai].push(obs);
+                atom_calc[ai].push(rho_calc);
+            }
+        }
+    }
+
     let rscc = pearson_corr(&all_obs, &all_calc) as f32;
 
-    // Optimal linear scale for RSR over positive observed points.
-    let mut dot_oc = 0.0_f64;
-    let mut dot_cc = 0.0_f64;
-    for (&o, &c) in all_obs.iter().zip(all_calc.iter()) {
-        let op = o.max(0.0);
-        dot_oc += op * c;
-        dot_cc += c * c;
-    }
-    let scale = if dot_cc > 1e-9 { (dot_oc / dot_cc).max(0.0) } else { 0.0 };
+    // Real-space R-factor (RSR) using pocket-calibrated global (a, b) and exact physical F000/V = 0.38 e⁻/Å³ baseline.
+    let (scale_a, offset_b) = calibrated_ab.unwrap_or_else(|| {
+        let n = all_obs.len() as f64;
+        if n < 2.0 {
+            return (1.0, 0.0);
+        }
+        let mo = all_obs.iter().sum::<f64>() / n;
+        let mc = all_calc.iter().sum::<f64>() / n;
+        let mut cov = 0.0_f64;
+        let mut varc = 0.0_f64;
+        for (&o, &c) in all_obs.iter().zip(all_calc.iter()) {
+            cov += (o - mo) * (c - mc);
+            varc += (c - mc) * (c - mc);
+        }
+        let a = if varc > 1e-12 { (cov / varc).max(0.0) } else { 0.0 };
+        let b = mo - a * mc;
+        (a, b)
+    });
+
+    // Scale-invariant F000/V baseline: 0.38 e⁻/Å³ in map units (= 0.38 * scale_a).
+    let f000_map = 0.38 * scale_a;
     let mut rsr_num = 0.0_f64;
     let mut rsr_den = 0.0_f64;
     for (&o, &c) in all_obs.iter().zip(all_calc.iter()) {
-        let op = o.max(0.0);
-        let sc = scale * c;
-        rsr_num += (op - sc).abs();
-        rsr_den += (op + sc).abs();
+        let o_abs = o + f000_map;
+        let c_abs = (scale_a * c + offset_b) + f000_map;
+        rsr_num += (o_abs - c_abs).abs();
+        rsr_den += (o_abs + c_abs).abs();
     }
     let rsr = if rsr_den > 1e-9 {
         (rsr_num / rsr_den).clamp(0.0, 1.0) as f32
@@ -688,7 +1360,7 @@ fn evaluate_ligand_density(
             .unwrap_or(0.0);
         let loc_rscc = pearson_corr(&atom_obs[ai], &atom_calc[ai]) as f32;
 
-        // EDIA-like bounded local density quality [0.0, 1.2]
+        // Bounded Local Density Support (LDS) proxy [0.0, 1.2] (stored in `edia_score` for wire compatibility).
         let base_edia = ((s2 / 1.5).clamp(0.0, 1.1) * 0.65 + loc_rscc.clamp(0.0, 1.0) * 0.45)
             - if sf <= -2.5 { ((-sf - 2.5) * 0.15).min(0.5) } else { 0.0 };
         let edia = base_edia.clamp(0.0, 1.2);
@@ -743,6 +1415,17 @@ fn evaluate_ligand_density(
         neg_diff_atoms,
         atom_supports,
     )
+}
+
+/// Evaluates RSCC, RSR, Local Density Support (LDS), and per-atom support without external crystal context
+/// (used for standalone synthetic unit tests).
+#[cfg(test)]
+fn evaluate_ligand_density(
+    map_2fofc: &ParsedCcp4Map,
+    map_fofc: Option<&ParsedCcp4Map>,
+    atoms: &[(String, String, [f64; 3])],
+) -> (f32, f32, f32, f32, f32, usize, usize, Vec<DensityAtomSupport>) {
+    evaluate_ligand_density_with_context(map_2fofc, map_fofc, atoms, None, None, None)
 }
 
 /// Detects significant `Fo-Fc` positive (`+σ`) and negative (`-σ`) difference peaks within the pocket.
@@ -1165,8 +1848,25 @@ fn build_density_report(
     let pocket_radius = pocket_radius_angstrom.clamp(3.0, 12.0);
 
     let (lig_atoms, center) = active_ligand_crystal_atoms(core, complex, ligand_id, centered_ligand_coords)?;
+    let model_ctx = extract_density_model_context(core, complex);
+    let vox = set.primary.voxel_spacing_angstrom();
+    let mean_vox = f64::from(vox[0] + vox[1] + vox[2]) / 3.0;
+    let d_min = model_ctx
+        .resolution_angstrom
+        .unwrap_or_else(|| (mean_vox * 2.10).clamp(0.8, 4.5));
+    let mask_r = (1.35 + 0.20 * d_min).clamp(1.45, 2.30);
+    let lig_coords: Vec<[f64; 3]> = lig_atoms.iter().map(|(_, _, r)| *r).collect();
+    let calibrated_ab = calibrate_pocket_map_scale(&set.primary, &lig_coords, &model_ctx, d_min, mask_r);
+
     let (rscc, rsr, mean_edia, mean_sig, min_sig, unsupported, neg_diff_atoms, atom_supports) =
-        evaluate_ligand_density(&set.primary, set.diff.as_deref(), &lig_atoms);
+        evaluate_ligand_density_with_context(
+            &set.primary,
+            set.diff.as_deref(),
+            &lig_atoms,
+            Some(&model_ctx),
+            calibrated_ab,
+            None,
+        );
 
     let total_heavy = lig_atoms.len();
     let unsupported_frac = if total_heavy > 0 {
@@ -1220,7 +1920,14 @@ fn build_density_report(
             continue;
         }
         let (c_rscc, c_rsr, _, c_mean_sig, c_min_sig, c_unsup, c_neg, _) =
-            evaluate_ligand_density(&set.primary, set.diff.as_deref(), &cand_atoms);
+            evaluate_ligand_density_with_context(
+                &set.primary,
+                set.diff.as_deref(),
+                &cand_atoms,
+                Some(&model_ctx),
+                calibrated_ab,
+                Some(&lig_coords),
+            );
         let c_uf = c_unsup as f32 / cand_atoms.len() as f32;
         let (c_verd, _) = classify_density_verdict(c_rscc, c_mean_sig, c_uf);
         pose_scores.push(DensityPoseScore {
