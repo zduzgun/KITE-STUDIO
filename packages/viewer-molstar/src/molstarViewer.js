@@ -3702,12 +3702,17 @@ export class MolstarViewer {
             : cls === 'happy_structural'
               ? 0x0b63ce
               : 0xd97706;
+        const isThermo = Boolean(s.is_thermodynamic_estimate);
         const dg = Number(s.delta_g_kcal_mol ?? 0);
+        const sc = Number(s.site_score ?? 0);
+        const metricLabel = isThermo
+          ? `ΔG ${dg >= 0 ? '+' : ''}${dg.toFixed(2)} kcal/mol`
+          : `Score ${sc >= 0 ? '+' : ''}${sc.toFixed(2)} (static)`;
         spheres.push({
           coords: s.coords,
           radius: Math.max(0.55, Math.min(1.15, Number(s.radius ?? 0.82))),
           color,
-          label: `${s.site_id || 'W'} · ΔG ${dg >= 0 ? '+' : ''}${dg.toFixed(2)} kcal/mol (${cls.replace('_', ' ')})`,
+          label: `${s.site_id || 'W'} · ${metricLabel} (${cls.replace('_', ' ')})`,
         });
       }
       await this._syncDiscoveryLayer('hydrosite', {
@@ -5662,12 +5667,17 @@ export class MolstarViewer {
             : cls === 'happy_structural'
               ? 0x0b63ce
               : 0xd97706;
+        const isThermo = Boolean(s.is_thermodynamic_estimate);
         const dg = Number(s.delta_g_kcal_mol ?? 0);
+        const sc = Number(s.site_score ?? 0);
+        const metricLabel = isThermo
+          ? `ΔG ${dg >= 0 ? '+' : ''}${dg.toFixed(2)} kcal/mol`
+          : `Score ${sc >= 0 ? '+' : ''}${sc.toFixed(2)} (static)`;
         spheres.push({
           coords: s.coords,
           radius: Math.max(0.55, Math.min(1.15, Number(s.radius ?? 0.82))),
           color,
-          label: `${s.site_id || 'W'} · ΔG ${dg >= 0 ? '+' : ''}${dg.toFixed(2)} kcal/mol (${cls.replace('_', ' ')})`,
+          label: `${s.site_id || 'W'} · ${metricLabel} (${cls.replace('_', ' ')})`,
         });
       }
       await this._syncDiscoveryLayer('hydrosite', {

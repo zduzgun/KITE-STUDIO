@@ -88,7 +88,7 @@ export function renderPocketHunterCardHtml() {
   return `
     <section class="kite-card" id="pocket-hunter-card">
       <div class="kite-card-header">
-        <span class="kite-card-title">Pocket Hunter &amp; Druggability</span>
+        <span class="kite-card-title" style="display:inline-flex;align-items:center;gap:5px">Pocket Hunter &amp; Druggability <span style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-size:9px;padding:0 4px;border-radius:4px;font-weight:700">Beta</span></span>
         <span class="kite-badge" id="pocket-hunter-badge">Idle</span>
       </div>
       <div style="display:flex;gap:6px;align-items:center;margin-bottom:7px">
@@ -96,7 +96,7 @@ export function renderPocketHunterCardHtml() {
         <button type="button" id="btn-clear-pockets" class="kite-btn sm" title="Hide 3D cavity overlay">Hide 3D</button>
       </div>
       <div id="pocket-hunter-list">
-        <div class="kite-muted" style="font-size:11px">Discover active, allosteric, and buried cryptic cavities directly in pure Rust and send any pocket to Docking GridBox.</div>
+        <div class="kite-muted" style="font-size:11px">Discover active, allosteric, and buried cryptic cavities directly in pure Rust (geometric 0–1 druggability heuristic, pending CryptoBench/DoGSiteScorer calibration) and send any pocket to Docking GridBox.</div>
       </div>
     </section>
   `;

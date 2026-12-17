@@ -1307,19 +1307,19 @@ mod tests {
             elem: "C".to_string(),
             is_hetatm: true,
         };
-        // Anti-staggered butane (dihedral = 180°)
+        // Anti-staggered butane (physical C-C = 1.53 Å, ∠CCC = 111°, dihedral = 180°)
         let relaxed = vec![
-            mk_atom("C1", 1, -1.25, 0.90, 0.0),
-            mk_atom("C2", 2, -0.76, 0.0, 0.0),
-            mk_atom("C3", 3, 0.76, 0.0, 0.0),
-            mk_atom("C4", 4, 1.25, -0.90, 0.0),
+            mk_atom("C1", 1, -1.31, 1.43, 0.0),
+            mk_atom("C2", 2, -0.765, 0.0, 0.0),
+            mk_atom("C3", 3, 0.765, 0.0, 0.0),
+            mk_atom("C4", 4, 1.31, -1.43, 0.0),
         ];
-        // Syn-eclipsed butane (dihedral = 0°, severe torsion + steric strain)
+        // Syn-eclipsed butane (physical C-C = 1.53 Å, ∠CCC = 111°, dihedral = 0°)
         let eclipsed = vec![
-            mk_atom("C1", 1, -1.25, 0.90, 0.0),
-            mk_atom("C2", 2, -0.76, 0.0, 0.0),
-            mk_atom("C3", 3, 0.76, 0.0, 0.0),
-            mk_atom("C4", 4, 1.25, 0.90, 0.0),
+            mk_atom("C1", 1, -1.31, 1.43, 0.0),
+            mk_atom("C2", 2, -0.765, 0.0, 0.0),
+            mk_atom("C3", 3, 0.765, 0.0, 0.0),
+            mk_atom("C4", 4, 1.31, 1.43, 0.0),
         ];
 
         let (e_rel, t_rel, _, _, sc_rel, _) = evaluate_single_pose_strain(&relaxed, [0.0; 3]);

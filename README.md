@@ -464,9 +464,9 @@ The Apache-2.0 software license does not grant rights to use `KITE`, `KITE Studi
 
 ## Governance & Contributing
 
-- **License & Trademarks:** [Apache License, Version 2.0](LICENSE) · [`TRADEMARK.md`](TRADEMARK.md)
-- **Citation Metadata & Notices:** [`CITATION.cff`](CITATION.cff) · [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
-- **Changelog, Governance & DCO Contributing (`git commit -s`):** [`CHANGELOG.md`](CHANGELOG.md) · [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- **License & Trademarks:** [Apache License, Version 2.0](LICENSE) · [`TRADEMARK_POLICY.md`](TRADEMARK_POLICY.md) · [`TRADEMARK.md`](TRADEMARK.md)
+- **Contributor License Agreement & DCO (`git commit -s`):** [`CLA.md`](CLA.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)
+- **Citation Metadata, Notices & Changelog:** [`CITATION.cff`](CITATION.cff) · [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) · [`CHANGELOG.md`](CHANGELOG.md)
 
 ## Acknowledgments
 

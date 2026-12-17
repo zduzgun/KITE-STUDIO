@@ -111,8 +111,11 @@ export function renderMutationLabCardHtml() {
   return `
     <section class="kite-card" id="mutation-lab-card">
       <div class="kite-card-header">
-        <span class="kite-card-title">Mutation &amp; Resistance Lab</span>
+        <span class="kite-card-title" style="display:inline-flex;align-items:center;gap:5px">Mutation &amp; Resistance Lab <span style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-size:9px;padding:0 4px;border-radius:4px;font-weight:700">Beta</span></span>
         <span class="kite-badge" id="mut-lab-badge">Ready</span>
+      </div>
+      <div class="kite-muted" style="font-size:10.5px;margin-bottom:6px;line-height:1.35">
+        Empirical rigid-backbone Vina-score ΔΔG triage (exploratory; pending Platinum benchmark calibration).
       </div>
       <div class="kite-field-row" style="gap:6px;margin-bottom:6px">
         <div style="flex:1;min-width:0">

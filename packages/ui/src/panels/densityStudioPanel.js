@@ -46,7 +46,7 @@ export function renderDensityStudioCardHtml() {
       </summary>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px">
         <div class="kite-muted" style="font-size:11px;line-height:1.4">
-          Zero-GPL Coot/Phenix ligand density judge: fetch PDBe <strong>2Fo−Fc / Fo−Fc</strong> maps or load local <code>.ccp4/.mrc</code>, validate <strong>RSCC / RSR / EDIA</strong> &amp; compare docked poses.
+          Zero-GPL ligand density judge: fetch PDBe <strong>2Fo−Fc / Fo−Fc</strong> maps or load local <code>.ccp4/.mrc</code>, validate <strong>RSCC / RSR &amp; Local Density Support</strong>, and compare docked poses.
         </div>
 
         <div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center">
@@ -154,7 +154,7 @@ export function renderDensityReportHtml(report) {
       <div style="max-height:115px;overflow:auto;border:1px solid #e2e8f0;border-radius:6px">
         <table style="width:100%;border-collapse:collapse;font-size:10.5px">
           <thead><tr style="background:#f8fafc;color:#475569;text-align:left">
-            <th style="padding:3px 6px">Atom</th><th style="padding:3px 6px">2Fo−Fc</th><th style="padding:3px 6px">Fo−Fc</th><th style="padding:3px 6px">EDIA</th><th style="padding:3px 6px">Status</th>
+            <th style="padding:3px 6px">Atom</th><th style="padding:3px 6px">2Fo−Fc</th><th style="padding:3px 6px">Fo−Fc</th><th style="padding:3px 6px" title="Local Density Support (heuristic proxy; pending EDIAscorer benchmark)">LDS</th><th style="padding:3px 6px">Status</th>
           </tr></thead>
           <tbody>
             ${weakOrTopAtoms.map((a) => `

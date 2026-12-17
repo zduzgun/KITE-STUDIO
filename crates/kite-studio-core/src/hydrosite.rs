@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Pure-Rust HydroSite — WaterMap-Grade GIST Pocket Water Thermodynamics & R-Group Displacement Engine.
+//! Pure-Rust HydroSite — Pocket Hydration Site Analysis & R-Group Displacement Advisor (Beta).
 //!
-//! Operates in two seamless zero-GPL modes:
-//! 1. **MD GIST Mode (`md_gist`)**: Streams explicit solvent oxygen coordinates from an active
-//!    `MdSession`, aligns each sampled frame onto the pocket reference, computes inhomogeneous
-//!    voxel density `g(r)`, translational/orientational entropy (`-TΔS`), and solute-water /
-//!    water-water enthalpy (`ΔH`) relative to bulk TIP3P water (`300 K`).
-//! 2. **Crystal + Apo Probe Grid Mode (`crystal_probe_grid`)**: Works instantaneously (`<120 ms`)
-//!    on any crystal PDB/mmCIF (even before MD) by scoring crystallographic `HOH` waters plus a
-//!    0.75 Å pocket hydration probe grid to identify both ligand-displaced high-energy waters and
-//!    remaining displaceable unhappy waters directly aligned with MedChem R-group exit vectors.
+//! Operates in two distinct, physically transparent zero-GPL modes:
+//! 1. **MD GIST Mode (`md_gist`, `is_thermodynamic_estimate = true`)**: Streams explicit solvent
+//!    oxygen coordinates from an active `MdSession`, aligns each sampled frame onto the pocket
+//!    reference, computes inhomogeneous voxel density `g(r)`, and estimates translational/orientational
+//!    entropy (`-TΔS`) and enthalpy (`ΔH`) relative to bulk TIP3P water (`300 K`).
+//! 2. **Static Crystal + Apo Probe Grid Mode (`crystal_probe_grid`, `is_thermodynamic_estimate = false`)**:
+//!    Runs instantaneously (`<120 ms`) on any crystal PDB/mmCIF (without MD) by scoring crystallographic
+//!    `HOH` waters plus a 0.75 Å pocket probe grid into a **unitless hydration frustration score
+//!    (`site_score ∈ [-1.0, +1.0]`)** without claiming ensemble thermodynamic `kcal/mol` or `-TΔS` values.
 
 use std::time::Instant;
 
@@ -645,10 +645,13 @@ pub fn analyze_hydrosite(
         Vec::new()
     };
 
+    let is_md_gist = mode == "md_gist";
     let mut sites = Vec::with_capacity(kept.len());
     let mut unhappy_count = 0usize;
     let mut happy_count = 0usize;
     let mut neutral_count = 0usize;
+    let mut displaced_unhappy_count = 0usize;
+    let mut open_unhappy_count = 0usize;
     let mut displaced_gain = 0.0_f64;
     let mut remaining_opp = 0.0_f64;
     let mut rgroup_tips: Vec<(f64, String)> = Vec::new();
@@ -663,6 +666,9 @@ pub fn analyze_hydrosite(
             hyd_enc,
             ..
         } = item;
+        // Normalized unitless frustration score in [-1.0, +1.0]:
+        // +1.0 = strongly frustrated/displaceable hydrophobic cavity site, -1.0 = strongly H-bonded/structural site.
+        let site_score = (dg / 4.0).clamp(-1.0, 1.0);
         let classification = if dg >= 1.0 {
             unhappy_count += 1;
             "unhappy_displaceable"
@@ -685,9 +691,15 @@ pub fn analyze_hydrosite(
         let displaced_by_ligand = nearest_lig.as_ref().is_some_and(|(d, _)| *d < 2.25);
         if classification == "unhappy_displaceable" {
             if displaced_by_ligand {
-                displaced_gain += dg;
+                displaced_unhappy_count += 1;
+                if is_md_gist {
+                    displaced_gain += dg;
+                }
             } else {
-                remaining_opp += dg;
+                open_unhappy_count += 1;
+                if is_md_gist {
+                    remaining_opp += dg;
+                }
             }
         }
 
@@ -722,19 +734,40 @@ pub fn analyze_hydrosite(
                 }
             }
             if let Some((_, atom_name, cos_th, d_vec)) = best_vec {
-                let est_gain = (dg * (0.65 + 0.25 * cos_th)).min(dg);
                 let site_id = format!("W{}", idx + 1);
-                rgroup_tips.push((
-                    est_gain,
-                    format!(
-                        "Grow from {atom_name} ({d_vec:.1} Å) → displace {site_id} (ΔG = +{dg:.1} kcal/mol → est. -{est_gain:.1} kcal/mol affinity boost)"
-                    ),
-                ));
+                if is_md_gist {
+                    let est_gain = (dg * (0.65 + 0.25 * cos_th)).min(dg);
+                    rgroup_tips.push((
+                        est_gain,
+                        format!(
+                            "Grow from {atom_name} ({d_vec:.1} Å) → displace {site_id} (MD-GIST ΔG ≈ +{dg:.1} kcal/mol)"
+                        ),
+                    ));
+                    predicted_gain_kcal_mol = Some((est_gain as f32 * 100.0).round() / 100.0);
+                } else {
+                    let rank_priority = site_score * (0.65 + 0.25 * cos_th);
+                    rgroup_tips.push((
+                        rank_priority,
+                        format!(
+                            "Grow from {atom_name} ({d_vec:.1} Å) → displace {site_id} (static frustration score +{site_score:.2}; run hydrated MD for ΔG)"
+                        ),
+                    ));
+                }
                 rgroup_target_atom = Some(atom_name);
                 rgroup_vector_alignment = Some((cos_th as f32 * 100.0).round() / 100.0);
-                predicted_gain_kcal_mol = Some((est_gain as f32 * 100.0).round() / 100.0);
             }
         }
+
+        // Physical integrity guard: only MD-GIST ensemble mode reports kcal/mol ΔG / ΔH / −TΔS.
+        let (out_dg, out_dh, out_mtds) = if is_md_gist {
+            (
+                (dg as f32 * 100.0).round() / 100.0,
+                (dh as f32 * 100.0).round() / 100.0,
+                (mtds as f32 * 100.0).round() / 100.0,
+            )
+        } else {
+            (0.0, 0.0, 0.0)
+        };
 
         sites.push(HydrationSite {
             site_id: format!("W{}", idx + 1),
@@ -742,9 +775,11 @@ pub fn analyze_hydrosite(
             coords: [cand.pos[0] as f32, cand.pos[1] as f32, cand.pos[2] as f32],
             radius: (0.75 + (cand.occupancy as f32) * 0.45).clamp(0.72, 1.25),
             occupancy: (cand.occupancy as f32 * 100.0).round() / 100.0,
-            delta_g_kcal_mol: (dg as f32 * 100.0).round() / 100.0,
-            delta_h_kcal_mol: (dh as f32 * 100.0).round() / 100.0,
-            minus_t_delta_s_kcal_mol: (mtds as f32 * 100.0).round() / 100.0,
+            is_thermodynamic_estimate: is_md_gist,
+            site_score: (site_score as f32 * 100.0).round() / 100.0,
+            delta_g_kcal_mol: out_dg,
+            delta_h_kcal_mol: out_dh,
+            minus_t_delta_s_kcal_mol: out_mtds,
             hbond_partners: partners,
             hydrophobic_enclosure: (hyd_enc as f32 * 100.0).round() / 100.0,
             classification: classification.to_string(),
@@ -765,9 +800,24 @@ pub fn analyze_hydrosite(
         .map(|(_, s)| s)
         .collect();
 
+    let (score_units, scientific_disclaimer) = if is_md_gist {
+        (
+            "kcal/mol (MD-GIST ensemble estimate, Beta)".to_string(),
+            "MD-GIST ensemble estimate relative to bulk TIP3P water (Beta; awaiting AmberTools CPPTRAJ GIST benchmark calibration).".to_string(),
+        )
+    } else {
+        (
+            "unitless static hydration frustration score [-1, +1] (Beta)".to_string(),
+            "Static single-frame mode reports a unitless relative frustration score (−1 stabilized/structural to +1 frustrated/displaceable). Thermodynamic ΔG and −TΔS (kcal/mol) require an explicit-solvent MD trajectory in Tab 4.".to_string(),
+        )
+    };
+
     Ok(HydroSiteReport {
         complex_id: complex.summary.id.clone(),
         mode,
+        is_thermodynamic_estimate: is_md_gist,
+        score_units,
+        scientific_disclaimer,
         frames_analyzed,
         waters_sampled,
         crystal_waters_found: crystal_waters.len(),
@@ -777,8 +827,10 @@ pub fn analyze_hydrosite(
         unhappy_count,
         happy_count,
         neutral_count,
-        displaced_gain_kcal_mol: (displaced_gain as f32 * 100.0).round() / 100.0,
-        remaining_opportunity_kcal_mol: (remaining_opp as f32 * 100.0).round() / 100.0,
+        displaced_unhappy_count,
+        open_unhappy_count,
+        displaced_gain_kcal_mol: if is_md_gist { (displaced_gain as f32 * 100.0).round() / 100.0 } else { 0.0 },
+        remaining_opportunity_kcal_mol: if is_md_gist { (remaining_opp as f32 * 100.0).round() / 100.0 } else { 0.0 },
         sites,
         top_rgroup_opportunities,
         compute_ms: t0.elapsed().as_millis() as u32,
@@ -850,7 +902,19 @@ mod tests {
         )
         .expect("hydrosite on 2HYY");
         assert_eq!(report.mode, "crystal_probe_grid");
+        assert!(
+            !report.is_thermodynamic_estimate,
+            "static crystal/probe mode must not claim thermodynamic kcal/mol estimates"
+        );
+        assert_eq!(report.displaced_gain_kcal_mol, 0.0);
+        assert_eq!(report.remaining_opportunity_kcal_mol, 0.0);
         assert!(!report.sites.is_empty(), "expected pocket hydration sites on 2HYY");
         assert!(report.unhappy_count > 0 || report.happy_count > 0);
+        for s in &report.sites {
+            assert!(!s.is_thermodynamic_estimate);
+            assert_eq!(s.delta_g_kcal_mol, 0.0);
+            assert_eq!(s.minus_t_delta_s_kcal_mol, 0.0);
+            assert!((-1.0..=1.0).contains(&s.site_score));
+        }
     }
 }

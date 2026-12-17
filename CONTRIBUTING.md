@@ -49,16 +49,17 @@ npm run build
 
 On Windows PowerShell 5.1, replace `&&` with `;` and invoke npm via `cmd /c npm ...`.
 
-## Licensing, DCO Sign-Off & Trademarks
+## Licensing, CLA, DCO Sign-Off & Trademarks
 
-- **Permanent Apache-2.0 Core:** KITE Studio is licensed under the [Apache License, Version 2.0](LICENSE) with zero GPL-only dependencies.
-- **Developer Certificate of Origin (DCO 1.1):** KITE Studio uses **DCO 1.1** (no Contributor License Agreement required). By signing off commits (`git commit -s`, which appends a `Signed-off-by: Your Name <email>` trailer), you certify that you authored the contribution or have the right to submit it under the Apache-2.0 license in accordance with [developercertificate.org](https://developercertificate.org/).
-- **Trademarks:** All contributions remain subject to [`TRADEMARK.md`](TRADEMARK.md) and Apache-2.0 Section 6; repository branding and the official KITE Studio icon are reserved for unmodified official releases.
+- **Open-Source Apache-2.0 Core:** KITE Studio is licensed under the [Apache License, Version 2.0](LICENSE) with **zero GPL-only dependencies**.
+- **Contributor License Agreement (`CLA.md`):** Before any external Pull Request can be merged, Contributors must agree to the [**KITE Studio Contributor License Agreement (`CLA.md`)**](CLA.md) (non-exclusive copyright and patent license grant; You retain copyright ownership of Your Contributions while keeping KITE Studio permanently Zero-GPL and legally clean for both Apache-2.0 releases and optional open-core commercial/enterprise extensions). Corporate/institutional contributors may execute the CCLA confirmation template in [`CLA.md`](CLA.md).
+- **Developer Certificate of Origin (DCO 1.1):** In addition to the CLA checkbox in the Pull Request template, all commits must be signed off with `git commit -s` (`Signed-off-by: Your Name <email>`) in accordance with [developercertificate.org](https://developercertificate.org/).
+- **Trademarks:** All contributions remain subject to [`TRADEMARK_POLICY.md`](TRADEMARK_POLICY.md), [`TRADEMARK.md`](TRADEMARK.md), and Apache-2.0 Section 6; repository branding and official KITE Studio icons are reserved for unmodified official releases.
 
 ## Submitting Changes
 
 - Fork the repository and create a focused feature/fix branch off `main`.
-- Sign off all commits with `git commit -s` (DCO 1.1).
+- Sign off all commits with `git commit -s` (DCO 1.1) and check the [`CLA.md`](CLA.md) confirmation box in the PR template.
 - Add or update unit/integration tests in `crates/*/tests/` or `packages/*/test/` covering your changes.
 - Verify no machine-specific paths or private datasets appear in tracked files or screenshots.
 - Open a clear Pull Request summarizing motivation, testing performed, and visual screenshots if UI/rendering changed.

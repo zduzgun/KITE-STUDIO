@@ -735,7 +735,9 @@ pub struct DensityContourRequest {
     pub candidate_poses: Vec<DensityCandidatePose>,
 }
 
-/// Per-atom real-space density support metric (2Fo-Fc σ, Fo-Fc σ, local RSCC, EDIA-like score).
+/// Per-atom real-space density support metric (2Fo-Fc σ, Fo-Fc σ, local RSCC, and local density support proxy).
+/// Note: `edia_score` is retained for wire compatibility and currently reports a local density support proxy
+/// pending calibration against published `EDIAscorer`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DensityAtomSupport {
     pub atom_name: String,
@@ -878,7 +880,11 @@ pub struct HydroSiteRequest {
     pub include_rgroup_suggestions: bool,
 }
 
-/// Single discrete pocket hydration site with ΔG, ΔH, −TΔS decomposition and R-group displacement hint.
+/// Single discrete pocket hydration site with mode-aware scoring:
+/// - In `"md_gist"` mode (`is_thermodynamic_estimate = true`): reports MD ensemble `ΔG, ΔH, −TΔS` (kcal/mol).
+/// - In `"crystal_probe_grid"` mode (`is_thermodynamic_estimate = false`): reports a unitless relative
+///   hydration frustration score `site_score ∈ [-1.0, +1.0]` (`+1` frustrated/displaceable, `-1` stabilized/structural)
+///   and zeros out thermodynamic `kcal/mol` fields so single-frame geometry is never misreported as ensemble entropy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HydrationSite {
     pub site_id: String,
@@ -886,6 +892,11 @@ pub struct HydrationSite {
     pub coords: [f32; 3],
     pub radius: f32,
     pub occupancy: f32,
+    #[serde(default)]
+    pub is_thermodynamic_estimate: bool,
+    /// Unitless relative hydration frustration score in `[-1.0, +1.0]` (`+` unhappy/displaceable, `-` happy/structural).
+    #[serde(default)]
+    pub site_score: f32,
     pub delta_g_kcal_mol: f32,
     pub delta_h_kcal_mol: f32,
     pub minus_t_delta_s_kcal_mol: f32,
@@ -908,12 +919,19 @@ pub struct HydrationSite {
     pub predicted_gain_kcal_mol: Option<f32>,
 }
 
-/// Complete pocket hydration thermodynamics report with unhappy/happy water sites & R-group displacement gains.
+/// Complete pocket hydration report with unhappy/happy water sites & R-group displacement hints.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HydroSiteReport {
     pub complex_id: String,
     /// `"md_gist"` | `"crystal_probe_grid"`.
     pub mode: String,
+    /// `true` only when explicit-solvent MD frames were analyzed (`"md_gist"`); `false` for static probe mode.
+    #[serde(default)]
+    pub is_thermodynamic_estimate: bool,
+    #[serde(default)]
+    pub score_units: String,
+    #[serde(default)]
+    pub scientific_disclaimer: String,
     pub frames_analyzed: usize,
     pub waters_sampled: usize,
     pub crystal_waters_found: usize,
@@ -923,6 +941,10 @@ pub struct HydroSiteReport {
     pub unhappy_count: usize,
     pub happy_count: usize,
     pub neutral_count: usize,
+    #[serde(default)]
+    pub displaced_unhappy_count: usize,
+    #[serde(default)]
+    pub open_unhappy_count: usize,
     pub displaced_gain_kcal_mol: f32,
     pub remaining_opportunity_kcal_mol: f32,
     #[serde(default)]

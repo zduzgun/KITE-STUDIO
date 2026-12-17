@@ -132,29 +132,40 @@ test('Module 7 (v0.3.0): Density Studio card and RSCC/Fo-Fc validation renderer'
   assert.ok(html.includes('POSE DENSITY COMPARISON'));
   assert.ok(html.includes('N13'));
   assert.ok(html.includes('+3.6σ'));
+  assert.ok(html.includes('>LDS<'));
+  assert.ok(!html.includes('>EDIA<'));
 });
 
-test('Module 8 (v0.3.0): HydroSite GIST card, ΔG SVG bar chart, and R-group advisor', () => {
+test('Module 8 (v0.3.0): HydroSite separates static unitless frustration score from MD-GIST thermodynamics', () => {
   const card = renderHydrositeCardHtml();
   assert.ok(card.includes('hydrosite-run-btn'));
+  assert.ok(card.includes('Beta'));
 
-  const report = {
+  // 1. Static crystal/probe mode MUST report unitless score and zero kcal/mol thermodynamic claims
+  const staticReport = {
     mode: 'crystal_probe_grid',
+    is_thermodynamic_estimate: false,
     frames_analyzed: 1,
     waters_sampled: 12,
     crystal_waters_found: 12,
     unhappy_count: 3,
     happy_count: 4,
     neutral_count: 2,
-    displaced_gain_kcal_mol: 5.4,
-    remaining_opportunity_kcal_mol: 3.1,
-    top_rgroup_opportunities: ['Grow from C14 (2.9 Å) → displace W1 (ΔG = +2.4 kcal/mol)'],
+    displaced_unhappy_count: 2,
+    open_unhappy_count: 1,
+    displaced_gain_kcal_mol: 0,
+    remaining_opportunity_kcal_mol: 0,
+    top_rgroup_opportunities: ['Grow from C14 (2.9 Å) → displace W1 (static frustration score +0.62; run hydrated MD for ΔG)'],
     sites: [
       {
         site_id: 'W1',
-        delta_g_kcal_mol: 2.4,
-        delta_h_kcal_mol: 1.2,
-        minus_t_delta_s_kcal_mol: 1.2,
+        is_thermodynamic_estimate: false,
+        site_score: 0.62,
+        delta_g_kcal_mol: 0,
+        delta_h_kcal_mol: 0,
+        minus_t_delta_s_kcal_mol: 0,
+        hydrophobic_enclosure: 0.78,
+        occupancy: 0.85,
         classification: 'unhappy_displaceable',
         is_crystal_water: false,
         displaced_by_ligand: false,
@@ -163,9 +174,13 @@ test('Module 8 (v0.3.0): HydroSite GIST card, ΔG SVG bar chart, and R-group adv
       },
       {
         site_id: 'W2',
-        delta_g_kcal_mol: -2.8,
-        delta_h_kcal_mol: -4.1,
-        minus_t_delta_s_kcal_mol: 1.3,
+        is_thermodynamic_estimate: false,
+        site_score: -0.71,
+        delta_g_kcal_mol: 0,
+        delta_h_kcal_mol: 0,
+        minus_t_delta_s_kcal_mol: 0,
+        hydrophobic_enclosure: 0.22,
+        occupancy: 0.92,
         classification: 'happy_structural',
         is_crystal_water: true,
         displaced_by_ligand: false,
@@ -174,11 +189,33 @@ test('Module 8 (v0.3.0): HydroSite GIST card, ΔG SVG bar chart, and R-group adv
     ],
     compute_ms: 28,
   };
-  const svg = renderHydroSiteChartSvg(report);
-  assert.ok(svg.includes('<svg') && svg.includes('W1') && svg.includes('W2'));
-  const html = renderHydrositeReportHtml(report);
-  assert.ok(html.includes('MEDCHEM R-GROUP DISPLACEMENT ADVISOR'));
-  assert.ok(html.includes('Grow C14'));
+  const staticSvg = renderHydroSiteChartSvg(staticReport);
+  assert.ok(staticSvg.includes('<svg') && staticSvg.includes('+1.0') && staticSvg.includes('W1') && staticSvg.includes('W2'));
+  assert.ok(!staticSvg.includes('kcal/mol'));
+  const staticHtml = renderHydrositeReportHtml(staticReport);
+  assert.ok(staticHtml.includes('MEDCHEM R-GROUP DISPLACEMENT ADVISOR'));
+  assert.ok(staticHtml.includes('Grow C14'));
+  assert.ok(staticHtml.includes('2 sites') && staticHtml.includes('1 sites'));
+  assert.ok(staticHtml.includes('Encl. / Occ.'));
+  assert.ok(!staticHtml.includes('ΔH / −TΔS'));
+
+  // 2. Explicit-solvent MD-GIST mode reports thermodynamic ΔG / ΔH / −TΔS (Beta)
+  const mdReport = {
+    ...staticReport,
+    mode: 'md_gist',
+    is_thermodynamic_estimate: true,
+    frames_analyzed: 60,
+    displaced_gain_kcal_mol: 5.4,
+    remaining_opportunity_kcal_mol: 3.1,
+    sites: [
+      { ...staticReport.sites[0], is_thermodynamic_estimate: true, delta_g_kcal_mol: 2.4, delta_h_kcal_mol: 1.2, minus_t_delta_s_kcal_mol: 1.2 },
+      { ...staticReport.sites[1], is_thermodynamic_estimate: true, delta_g_kcal_mol: -2.8, delta_h_kcal_mol: -4.1, minus_t_delta_s_kcal_mol: 1.3 },
+    ],
+  };
+  const mdHtml = renderHydrositeReportHtml(mdReport);
+  assert.ok(mdHtml.includes('MD-GIST Beta'));
+  assert.ok(mdHtml.includes('ΔH / −TΔS'));
+  assert.ok(mdHtml.includes('+2.40'));
 });
 
 test('Module 9 (v0.3.0): Trust Shield strain & assay-pH protonation/tautomer renderer', () => {

@@ -47,7 +47,7 @@ export function renderMedchemLabCardHtml() {
         <button type="button" id="btn-medchem-analyze" class="kite-btn sm primary" style="flex:1">Profile Ligand ADMET &amp; Vectors</button>
       </div>
       <div id="medchem-admet-host" style="margin-bottom:8px">
-        <div class="kite-muted" style="font-size:11px">Pure-Rust MW, cLogP, TPSA, QED, CNS-MPO, PAINS alerts, and 3D in-pocket R-group MMP explorer.</div>
+        <div class="kite-muted" style="font-size:11px">RDKit-verified pure-Rust MW, Wildman–Crippen cLogP, Ertl TPSA, QED, CNS-MPO, PAINS alerts, plus exploratory 3D in-pocket R-group MMP ΔΔG triage (Beta).</div>
       </div>
       <div id="medchem-rgroup-controls" style="display:none;border-top:1px solid #e2e8f0;padding-top:7px">
         <div class="kite-field-row" style="gap:6px;margin-bottom:6px">

@@ -25,12 +25,12 @@ export function renderTrustShieldCardHtml() {
   return `
     <details class="kite-card kite-discovery-card" id="trust-shield-card" style="padding:10px 12px">
       <summary style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;list-style:none;font-size:11.5px;font-weight:700;letter-spacing:0.04em;color:#16202e">
-        <span>TRUST SHIELD · STRAIN &amp; pH MATRIX</span>
+        <span style="display:inline-flex;align-items:center;gap:5px">TRUST SHIELD · STRAIN &amp; pH MATRIX <span style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-size:9px;padding:0 4px;border-radius:4px;font-weight:700;letter-spacing:0.02em">Beta</span></span>
         <span class="kite-pill" id="trust-shield-badge">Ready</span>
       </summary>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px">
         <div class="kite-muted" style="font-size:11px;line-height:1.4">
-          Zero-LGPL physical trust gate: audit internal <strong>torsion / clash strain</strong> in 3D and test <strong>assay-pH protonation &amp; tautomer</strong> rank-flip sensitivity.
+          Zero-GPL physical triage gate: audit MMFF-inspired <strong>torsion / clash strain</strong> in 3D and test empirical <strong>assay-pH protonation &amp; tautomer</strong> rank-flip sensitivity (pending MMFF94s/SAMPL6 benchmark).
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#f1f5f9;padding:3px;border-radius:6px">
