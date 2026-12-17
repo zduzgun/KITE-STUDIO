@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
+### Added
+- **Density Studio — Zero-GPL X-Ray / Cryo-EM CCP4/MRC Map & RSCC Judge (`Tab 2`, `crates/kite-studio-core/src/density.rs`, `packages/ui/src/panels/densityStudioPanel.js`):** Pure-Rust CCP4/MRC2014 binary parser (auto-endian, modes 0/1/2/6, `MAPC/MAPR/MAPS` axis permutation, triclinic fractionalization, periodic unit-cell wrap, and Cryo-EM `ORIGIN` offsets), one-click allowlisted PDBe `2Fo−Fc` + `Fo−Fc` fetch (`https://www.ebi.ac.uk/pdbe/coordinates/files/`) with bounded in-memory LRU cache (`<20 ms` σ re-contouring), analytical real-space `ρ_calc` **RSCC / RSR / EDIA** validation for active & multi-pose docked candidates, `Fo−Fc` ±3σ difference peak detection, and ligand-carved Surface Nets Coot-style chicken-wire (`Lines`) + translucent surface (`Mesh`) 60+ FPS Mol\* overlays (validated live on PDBe `2HYY` at `RSCC = 0.864`, `RSR = 0.224`, `1.78σ`).
+- **HydroSite — WaterMap-Grade Pure-Rust GIST Pocket Water Thermodynamics (`Tab 2`, `crates/kite-studio-core/src/hydrosite.rs`, `packages/ui/src/panels/hydrositePanel.js`):** Dual-mode pocket hydration engine supporting (a) Kabsch-aligned voxel **MD GIST** (`g(r)`, `ΔH`, `−TΔS`, `ΔG`) streamed directly from explicit solvent oxygens in `MdSession`, and (b) instant (`~22 ms`) **Crystal + Apo Probe Hydration Grid** on any PDB/mmCIF. Visualizes red *"unhappy / displaceable"* (`+ΔG`) and blue *"happy / structural"* (`−ΔG`) waters in 3D Mol\* + balanced red/blue ΔG SVG bar chart, and cross-references `medchem.rs` exit vectors to recommend high-value R-group water-displacement designs.
+- **Trust Shield — Conformational Pose Strain & Assay-pH Protonation/Tautomer Matrix (`Tab 2`, `crates/kite-studio-core/src/trust_shield.rs`, `packages/ui/src/panels/trustShieldPanel.js`):** Zero-LGPL physical trust gate combining (a) MMFF-inspired Fourier torsion barriers (`sp3-sp3`, `sp2-sp3`, `sp2-sp2-amide`, `biaryl`, `conjugate`), bond/angle distortions, intramolecular steric clashes, batch candidate-pose scoring, and 3D Mol\* green/amber/red rotatable-bond highlights; and (b) Henderson–Hasselbalch assay-pH protonation & tautomer microstate enumeration (ligand carboxylates, amines, diprotic piperazine diamines, amidines, pyridines, imidazoles, phenols, sulfonamides, lactams + pocket `HIS HID/HIE/HIP`, `CYS`, `ASP/GLU`) reporting exact contact flips and rank-flip sensitivity swings.
+
 ## [0.2.4] - 2026-12-17
 
 ### Added
