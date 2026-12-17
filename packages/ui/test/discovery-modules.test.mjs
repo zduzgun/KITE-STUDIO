@@ -5,8 +5,6 @@ import assert from 'node:assert/strict';
 import {
   renderAlanineScanChartSvg,
   renderMdCrypticPocketsSvg,
-  extractLivingSceneFromPdb,
-  buildLivingFigureHtml,
   renderDensityStudioCardHtml,
   renderDensityReportHtml,
   renderHydrositeCardHtml,
@@ -99,49 +97,6 @@ test('Module 5: ESP, MLP, and AlphaFold pLDDT surface modes are preserved across
 
   const reqDefault = normalizeMolecularSurfaceRequest({ complex_id: '2HYY' });
   assert.equal(reqDefault.scalar_field, undefined);
-});
-
-test('Module 6: buildLivingFigureHtml creates offline zero-CDN interactive 3D+2D Living Figure HTML', () => {
-  const samplePdb = [
-    'ATOM      1  N   THR A 315      13.500   7.406  16.518  1.00 50.45           N',
-    'ATOM      2  CA  THR A 315      13.296   7.966  15.179  1.00 50.19           C',
-    'ATOM      3  CB  THR A 315      13.498   9.509  15.116  1.00 50.06           C',
-    'ATOM      4  OG1 THR A 315      14.889   9.816  15.321  1.00 48.07           O',
-    'HETATM   10  N13 STI A 600      16.254  12.125  16.695  1.00 40.09           N',
-    'HETATM   11  C14 STI A 600      15.346  12.271  17.710  1.00 42.83           C',
-    'END',
-  ].join('\n');
-
-  const interactions = [
-    {
-      kind: 'HydrogenBond',
-      chain: 'A',
-      res_name: 'THR',
-      res_seq: 315,
-      protein_atom: 'OG1',
-      ligand_atom: 'N13',
-      distance_angstrom: 3.01,
-    },
-  ];
-  const scene = extractLivingSceneFromPdb(samplePdb, { interactions, title: '2HYY Living' });
-  assert.equal(scene.caTrace.length, 1);
-  assert.equal(scene.ligandAtoms.length, 2);
-  assert.equal(scene.ligandBonds.length, 1);
-  assert.equal(scene.contactDashes.length, 1);
-
-  const html = buildLivingFigureHtml({
-    complexId: '2HYY',
-    title: '2HYY ABL1 + Imatinib',
-    sceneData: scene,
-    diagram2dSvg: '<svg><g data-res-key="A:315"><text>Thr315</text></g></svg>',
-    interactions,
-    summaryPills: [{ label: 'Complex', value: '2HYY' }],
-  });
-  assert.ok(html.startsWith('<!DOCTYPE html>'));
-  assert.ok(!html.includes('https://cdn.') && !html.includes('unpkg.com'));
-  assert.ok(html.includes('lf-canvas'));
-  assert.ok(html.includes('Thr315'));
-  assert.ok(html.includes('focusResidue'));
 });
 
 test('Module 7 (v0.3.0): Density Studio card and RSCC/Fo-Fc validation renderer', () => {

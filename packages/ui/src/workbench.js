@@ -485,7 +485,6 @@ export function createWorkbenchUI({
   onRunBench,
   onExportPng,
   onExportGlb,
-  onExportLivingHtml,
   onFetchOnlineStructure,
   onFetchOnlineLigand,
   onSearchChemblActives,
@@ -730,7 +729,6 @@ export function createWorkbenchUI({
           <button id="btn-ai-bridge" class="kite-btn kite-ai-bridge-btn"${desktopOnly} type="button" aria-pressed="false" title="Toggle local AI Harness &amp; MCP Co-Pilot Bridge (defaults OFF)">AI Bridge: OFF</button>
           <button id="btn-png" class="kite-btn primary" title="Export high-resolution Studio PNG">PNG Export</button>
           <button id="btn-glb" class="kite-btn" title="Export molecular scene as .glb">Export .glb</button>
-          <button id="btn-living-html" class="kite-btn" type="button" title="Export single-file offline interactive 3D + 2D Living Figure (.html)">Living .html</button>
         </div>
       </header>
 
@@ -2761,7 +2759,6 @@ export function createWorkbenchUI({
   const benchBtn = mount.querySelector('#btn-ipc-bench');
   const pngBtn = mount.querySelector('#btn-png');
   const glbBtn = mount.querySelector('#btn-glb');
-  const livingHtmlBtn = mount.querySelector('#btn-living-html');
   const onlineDbBtn = mount.querySelector('#btn-online-db');
   const btnAiBridge = mount.querySelector('#btn-ai-bridge');
   const btnCopilotChat = mount.querySelector('#btn-copilot-chat');
@@ -8150,7 +8147,6 @@ export function createWorkbenchUI({
   benchBtn.addEventListener('click', () => onRunBench?.());
   pngBtn.addEventListener('click', () => onExportPng?.());
   glbBtn.addEventListener('click', () => onExportGlb?.());
-  livingHtmlBtn?.addEventListener('click', () => onExportLivingHtml?.());
   const onlineHubCtrl = createOnlineHubController({
     root: mount,
     onFetchStructure: onFetchOnlineStructure,

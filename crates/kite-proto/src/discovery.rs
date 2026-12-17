@@ -5,7 +5,6 @@
 //! 3. In-Pocket MedChem R-Group Explorer & ADMET
 //! 4. MD Ensemble Docking & 3D Dynamic Pharmacophore
 //! 5. Surface Property Fields (ESP/MLP/pLDDT) & Live Online DB Hub
-//! 6. Interactive Single-File Living Figure HTML Export
 
 use serde::{Deserialize, Serialize};
 

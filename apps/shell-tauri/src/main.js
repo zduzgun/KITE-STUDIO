@@ -58,10 +58,8 @@ import {
   serializeMdStoryboard,
 } from '@kite-studio/studio-pathtracer';
 import {
-  buildLivingFigureHtml,
   computeRmsfHeatmapColors,
   createWorkbenchUI,
-  extractLivingSceneFromPdb,
   renderInteractionDiagram2dSvg,
   svgMarkupToPngBytes,
 } from '@kite-studio/ui';
@@ -776,7 +774,6 @@ async function bootstrap() {
         reportError(err);
       }
     },
-    onExportLivingHtml: () => void exportLivingFigureHtmlHandler(),
     onFetchOnlineStructure: (req) => fetchOnlineStructureHandler(req),
     onFetchOnlineLigand: (req) => fetchOnlineLigandHandler(req),
     onSearchChemblActives: (req) => bridge.searchChemblActives(req),
@@ -2471,54 +2468,6 @@ async function bootstrap() {
     const libs = await bridge.listLigands().catch(() => null);
     if (Array.isArray(libs)) ui.setLigandLibrary?.(libs);
     return rep;
-  }
-
-  async function exportLivingFigureHtmlHandler() {
-    try {
-      ui.clearError();
-      const rawPdb = await bridge.loadRawPdbText(activeComplex);
-      const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
-      const interactions = await bridge
-        .analyzeInteractions(activeComplex, activeCoords, activeBatchLigandId || null)
-        .catch(() => []);
-      const d2Report = await bridge
-        .getInteractionDiagram2d(activeComplex, {
-          ligandId: activeBatchLigandId || null,
-          centeredCoords: activeCoords,
-        })
-        .catch(() => null);
-      const d2Svg = d2Report ? renderInteractionDiagram2dSvg(d2Report) : '';
-      const sceneData = extractLivingSceneFromPdb(rawPdb, {
-        interactions,
-        title: `${activeComplex} — Interactive Complex`,
-      });
-      const summaryPills = [
-        { label: 'Complex', value: activeComplex },
-        { label: 'Contacts', value: String(interactions.length) },
-      ];
-      if (activePose?.native_score != null) {
-        summaryPills.push({ label: 'Score', value: `${Number(activePose.native_score).toFixed(2)} kcal/mol` });
-      }
-      if (activePose?.cnn_score != null) {
-        summaryPills.push({ label: 'CNN', value: Number(activePose.cnn_score).toFixed(3) });
-      }
-      const html = buildLivingFigureHtml({
-        complexId: activeComplex,
-        title: `${activeComplex} — KITE Studio Living Figure`,
-        sceneData,
-        diagram2dSvg: d2Svg,
-        interactions,
-        summaryPills,
-      });
-      await downloadBinaryFile(
-        `${activeComplex}_living_figure.html`,
-        'text/html;charset=utf-8',
-        new TextEncoder().encode(html),
-        { filterName: 'Interactive HTML Living Figure', extensions: ['html'] }
-      );
-    } catch (err) {
-      reportError(err);
-    }
   }
 
   async function uploadMobileReceptorFile(fileInfo) {
