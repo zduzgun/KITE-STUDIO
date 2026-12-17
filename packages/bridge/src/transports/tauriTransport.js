@@ -259,6 +259,26 @@ export class TauriTransport {
     return this._invoke('search_chembl_target_actives', { request: req });
   }
 
+  async loadDensityMap(req) {
+    return this._invoke('load_and_validate_density', { request: req });
+  }
+
+  async recontourDensityMap(req) {
+    return this._invoke('recontour_cached_density', { request: req });
+  }
+
+  async analyzeHydrosite(req) {
+    return this._invoke('analyze_hydrosite', { request: req });
+  }
+
+  async analyzePoseStrain(req) {
+    return this._invoke('analyze_pose_strain', { request: req });
+  }
+
+  async analyzeProtonationSensitivity(req) {
+    return this._invoke('analyze_protonation_sensitivity', { request: req });
+  }
+
   async computeMolecularSurface(req) {
     const normalized = normalizeMolecularSurfaceRequest(req);
     const requestId = nextRequestId();

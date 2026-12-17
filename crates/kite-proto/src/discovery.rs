@@ -649,3 +649,420 @@ pub struct ChemblBioactivityReport {
     pub compounds: Vec<ChemblCompoundRow>,
     pub compute_ms: u32,
 }
+
+// ============================================================================
+// Module 7 (v0.3.0): Density Studio — X-Ray / Cryo-EM CCP4/MRC Map & RSCC Judge
+// ============================================================================
+
+fn default_sigma_2fofc() -> f32 {
+    1.0
+}
+
+fn default_sigma_fofc() -> f32 {
+    3.0
+}
+
+fn default_density_radius() -> f32 {
+    5.5
+}
+
+/// Optional docked candidate pose evaluated alongside the crystal ligand against electron density.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DensityCandidatePose {
+    pub pose_rank: u32,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub score_kcal_mol: Option<f32>,
+    /// Centered coordinates (Å relative to complex centroid, flat `[x0,y0,z0,...]`).
+    pub centered_coords: Vec<f32>,
+}
+
+/// Request to load an X-Ray (`2Fo-Fc` / `Fo-Fc`) or Cryo-EM `.ccp4`/`.mrc` map and score ligand fit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DensityLoadRequest {
+    pub complex_id: String,
+    /// `"pdbe_auto"` | `"local_ccp4"` | `"local_path"`.
+    #[serde(default = "default_density_source_kind")]
+    pub source_kind: String,
+    /// Optional 4-char PDB ID override for `"pdbe_auto"` (defaults to `complex_id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdb_id: Option<String>,
+    /// Base64-encoded primary `.ccp4`/`.mrc` file bytes for `"local_ccp4"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_base64: Option<String>,
+    /// Optional base64-encoded `Fo-Fc` difference map bytes for `"local_ccp4"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_map_base64: Option<String>,
+    /// Local filesystem path to primary `.ccp4`/`.mrc` map for `"local_path"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_path: Option<String>,
+    /// Optional local filesystem path to `Fo-Fc` difference map for `"local_path"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_map_path: Option<String>,
+    #[serde(default = "default_sigma_2fofc")]
+    pub sigma_2fofc: f32,
+    #[serde(default = "default_sigma_fofc")]
+    pub sigma_fofc: f32,
+    #[serde(default = "default_density_radius")]
+    pub pocket_radius_angstrom: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default)]
+    pub candidate_poses: Vec<DensityCandidatePose>,
+}
+
+fn default_density_source_kind() -> String {
+    "pdbe_auto".to_string()
+}
+
+/// Fast re-contour & pose re-evaluation request against an already cached CCP4/MRC map.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DensityContourRequest {
+    pub complex_id: String,
+    pub map_key: String,
+    #[serde(default = "default_sigma_2fofc")]
+    pub sigma_2fofc: f32,
+    #[serde(default = "default_sigma_fofc")]
+    pub sigma_fofc: f32,
+    #[serde(default = "default_density_radius")]
+    pub pocket_radius_angstrom: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default)]
+    pub candidate_poses: Vec<DensityCandidatePose>,
+}
+
+/// Per-atom real-space density support metric (2Fo-Fc σ, Fo-Fc σ, local RSCC, EDIA-like score).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DensityAtomSupport {
+    pub atom_name: String,
+    pub elem: String,
+    pub coords: [f32; 3],
+    pub sigma_2fofc: f32,
+    pub sigma_fofc: f32,
+    pub local_rscc: f32,
+    pub edia_score: f32,
+    /// `"strong"` | `"acceptable"` | `"weak"` | `"missing"` | `"clash"`.
+    pub status: String,
+}
+
+/// Significant positive (`> +3σ` unmodeled) or negative (`< -3σ` clash/over-modeled) Fo-Fc peak.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DensityDifferencePeak {
+    /// `"positive_unmodeled"` | `"negative_clash"`.
+    pub kind: String,
+    pub sigma: f32,
+    pub coords: [f32; 3],
+    pub nearest_label: String,
+    pub distance_angstrom: f32,
+}
+
+/// Electron-density validation summary for a single crystal or docked pose.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DensityPoseScore {
+    pub pose_rank: u32,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub score_kcal_mol: Option<f32>,
+    pub rscc: f32,
+    pub rsr: f32,
+    pub mean_sigma_2fofc: f32,
+    pub min_atom_sigma: f32,
+    pub unsupported_atom_count: usize,
+    pub negative_diff_atoms: usize,
+    /// `"excellent"` | `"good"` | `"caution"` | `"poor"`.
+    pub verdict: String,
+}
+
+/// Pocket-cropped isosurface contour mesh (wireframe edges + indexed triangles in crystal Å).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DensityContourMesh {
+    pub sigma_level: f32,
+    pub color_hex: u32,
+    pub label: String,
+    /// Flat `[x1,y1,z1, x2,y2,z2, ...]` wireframe edges for 60 FPS Mol* chicken-wire lines.
+    #[serde(default)]
+    pub edge_coords: Vec<f32>,
+    /// Flat `[x,y,z, ...]` smooth Surface Nets vertices for optional translucent surface mode.
+    #[serde(default)]
+    pub vertices: Vec<f32>,
+    /// Triangle indices referencing `vertices`.
+    #[serde(default)]
+    pub indices: Vec<u32>,
+}
+
+/// Complete X-Ray / Cryo-EM Density Judge report with RSCC, RSR, Fo-Fc peaks, and Mol* contour meshes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DensityValidationReport {
+    pub complex_id: String,
+    pub map_key: String,
+    pub map_source: String,
+    pub has_diff_map: bool,
+    pub grid_dims: [usize; 3],
+    pub voxel_spacing_angstrom: [f32; 3],
+    pub unit_cell: [f32; 6],
+    pub map_mean: f32,
+    pub map_rms: f32,
+    pub sigma_2fofc: f32,
+    pub sigma_fofc: f32,
+    pub ligand_rscc: f32,
+    pub ligand_rsr: f32,
+    pub mean_edia: f32,
+    pub mean_sigma_2fofc: f32,
+    pub min_sigma_2fofc: f32,
+    pub unsupported_atom_count: usize,
+    pub total_heavy_atoms: usize,
+    /// `"excellent"` | `"good"` | `"caution"` | `"poor"`.
+    pub verdict: String,
+    pub verdict_summary: String,
+    #[serde(default)]
+    pub atom_supports: Vec<DensityAtomSupport>,
+    #[serde(default)]
+    pub diff_peaks: Vec<DensityDifferencePeak>,
+    #[serde(default)]
+    pub pose_scores: Vec<DensityPoseScore>,
+    pub contour_2fofc: DensityContourMesh,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contour_fofc_pos: Option<DensityContourMesh>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contour_fofc_neg: Option<DensityContourMesh>,
+    pub compute_ms: u32,
+}
+
+// ============================================================================
+// Module 8 (v0.3.0): HydroSite — WaterMap-Grade GIST Pocket Water Thermodynamics
+// ============================================================================
+
+fn default_hydrosite_radius() -> f32 {
+    6.5
+}
+
+fn default_hydrosite_spacing() -> f32 {
+    0.75
+}
+
+fn default_hydrosite_frames() -> usize {
+    60
+}
+
+fn default_hydrosite_temp() -> f32 {
+    300.0
+}
+
+fn default_true_flag() -> bool {
+    true
+}
+
+/// Request payload for pure-Rust HydroSite pocket hydration thermodynamics (MD GIST or crystal/probe grid).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HydroSiteRequest {
+    pub complex_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub md_session_id: Option<String>,
+    #[serde(default = "default_hydrosite_radius")]
+    pub pocket_radius_angstrom: f32,
+    #[serde(default = "default_hydrosite_spacing")]
+    pub grid_spacing_angstrom: f32,
+    #[serde(default = "default_hydrosite_frames")]
+    pub max_frames: usize,
+    #[serde(default = "default_hydrosite_temp")]
+    pub temperature_k: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default = "default_true_flag")]
+    pub include_rgroup_suggestions: bool,
+}
+
+/// Single discrete pocket hydration site with ΔG, ΔH, −TΔS decomposition and R-group displacement hint.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HydrationSite {
+    pub site_id: String,
+    pub rank: usize,
+    pub coords: [f32; 3],
+    pub radius: f32,
+    pub occupancy: f32,
+    pub delta_g_kcal_mol: f32,
+    pub delta_h_kcal_mol: f32,
+    pub minus_t_delta_s_kcal_mol: f32,
+    #[serde(default)]
+    pub hbond_partners: Vec<String>,
+    pub hydrophobic_enclosure: f32,
+    /// `"unhappy_displaceable"` | `"happy_structural"` | `"neutral"`.
+    pub classification: String,
+    pub is_crystal_water: bool,
+    pub displaced_by_ligand: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nearest_ligand_atom: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_dist_angstrom: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rgroup_target_atom: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rgroup_vector_alignment: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predicted_gain_kcal_mol: Option<f32>,
+}
+
+/// Complete pocket hydration thermodynamics report with unhappy/happy water sites & R-group displacement gains.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HydroSiteReport {
+    pub complex_id: String,
+    /// `"md_gist"` | `"crystal_probe_grid"`.
+    pub mode: String,
+    pub frames_analyzed: usize,
+    pub waters_sampled: usize,
+    pub crystal_waters_found: usize,
+    pub grid_spacing_angstrom: f32,
+    pub pocket_radius_angstrom: f32,
+    pub temperature_k: f32,
+    pub unhappy_count: usize,
+    pub happy_count: usize,
+    pub neutral_count: usize,
+    pub displaced_gain_kcal_mol: f32,
+    pub remaining_opportunity_kcal_mol: f32,
+    #[serde(default)]
+    pub sites: Vec<HydrationSite>,
+    #[serde(default)]
+    pub top_rgroup_opportunities: Vec<String>,
+    pub compute_ms: u32,
+}
+
+// ============================================================================
+// Module 9 (v0.3.0): Trust Shield — Pose Strain & Protonation/Tautomer Sensitivity
+// ============================================================================
+
+/// Request payload for pure-Rust ligand conformational strain & torsion diagnostics.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PoseStrainRequest {
+    pub complex_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default)]
+    pub candidate_poses: Vec<DensityCandidatePose>,
+}
+
+/// Per-rotatable-bond dihedral strain diagnostic with 3D endpoints for Mol* traffic-light overlays.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TorsionDiagnostic {
+    pub bond_label: String,
+    pub atom_indices: [usize; 4],
+    pub atom_a_coords: [f32; 3],
+    pub atom_b_coords: [f32; 3],
+    pub dihedral_deg: f32,
+    pub nearest_ideal_deg: f32,
+    pub strain_kcal_mol: f32,
+    /// `"sp3-sp3"` | `"sp2-sp3"` | `"sp2-sp2-amide"` | `"biaryl"` | `"conjugate"`.
+    pub barrier_type: String,
+    /// `"relaxed"` | `"moderate"` | `"strained"`.
+    pub severity: String,
+}
+
+/// Compact internal conformational strain summary for a docked candidate pose.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PoseStrainSummary {
+    pub pose_rank: u32,
+    pub label: String,
+    pub total_strain_kcal_mol: f32,
+    pub torsion_strain_kcal_mol: f32,
+    pub bond_angle_strain_kcal_mol: f32,
+    pub intramolecular_clash_kcal_mol: f32,
+    pub strained_torsion_count: usize,
+    /// `"trusted"` | `"caution"` | `"high_strain"`.
+    pub trust_badge: String,
+}
+
+/// Complete conformational strain report for the active ligand pose and optional docked pose ensemble.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PoseStrainReport {
+    pub complex_id: String,
+    pub ligand_name: String,
+    pub total_strain_kcal_mol: f32,
+    pub torsion_strain_kcal_mol: f32,
+    pub bond_angle_strain_kcal_mol: f32,
+    pub intramolecular_clash_kcal_mol: f32,
+    pub rotatable_bonds_checked: usize,
+    pub strained_torsion_count: usize,
+    /// `"trusted"` | `"caution"` | `"high_strain"`.
+    pub trust_badge: String,
+    pub summary: String,
+    #[serde(default)]
+    pub torsions: Vec<TorsionDiagnostic>,
+    #[serde(default)]
+    pub pose_summaries: Vec<PoseStrainSummary>,
+    pub compute_ms: u32,
+}
+
+fn default_assay_ph() -> f32 {
+    7.4
+}
+
+/// Request payload for assay-pH protonation & tautomer sensitivity analysis on ligand & pocket residues.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProtonationSensitivityRequest {
+    pub complex_id: String,
+    #[serde(default = "default_assay_ph")]
+    pub assay_ph: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default = "default_true_flag")]
+    pub include_pocket_his: bool,
+}
+
+/// Detected ionizable or tautomeric functional group in the ligand or binding pocket.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IonizableGroupSite {
+    /// `"ligand"` | `"pocket"`.
+    pub owner: String,
+    pub site_label: String,
+    pub group_type: String,
+    pub estimated_pka: f32,
+    pub fraction_protonated: f32,
+    pub dominant_state: String,
+    pub is_ambiguous_at_ph: bool,
+    pub coords: [f32; 3],
+}
+
+/// Single enumerated protonation/tautomer microstate evaluated against the active binding pocket.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MicrostateScenarioRow {
+    pub scenario_id: String,
+    pub label: String,
+    pub net_ligand_charge: i32,
+    pub boltzmann_weight_pct: f32,
+    pub vina_score_kcal_mol: f32,
+    pub delta_score_kcal_mol: f32,
+    pub hbond_count: usize,
+    pub salt_bridge_count: usize,
+    #[serde(default)]
+    pub flipped_contacts: Vec<String>,
+    /// `"dominant"` | `"competitive"` | `"rank_flip_risk"` | `"minor"`.
+    pub verdict: String,
+}
+
+/// Complete assay-pH protonation & tautomer sensitivity report highlighting chemical-assumption risks.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProtonationSensitivityReport {
+    pub complex_id: String,
+    pub assay_ph: f32,
+    pub dominant_ligand_charge: i32,
+    pub ambiguous_site_count: usize,
+    pub max_score_swing_kcal_mol: f32,
+    /// `"low"` | `"moderate"` | `"high"`.
+    pub rank_flip_risk: String,
+    pub summary: String,
+    #[serde(default)]
+    pub ionizable_sites: Vec<IonizableGroupSite>,
+    #[serde(default)]
+    pub scenarios: Vec<MicrostateScenarioRow>,
+    pub compute_ms: u32,
+}

@@ -18,9 +18,10 @@ use kite_proto::{
     BlenderSceneManifest, ChemblBioactivityReport, ChemblTargetSearchRequest,
     ComplexSequenceReport, ComplexSummary, CopilotChatMessage,
     CopilotConfig, CopilotConfigView, CopilotModelListReport, CopilotProviderKind,
-    CopilotProviderTestReport, CopilotStreamEvent,
-    DockingCapabilities, DockingJobResult,
-    DockingJobSpec, DockingProgressEvent, GridBox, InteractionDiagram2dReport, InteractionRow,
+    CopilotProviderTestReport, CopilotStreamEvent, DensityContourRequest, DensityLoadRequest,
+    DensityValidationReport, DockingCapabilities, DockingJobResult,
+    DockingJobSpec, DockingProgressEvent, GridBox, HydroSiteReport, HydroSiteRequest,
+    InteractionDiagram2dReport, InteractionRow,
     KiteErrorCode, LigandLibraryItem, LocalCliFlavor, MdAlignMode, MdAnalysisReport,
     MdAnalyzeRequest, MdBindingEnergyReport, MdBindingEnergyRequest, MdComparisonReport,
     MdComparisonRequest, MdCrypticPocketReport, MdCrypticPocketRequest, MdEnsembleExportReport,
@@ -33,7 +34,8 @@ use kite_proto::{
     OnlineStructureFetchRequest, PendingApprovalSummary, PharmacophoreExtractRequest, PharmacophoreModel,
     PharmacophoreScreenReport, PharmacophoreScreenRequest, PocketDiscoveryReport, PocketDiscoveryRequest, PointMutationReport,
     PointMutationRequest, PoseComparisonReport,
-    PoseComparisonRequest, PrepConfig,
+    PoseComparisonRequest, PoseStrainReport, PoseStrainRequest, PrepConfig,
+    ProtonationSensitivityReport, ProtonationSensitivityRequest,
     ProjectAuditSnapshot, ProjectInspectReport, ProjectSaveRequest, ReceptorPrepReport,
     ResolvedMatrixPlan, RGroupDesignReport, RGroupMutateRequest,
     RunExternalDockerAffinityReport, RunExternalDockerAffinityRequest,
@@ -1563,6 +1565,66 @@ async fn search_chembl_target_actives(
 }
 
 #[tauri::command]
+async fn load_and_validate_density(
+    request: DensityLoadRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<DensityValidationReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.load_and_validate_density(&request))
+        .await
+        .map_err(|e| join_err_to_structured("Density validation worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn recontour_cached_density(
+    request: DensityContourRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<DensityValidationReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.recontour_cached_density(&request))
+        .await
+        .map_err(|e| join_err_to_structured("Density contour worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn analyze_hydrosite(
+    request: HydroSiteRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<HydroSiteReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.analyze_hydrosite(&request))
+        .await
+        .map_err(|e| join_err_to_structured("HydroSite GIST worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn analyze_pose_strain(
+    request: PoseStrainRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<PoseStrainReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.analyze_pose_strain(&request))
+        .await
+        .map_err(|e| join_err_to_structured("Pose strain worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn analyze_protonation_sensitivity(
+    request: ProtonationSensitivityRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<ProtonationSensitivityReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.analyze_protonation_sensitivity(&request))
+        .await
+        .map_err(|e| join_err_to_structured("Protonation sensitivity worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
 async fn compute_molecular_surface(
     req: MolecularSurfaceRequest,
     request_id: Option<u64>,
@@ -2838,6 +2900,11 @@ pub fn run() {
             fetch_online_structure,
             fetch_online_ligand,
             search_chembl_target_actives,
+            load_and_validate_density,
+            recontour_cached_density,
+            analyze_hydrosite,
+            analyze_pose_strain,
+            analyze_protonation_sensitivity,
             compute_molecular_surface,
             pick_binary_file,
             pick_affinity_path,

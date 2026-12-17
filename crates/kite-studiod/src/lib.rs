@@ -34,8 +34,9 @@ use kite_proto::{
     BatchDockingSpec, BatchExportFormat, BatchProgressEvent, BatchRescoreTopRequest,
     BlenderBridgeScriptInfo, BlenderRenderResult, BlenderSceneManifest, ChemblBioactivityReport,
     ChemblTargetSearchRequest, ComplexSequenceReport,
-    ComplexSummary, DockingCapabilities, DockingJobResult, DockingJobSpec, DockingProgressEvent,
-    GridBox, InteractionDiagram2dReport, InteractionRow, KiteErrorCode, LigandLibraryItem,
+    ComplexSummary, DensityContourRequest, DensityLoadRequest, DensityValidationReport,
+    DockingCapabilities, DockingJobResult, DockingJobSpec, DockingProgressEvent,
+    GridBox, HydroSiteReport, HydroSiteRequest, InteractionDiagram2dReport, InteractionRow, KiteErrorCode, LigandLibraryItem,
     MdAlignMode, MdAnalysisReport, MdAnalyzeRequest, MdBindingEnergyReport, MdBindingEnergyRequest,
     MdComparisonReport, MdComparisonRequest, MdCrypticPocketReport, MdCrypticPocketRequest,
     MdEnsembleExportReport, MdEnsembleExportRequest, MdExportKind, MdGeometrySeriesReport,
@@ -47,7 +48,8 @@ use kite_proto::{
     OnlineLigandFetchReport, OnlineLigandFetchRequest, OnlineStructureFetchReport,
     OnlineStructureFetchRequest, PharmacophoreExtractRequest, PharmacophoreModel, PharmacophoreScreenReport,
     PharmacophoreScreenRequest, PocketDiscoveryReport, PocketDiscoveryRequest, PoseComparisonReport, PoseComparisonRequest,
-    PointMutationReport, PointMutationRequest, PrepConfig, ProjectAuditSnapshot,
+    PointMutationReport, PointMutationRequest, PoseStrainReport, PoseStrainRequest, PrepConfig,
+    ProjectAuditSnapshot, ProtonationSensitivityReport, ProtonationSensitivityRequest,
     ProjectInspectReport, ProjectLoadResponse, ProjectSaveRequest, ReceptorPrepReport,
     ResolvedMatrixPlan, RGroupDesignReport, RGroupMutateRequest,
     RunExternalDockerAffinityReport, RunExternalDockerAffinityRequest,
@@ -392,6 +394,11 @@ fn build_router_full(
         .route("/api/online/structure", post(handle_fetch_online_structure))
         .route("/api/online/ligand", post(handle_fetch_online_ligand))
         .route("/api/online/chembl", post(handle_search_chembl_actives))
+        .route("/api/analyze/density/load", post(handle_density_load))
+        .route("/api/analyze/density/contour", post(handle_density_contour))
+        .route("/api/analyze/hydrosite", post(handle_hydrosite))
+        .route("/api/analyze/strain", post(handle_pose_strain))
+        .route("/api/analyze/protonation", post(handle_protonation_sensitivity))
         .route("/api/md/cryptic-pockets", post(handle_md_cryptic_pockets))
         .route("/api/md/ensemble-export", post(handle_md_ensemble_export))
         .route("/api/analyze/compare-poses", post(handle_analyze_compare_poses))
@@ -1280,6 +1287,121 @@ async fn handle_search_chembl_actives(
                 error: StructuredError {
                     code: KiteErrorCode::InternalError,
                     message: format!("ChEMBL search worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_density_load(
+    State(state): State<DaemonState>,
+    Json(req): Json<DensityLoadRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.load_and_validate_density(&req)).await {
+        Ok(Ok(res)) => Json::<DensityValidationReport>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("Density load worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_density_contour(
+    State(state): State<DaemonState>,
+    Json(req): Json<DensityContourRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.recontour_cached_density(&req)).await {
+        Ok(Ok(res)) => Json::<DensityValidationReport>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("Density contour worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_hydrosite(
+    State(state): State<DaemonState>,
+    Json(req): Json<HydroSiteRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.analyze_hydrosite(&req)).await {
+        Ok(Ok(res)) => Json::<HydroSiteReport>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("HydroSite worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_pose_strain(
+    State(state): State<DaemonState>,
+    Json(req): Json<PoseStrainRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.analyze_pose_strain(&req)).await {
+        Ok(Ok(res)) => Json::<PoseStrainReport>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("Pose strain worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_protonation_sensitivity(
+    State(state): State<DaemonState>,
+    Json(req): Json<ProtonationSensitivityRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.analyze_protonation_sensitivity(&req)).await {
+        Ok(Ok(res)) => Json::<ProtonationSensitivityReport>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("Protonation sensitivity worker join error: {err}"),
                     field: None,
                     detail: None,
                 },

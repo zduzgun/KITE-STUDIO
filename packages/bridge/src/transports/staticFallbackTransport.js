@@ -1079,6 +1079,46 @@ export class StaticFallbackTransport {
     });
   }
 
+  async loadDensityMap(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message: 'Density Studio (CCP4/MRC & RSCC) requires the Rust backend',
+      field: 'density',
+    });
+  }
+
+  async recontourDensityMap(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message: 'Density Studio contour update requires the Rust backend',
+      field: 'density',
+    });
+  }
+
+  async analyzeHydrosite(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message: 'HydroSite GIST thermodynamics requires the Rust backend',
+      field: 'hydrosite',
+    });
+  }
+
+  async analyzePoseStrain(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message: 'Pose strain analysis requires the Rust backend',
+      field: 'trust_shield',
+    });
+  }
+
+  async analyzeProtonationSensitivity(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message: 'Protonation & tautomer sensitivity analysis requires the Rust backend',
+      field: 'trust_shield',
+    });
+  }
+
   async runDockingJob(spec, _options = {}) {
     const normalized = normalizeDockingSpec(spec);
     validateDockingSpecClient(normalized);

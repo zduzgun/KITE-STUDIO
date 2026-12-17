@@ -77,6 +77,18 @@ import {
   createPharmacophoreController,
 } from './panels/pharmacophorePanel.js';
 import {
+  renderDensityStudioCardHtml,
+  createDensityStudioController,
+} from './panels/densityStudioPanel.js';
+import {
+  renderHydrositeCardHtml,
+  createHydrositeController,
+} from './panels/hydrositePanel.js';
+import {
+  renderTrustShieldCardHtml,
+  createTrustShieldController,
+} from './panels/trustShieldPanel.js';
+import {
   renderOnlineHubModalHtml,
   createOnlineHubController,
 } from './panels/onlineHubModal.js';
@@ -441,6 +453,17 @@ export function createWorkbenchUI({
   onScreenPharmacophore,
   onTogglePharmacophoreOverlay,
   onSendPharmacophoreHitsToBatch,
+  onLoadDensityMap,
+  onRecontourDensityMap,
+  onToggleDensityOverlay,
+  onAnalyzeHydrosite,
+  onToggleHydrositeOverlay,
+  onAnalyzePoseStrain,
+  onAnalyzeProtonationSensitivity,
+  onToggleStrainOverlay,
+  getActiveComplexId,
+  getActiveMdSessionId,
+  getActiveCandidatePoses,
   onMdSendEnsembleToMatrix,
   onSendToStudio,
   onSyncFromMolstar,
@@ -621,6 +644,9 @@ export function createWorkbenchUI({
   let pocketHunterCtrl = null;
   let medchemLabCtrl = null;
   let pharmacophoreCtrl = null;
+  let densityStudioCtrl = null;
+  let hydrositeCtrl = null;
+  let trustShieldCtrl = null;
 
   let measurementMode = 'off';
   let pendingMeasureAtoms = [];
@@ -1796,6 +1822,9 @@ export function createWorkbenchUI({
             ${isWebEdition ? '' : renderPocketHunterCardHtml()}
             ${isWebEdition ? '' : renderMedchemLabCardHtml()}
             ${isWebEdition ? '' : renderPharmacophoreCardHtml()}
+            ${isWebEdition ? '' : renderDensityStudioCardHtml()}
+            ${isWebEdition ? '' : renderHydrositeCardHtml()}
+            ${isWebEdition ? '' : renderTrustShieldCardHtml()}
 
             <section class="kite-card">
               <div class="kite-card-header">
@@ -5811,6 +5840,9 @@ export function createWorkbenchUI({
   // Complex selector
   complexSelect.addEventListener('change', () => {
     if (complexSelect.value) {
+      densityStudioCtrl?.reset();
+      hydrositeCtrl?.reset();
+      trustShieldCtrl?.reset();
       onComplexChange?.(complexSelect.value);
     }
   });
@@ -7519,6 +7551,44 @@ export function createWorkbenchUI({
     onFocusFeature: (f) => f?.coords && onFocusDiscoveryCoords?.(f.coords),
     onSendHitsToBatch: onSendPharmacophoreHitsToBatch,
   });
+
+  if (!isWebEdition) {
+    const showDiscoveryToast = (msg, level) => {
+      if (level === 'error' && errorBanner) {
+        errorBanner.textContent = String(msg || 'Analysis error');
+        errorBanner.style.display = 'block';
+      }
+    };
+
+    densityStudioCtrl = createDensityStudioController({
+      rootEl: mount,
+      getComplexId: () => getActiveComplexId?.() || complexSelect?.value || '',
+      getCandidatePoses: () => (typeof getActiveCandidatePoses === 'function' ? getActiveCandidatePoses() : []),
+      onLoadDensityMap,
+      onRecontourDensityMap,
+      onToggleDensityOverlay,
+      onToast: showDiscoveryToast,
+    });
+
+    hydrositeCtrl = createHydrositeController({
+      rootEl: mount,
+      getComplexId: () => getActiveComplexId?.() || complexSelect?.value || '',
+      getMdSessionId: () => getActiveMdSessionId?.() || null,
+      onAnalyzeHydrosite,
+      onToggleHydrositeOverlay,
+      onToast: showDiscoveryToast,
+    });
+
+    trustShieldCtrl = createTrustShieldController({
+      rootEl: mount,
+      getComplexId: () => getActiveComplexId?.() || complexSelect?.value || '',
+      getCandidatePoses: () => (typeof getActiveCandidatePoses === 'function' ? getActiveCandidatePoses() : []),
+      onAnalyzePoseStrain,
+      onAnalyzeProtonationSensitivity,
+      onToggleStrainOverlay,
+      onToast: showDiscoveryToast,
+    });
+  }
 
   function updateSequenceStatusBadge() {
     const displayKey = hoveredSeqKey || selectedSeqKey;

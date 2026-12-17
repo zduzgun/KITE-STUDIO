@@ -21,6 +21,7 @@ const ALLOWED_HTTPS_PREFIXES: &[&str] = &[
     "https://alphafold.ebi.ac.uk/",
     "https://pubchem.ncbi.nlm.nih.gov/",
     "https://www.ebi.ac.uk/chembl/",
+    "https://www.ebi.ac.uk/pdbe/coordinates/files/",
 ];
 
 fn percent_encode_component(input: &str) -> String {
@@ -35,8 +36,12 @@ fn percent_encode_component(input: &str) -> String {
     out
 }
 
-/// Fetches UTF-8 text from one of the 4 strictly allowlisted scientific HTTPS origins via `curl`.
-fn https_get_allowlisted(url: &str) -> Result<String, CoreError> {
+/// Fetches raw bytes from one of the strictly allowlisted scientific HTTPS origins via `curl`.
+pub(crate) fn https_get_bytes_allowlisted(
+    url: &str,
+    max_bytes: usize,
+    timeout_secs: u32,
+) -> Result<Vec<u8>, CoreError> {
     if !ALLOWED_HTTPS_PREFIXES
         .iter()
         .any(|prefix| url.starts_with(prefix))
@@ -52,6 +57,8 @@ fn https_get_allowlisted(url: &str) -> Result<String, CoreError> {
     }
 
     let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
+    let max_size_str = max_bytes.to_string();
+    let timeout_str = timeout_secs.max(5).to_string();
     let mut cmd = Command::new(curl_bin);
     #[cfg(windows)]
     {
@@ -67,14 +74,14 @@ fn https_get_allowlisted(url: &str) -> Result<String, CoreError> {
             "--max-redirs",
             "3",
             "--max-filesize",
-            "26214400",
+            &max_size_str,
             "--max-time",
-            "25",
+            &timeout_str,
             "--silent",
             "--show-error",
             "--fail",
             "--user-agent",
-            "KITE-Studio/0.2.4 (Scientific Molecular Workbench)",
+            "KITE-Studio/0.3.0 (Scientific Molecular Workbench)",
             url,
         ])
         .output()
@@ -91,7 +98,20 @@ fn https_get_allowlisted(url: &str) -> Result<String, CoreError> {
         });
     }
 
-    String::from_utf8(output.stdout).map_err(|e| CoreError::Parse {
+    if output.stdout.len() > max_bytes {
+        return Err(CoreError::InvalidMeasurement(format!(
+            "downloaded payload ({} bytes) exceeded limit ({max_bytes} bytes)",
+            output.stdout.len()
+        )));
+    }
+
+    Ok(output.stdout)
+}
+
+/// Fetches UTF-8 text from one of the strictly allowlisted scientific HTTPS origins via `curl`.
+fn https_get_allowlisted(url: &str) -> Result<String, CoreError> {
+    let bytes = https_get_bytes_allowlisted(url, 26_214_400, 25)?;
+    String::from_utf8(bytes).map_err(|e| CoreError::Parse {
         id: url.to_string(),
         reason: format!("non-UTF-8 response: {e}"),
     })

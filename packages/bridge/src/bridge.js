@@ -158,6 +158,26 @@ export class KiteBridge {
     return this.transport.screenPharmacophoreLibrary(req);
   }
 
+  loadDensityMap(req) {
+    return this.transport.loadDensityMap(req);
+  }
+
+  recontourDensityMap(req) {
+    return this.transport.recontourDensityMap(req);
+  }
+
+  analyzeHydrosite(req) {
+    return this.transport.analyzeHydrosite(req);
+  }
+
+  analyzePoseStrain(req) {
+    return this.transport.analyzePoseStrain(req);
+  }
+
+  analyzeProtonationSensitivity(req) {
+    return this.transport.analyzeProtonationSensitivity(req);
+  }
+
   fetchOnlineStructure(req) {
     return this.transport.fetchOnlineStructure(req);
   }

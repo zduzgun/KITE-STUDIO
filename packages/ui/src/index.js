@@ -12,5 +12,8 @@ export * from './panels/mutationLabPanel.js';
 export * from './panels/pocketHunterPanel.js';
 export * from './panels/medchemLabPanel.js';
 export * from './panels/pharmacophorePanel.js';
+export * from './panels/densityStudioPanel.js';
+export * from './panels/hydrositePanel.js';
+export * from './panels/trustShieldPanel.js';
 export * from './panels/onlineHubModal.js';
 export * from './livingFigureExport.js';

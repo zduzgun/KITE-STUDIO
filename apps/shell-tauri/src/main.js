@@ -559,6 +559,23 @@ async function bootstrap() {
         ui.setActiveTab?.('docking');
       }
     },
+    getActiveComplexId: () => activeComplex,
+    getActiveMdSessionId: () => mdSession?.session_id || null,
+    getActiveCandidatePoses: () => collectCandidatePosesForAudit(),
+    onLoadDensityMap: (req) => loadDensityMapHandler(req),
+    onRecontourDensityMap: (req) => recontourDensityMapHandler(req),
+    onToggleDensityOverlay: (report, opts) => {
+      if (molstarInitialized) void molstar.setDensityOverlay?.(report, opts);
+    },
+    onAnalyzeHydrosite: (req) => analyzeHydrositeHandler(req),
+    onToggleHydrositeOverlay: (sites, opts) => {
+      if (molstarInitialized) void molstar.setHydrositeOverlay?.(sites || [], opts);
+    },
+    onAnalyzePoseStrain: (req) => analyzePoseStrainHandler(req),
+    onAnalyzeProtonationSensitivity: (req) => analyzeProtonationSensitivityHandler(req),
+    onToggleStrainOverlay: (torsions) => {
+      if (molstarInitialized) void molstar.setStrainOverlay?.(torsions || []);
+    },
     onMdSendEnsembleToMatrix: () => void sendMdMedoidsToEnsembleMatrixHandler(),
     onSendToStudio: () => sendToStudio(),
     onSyncFromMolstar: () => syncFromMolstar(),
@@ -2305,6 +2322,77 @@ async function bootstrap() {
     const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
     return bridge.extractPharmacophore({
       complex_id: activeComplex,
+      ligand_id: activeBatchLigandId || null,
+      centered_ligand_coords: activeCoords,
+    });
+  }
+
+  function collectCandidatePosesForAudit() {
+    const poses = Array.isArray(activeDockingResult?.poses) ? activeDockingResult.poses : [];
+    return poses
+      .slice(0, 10)
+      .filter((p) => Array.isArray(p?.coords_centered) || ArrayBuffer.isView(p?.coords_centered))
+      .map((p, idx) => ({
+        pose_rank: Number(p.rank ?? idx + 1),
+        label: `Pose #${Number(p.rank ?? idx + 1)}${Number.isFinite(Number(p.score_kcal_mol ?? p.native_score_kcal_mol)) ? ` (${Number(p.score_kcal_mol ?? p.native_score_kcal_mol).toFixed(1)})` : ''}`,
+        score_kcal_mol: Number.isFinite(Number(p.score_kcal_mol ?? p.native_score_kcal_mol))
+          ? Number(p.score_kcal_mol ?? p.native_score_kcal_mol)
+          : null,
+        centered_coords: Array.from(p.coords_centered),
+      }));
+  }
+
+  async function loadDensityMapHandler(req = {}) {
+    ui.clearError();
+    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
+    return bridge.loadDensityMap({
+      ...req,
+      complex_id: req.complex_id || activeComplex,
+      ligand_id: activeBatchLigandId || null,
+      centered_ligand_coords: activeCoords,
+    });
+  }
+
+  async function recontourDensityMapHandler(req = {}) {
+    ui.clearError();
+    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
+    return bridge.recontourDensityMap({
+      ...req,
+      complex_id: req.complex_id || activeComplex,
+      ligand_id: activeBatchLigandId || null,
+      centered_ligand_coords: activeCoords,
+    });
+  }
+
+  async function analyzeHydrositeHandler(req = {}) {
+    ui.clearError();
+    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
+    return bridge.analyzeHydrosite({
+      ...req,
+      complex_id: req.complex_id || activeComplex,
+      md_session_id: req.md_session_id ?? (mdSession?.session_id || null),
+      ligand_id: activeBatchLigandId || null,
+      centered_ligand_coords: activeCoords,
+    });
+  }
+
+  async function analyzePoseStrainHandler(req = {}) {
+    ui.clearError();
+    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
+    return bridge.analyzePoseStrain({
+      ...req,
+      complex_id: req.complex_id || activeComplex,
+      ligand_id: activeBatchLigandId || null,
+      centered_ligand_coords: activeCoords,
+    });
+  }
+
+  async function analyzeProtonationSensitivityHandler(req = {}) {
+    ui.clearError();
+    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
+    return bridge.analyzeProtonationSensitivity({
+      ...req,
+      complex_id: req.complex_id || activeComplex,
       ligand_id: activeBatchLigandId || null,
       centered_ligand_coords: activeCoords,
     });

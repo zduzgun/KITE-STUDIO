@@ -16,7 +16,7 @@ pub mod topology;
 pub mod trajectory;
 pub mod xtc;
 
-pub use analysis::{export_md_csv, kabsch_transform_in_place, vdw_radius};
+pub use analysis::{export_md_csv, kabsch_transform_in_place, unwrap_pbc_solute_coords, vdw_radius};
 pub use compare::compare_md_reports;
 pub use dcd::{index_dcd, read_dcd_frame, write_dcd};
 pub use edr::{parse_gromacs_edr, parse_gromacs_xvg, parse_thermodynamics_bytes, parse_thermodynamics_file};

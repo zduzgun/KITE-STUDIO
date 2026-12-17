@@ -91,20 +91,20 @@ fn atomic_mass(elem: &str) -> f64 {
 }
 
 /// Inferred heavy-atom molecular graph with bond orders, rings, aromaticity, and implicit hydrogens.
-struct MolGraph {
-    heavy_indices: Vec<usize>, // indices into original slice
-    elems: Vec<String>,
-    coords: Vec<[f64; 3]>,
-    adj: Vec<Vec<(usize, u8)>>, // (neighbor_idx, bond_order 1/2/3)
-    in_ring: Vec<bool>,
-    is_aromatic: Vec<bool>,
-    aromatic_rings: usize,
-    total_rings: usize,
-    implicit_h: Vec<usize>,
-    hybrid: Vec<u8>, // 1=sp, 2=sp2, 3=sp3
+pub(crate) struct MolGraph {
+    pub(crate) heavy_indices: Vec<usize>, // indices into original slice
+    pub(crate) elems: Vec<String>,
+    pub(crate) coords: Vec<[f64; 3]>,
+    pub(crate) adj: Vec<Vec<(usize, u8)>>, // (neighbor_idx, bond_order 1/2/3)
+    pub(crate) in_ring: Vec<bool>,
+    pub(crate) is_aromatic: Vec<bool>,
+    pub(crate) aromatic_rings: usize,
+    pub(crate) total_rings: usize,
+    pub(crate) implicit_h: Vec<usize>,
+    pub(crate) hybrid: Vec<u8>, // 1=sp, 2=sp2, 3=sp3
 }
 
-fn build_mol_graph(atoms: &[ParsedAtom]) -> MolGraph {
+pub(crate) fn build_mol_graph(atoms: &[ParsedAtom]) -> MolGraph {
     let mut heavy_indices = Vec::new();
     let mut elems = Vec::new();
     let mut coords = Vec::new();
@@ -702,7 +702,7 @@ pub fn compute_admet_profile(atoms: &[ParsedAtom]) -> AdmetProfile {
 }
 
 /// Discovers open-valence 3D R-group growth vectors on the bound ligand and measures available pocket clearance.
-fn detect_growth_vectors(
+pub(crate) fn detect_growth_vectors(
     lig_atoms: &[ParsedAtom],
     protein_atoms: &[ParsedAtom],
     centroid: [f64; 3],

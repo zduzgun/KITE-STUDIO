@@ -7,9 +7,11 @@ pub mod blender;
 pub mod bundle;
 pub mod campaign;
 pub mod compare;
+pub mod density;
 pub mod diagram2d;
 pub mod export;
 pub mod formats;
+pub mod hydrosite;
 pub mod medchem;
 pub mod mutation;
 pub mod online_hub;
@@ -21,6 +23,7 @@ pub(crate) mod runtime;
 pub mod sha256;
 pub mod superpose;
 pub mod surface;
+pub mod trust_shield;
 pub mod zip_archive;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,25 +44,27 @@ use kite_proto::{
     ApexLicensesResponse, ApexScoreMode, ApexScoreReport, ApexScoreRequest, ApexTypeRawReport,
     ApexTypeRawRequest, ApexVerifyScoresReport, ApexVerifyScoresRequest, BatchDockingReport,
     BatchDockingSpec, BatchExportFormat, BatchProgressEvent, ChemblBioactivityReport,
-    ChemblTargetSearchRequest, ComplexSequenceReport, ComplexSummary,
-    DockingCapabilities, DockingJobResult, DockingJobSpec, DockingProgressEvent, FrameKind,
-    GridBox, InteractionDiagram2dReport, InteractionKind, InteractionRow, KiteErrorCode,
-    LigandLibraryItem, MdAlignMode, MdAnalysisReport, MdAnalyzeRequest, MdBindingEnergyReport,
-    MdBindingEnergyRequest, MdBindingScoreEngine, MdComparisonReport, MdComparisonRequest,
-    MdCrypticPocketReport, MdCrypticPocketRequest, MdEnsembleExportReport,
-    MdEnsembleExportRequest, MdExportKind, MdGeometrySeriesReport, MdGeometrySeriesRequest, MdOpenRequest, MdSessionSummary,
+    ChemblTargetSearchRequest, ComplexSequenceReport, ComplexSummary, DensityContourRequest,
+    DensityLoadRequest, DensityValidationReport, DockingCapabilities, DockingJobResult,
+    DockingJobSpec, DockingProgressEvent, FrameKind, GridBox, HydroSiteReport, HydroSiteRequest,
+    InteractionDiagram2dReport, InteractionKind, InteractionRow, KiteErrorCode, LigandLibraryItem,
+    MdAlignMode, MdAnalysisReport, MdAnalyzeRequest, MdBindingEnergyReport, MdBindingEnergyRequest,
+    MdBindingScoreEngine, MdComparisonReport, MdComparisonRequest, MdCrypticPocketReport,
+    MdCrypticPocketRequest, MdEnsembleExportReport, MdEnsembleExportRequest, MdExportKind,
+    MdGeometrySeriesReport, MdGeometrySeriesRequest, MdOpenRequest, MdSessionSummary,
     MdThermodynamicsReport, MdThermodynamicsRequest, MdUploadRequest, MeasureGeometryRequest,
-    MeasurementResult, MedChemAnalyzeReport, MedChemAnalyzeRequest,
-    MolecularSurfaceRequest, MultiProteinBatchProgressEvent, MultiProteinBatchReport,
-    MultiProteinBatchSpec, OnlineLigandFetchReport, OnlineLigandFetchRequest,
-    OnlineStructureFetchReport, OnlineStructureFetchRequest, PharmacophoreExtractRequest, PharmacophoreModel,
-    PharmacophoreScreenReport, PharmacophoreScreenRequest, PocketDiscoveryReport, PocketDiscoveryRequest, PointMutationReport,
-    PointMutationRequest, PosePayload, PrepConfig, ProvenanceActor, ProvenanceEntry,
-    ReceptorFormat, ReceptorPrepReport, ResolvedMatrixPlan, RGroupDesignReport,
-    RGroupMutateRequest, RuntimeManifest, StructuredError,
-    SuperposeRequest,
-    SuperposeResult, SurfaceSasaMetrics, UploadLigandsRequest, UploadLigandsResponse,
-    UploadReceptorRequest, UploadedReceptorResponse, PROTOCOL_VERSION,
+    MeasurementResult, MedChemAnalyzeReport, MedChemAnalyzeRequest, MolecularSurfaceRequest,
+    MultiProteinBatchProgressEvent, MultiProteinBatchReport, MultiProteinBatchSpec,
+    OnlineLigandFetchReport, OnlineLigandFetchRequest, OnlineStructureFetchReport,
+    OnlineStructureFetchRequest, PharmacophoreExtractRequest, PharmacophoreModel,
+    PharmacophoreScreenReport, PharmacophoreScreenRequest, PocketDiscoveryReport,
+    PocketDiscoveryRequest, PointMutationReport, PointMutationRequest, PosePayload,
+    PoseStrainReport, PoseStrainRequest, PrepConfig, ProtonationSensitivityReport,
+    ProtonationSensitivityRequest, ProvenanceActor, ProvenanceEntry, ReceptorFormat,
+    ReceptorPrepReport, ResolvedMatrixPlan, RGroupDesignReport, RGroupMutateRequest,
+    RuntimeManifest, StructuredError, SuperposeRequest, SuperposeResult, SurfaceSasaMetrics,
+    UploadLigandsRequest, UploadLigandsResponse, UploadReceptorRequest, UploadedReceptorResponse,
+    PROTOCOL_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -622,6 +627,7 @@ pub struct StudioCore {
     provenance: Arc<RwLock<Vec<ProvenanceEntry>>>,
     prov_counter: Arc<AtomicU64>,
     last_project_state: Arc<RwLock<Option<(kite_proto::ProjectManifest, kite_proto::ProjectIntegrityReport)>>>,
+    pub(crate) density_cache: Arc<RwLock<density::DensityMapCache>>,
 }
 
 impl StudioCore {
@@ -643,6 +649,7 @@ impl StudioCore {
             provenance: Arc::new(RwLock::new(Vec::new())),
             prov_counter: Arc::new(AtomicU64::new(1)),
             last_project_state: Arc::new(RwLock::new(None)),
+            density_cache: Arc::new(RwLock::new(density::DensityMapCache::default())),
         }
     }
 
@@ -1356,6 +1363,48 @@ impl StudioCore {
         online_hub::fetch_online_ligand(self, req)
     }
 
+    /// Loads an X-Ray (`2Fo-Fc`/`Fo-Fc`) or Cryo-EM CCP4/MRC map (auto PDBe or local) and computes
+    /// real-space RSCC/RSR/EDIA ligand validation and pocket-cropped Mol* contour meshes.
+    pub fn load_and_validate_density(
+        &self,
+        req: &DensityLoadRequest,
+    ) -> Result<DensityValidationReport, CoreError> {
+        density::load_and_validate_density(self, req)
+    }
+
+    /// Fast re-contour & pose re-evaluation against an already cached CCP4/MRC density set.
+    pub fn recontour_cached_density(
+        &self,
+        req: &DensityContourRequest,
+    ) -> Result<DensityValidationReport, CoreError> {
+        density::recontour_cached_density(self, req)
+    }
+
+    /// Runs WaterMap-grade pure-Rust HydroSite pocket water thermodynamics (MD GIST or crystal/probe grid)
+    /// and maps unhappy waters to MedChem R-group displacement vectors.
+    pub fn analyze_hydrosite(
+        &self,
+        req: &HydroSiteRequest,
+    ) -> Result<HydroSiteReport, CoreError> {
+        hydrosite::analyze_hydrosite(self, req)
+    }
+
+    /// Evaluates MMFF-inspired ligand conformational strain & per-torsion traffic-light diagnostics.
+    pub fn analyze_pose_strain(
+        &self,
+        req: &PoseStrainRequest,
+    ) -> Result<PoseStrainReport, CoreError> {
+        trust_shield::analyze_pose_strain(self, req)
+    }
+
+    /// Runs assay-pH protonation & tautomer sensitivity analysis across ligand & pocket microstates.
+    pub fn analyze_protonation_sensitivity(
+        &self,
+        req: &ProtonationSensitivityRequest,
+    ) -> Result<ProtonationSensitivityReport, CoreError> {
+        trust_shield::analyze_protonation_sensitivity(self, req)
+    }
+
     /// Searches ChEMBL for potent bioactive inhibitors of a target gene/name or ChEMBL target ID.
     pub fn search_chembl_target_actives(
         &self,
@@ -2022,7 +2071,7 @@ impl StudioCore {
         format!("md_{slug}_{seq}")
     }
 
-    fn get_md_session(&self, session_id: &str) -> Result<Arc<MdSession>, CoreError> {
+    pub(crate) fn get_md_session(&self, session_id: &str) -> Result<Arc<MdSession>, CoreError> {
         let key = session_id.trim();
         let guard = self
             .md_sessions

@@ -281,6 +281,26 @@ export class WsTransport {
     return this._postJson('/api/online/chembl', req);
   }
 
+  async loadDensityMap(req) {
+    return this._postJson('/api/analyze/density/load', req);
+  }
+
+  async recontourDensityMap(req) {
+    return this._postJson('/api/analyze/density/contour', req);
+  }
+
+  async analyzeHydrosite(req) {
+    return this._postJson('/api/analyze/hydrosite', req);
+  }
+
+  async analyzePoseStrain(req) {
+    return this._postJson('/api/analyze/strain', req);
+  }
+
+  async analyzeProtonationSensitivity(req) {
+    return this._postJson('/api/analyze/protonation', req);
+  }
+
   async computeMolecularSurface(req) {
     const normalized = normalizeMolecularSurfaceRequest(req);
     const buf = await this._postBuffer('/api/surface/mesh', normalized);

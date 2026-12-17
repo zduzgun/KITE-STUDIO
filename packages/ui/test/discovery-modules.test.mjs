@@ -7,6 +7,14 @@ import {
   renderMdCrypticPocketsSvg,
   extractLivingSceneFromPdb,
   buildLivingFigureHtml,
+  renderDensityStudioCardHtml,
+  renderDensityReportHtml,
+  renderHydrositeCardHtml,
+  renderHydroSiteChartSvg,
+  renderHydrositeReportHtml,
+  renderTrustShieldCardHtml,
+  renderPoseStrainReportHtml,
+  renderProtonationReportHtml,
 } from '../src/index.js';
 import { SCENE_COMPONENT_META, normalizeSceneAppearance } from '@kite-studio/scene';
 import { normalizeMolecularSurfaceRequest } from '@kite-studio/bridge';
@@ -134,4 +142,130 @@ test('Module 6: buildLivingFigureHtml creates offline zero-CDN interactive 3D+2D
   assert.ok(html.includes('lf-canvas'));
   assert.ok(html.includes('Thr315'));
   assert.ok(html.includes('focusResidue'));
+});
+
+test('Module 7 (v0.3.0): Density Studio card and RSCC/Fo-Fc validation renderer', () => {
+  const card = renderDensityStudioCardHtml();
+  assert.ok(card.includes('density-fetch-pdbe-btn'));
+  assert.ok(card.includes('density-sigma-2fofc'));
+
+  const html = renderDensityReportHtml({
+    complex_id: '2HYY',
+    map_source: 'PDBe X-Ray (2HYY)',
+    has_diff_map: true,
+    grid_dims: [80, 96, 120],
+    ligand_rscc: 0.94,
+    ligand_rsr: 0.11,
+    mean_sigma_2fofc: 2.15,
+    unsupported_atom_count: 0,
+    total_heavy_atoms: 37,
+    verdict: 'excellent',
+    verdict_summary: 'Strong experimental support.',
+    pose_scores: [
+      { label: 'Active / Crystal Ligand', rscc: 0.94, mean_sigma_2fofc: 2.15, unsupported_atom_count: 0, verdict: 'excellent' },
+      { label: 'Pose #1 (-10.8)', rscc: 0.89, mean_sigma_2fofc: 1.92, unsupported_atom_count: 1, verdict: 'excellent' },
+    ],
+    atom_supports: [
+      { atom_name: 'N13', elem: 'N', sigma_2fofc: 2.4, sigma_fofc: 0.3, edia_score: 1.05, status: 'strong' },
+    ],
+    diff_peaks: [
+      { kind: 'positive_unmodeled', sigma: 3.6, nearest_label: 'Ligand:C29', distance_angstrom: 2.1 },
+    ],
+    compute_ms: 42,
+  });
+  assert.ok(html.includes('0.94'));
+  assert.ok(html.includes('POSE DENSITY COMPARISON'));
+  assert.ok(html.includes('N13'));
+  assert.ok(html.includes('+3.6σ'));
+});
+
+test('Module 8 (v0.3.0): HydroSite GIST card, ΔG SVG bar chart, and R-group advisor', () => {
+  const card = renderHydrositeCardHtml();
+  assert.ok(card.includes('hydrosite-run-btn'));
+
+  const report = {
+    mode: 'crystal_probe_grid',
+    frames_analyzed: 1,
+    waters_sampled: 12,
+    crystal_waters_found: 12,
+    unhappy_count: 3,
+    happy_count: 4,
+    neutral_count: 2,
+    displaced_gain_kcal_mol: 5.4,
+    remaining_opportunity_kcal_mol: 3.1,
+    top_rgroup_opportunities: ['Grow from C14 (2.9 Å) → displace W1 (ΔG = +2.4 kcal/mol)'],
+    sites: [
+      {
+        site_id: 'W1',
+        delta_g_kcal_mol: 2.4,
+        delta_h_kcal_mol: 1.2,
+        minus_t_delta_s_kcal_mol: 1.2,
+        classification: 'unhappy_displaceable',
+        is_crystal_water: false,
+        displaced_by_ligand: false,
+        rgroup_target_atom: 'C14',
+        hbond_partners: [],
+      },
+      {
+        site_id: 'W2',
+        delta_g_kcal_mol: -2.8,
+        delta_h_kcal_mol: -4.1,
+        minus_t_delta_s_kcal_mol: 1.3,
+        classification: 'happy_structural',
+        is_crystal_water: true,
+        displaced_by_ligand: false,
+        hbond_partners: ['A:THR315'],
+      },
+    ],
+    compute_ms: 28,
+  };
+  const svg = renderHydroSiteChartSvg(report);
+  assert.ok(svg.includes('<svg') && svg.includes('W1') && svg.includes('W2'));
+  const html = renderHydrositeReportHtml(report);
+  assert.ok(html.includes('MEDCHEM R-GROUP DISPLACEMENT ADVISOR'));
+  assert.ok(html.includes('Grow C14'));
+});
+
+test('Module 9 (v0.3.0): Trust Shield strain & assay-pH protonation/tautomer renderer', () => {
+  const card = renderTrustShieldCardHtml();
+  assert.ok(card.includes('trust-run-strain-btn'));
+  assert.ok(card.includes('trust-run-ph-btn'));
+
+  const strainHtml = renderPoseStrainReportHtml({
+    total_strain_kcal_mol: 4.15,
+    torsion_strain_kcal_mol: 3.8,
+    bond_angle_strain_kcal_mol: 0.25,
+    intramolecular_clash_kcal_mol: 0.1,
+    strained_torsion_count: 1,
+    trust_badge: 'caution',
+    summary: 'Moderate conformational strain.',
+    torsions: [
+      { bond_label: 'C12-N13', barrier_type: 'sp2-sp2-amide', dihedral_deg: 55, nearest_ideal_deg: 0, strain_kcal_mol: 2.9, severity: 'strained' },
+    ],
+    pose_summaries: [
+      { label: 'Active Pose', total_strain_kcal_mol: 4.15, strained_torsion_count: 1, trust_badge: 'caution' },
+    ],
+    compute_ms: 4,
+  });
+  assert.ok(strainHtml.includes('C12-N13'));
+  assert.ok(strainHtml.includes('4.15'));
+
+  const phHtml = renderProtonationReportHtml({
+    assay_ph: 7.4,
+    dominant_ligand_charge: 1,
+    ambiguous_site_count: 2,
+    max_score_swing_kcal_mol: 1.45,
+    rank_flip_risk: 'high',
+    summary: 'High pH/tautomer sensitivity at pH 7.4.',
+    ionizable_sites: [
+      { site_label: 'Ligand N4 (Aliphatic Amine)', estimated_pka: 8.2, fraction_protonated: 0.86, dominant_state: 'protonated (+1)', is_ambiguous_at_ph: true },
+    ],
+    scenarios: [
+      { label: 'Dominant pH 7.4 state (q=+1)', boltzmann_weight_pct: 68, vina_score_kcal_mol: -10.4, delta_score_kcal_mol: 0, flipped_contacts: ['+ Salt bridge: N4 ↔ A:ASP381'], verdict: 'dominant' },
+    ],
+    compute_ms: 6,
+  });
+  assert.ok(phHtml.includes('High Rank-Flip Risk'));
+  assert.ok(phHtml.includes('Aliphatic Amine'));
+  assert.ok(phHtml.includes('A:ASP381'));
 });

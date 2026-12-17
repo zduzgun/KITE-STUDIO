@@ -26,6 +26,8 @@ import {
 } from '@kite-studio/scene';
 
 import { OrderedSet } from 'molstar/lib/mol-data/int.js';
+import { Lines } from 'molstar/lib/mol-geo/geometry/lines/lines.js';
+import { LinesBuilder } from 'molstar/lib/mol-geo/geometry/lines/lines-builder.js';
 import { Mesh } from 'molstar/lib/mol-geo/geometry/mesh/mesh.js';
 import { MeshBuilder } from 'molstar/lib/mol-geo/geometry/mesh/mesh-builder.js';
 import { addSimpleCylinder, addFixedCountDashedCylinder } from 'molstar/lib/mol-geo/geometry/mesh/builder/cylinder.js';
@@ -353,6 +355,31 @@ const KiteMeasurementsShapeTransform = PluginStateTransform.BuiltIn({
             }
           }
 
+          for (const m of meshes) {
+            const verts = m?.vertices;
+            const inds = m?.indices;
+            if (!Array.isArray(verts) || !Array.isArray(inds) || inds.length < 3) continue;
+            groupColors.push(typeof m.color === 'number' ? Color(m.color) : Color(0x2563eb));
+            groupLabels.push(String(m.label || 'Density Isosurface'));
+            state.currentGroup = groupIdx++;
+            const vA = Vec3();
+            const vB = Vec3();
+            const vC = Vec3();
+            for (let t = 0; t + 2 < inds.length; t += 3) {
+              const ia = inds[t] * 3;
+              const ib = inds[t + 1] * 3;
+              const ic = inds[t + 2] * 3;
+              if (ic + 2 >= verts.length || ib + 2 >= verts.length || ia + 2 >= verts.length) continue;
+              Vec3.set(vA, verts[ia], verts[ia + 1], verts[ia + 2]);
+              Vec3.set(vB, verts[ib], verts[ib + 1], verts[ib + 2]);
+              Vec3.set(vC, verts[ic], verts[ic + 1], verts[ic + 2]);
+              includePt(vA, 0.2);
+              includePt(vB, 0.2);
+              includePt(vC, 0.2);
+              MeshBuilder.addTriangle(state, vA, vB, vC);
+            }
+          }
+
           const mesh = MeshBuilder.getMesh(state);
           if (Number.isFinite(minX)) {
             const cx = (minX + maxX) * 0.5;
@@ -394,6 +421,7 @@ const KiteDiscoveryOverlayShapeTransform = PluginStateTransform.BuiltIn({
     label: PD.Text('Discovery Overlay', { isHidden: true }),
     spheres: PD.Value([], { isHidden: true }),
     cylinders: PD.Value([], { isHidden: true }),
+    meshes: PD.Value([], { isHidden: true }),
   },
 })({
   canAutoUpdate() {
@@ -406,11 +434,13 @@ const KiteDiscoveryOverlayShapeTransform = PluginStateTransform.BuiltIn({
         data: {
           spheres: params.spheres || [],
           cylinders: params.cylinders || [],
+          meshes: params.meshes || [],
         },
         params: Mesh.Params,
         getShape: (_, data, __, prev) => {
           const spheres = Array.isArray(data.spheres) ? data.spheres : [];
           const cylinders = Array.isArray(data.cylinders) ? data.cylinders : [];
+          const meshes = Array.isArray(data.meshes) ? data.meshes : [];
           const state = MeshBuilder.createState(512, 256, prev?.geometry);
           const groupColors = [];
           const groupLabels = [];
@@ -474,6 +504,31 @@ const KiteDiscoveryOverlayShapeTransform = PluginStateTransform.BuiltIn({
             }
           }
 
+          for (const m of meshes) {
+            const verts = m?.vertices;
+            const inds = m?.indices;
+            if (!Array.isArray(verts) || !Array.isArray(inds) || inds.length < 3) continue;
+            groupColors.push(typeof m.color === 'number' ? Color(m.color) : Color(0x2563eb));
+            groupLabels.push(String(m.label || 'Density Isosurface'));
+            state.currentGroup = groupIdx++;
+            const vA = Vec3();
+            const vB = Vec3();
+            const vC = Vec3();
+            for (let t = 0; t + 2 < inds.length; t += 3) {
+              const ia = inds[t] * 3;
+              const ib = inds[t + 1] * 3;
+              const ic = inds[t + 2] * 3;
+              if (ic + 2 >= verts.length || ib + 2 >= verts.length || ia + 2 >= verts.length) continue;
+              Vec3.set(vA, verts[ia], verts[ia + 1], verts[ia + 2]);
+              Vec3.set(vB, verts[ib], verts[ib + 1], verts[ib + 2]);
+              Vec3.set(vC, verts[ic], verts[ic + 1], verts[ic + 2]);
+              includePt(vA, 0.2);
+              includePt(vB, 0.2);
+              includePt(vC, 0.2);
+              MeshBuilder.addTriangle(state, vA, vB, vC);
+            }
+          }
+
           const mesh = MeshBuilder.getMesh(state);
           if (Number.isFinite(minX)) {
             const cx = (minX + maxX) * 0.5;
@@ -496,6 +551,95 @@ const KiteDiscoveryOverlayShapeTransform = PluginStateTransform.BuiltIn({
         },
         geometryUtils: Mesh.Utils,
       }, { label: params.label || 'Discovery Overlay' });
+    });
+  },
+});
+
+/**
+ * Custom Mol* Lines Shape Provider for crisp 60 FPS Coot/PyMOL crystallographic electron density
+ * chicken-wire contours (`2Fo-Fc` blue, `+Fo-Fc` green, `-Fo-Fc` red).
+ */
+const KiteDensityWireframeShapeTransform = PluginStateTransform.BuiltIn({
+  name: 'kite-density-wireframe-3d',
+  display: { name: 'KITE Density Wireframe', description: 'X-Ray / Cryo-EM CCP4/MRC chicken-wire contours' },
+  from: SO.Root,
+  to: SO.Shape.Provider,
+  params: {
+    label: PD.Text('Electron Density Wireframe', { isHidden: true }),
+    layers: PD.Value([], { isHidden: true }),
+  },
+})({
+  canAutoUpdate() {
+    return true;
+  },
+  apply({ params }) {
+    return Task.create(params.label || 'KITE Density Wireframe', async () => {
+      return new SO.Shape.Provider({
+        label: params.label || 'Electron Density Wireframe',
+        data: { layers: params.layers || [] },
+        params: Lines.Params,
+        getShape: (_, data, __, prev) => {
+          const layers = Array.isArray(data.layers) ? data.layers : [];
+          let totalEdges = 0;
+          for (const l of layers) {
+            if (Array.isArray(l?.edge_coords)) totalEdges += Math.floor(l.edge_coords.length / 6);
+          }
+          const builder = LinesBuilder.create(Math.max(128, totalEdges), 1024, prev?.geometry);
+          const groupColors = [];
+          const groupLabels = [];
+          let minX = Infinity;
+          let minY = Infinity;
+          let minZ = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          let maxZ = -Infinity;
+
+          let gid = 0;
+          for (const l of layers) {
+            const edges = l?.edge_coords;
+            if (!Array.isArray(edges) || edges.length < 6) continue;
+            groupColors.push(typeof l.color_hex === 'number' ? Color(l.color_hex) : Color(0x2563eb));
+            groupLabels.push(String(l.label || 'Density Contour'));
+            for (let i = 0; i + 5 < edges.length; i += 6) {
+              const x1 = edges[i];
+              const y1 = edges[i + 1];
+              const z1 = edges[i + 2];
+              const x2 = edges[i + 3];
+              const y2 = edges[i + 4];
+              const z2 = edges[i + 5];
+              if (x1 < minX) minX = x1;
+              if (x1 > maxX) maxX = x1;
+              if (y1 < minY) minY = y1;
+              if (y1 > maxY) maxY = y1;
+              if (z1 < minZ) minZ = z1;
+              if (z1 > maxZ) maxZ = z1;
+              builder.add(x1, y1, z1, x2, y2, z2, gid);
+            }
+            gid++;
+          }
+
+          const lines = builder.getLines();
+          if (Number.isFinite(minX)) {
+            const cx = (minX + maxX) * 0.5;
+            const cy = (minY + maxY) * 0.5;
+            const cz = (minZ + maxZ) * 0.5;
+            const rad = Math.max(2.0, Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) * 0.5 + 1.0);
+            lines.setBoundingSphere(Sphere3D.create(Vec3.create(cx, cy, cz), rad));
+          } else {
+            lines.setBoundingSphere(Sphere3D.create(Vec3.create(0, 0, 0), 1.0));
+          }
+
+          return Shape.create(
+            params.label || 'Electron Density Wireframe',
+            data,
+            lines,
+            (idx) => groupColors[idx] || Color(0x2563eb),
+            () => 1.35,
+            (idx) => groupLabels[idx] || 'Density Contour'
+          );
+        },
+        geometryUtils: Lines.Utils,
+      }, { label: params.label || 'Electron Density Wireframe' });
     });
   },
 });
@@ -561,6 +705,31 @@ const KiteGridBoxWireframeTransform = PluginStateTransform.BuiltIn({
           addSimpleCylinder(state, Vec3.create(cx - tick, cy, cz), Vec3.create(cx + tick, cy, cz), cylProps);
           addSimpleCylinder(state, Vec3.create(cx, cy - tick, cz), Vec3.create(cx, cy + tick, cz), cylProps);
           addSimpleCylinder(state, Vec3.create(cx, cy, cz - tick), Vec3.create(cx, cy, cz + tick), cylProps);
+
+          for (const m of meshes) {
+            const verts = m?.vertices;
+            const inds = m?.indices;
+            if (!Array.isArray(verts) || !Array.isArray(inds) || inds.length < 3) continue;
+            groupColors.push(typeof m.color === 'number' ? Color(m.color) : Color(0x2563eb));
+            groupLabels.push(String(m.label || 'Density Isosurface'));
+            state.currentGroup = groupIdx++;
+            const vA = Vec3();
+            const vB = Vec3();
+            const vC = Vec3();
+            for (let t = 0; t + 2 < inds.length; t += 3) {
+              const ia = inds[t] * 3;
+              const ib = inds[t + 1] * 3;
+              const ic = inds[t + 2] * 3;
+              if (ic + 2 >= verts.length || ib + 2 >= verts.length || ia + 2 >= verts.length) continue;
+              Vec3.set(vA, verts[ia], verts[ia + 1], verts[ia + 2]);
+              Vec3.set(vB, verts[ib], verts[ib + 1], verts[ib + 2]);
+              Vec3.set(vC, verts[ic], verts[ic + 1], verts[ic + 2]);
+              includePt(vA, 0.2);
+              includePt(vB, 0.2);
+              includePt(vC, 0.2);
+              MeshBuilder.addTriangle(state, vA, vB, vC);
+            }
+          }
 
           const mesh = MeshBuilder.getMesh(state);
           const sphereRadius = Math.hypot(sx * 0.5, sy * 0.5, sz * 0.5) + cornerRadius + 0.5;
@@ -633,6 +802,31 @@ const KiteGridBoxFacesTransform = PluginStateTransform.BuiltIn({
           for (const [q0, q1, q2, q3] of quads) {
             MeshBuilder.addTriangle(state, c[q0], c[q1], c[q2]);
             MeshBuilder.addTriangle(state, c[q0], c[q2], c[q3]);
+          }
+
+          for (const m of meshes) {
+            const verts = m?.vertices;
+            const inds = m?.indices;
+            if (!Array.isArray(verts) || !Array.isArray(inds) || inds.length < 3) continue;
+            groupColors.push(typeof m.color === 'number' ? Color(m.color) : Color(0x2563eb));
+            groupLabels.push(String(m.label || 'Density Isosurface'));
+            state.currentGroup = groupIdx++;
+            const vA = Vec3();
+            const vB = Vec3();
+            const vC = Vec3();
+            for (let t = 0; t + 2 < inds.length; t += 3) {
+              const ia = inds[t] * 3;
+              const ib = inds[t + 1] * 3;
+              const ic = inds[t + 2] * 3;
+              if (ic + 2 >= verts.length || ib + 2 >= verts.length || ia + 2 >= verts.length) continue;
+              Vec3.set(vA, verts[ia], verts[ia + 1], verts[ia + 2]);
+              Vec3.set(vB, verts[ib], verts[ib + 1], verts[ib + 2]);
+              Vec3.set(vC, verts[ic], verts[ic + 1], verts[ic + 2]);
+              includePt(vA, 0.2);
+              includePt(vB, 0.2);
+              includePt(vC, 0.2);
+              MeshBuilder.addTriangle(state, vA, vB, vC);
+            }
           }
 
           const mesh = MeshBuilder.getMesh(state);
@@ -844,6 +1038,31 @@ const KiteDockedPoseShapeTransform = PluginStateTransform.BuiltIn({
             }
           }
 
+          for (const m of meshes) {
+            const verts = m?.vertices;
+            const inds = m?.indices;
+            if (!Array.isArray(verts) || !Array.isArray(inds) || inds.length < 3) continue;
+            groupColors.push(typeof m.color === 'number' ? Color(m.color) : Color(0x2563eb));
+            groupLabels.push(String(m.label || 'Density Isosurface'));
+            state.currentGroup = groupIdx++;
+            const vA = Vec3();
+            const vB = Vec3();
+            const vC = Vec3();
+            for (let t = 0; t + 2 < inds.length; t += 3) {
+              const ia = inds[t] * 3;
+              const ib = inds[t + 1] * 3;
+              const ic = inds[t + 2] * 3;
+              if (ic + 2 >= verts.length || ib + 2 >= verts.length || ia + 2 >= verts.length) continue;
+              Vec3.set(vA, verts[ia], verts[ia + 1], verts[ia + 2]);
+              Vec3.set(vB, verts[ib], verts[ib + 1], verts[ib + 2]);
+              Vec3.set(vC, verts[ic], verts[ic + 1], verts[ic + 2]);
+              includePt(vA, 0.2);
+              includePt(vB, 0.2);
+              includePt(vC, 0.2);
+              MeshBuilder.addTriangle(state, vA, vB, vC);
+            }
+          }
+
           const mesh = MeshBuilder.getMesh(state);
           if (count > 0) {
             const cx = (minX + maxX) * 0.5;
@@ -989,6 +1208,31 @@ const KiteCrystalRefShapeTransform = PluginStateTransform.BuiltIn({
               addSimpleCylinder(state, pa, mid, bondProps);
               state.currentGroup = j;
               addSimpleCylinder(state, mid, pb, bondProps);
+            }
+          }
+
+          for (const m of meshes) {
+            const verts = m?.vertices;
+            const inds = m?.indices;
+            if (!Array.isArray(verts) || !Array.isArray(inds) || inds.length < 3) continue;
+            groupColors.push(typeof m.color === 'number' ? Color(m.color) : Color(0x2563eb));
+            groupLabels.push(String(m.label || 'Density Isosurface'));
+            state.currentGroup = groupIdx++;
+            const vA = Vec3();
+            const vB = Vec3();
+            const vC = Vec3();
+            for (let t = 0; t + 2 < inds.length; t += 3) {
+              const ia = inds[t] * 3;
+              const ib = inds[t + 1] * 3;
+              const ic = inds[t + 2] * 3;
+              if (ic + 2 >= verts.length || ib + 2 >= verts.length || ia + 2 >= verts.length) continue;
+              Vec3.set(vA, verts[ia], verts[ia + 1], verts[ia + 2]);
+              Vec3.set(vB, verts[ib], verts[ib + 1], verts[ib + 2]);
+              Vec3.set(vC, verts[ic], verts[ic + 1], verts[ic + 2]);
+              includePt(vA, 0.2);
+              includePt(vB, 0.2);
+              includePt(vC, 0.2);
+              MeshBuilder.addTriangle(state, vA, vB, vC);
             }
           }
 
@@ -3179,7 +3423,7 @@ export class MolstarViewer {
     this._flushCanvasSync();
   }
 
-  async _syncDiscoveryLayer(key, { label, spheres = [], cylinders = [], alpha = 0.85 } = {}) {
+  async _syncDiscoveryLayer(key, { label, spheres = [], cylinders = [], meshes = [], alpha = 0.85 } = {}) {
     if (!this.plugin || this._disposed) return;
     const plugin = this.plugin;
     const state = plugin.state.data;
@@ -3190,7 +3434,7 @@ export class MolstarViewer {
       entry.reprRef &&
       state.cells.has(entry.reprRef);
 
-    if (spheres.length === 0 && cylinders.length === 0) {
+    if (spheres.length === 0 && cylinders.length === 0 && meshes.length === 0) {
       if (hasExisting) {
         setSubtreeVisibility(state, entry.reprRef, true);
       }
@@ -3198,7 +3442,7 @@ export class MolstarViewer {
       return;
     }
 
-    const payload = { label: label || key, spheres, cylinders };
+    const payload = { label: label || key, spheres, cylinders, meshes };
     if (!hasExisting) {
       const builder = plugin.build();
       const providerNode = builder
@@ -3208,6 +3452,52 @@ export class MolstarViewer {
         alpha,
         material: SCIENTIFIC_MATERIAL,
         doubleSided: true,
+      });
+      this._discoveryOverlays.set(key, {
+        providerRef: providerNode.ref,
+        reprRef: reprNode.ref,
+      });
+      await builder.commit({ revertOnError: true });
+    } else {
+      const builder = plugin.build();
+      builder.to(entry.providerRef).update(payload);
+      await builder.commit({ revertOnError: true });
+      setSubtreeVisibility(state, entry.reprRef, false);
+    }
+    this._flushCanvasSync();
+  }
+
+  async _syncDensityWireframeLayer(key, { label, layers = [], alpha = 0.9 } = {}) {
+    if (!this.plugin || this._disposed) return;
+    const plugin = this.plugin;
+    const state = plugin.state.data;
+    const entry = this._discoveryOverlays.get(key) || { providerRef: null, reprRef: null };
+    const hasExisting =
+      entry.providerRef &&
+      state.cells.has(entry.providerRef) &&
+      entry.reprRef &&
+      state.cells.has(entry.reprRef);
+
+    const nonEmpty = (Array.isArray(layers) ? layers : []).filter(
+      (l) => Array.isArray(l?.edge_coords) && l.edge_coords.length >= 6
+    );
+    if (nonEmpty.length === 0) {
+      if (hasExisting) {
+        setSubtreeVisibility(state, entry.reprRef, true);
+      }
+      plugin.canvas3d?.requestDraw(true);
+      return;
+    }
+
+    const payload = { label: label || 'Electron Density Wireframe', layers: nonEmpty };
+    if (!hasExisting) {
+      const builder = plugin.build();
+      const providerNode = builder
+        .to(StateTransform.RootRef)
+        .apply(KiteDensityWireframeShapeTransform, payload, { state: { isGhost: true } });
+      const reprNode = providerNode.apply(StateTransforms.Representation.ShapeRepresentation3D, {
+        alpha,
+        sizeFactor: 1.5,
       });
       this._discoveryOverlays.set(key, {
         providerRef: providerNode.ref,
@@ -3343,11 +3633,125 @@ export class MolstarViewer {
     });
   }
 
+  async setDensityOverlay(report, { style = 'wireframe', show2fofc = true, showFofc = true, showPeaks = true } = {}) {
+    return this._enqueue(async () => {
+      if (!report) {
+        await this._syncDensityWireframeLayer('density-wire', { layers: [] });
+        await this._syncDiscoveryLayer('density-surf', { label: 'Density Surface', meshes: [] });
+        await this._syncDiscoveryLayer('density-peaks', { label: 'Fo-Fc Peaks', spheres: [] });
+        return;
+      }
+
+      const activeContours = [];
+      if (show2fofc && report.contour_2fofc) activeContours.push(report.contour_2fofc);
+      if (showFofc && report.contour_fofc_pos) activeContours.push(report.contour_fofc_pos);
+      if (showFofc && report.contour_fofc_neg) activeContours.push(report.contour_fofc_neg);
+
+      if (style === 'surface') {
+        await this._syncDensityWireframeLayer('density-wire', { layers: [] });
+        const meshes = activeContours
+          .filter((c) => Array.isArray(c.vertices) && Array.isArray(c.indices) && c.indices.length >= 3)
+          .map((c) => ({
+            vertices: c.vertices,
+            indices: c.indices,
+            color: c.color_hex ?? 0x2563eb,
+            label: c.label || 'Density Isosurface',
+          }));
+        await this._syncDiscoveryLayer('density-surf', {
+          label: 'Electron Density Surface',
+          meshes,
+          alpha: 0.34,
+        });
+      } else {
+        await this._syncDiscoveryLayer('density-surf', { label: 'Density Surface', meshes: [] });
+        await this._syncDensityWireframeLayer('density-wire', {
+          label: 'Electron Density Wireframe',
+          layers: activeContours,
+          alpha: 0.92,
+        });
+      }
+
+      const peakSpheres = showPeaks && Array.isArray(report.diff_peaks)
+        ? report.diff_peaks.map((pk) => ({
+            coords: pk.coords,
+            radius: 0.42,
+            color: pk.kind === 'negative_clash' ? 0xdc2626 : 0x16a34a,
+            label: `${pk.kind === 'negative_clash' ? '-Fo-Fc Clash' : '+Fo-Fc Unmodeled'} (${Number(pk.sigma).toFixed(1)}σ) near ${pk.nearest_label}`,
+          }))
+        : [];
+      await this._syncDiscoveryLayer('density-peaks', {
+        label: 'Fo-Fc Difference Peaks',
+        spheres: peakSpheres,
+        alpha: 0.85,
+      });
+    });
+  }
+
+  async setHydrositeOverlay(sites = [], { showUnhappy = true, showHappy = true, showNeutral = false } = {}) {
+    return this._enqueue(async () => {
+      const list = Array.isArray(sites) ? sites : [];
+      const spheres = [];
+      for (const s of list) {
+        const cls = String(s.classification || '');
+        if (cls === 'unhappy_displaceable' && !showUnhappy) continue;
+        if (cls === 'happy_structural' && !showHappy) continue;
+        if (cls === 'neutral' && !showNeutral) continue;
+        const color =
+          cls === 'unhappy_displaceable'
+            ? 0xdc2626
+            : cls === 'happy_structural'
+              ? 0x0b63ce
+              : 0xd97706;
+        const dg = Number(s.delta_g_kcal_mol ?? 0);
+        spheres.push({
+          coords: s.coords,
+          radius: Math.max(0.55, Math.min(1.15, Number(s.radius ?? 0.82))),
+          color,
+          label: `${s.site_id || 'W'} · ΔG ${dg >= 0 ? '+' : ''}${dg.toFixed(2)} kcal/mol (${cls.replace('_', ' ')})`,
+        });
+      }
+      await this._syncDiscoveryLayer('hydrosite', {
+        label: 'HydroSite Pocket Waters',
+        spheres,
+        cylinders: [],
+        alpha: 0.72,
+      });
+    });
+  }
+
+  async setStrainOverlay(torsions = []) {
+    return this._enqueue(async () => {
+      const list = Array.isArray(torsions) ? torsions : [];
+      const cylinders = [];
+      for (const t of list) {
+        if (!Array.isArray(t.atom_a_coords) || !Array.isArray(t.atom_b_coords)) continue;
+        const sev = String(t.severity || 'relaxed');
+        const color = sev === 'strained' ? 0xdc2626 : sev === 'moderate' ? 0xf59e0b : 0x10b981;
+        const radius = sev === 'strained' ? 0.16 : sev === 'moderate' ? 0.125 : 0.095;
+        cylinders.push({
+          a: t.atom_a_coords,
+          b: t.atom_b_coords,
+          radius,
+          color,
+          dashed: false,
+          label: `${t.bond_label || 'Torsion'} · ${Number(t.dihedral_deg ?? 0).toFixed(0)}° (${Number(t.strain_kcal_mol ?? 0).toFixed(2)} kcal/mol, ${sev})`,
+        });
+      }
+      await this._syncDiscoveryLayer('strain', {
+        label: 'Conformational Torsion Strain',
+        spheres: [],
+        cylinders,
+        alpha: 0.92,
+      });
+    });
+  }
+
   async clearDiscoveryOverlays() {
     return this._enqueue(async () => {
-      for (const key of ['mutation', 'pockets', 'pharmacophore']) {
-        await this._syncDiscoveryLayer(key, { label: key, spheres: [], cylinders: [] });
+      for (const key of ['mutation', 'pockets', 'pharmacophore', 'density-surf', 'density-peaks', 'hydrosite', 'strain']) {
+        await this._syncDiscoveryLayer(key, { label: key, spheres: [], cylinders: [], meshes: [] });
       }
+      await this._syncDensityWireframeLayer('density-wire', { layers: [] });
     });
   }
 
@@ -4979,7 +5383,7 @@ export class MolstarViewer {
     this._flushCanvasSync();
   }
 
-  async _syncDiscoveryLayer(key, { label, spheres = [], cylinders = [], alpha = 0.85 } = {}) {
+  async _syncDiscoveryLayer(key, { label, spheres = [], cylinders = [], meshes = [], alpha = 0.85 } = {}) {
     if (!this.plugin || this._disposed) return;
     const plugin = this.plugin;
     const state = plugin.state.data;
@@ -4990,7 +5394,7 @@ export class MolstarViewer {
       entry.reprRef &&
       state.cells.has(entry.reprRef);
 
-    if (spheres.length === 0 && cylinders.length === 0) {
+    if (spheres.length === 0 && cylinders.length === 0 && meshes.length === 0) {
       if (hasExisting) {
         setSubtreeVisibility(state, entry.reprRef, true);
       }
@@ -4998,7 +5402,7 @@ export class MolstarViewer {
       return;
     }
 
-    const payload = { label: label || key, spheres, cylinders };
+    const payload = { label: label || key, spheres, cylinders, meshes };
     if (!hasExisting) {
       const builder = plugin.build();
       const providerNode = builder
@@ -5008,6 +5412,52 @@ export class MolstarViewer {
         alpha,
         material: SCIENTIFIC_MATERIAL,
         doubleSided: true,
+      });
+      this._discoveryOverlays.set(key, {
+        providerRef: providerNode.ref,
+        reprRef: reprNode.ref,
+      });
+      await builder.commit({ revertOnError: true });
+    } else {
+      const builder = plugin.build();
+      builder.to(entry.providerRef).update(payload);
+      await builder.commit({ revertOnError: true });
+      setSubtreeVisibility(state, entry.reprRef, false);
+    }
+    this._flushCanvasSync();
+  }
+
+  async _syncDensityWireframeLayer(key, { label, layers = [], alpha = 0.9 } = {}) {
+    if (!this.plugin || this._disposed) return;
+    const plugin = this.plugin;
+    const state = plugin.state.data;
+    const entry = this._discoveryOverlays.get(key) || { providerRef: null, reprRef: null };
+    const hasExisting =
+      entry.providerRef &&
+      state.cells.has(entry.providerRef) &&
+      entry.reprRef &&
+      state.cells.has(entry.reprRef);
+
+    const nonEmpty = (Array.isArray(layers) ? layers : []).filter(
+      (l) => Array.isArray(l?.edge_coords) && l.edge_coords.length >= 6
+    );
+    if (nonEmpty.length === 0) {
+      if (hasExisting) {
+        setSubtreeVisibility(state, entry.reprRef, true);
+      }
+      plugin.canvas3d?.requestDraw(true);
+      return;
+    }
+
+    const payload = { label: label || 'Electron Density Wireframe', layers: nonEmpty };
+    if (!hasExisting) {
+      const builder = plugin.build();
+      const providerNode = builder
+        .to(StateTransform.RootRef)
+        .apply(KiteDensityWireframeShapeTransform, payload, { state: { isGhost: true } });
+      const reprNode = providerNode.apply(StateTransforms.Representation.ShapeRepresentation3D, {
+        alpha,
+        sizeFactor: 1.5,
       });
       this._discoveryOverlays.set(key, {
         providerRef: providerNode.ref,
@@ -5143,11 +5593,125 @@ export class MolstarViewer {
     });
   }
 
+  async setDensityOverlay(report, { style = 'wireframe', show2fofc = true, showFofc = true, showPeaks = true } = {}) {
+    return this._enqueue(async () => {
+      if (!report) {
+        await this._syncDensityWireframeLayer('density-wire', { layers: [] });
+        await this._syncDiscoveryLayer('density-surf', { label: 'Density Surface', meshes: [] });
+        await this._syncDiscoveryLayer('density-peaks', { label: 'Fo-Fc Peaks', spheres: [] });
+        return;
+      }
+
+      const activeContours = [];
+      if (show2fofc && report.contour_2fofc) activeContours.push(report.contour_2fofc);
+      if (showFofc && report.contour_fofc_pos) activeContours.push(report.contour_fofc_pos);
+      if (showFofc && report.contour_fofc_neg) activeContours.push(report.contour_fofc_neg);
+
+      if (style === 'surface') {
+        await this._syncDensityWireframeLayer('density-wire', { layers: [] });
+        const meshes = activeContours
+          .filter((c) => Array.isArray(c.vertices) && Array.isArray(c.indices) && c.indices.length >= 3)
+          .map((c) => ({
+            vertices: c.vertices,
+            indices: c.indices,
+            color: c.color_hex ?? 0x2563eb,
+            label: c.label || 'Density Isosurface',
+          }));
+        await this._syncDiscoveryLayer('density-surf', {
+          label: 'Electron Density Surface',
+          meshes,
+          alpha: 0.34,
+        });
+      } else {
+        await this._syncDiscoveryLayer('density-surf', { label: 'Density Surface', meshes: [] });
+        await this._syncDensityWireframeLayer('density-wire', {
+          label: 'Electron Density Wireframe',
+          layers: activeContours,
+          alpha: 0.92,
+        });
+      }
+
+      const peakSpheres = showPeaks && Array.isArray(report.diff_peaks)
+        ? report.diff_peaks.map((pk) => ({
+            coords: pk.coords,
+            radius: 0.42,
+            color: pk.kind === 'negative_clash' ? 0xdc2626 : 0x16a34a,
+            label: `${pk.kind === 'negative_clash' ? '-Fo-Fc Clash' : '+Fo-Fc Unmodeled'} (${Number(pk.sigma).toFixed(1)}σ) near ${pk.nearest_label}`,
+          }))
+        : [];
+      await this._syncDiscoveryLayer('density-peaks', {
+        label: 'Fo-Fc Difference Peaks',
+        spheres: peakSpheres,
+        alpha: 0.85,
+      });
+    });
+  }
+
+  async setHydrositeOverlay(sites = [], { showUnhappy = true, showHappy = true, showNeutral = false } = {}) {
+    return this._enqueue(async () => {
+      const list = Array.isArray(sites) ? sites : [];
+      const spheres = [];
+      for (const s of list) {
+        const cls = String(s.classification || '');
+        if (cls === 'unhappy_displaceable' && !showUnhappy) continue;
+        if (cls === 'happy_structural' && !showHappy) continue;
+        if (cls === 'neutral' && !showNeutral) continue;
+        const color =
+          cls === 'unhappy_displaceable'
+            ? 0xdc2626
+            : cls === 'happy_structural'
+              ? 0x0b63ce
+              : 0xd97706;
+        const dg = Number(s.delta_g_kcal_mol ?? 0);
+        spheres.push({
+          coords: s.coords,
+          radius: Math.max(0.55, Math.min(1.15, Number(s.radius ?? 0.82))),
+          color,
+          label: `${s.site_id || 'W'} · ΔG ${dg >= 0 ? '+' : ''}${dg.toFixed(2)} kcal/mol (${cls.replace('_', ' ')})`,
+        });
+      }
+      await this._syncDiscoveryLayer('hydrosite', {
+        label: 'HydroSite Pocket Waters',
+        spheres,
+        cylinders: [],
+        alpha: 0.72,
+      });
+    });
+  }
+
+  async setStrainOverlay(torsions = []) {
+    return this._enqueue(async () => {
+      const list = Array.isArray(torsions) ? torsions : [];
+      const cylinders = [];
+      for (const t of list) {
+        if (!Array.isArray(t.atom_a_coords) || !Array.isArray(t.atom_b_coords)) continue;
+        const sev = String(t.severity || 'relaxed');
+        const color = sev === 'strained' ? 0xdc2626 : sev === 'moderate' ? 0xf59e0b : 0x10b981;
+        const radius = sev === 'strained' ? 0.16 : sev === 'moderate' ? 0.125 : 0.095;
+        cylinders.push({
+          a: t.atom_a_coords,
+          b: t.atom_b_coords,
+          radius,
+          color,
+          dashed: false,
+          label: `${t.bond_label || 'Torsion'} · ${Number(t.dihedral_deg ?? 0).toFixed(0)}° (${Number(t.strain_kcal_mol ?? 0).toFixed(2)} kcal/mol, ${sev})`,
+        });
+      }
+      await this._syncDiscoveryLayer('strain', {
+        label: 'Conformational Torsion Strain',
+        spheres: [],
+        cylinders,
+        alpha: 0.92,
+      });
+    });
+  }
+
   async clearDiscoveryOverlays() {
     return this._enqueue(async () => {
-      for (const key of ['mutation', 'pockets', 'pharmacophore']) {
-        await this._syncDiscoveryLayer(key, { label: key, spheres: [], cylinders: [] });
+      for (const key of ['mutation', 'pockets', 'pharmacophore', 'density-surf', 'density-peaks', 'hydrosite', 'strain']) {
+        await this._syncDiscoveryLayer(key, { label: key, spheres: [], cylinders: [], meshes: [] });
       }
+      await this._syncDensityWireframeLayer('density-wire', { layers: [] });
     });
   }
 
