@@ -110,9 +110,11 @@ fn mmcif_metallo_receptor_registers_preps_analyzes_and_docks() {
     assert!(interactions
         .iter()
         .any(|r| r.kind == InteractionKind::HydrogenBond && r.res_name == "THR"));
+    // Sulfanilamide p-NH2 (N2 attached to aromatic C4) is a neutral aniline (pKa ~ 2.4):
+    // it forms a directional H-bond with ASP199 OD1 rather than an ionic salt bridge.
     assert!(interactions
         .iter()
-        .any(|r| r.kind == InteractionKind::SaltBridge && r.res_name == "ASP"));
+        .any(|r| r.kind == InteractionKind::HydrogenBond && r.res_name == "ASP"));
     assert!(interactions
         .iter()
         .any(|r| r.kind == InteractionKind::Hydrophobic && r.res_name == "VAL"));

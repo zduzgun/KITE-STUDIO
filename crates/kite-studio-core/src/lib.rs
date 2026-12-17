@@ -3633,6 +3633,7 @@ fn analyze_interactions_on_parsed(
                 continue;
             }
             let p_pt = [f64::from(p.x), f64::from(p.y), f64::from(p.z)];
+            let mut heavy_cands: Vec<(f64, [f64; 3])> = Vec::new();
             for &pj in idxs {
                 if pj == pi {
                     continue;
@@ -3644,9 +3645,15 @@ fn analyze_interactions_on_parsed(
                     if (0.75..=1.28).contains(&d) {
                         prot_h_nbrs[pi].push(q_pt);
                     }
-                } else if (1.05..=1.92).contains(&d) {
-                    prot_heavy_nbrs[pi].push(q_pt);
+                } else if (0.85..=1.92).contains(&d) {
+                    heavy_cands.push((d, q_pt));
                 }
+            }
+            // Enforce physical max heavy coordination (protein O/S atoms are always mono-bonded; N up to 2 intra-res)
+            heavy_cands.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let max_heavy = if p.elem == "O" { 1 } else { 2 };
+            for &(_, q_pt) in heavy_cands.iter().take(max_heavy) {
+                prot_heavy_nbrs[pi].push(q_pt);
             }
             // Connect backbone amide N to previous residue's peptide carbonyl C(i-1)
             if p.id.atom_name == "N" {
