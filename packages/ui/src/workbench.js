@@ -61,6 +61,26 @@ import {
   createResidueSelectionController,
 } from './panels/residueSelectionPanel.js';
 import {
+  renderMutationLabCardHtml,
+  createMutationLabController,
+} from './panels/mutationLabPanel.js';
+import {
+  renderPocketHunterCardHtml,
+  createPocketHunterController,
+} from './panels/pocketHunterPanel.js';
+import {
+  renderMedchemLabCardHtml,
+  createMedchemLabController,
+} from './panels/medchemLabPanel.js';
+import {
+  renderPharmacophoreCardHtml,
+  createPharmacophoreController,
+} from './panels/pharmacophorePanel.js';
+import {
+  renderOnlineHubModalHtml,
+  createOnlineHubController,
+} from './panels/onlineHubModal.js';
+import {
   renderManualLightRigHtml,
   createManualLightRigController,
 } from './panels/lightRigPanel.js';
@@ -400,6 +420,28 @@ export function createWorkbenchUI({
   onExportAlignedPdb,
   onFocusSuperposePair,
   onUploadMobileReceptor,
+  onMutateResidue,
+  onRunAlanineScan,
+  onClearMutationOverlay,
+  onLoadRegisteredMutant,
+  onSaveMutantPdb,
+  onExportDiscoveryCsv,
+  onDiscoverPockets,
+  onFocusPocket,
+  onSendPocketToGridBox,
+  onTogglePocketOverlay,
+  onAnalyzeMedchem,
+  onMutateRgroup,
+  onPreviewRgroup3d,
+  onClearRgroup3d,
+  onSaveAnalogSdf,
+  onRegisterAnalogLibrary,
+  onFocusDiscoveryCoords,
+  onExtractPharmacophore,
+  onScreenPharmacophore,
+  onTogglePharmacophoreOverlay,
+  onSendPharmacophoreHitsToBatch,
+  onMdSendEnsembleToMatrix,
   onSendToStudio,
   onSyncFromMolstar,
   onLevelStudioCamera,
@@ -420,6 +462,10 @@ export function createWorkbenchUI({
   onRunBench,
   onExportPng,
   onExportGlb,
+  onExportLivingHtml,
+  onFetchOnlineStructure,
+  onFetchOnlineLigand,
+  onSearchChemblActives,
   onMdPickFile,
   onMdOpenSession,
   onMdUploadSession,
@@ -434,6 +480,7 @@ export function createWorkbenchUI({
   onMdScoreBindingEnergy,
   onMdLoadThermodynamics,
   onMdCompareRuns,
+  onMdTrackCrypticPockets,
   onMdExportCsv,
   onMdFocusResidue,
   onMdSnapshotToStudio,
@@ -570,6 +617,10 @@ export function createWorkbenchUI({
   let lastClickedSeqKey = null;
   let orderedSeqKeys = [];
   let residueSelectionCtrl = null;
+  let mutationLabCtrl = null;
+  let pocketHunterCtrl = null;
+  let medchemLabCtrl = null;
+  let pharmacophoreCtrl = null;
 
   let measurementMode = 'off';
   let pendingMeasureAtoms = [];
@@ -647,11 +698,13 @@ export function createWorkbenchUI({
           </select>
 
           ${renderProjectTopbarControlsHtml({ desktopOnly })}
+          <button id="btn-online-db" class="kite-btn"${desktopOnly} type="button" title="Fetch structures &amp; ligands directly from RCSB PDB, AlphaFold DB, PubChem 3D, or ChEMBL">Online DB</button>
 
           <button id="btn-copilot-chat" data-testid="topbar-copilot-btn" class="kite-btn kite-copilot-top-btn"${desktopOnly} type="button" aria-pressed="false" title="Toggle integrated AI Co-Pilot bottom chat bar (Ctrl+K)">✦ AI Chat</button>
           <button id="btn-ai-bridge" class="kite-btn kite-ai-bridge-btn"${desktopOnly} type="button" aria-pressed="false" title="Toggle local AI Harness &amp; MCP Co-Pilot Bridge (defaults OFF)">AI Bridge: OFF</button>
           <button id="btn-png" class="kite-btn primary" title="Export high-resolution Studio PNG">PNG Export</button>
           <button id="btn-glb" class="kite-btn" title="Export molecular scene as .glb">Export .glb</button>
+          <button id="btn-living-html" class="kite-btn" type="button" title="Export single-file offline interactive 3D + 2D Living Figure (.html)">Living .html</button>
         </div>
       </header>
 
@@ -1739,6 +1792,11 @@ export function createWorkbenchUI({
               </div>
             </section>
 
+            ${isWebEdition ? '' : renderMutationLabCardHtml()}
+            ${isWebEdition ? '' : renderPocketHunterCardHtml()}
+            ${isWebEdition ? '' : renderMedchemLabCardHtml()}
+            ${isWebEdition ? '' : renderPharmacophoreCardHtml()}
+
             <section class="kite-card">
               <div class="kite-card-header">
                 <span class="kite-card-title">Rust Interactions Table</span>
@@ -2368,6 +2426,7 @@ export function createWorkbenchUI({
               <div class="kite-action-row" style="margin-top:8px;">
                 <button id="btn-md-send-studio" class="kite-btn primary sm" type="button" disabled>Send Frame to Studio Render</button>
                 <button id="btn-md-open-analyze" class="kite-btn sm" type="button" disabled>Inspect Frame in Analyze &amp; 3D</button>
+                <button id="btn-md-send-ensemble" class="kite-btn sm primary" type="button" disabled title="Export top GROMOS cluster medoids as aligned conformations into Tab 1 Multi-Protein Ensemble Docking Matrix">→ Ensemble Docking Matrix</button>
               </div>
             </section>
             ${renderMdMovieCardHtml()}
@@ -2624,6 +2683,7 @@ export function createWorkbenchUI({
         </main>
       </div>
       ${renderProjectModalHtml({ desktopOnly })}
+      ${renderOnlineHubModalHtml()}
       <div id="copilot-modal-host"></div>
     </div>
   `;
@@ -2672,6 +2732,8 @@ export function createWorkbenchUI({
   const benchBtn = mount.querySelector('#btn-ipc-bench');
   const pngBtn = mount.querySelector('#btn-png');
   const glbBtn = mount.querySelector('#btn-glb');
+  const livingHtmlBtn = mount.querySelector('#btn-living-html');
+  const onlineDbBtn = mount.querySelector('#btn-online-db');
   const btnAiBridge = mount.querySelector('#btn-ai-bridge');
   const btnCopilotChat = mount.querySelector('#btn-copilot-chat');
   const workspaceEl = mount.querySelector('#kite-workspace');
@@ -5052,6 +5114,7 @@ export function createWorkbenchUI({
   const mdRmsfCbMax = mount.querySelector('#md-rmsf-cb-max');
   const btnMdSendStudio = mount.querySelector('#btn-md-send-studio');
   const btnMdOpenAnalyze = mount.querySelector('#btn-md-open-analyze');
+  const btnMdSendEnsemble = mount.querySelector('#btn-md-send-ensemble');
   const mdGeometryHost = mount.querySelector('#md-geometry-host');
   const md2dOccupancyHost = mount.querySelector('#md-2d-occupancy-host');
   const mdEnergyHost = mount.querySelector('#md-energy-host');
@@ -5071,6 +5134,7 @@ export function createWorkbenchUI({
     onScoreBindingEnergy: onMdScoreBindingEnergy,
     onLoadThermodynamicsFile: onMdLoadThermodynamics,
     onCompareMdRuns: onMdCompareRuns,
+    onTrackMdCrypticPockets: onMdTrackCrypticPockets,
     onSeekFrame: (idx) => onMdSeekFrame?.(idx),
     onFocusResidue: onMdFocusResidue,
     onDownloadArtifact,
@@ -5270,6 +5334,7 @@ export function createWorkbenchUI({
     if (btnMdExportPubHtml) btnMdExportPubHtml.disabled = mdBusy || !hasReport;
     if (btnMdRmsf3d) btnMdRmsf3d.disabled = mdBusy || !hasReport || !(mdReportState?.rmsf?.length > 0);
     if (btnMdSendStudio) btnMdSendStudio.disabled = mdBusy || !hasSession;
+    if (btnMdSendEnsemble) btnMdSendEnsemble.disabled = mdBusy || !hasSession;
     if (btnMdOpenAnalyze) btnMdOpenAnalyze.disabled = mdBusy || !hasSession;
     mdMoviePanel?.setExternalBusy?.(mdBusy);
   }
@@ -5680,6 +5745,7 @@ export function createWorkbenchUI({
   });
   btnMdSendStudio?.addEventListener('click', () => onMdSnapshotToStudio?.(Number(mdFrameState.frameIndex ?? 0)));
   btnMdOpenAnalyze?.addEventListener('click', () => onMdSnapshotToAnalyze?.(Number(mdFrameState.frameIndex ?? 0)));
+  btnMdSendEnsemble?.addEventListener('click', () => onMdSendEnsembleToMatrix?.());
 
   let activeMdDockDrag = false;
   const beginMdDockResize = (e) => {
@@ -6429,6 +6495,9 @@ export function createWorkbenchUI({
       chain: 'Chain Palette',
       uniform: 'Uniform Color',
       sasa: 'SASA Exposure',
+      electrostatic: 'Electrostatic (ESP)',
+      lipophilicity: 'Lipophilicity (MLP)',
+      plddt: 'AlphaFold pLDDT / B',
     };
     compTuneColormode.innerHTML = meta.allowColorModes
       .map(
@@ -7412,6 +7481,45 @@ export function createWorkbenchUI({
   });
   residueSelectionCtrl.bind();
 
+  mutationLabCtrl = createMutationLabController({
+    root: mount,
+    onMutateResidue,
+    onRunAlanineScan,
+    onClearOverlay: onClearMutationOverlay,
+    onFocusResidue: (chain, resSeq) => onSelectSequenceResidue?.({ chain, res_seq: resSeq }),
+    onLoadRegisteredMutant,
+    onSaveMutantPdb,
+    onExportCsv: onExportDiscoveryCsv,
+  });
+
+  pocketHunterCtrl = createPocketHunterController({
+    root: mount,
+    onDiscoverPockets,
+    onFocusPocket,
+    onSendPocketToGridBox,
+    onTogglePocketOverlay,
+  });
+
+  medchemLabCtrl = createMedchemLabController({
+    root: mount,
+    onAnalyzeMedchem,
+    onMutateRgroup,
+    onPreviewAnalog3d: onPreviewRgroup3d,
+    onClearAnalog3d: onClearRgroup3d,
+    onSaveAnalogSdf,
+    onRegisterAnalogLibrary,
+    onFocusCoords: onFocusDiscoveryCoords,
+  });
+
+  pharmacophoreCtrl = createPharmacophoreController({
+    root: mount,
+    onExtractPharmacophore,
+    onScreenLibrary: onScreenPharmacophore,
+    onToggleOverlay: onTogglePharmacophoreOverlay,
+    onFocusFeature: (f) => f?.coords && onFocusDiscoveryCoords?.(f.coords),
+    onSendHitsToBatch: onSendPharmacophoreHitsToBatch,
+  });
+
   function updateSequenceStatusBadge() {
     const displayKey = hoveredSeqKey || selectedSeqKey;
     if (displayKey) {
@@ -7972,6 +8080,14 @@ export function createWorkbenchUI({
   benchBtn.addEventListener('click', () => onRunBench?.());
   pngBtn.addEventListener('click', () => onExportPng?.());
   glbBtn.addEventListener('click', () => onExportGlb?.());
+  livingHtmlBtn?.addEventListener('click', () => onExportLivingHtml?.());
+  const onlineHubCtrl = createOnlineHubController({
+    root: mount,
+    onFetchStructure: onFetchOnlineStructure,
+    onFetchLigand: onFetchOnlineLigand,
+    onSearchChembl: onSearchChemblActives,
+  });
+  onlineDbBtn?.addEventListener('click', () => onlineHubCtrl.open());
   btnAiBridge?.addEventListener('click', () => onToggleAiBridge?.(!aiBridgeEnabled));
 
   // Local receptor & ligand library upload wiring
@@ -9160,6 +9276,10 @@ export function createWorkbenchUI({
       applyBatchScreeningMode('multi');
       campaignWizard?.openWizard(step);
     },
+    openEnsembleMatrixMode() {
+      applyDockWorkflowMode('batch');
+      applyBatchScreeningMode('multi');
+    },
     closeBatchWizard() {
       campaignWizard?.closeWizard();
     },
@@ -9775,6 +9895,7 @@ export function createWorkbenchUI({
         ),
       ].join('');
       seqChainSelect.value = seqChainFilter;
+      mutationLabCtrl?.populateResidues(sequenceReport);
       const filteredSel = selectedResiduesList.filter((k) => resolveSeqEntryByKey(k) !== null);
       if (filteredSel.length !== selectedResiduesList.length) {
         selectedResiduesList = filteredSel;

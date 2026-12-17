@@ -977,6 +977,108 @@ export class StaticFallbackTransport {
     });
   }
 
+  async mutateResidue(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message:
+        'In-silico point mutation requires the Rust backend (Tauri desktop or kite-studiod)',
+      field: 'mutation',
+    });
+  }
+
+  async runAlanineScan(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message:
+        'Pocket Alanine scanning requires the Rust backend (Tauri desktop or kite-studiod)',
+      field: 'alanine_scan',
+    });
+  }
+
+  async discoverPockets(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message:
+        'Pocket Hunter cavity discovery requires the Rust backend (Tauri desktop or kite-studiod)',
+      field: 'pockets',
+    });
+  }
+
+  async trackMdCrypticPockets(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message:
+        'MD cryptic pocket tracking requires the Rust backend (Tauri desktop or kite-studiod)',
+      field: 'cryptic_pockets',
+    });
+  }
+
+  async analyzeMedchem(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message:
+        'MedChem ADMET & R-Group analysis requires the Rust backend (Tauri desktop or kite-studiod)',
+      field: 'medchem',
+    });
+  }
+
+  async mutateLigandRgroup(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message:
+        '3D R-Group analog design requires the Rust backend (Tauri desktop or kite-studiod)',
+      field: 'rgroup',
+    });
+  }
+
+  async exportMdMedoidsToEnsemble(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message: 'MD Ensemble export requires the Rust backend',
+      field: 'md_ensemble',
+    });
+  }
+
+  async extractPharmacophore(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message: '3D Pharmacophore extraction requires the Rust backend',
+      field: 'pharmacophore',
+    });
+  }
+
+  async screenPharmacophoreLibrary(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message: '3D Pharmacophore library screening requires the Rust backend',
+      field: 'pharmacophore',
+    });
+  }
+
+  async fetchOnlineStructure(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message: 'Online RCSB/AlphaFold fetch requires the Rust backend',
+      field: 'online_hub',
+    });
+  }
+
+  async fetchOnlineLigand(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message: 'Online PubChem 3D fetch requires the Rust backend',
+      field: 'online_hub',
+    });
+  }
+
+  async searchChemblActives(_req) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InternalError,
+      message: 'ChEMBL bioactivity search requires the Rust backend',
+      field: 'online_hub',
+    });
+  }
+
   async runDockingJob(spec, _options = {}) {
     const normalized = normalizeDockingSpec(spec);
     validateDockingSpecClient(normalized);

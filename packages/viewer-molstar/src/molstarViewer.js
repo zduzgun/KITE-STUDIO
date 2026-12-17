@@ -380,6 +380,127 @@ const KiteMeasurementsShapeTransform = PluginStateTransform.BuiltIn({
 });
 
 /**
+ * Unified custom Mol* Shape Provider for discovery overlays:
+ * - In-Silico Point Mutation side-chain atoms & crimson steric-clash dashes
+ * - Cryptic & Allosteric Pocket Hunter cavity alpha-spheres
+ * - 3D Dynamic Pharmacophore feature spheres
+ */
+const KiteDiscoveryOverlayShapeTransform = PluginStateTransform.BuiltIn({
+  name: 'kite-discovery-overlay-3d',
+  display: { name: 'KITE Discovery Overlay', description: '3D mutation clashes, pocket cavities, and pharmacophore spheres' },
+  from: SO.Root,
+  to: SO.Shape.Provider,
+  params: {
+    label: PD.Text('Discovery Overlay', { isHidden: true }),
+    spheres: PD.Value([], { isHidden: true }),
+    cylinders: PD.Value([], { isHidden: true }),
+  },
+})({
+  canAutoUpdate() {
+    return true;
+  },
+  apply({ params }) {
+    return Task.create(params.label || 'KITE Discovery Overlay', async () => {
+      return new SO.Shape.Provider({
+        label: params.label || 'Discovery Overlay',
+        data: {
+          spheres: params.spheres || [],
+          cylinders: params.cylinders || [],
+        },
+        params: Mesh.Params,
+        getShape: (_, data, __, prev) => {
+          const spheres = Array.isArray(data.spheres) ? data.spheres : [];
+          const cylinders = Array.isArray(data.cylinders) ? data.cylinders : [];
+          const state = MeshBuilder.createState(512, 256, prev?.geometry);
+          const groupColors = [];
+          const groupLabels = [];
+          let minX = Infinity;
+          let minY = Infinity;
+          let minZ = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          let maxZ = -Infinity;
+
+          const includePt = (p, pad = 0.5) => {
+            if (p[0] - pad < minX) minX = p[0] - pad;
+            if (p[0] + pad > maxX) maxX = p[0] + pad;
+            if (p[1] - pad < minY) minY = p[1] - pad;
+            if (p[1] + pad > maxY) maxY = p[1] + pad;
+            if (p[2] - pad < minZ) minZ = p[2] - pad;
+            if (p[2] + pad > maxZ) maxZ = p[2] + pad;
+          };
+
+          let groupIdx = 0;
+          for (const s of spheres) {
+            if (!Array.isArray(s?.coords) || s.coords.length < 3) continue;
+            const p = Vec3.create(Number(s.coords[0]), Number(s.coords[1]), Number(s.coords[2]));
+            const radius = Math.max(0.12, Math.min(4.5, Number(s.radius ?? 0.45)));
+            includePt(p, radius);
+            groupColors.push(typeof s.color === 'number' ? Color(s.color) : Color(0x7c3aed));
+            groupLabels.push(String(s.label || 'Feature'));
+            state.currentGroup = groupIdx++;
+            addSphere(state, p, radius, radius >= 0.8 ? 3 : 2);
+          }
+
+          for (const c of cylinders) {
+            if (!Array.isArray(c?.a) || !Array.isArray(c?.b)) continue;
+            const pA = Vec3.create(Number(c.a[0]), Number(c.a[1]), Number(c.a[2]));
+            const pB = Vec3.create(Number(c.b[0]), Number(c.b[1]), Number(c.b[2]));
+            const dist = Vec3.distance(pA, pB);
+            if (dist <= 1e-4) continue;
+            includePt(pA, 0.25);
+            includePt(pB, 0.25);
+            groupColors.push(typeof c.color === 'number' ? Color(c.color) : Color(0xdc2626));
+            groupLabels.push(String(c.label || 'Contact'));
+            state.currentGroup = groupIdx++;
+            const rad = Math.max(0.04, Math.min(0.3, Number(c.radius ?? 0.085)));
+            if (c.dashed) {
+              const segCount = Math.max(4, Math.min(20, Math.round(dist * 3.0) & ~1));
+              addFixedCountDashedCylinder(state, pA, pB, 1.0, segCount, false, {
+                radiusTop: rad,
+                radiusBottom: rad,
+                radialSegments: 10,
+                topCap: true,
+                bottomCap: true,
+              });
+            } else {
+              addSimpleCylinder(state, pA, pB, {
+                radiusTop: rad,
+                radiusBottom: rad,
+                radialSegments: 10,
+                topCap: true,
+                bottomCap: true,
+              });
+            }
+          }
+
+          const mesh = MeshBuilder.getMesh(state);
+          if (Number.isFinite(minX)) {
+            const cx = (minX + maxX) * 0.5;
+            const cy = (minY + maxY) * 0.5;
+            const cz = (minZ + maxZ) * 0.5;
+            const rad = Math.max(2.0, Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) * 0.5 + 1.0);
+            mesh.setBoundingSphere(Sphere3D.create(Vec3.create(cx, cy, cz), rad));
+          } else {
+            mesh.setBoundingSphere(Sphere3D.create(Vec3.create(0, 0, 0), 1.0));
+          }
+
+          return Shape.create(
+            params.label || 'Discovery Overlay',
+            data,
+            mesh,
+            (gid) => groupColors[gid] || Color(0x7c3aed),
+            () => 1,
+            (gid) => groupLabels[gid] || 'Discovery Feature'
+          );
+        },
+        geometryUtils: Mesh.Utils,
+      }, { label: params.label || 'Discovery Overlay' });
+    });
+  },
+});
+
+/**
  * Custom Mol* Shape Provider for the PyRx-style 3D Grid Box wireframe cage + corner nodes + center crosshair.
  */
 const KiteGridBoxWireframeTransform = PluginStateTransform.BuiltIn({
@@ -1782,6 +1903,7 @@ export class MolstarViewer {
     this._didDrawSub = null;
     this._measureShapeProviderRef = null;
     this._measureShapeReprRef = null;
+    this._discoveryOverlays = new Map();
     this._measureLabelLayerEl = null;
     this._residueLabels = [];
     this._residueLabelStyle = { style: 'halo', fontSize: 12, color: '#16202e' };
@@ -3057,6 +3179,178 @@ export class MolstarViewer {
     this._flushCanvasSync();
   }
 
+  async _syncDiscoveryLayer(key, { label, spheres = [], cylinders = [], alpha = 0.85 } = {}) {
+    if (!this.plugin || this._disposed) return;
+    const plugin = this.plugin;
+    const state = plugin.state.data;
+    const entry = this._discoveryOverlays.get(key) || { providerRef: null, reprRef: null };
+    const hasExisting =
+      entry.providerRef &&
+      state.cells.has(entry.providerRef) &&
+      entry.reprRef &&
+      state.cells.has(entry.reprRef);
+
+    if (spheres.length === 0 && cylinders.length === 0) {
+      if (hasExisting) {
+        setSubtreeVisibility(state, entry.reprRef, true);
+      }
+      plugin.canvas3d?.requestDraw(true);
+      return;
+    }
+
+    const payload = { label: label || key, spheres, cylinders };
+    if (!hasExisting) {
+      const builder = plugin.build();
+      const providerNode = builder
+        .to(StateTransform.RootRef)
+        .apply(KiteDiscoveryOverlayShapeTransform, payload, { state: { isGhost: true } });
+      const reprNode = providerNode.apply(StateTransforms.Representation.ShapeRepresentation3D, {
+        alpha,
+        material: SCIENTIFIC_MATERIAL,
+        doubleSided: true,
+      });
+      this._discoveryOverlays.set(key, {
+        providerRef: providerNode.ref,
+        reprRef: reprNode.ref,
+      });
+      await builder.commit({ revertOnError: true });
+    } else {
+      const builder = plugin.build();
+      builder.to(entry.providerRef).update(payload);
+      await builder.commit({ revertOnError: true });
+      setSubtreeVisibility(state, entry.reprRef, false);
+    }
+    this._flushCanvasSync();
+  }
+
+  async setMutationOverlay(report) {
+    return this._enqueue(async () => {
+      if (!report) {
+        await this._syncDiscoveryLayer('mutation', { label: 'Point Mutation Overlay', spheres: [], cylinders: [] });
+        return;
+      }
+      const spheres = [];
+      const cylinders = [];
+      const atoms = Array.isArray(report.mutated_atoms) ? report.mutated_atoms : [];
+      const elemColor = (el) => {
+        const u = String(el || 'C').toUpperCase();
+        if (u === 'O') return 0xef4444;
+        if (u === 'N') return 0x2563eb;
+        if (u === 'S') return 0xd97706;
+        return 0x7c3aed; // distinct violet carbons for mutant side-chain preview
+      };
+      for (const a of atoms) {
+        spheres.push({
+          coords: a.coords,
+          radius: 0.34,
+          color: elemColor(a.elem),
+          label: `${report.short_label || 'Mutant'} · ${a.atom_name}`,
+        });
+      }
+      // Covalent bonds between mutated side-chain heavy atoms (<= 1.95 A)
+      for (let i = 0; i < atoms.length; i++) {
+        for (let j = i + 1; j < atoms.length; j++) {
+          const a = atoms[i].coords;
+          const b = atoms[j].coords;
+          const d = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+          if (d > 0.6 && d <= 1.95) {
+            cylinders.push({
+              a,
+              b,
+              radius: 0.13,
+              color: 0x7c3aed,
+              dashed: false,
+              label: `${report.short_label || 'Mutant'} side chain`,
+            });
+          }
+        }
+      }
+      for (const c of report.clashes || []) {
+        cylinders.push({
+          a: c.atom_a_coords,
+          b: c.atom_b_coords,
+          radius: 0.10,
+          color: 0xdc2626,
+          dashed: true,
+          label: `Clash ${c.protein_atom} ↔ ${c.partner_label} (${Number(c.distance_angstrom || 0).toFixed(2)} Å)`,
+        });
+      }
+      await this._syncDiscoveryLayer('mutation', {
+        label: `Mutation ${report.short_label || ''}`,
+        spheres,
+        cylinders,
+        alpha: 0.92,
+      });
+    });
+  }
+
+  async clearMutationOverlay() {
+    return this.setMutationOverlay(null);
+  }
+
+  async setPocketOverlay(pockets = []) {
+    return this._enqueue(async () => {
+      const spheres = [];
+      const list = Array.isArray(pockets) ? pockets : [];
+      for (const p of list) {
+        const dScore = Number(p.druggability_score ?? 0);
+        const color = dScore >= 0.65 ? 0x10b981 : dScore >= 0.4 ? 0x0b63ce : 0x64748b;
+        const pts = Array.isArray(p.alpha_spheres) && p.alpha_spheres.length > 0
+          ? p.alpha_spheres
+          : (Array.isArray(p.center) ? [{ coords: p.center, radius: 1.8 }] : []);
+        for (const s of pts) {
+          spheres.push({
+            coords: s.coords || s,
+            radius: Number(s.radius ?? 1.25),
+            color,
+            label: `Pocket #${p.rank} · Drug ${dScore.toFixed(2)} · ${Math.round(Number(p.volume_angstrom3 || 0))} Å³`,
+          });
+        }
+      }
+      await this._syncDiscoveryLayer('pockets', {
+        label: 'Pocket Hunter Cavities',
+        spheres,
+        cylinders: [],
+        alpha: 0.44,
+      });
+    });
+  }
+
+  async setPharmacophoreOverlay(features = []) {
+    return this._enqueue(async () => {
+      const colorMap = {
+        hbd: 0x06b6d4,
+        hba: 0xf43f5e,
+        aromatic: 0x8b5cf6,
+        hydrophobic: 0xf59e0b,
+        cationic: 0x2563eb,
+        anionic: 0xdc2626,
+        halogen: 0x10b981,
+        metal: 0x14b8a6,
+      };
+      const spheres = (Array.isArray(features) ? features : []).map((f) => ({
+        coords: f.coords,
+        radius: Number(f.tolerance_angstrom ?? 1.2),
+        color: colorMap[String(f.kind || '').toLowerCase()] ?? 0x0b63ce,
+        label: `${String(f.kind || 'FEAT').toUpperCase()} · ${f.label || ''} (${Math.round(Number(f.weight ?? 1) * 100)}%)`,
+      }));
+      await this._syncDiscoveryLayer('pharmacophore', {
+        label: '3D Pharmacophore Features',
+        spheres,
+        cylinders: [],
+        alpha: 0.42,
+      });
+    });
+  }
+
+  async clearDiscoveryOverlays() {
+    return this._enqueue(async () => {
+      for (const key of ['mutation', 'pockets', 'pharmacophore']) {
+        await this._syncDiscoveryLayer(key, { label: key, spheres: [], cylinders: [] });
+      }
+    });
+  }
+
   /**
    * Toggles protein cartoon, molecular surface, pocket residue sticks, ligand, H-bonds, metals,
    * and optional ligand representation style (`ligandStyle`, `ligandSurfaceMode`, etc.) cleanly.
@@ -3474,8 +3768,14 @@ export class MolstarViewer {
     if (isUniform) {
       color = 'uniform';
       colorParams = { value: Color(parseHexColorInt(surfComp?.color, 0xeef3f8)) };
-    } else if (isSasa) {
+    } else if (colorMode === 'electrostatic') {
+      color = 'residue-charge';
+      colorParams = {};
+    } else if (isSasa || colorMode === 'lipophilicity') {
       color = 'hydrophobicity';
+      colorParams = {};
+    } else if (colorMode === 'plddt') {
+      color = 'uncertainty';
       colorParams = {};
     }
 
@@ -4677,6 +4977,178 @@ export class MolstarViewer {
     }
 
     this._flushCanvasSync();
+  }
+
+  async _syncDiscoveryLayer(key, { label, spheres = [], cylinders = [], alpha = 0.85 } = {}) {
+    if (!this.plugin || this._disposed) return;
+    const plugin = this.plugin;
+    const state = plugin.state.data;
+    const entry = this._discoveryOverlays.get(key) || { providerRef: null, reprRef: null };
+    const hasExisting =
+      entry.providerRef &&
+      state.cells.has(entry.providerRef) &&
+      entry.reprRef &&
+      state.cells.has(entry.reprRef);
+
+    if (spheres.length === 0 && cylinders.length === 0) {
+      if (hasExisting) {
+        setSubtreeVisibility(state, entry.reprRef, true);
+      }
+      plugin.canvas3d?.requestDraw(true);
+      return;
+    }
+
+    const payload = { label: label || key, spheres, cylinders };
+    if (!hasExisting) {
+      const builder = plugin.build();
+      const providerNode = builder
+        .to(StateTransform.RootRef)
+        .apply(KiteDiscoveryOverlayShapeTransform, payload, { state: { isGhost: true } });
+      const reprNode = providerNode.apply(StateTransforms.Representation.ShapeRepresentation3D, {
+        alpha,
+        material: SCIENTIFIC_MATERIAL,
+        doubleSided: true,
+      });
+      this._discoveryOverlays.set(key, {
+        providerRef: providerNode.ref,
+        reprRef: reprNode.ref,
+      });
+      await builder.commit({ revertOnError: true });
+    } else {
+      const builder = plugin.build();
+      builder.to(entry.providerRef).update(payload);
+      await builder.commit({ revertOnError: true });
+      setSubtreeVisibility(state, entry.reprRef, false);
+    }
+    this._flushCanvasSync();
+  }
+
+  async setMutationOverlay(report) {
+    return this._enqueue(async () => {
+      if (!report) {
+        await this._syncDiscoveryLayer('mutation', { label: 'Point Mutation Overlay', spheres: [], cylinders: [] });
+        return;
+      }
+      const spheres = [];
+      const cylinders = [];
+      const atoms = Array.isArray(report.mutated_atoms) ? report.mutated_atoms : [];
+      const elemColor = (el) => {
+        const u = String(el || 'C').toUpperCase();
+        if (u === 'O') return 0xef4444;
+        if (u === 'N') return 0x2563eb;
+        if (u === 'S') return 0xd97706;
+        return 0x7c3aed; // distinct violet carbons for mutant side-chain preview
+      };
+      for (const a of atoms) {
+        spheres.push({
+          coords: a.coords,
+          radius: 0.34,
+          color: elemColor(a.elem),
+          label: `${report.short_label || 'Mutant'} · ${a.atom_name}`,
+        });
+      }
+      // Covalent bonds between mutated side-chain heavy atoms (<= 1.95 A)
+      for (let i = 0; i < atoms.length; i++) {
+        for (let j = i + 1; j < atoms.length; j++) {
+          const a = atoms[i].coords;
+          const b = atoms[j].coords;
+          const d = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+          if (d > 0.6 && d <= 1.95) {
+            cylinders.push({
+              a,
+              b,
+              radius: 0.13,
+              color: 0x7c3aed,
+              dashed: false,
+              label: `${report.short_label || 'Mutant'} side chain`,
+            });
+          }
+        }
+      }
+      for (const c of report.clashes || []) {
+        cylinders.push({
+          a: c.atom_a_coords,
+          b: c.atom_b_coords,
+          radius: 0.10,
+          color: 0xdc2626,
+          dashed: true,
+          label: `Clash ${c.protein_atom} ↔ ${c.partner_label} (${Number(c.distance_angstrom || 0).toFixed(2)} Å)`,
+        });
+      }
+      await this._syncDiscoveryLayer('mutation', {
+        label: `Mutation ${report.short_label || ''}`,
+        spheres,
+        cylinders,
+        alpha: 0.92,
+      });
+    });
+  }
+
+  async clearMutationOverlay() {
+    return this.setMutationOverlay(null);
+  }
+
+  async setPocketOverlay(pockets = []) {
+    return this._enqueue(async () => {
+      const spheres = [];
+      const list = Array.isArray(pockets) ? pockets : [];
+      for (const p of list) {
+        const dScore = Number(p.druggability_score ?? 0);
+        const color = dScore >= 0.65 ? 0x10b981 : dScore >= 0.4 ? 0x0b63ce : 0x64748b;
+        const pts = Array.isArray(p.alpha_spheres) && p.alpha_spheres.length > 0
+          ? p.alpha_spheres
+          : (Array.isArray(p.center) ? [{ coords: p.center, radius: 1.8 }] : []);
+        for (const s of pts) {
+          spheres.push({
+            coords: s.coords || s,
+            radius: Number(s.radius ?? 1.25),
+            color,
+            label: `Pocket #${p.rank} · Drug ${dScore.toFixed(2)} · ${Math.round(Number(p.volume_angstrom3 || 0))} Å³`,
+          });
+        }
+      }
+      await this._syncDiscoveryLayer('pockets', {
+        label: 'Pocket Hunter Cavities',
+        spheres,
+        cylinders: [],
+        alpha: 0.44,
+      });
+    });
+  }
+
+  async setPharmacophoreOverlay(features = []) {
+    return this._enqueue(async () => {
+      const colorMap = {
+        hbd: 0x06b6d4,
+        hba: 0xf43f5e,
+        aromatic: 0x8b5cf6,
+        hydrophobic: 0xf59e0b,
+        cationic: 0x2563eb,
+        anionic: 0xdc2626,
+        halogen: 0x10b981,
+        metal: 0x14b8a6,
+      };
+      const spheres = (Array.isArray(features) ? features : []).map((f) => ({
+        coords: f.coords,
+        radius: Number(f.tolerance_angstrom ?? 1.2),
+        color: colorMap[String(f.kind || '').toLowerCase()] ?? 0x0b63ce,
+        label: `${String(f.kind || 'FEAT').toUpperCase()} · ${f.label || ''} (${Math.round(Number(f.weight ?? 1) * 100)}%)`,
+      }));
+      await this._syncDiscoveryLayer('pharmacophore', {
+        label: '3D Pharmacophore Features',
+        spheres,
+        cylinders: [],
+        alpha: 0.42,
+      });
+    });
+  }
+
+  async clearDiscoveryOverlays() {
+    return this._enqueue(async () => {
+      for (const key of ['mutation', 'pockets', 'pharmacophore']) {
+        await this._syncDiscoveryLayer(key, { label: key, spheres: [], cylinders: [] });
+      }
+    });
   }
 
   _renderMeasurementLabels() {
@@ -5950,6 +6422,7 @@ export class MolstarViewer {
     this._residueLabels = [];
     this._measureShapeProviderRef = null;
     this._measureShapeReprRef = null;
+    this._discoveryOverlays?.clear();
     this._superposeDataRef = null;
     this._superposeCartoonReprRef = null;
     this._superposeLigandReprRef = null;

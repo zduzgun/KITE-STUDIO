@@ -7,27 +7,36 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kite_proto::{
-    AffinityValidationReport, AffinityValidationRequest, ApexCalibrateRequest,
+    AffinityValidationReport, AffinityValidationRequest, AlanineScanReport, AlanineScanRequest,
+    ApexCalibrateRequest,
     ApexCalibrationReport, ApexCiteRequest, ApexCiteResponse, ApexDoctorReport, ApexDoctorRequest,
     ApexLicensesRequest, ApexLicensesResponse, ApexRescoreReport, ApexRescoreRequest,
     ApexScoreReport, ApexScoreRequest, ApexSupportReport, ApexSupportRequest, ApexTypeRawReport,
     ApexTypeRawRequest, ApexVerifyScoresReport, ApexVerifyScoresRequest, BatchDockingReport,
     BatchDockingSpec, BatchExportFormat, BatchProgressEvent, BatchRescoreTopRequest,
     BlenderBridgeScriptInfo, BlenderCapabilities, BlenderRenderProgress, BlenderRenderResult,
-    BlenderSceneManifest, ComplexSequenceReport, ComplexSummary, CopilotChatMessage,
+    BlenderSceneManifest, ChemblBioactivityReport, ChemblTargetSearchRequest,
+    ComplexSequenceReport, ComplexSummary, CopilotChatMessage,
     CopilotConfig, CopilotConfigView, CopilotModelListReport, CopilotProviderKind,
     CopilotProviderTestReport, CopilotStreamEvent,
     DockingCapabilities, DockingJobResult,
     DockingJobSpec, DockingProgressEvent, GridBox, InteractionDiagram2dReport, InteractionRow,
     KiteErrorCode, LigandLibraryItem, LocalCliFlavor, MdAlignMode, MdAnalysisReport,
     MdAnalyzeRequest, MdBindingEnergyReport, MdBindingEnergyRequest, MdComparisonReport,
-    MdComparisonRequest, MdExportKind, MdGeometrySeriesReport, MdGeometrySeriesRequest,
+    MdComparisonRequest, MdCrypticPocketReport, MdCrypticPocketRequest, MdEnsembleExportReport,
+    MdEnsembleExportRequest, MdExportKind, MdGeometrySeriesReport, MdGeometrySeriesRequest,
     MdOpenRequest, MdSessionSummary, MdThermodynamicsReport, MdThermodynamicsRequest,
-    MdUploadRequest, MeasureGeometryRequest, MeasurementResult, MolecularSurfaceRequest,
+    MdUploadRequest, MeasureGeometryRequest, MeasurementResult, MedChemAnalyzeReport,
+    MedChemAnalyzeRequest, MolecularSurfaceRequest,
     MultiProteinBatchProgressEvent, MultiProteinBatchReport, MultiProteinBatchSpec,
-    PendingApprovalSummary, PoseComparisonReport, PoseComparisonRequest, PrepConfig,
+    OnlineLigandFetchReport, OnlineLigandFetchRequest, OnlineStructureFetchReport,
+    OnlineStructureFetchRequest, PendingApprovalSummary, PharmacophoreExtractRequest, PharmacophoreModel,
+    PharmacophoreScreenReport, PharmacophoreScreenRequest, PocketDiscoveryReport, PocketDiscoveryRequest, PointMutationReport,
+    PointMutationRequest, PoseComparisonReport,
+    PoseComparisonRequest, PrepConfig,
     ProjectAuditSnapshot, ProjectInspectReport, ProjectSaveRequest, ReceptorPrepReport,
-    ResolvedMatrixPlan, RunExternalDockerAffinityReport, RunExternalDockerAffinityRequest,
+    ResolvedMatrixPlan, RGroupDesignReport, RGroupMutateRequest,
+    RunExternalDockerAffinityReport, RunExternalDockerAffinityRequest,
     RuntimeManifest,
     StagedBlenderScene, StructuredError, SuperposeRequest, SuperposeResult, UiRelayClientMsg,
     UniversalScoreBatchReport, UniversalScoreBatchRequest, UploadLigandsRequest,
@@ -1410,6 +1419,150 @@ async fn superpose_complexes(
 }
 
 #[tauri::command]
+async fn mutate_residue(
+    request: PointMutationRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<PointMutationReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.mutate_residue(&request))
+        .await
+        .map_err(|e| join_err_to_structured("Point mutation worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn run_alanine_scan(
+    request: AlanineScanRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<AlanineScanReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.run_alanine_scan(&request))
+        .await
+        .map_err(|e| join_err_to_structured("Alanine scan worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn discover_pockets(
+    request: PocketDiscoveryRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<PocketDiscoveryReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.discover_pockets(&request))
+        .await
+        .map_err(|e| join_err_to_structured("Pocket discovery worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn track_md_cryptic_pockets(
+    request: MdCrypticPocketRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<MdCrypticPocketReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.track_md_cryptic_pockets(&request))
+        .await
+        .map_err(|e| join_err_to_structured("MD cryptic pocket worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn analyze_medchem(
+    request: MedChemAnalyzeRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<MedChemAnalyzeReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.analyze_medchem(&request))
+        .await
+        .map_err(|e| join_err_to_structured("MedChem worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn mutate_ligand_rgroup(
+    request: RGroupMutateRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<RGroupDesignReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.mutate_ligand_rgroup(&request))
+        .await
+        .map_err(|e| join_err_to_structured("R-Group worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn export_md_medoids_to_ensemble(
+    request: MdEnsembleExportRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<MdEnsembleExportReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.export_md_medoids_to_ensemble(&request))
+        .await
+        .map_err(|e| join_err_to_structured("MD ensemble export worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn extract_pharmacophore(
+    request: PharmacophoreExtractRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<PharmacophoreModel, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.extract_pharmacophore(&request))
+        .await
+        .map_err(|e| join_err_to_structured("Pharmacophore extract worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn screen_pharmacophore_library(
+    request: PharmacophoreScreenRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<PharmacophoreScreenReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.screen_pharmacophore_library(&request))
+        .await
+        .map_err(|e| join_err_to_structured("Pharmacophore screen worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn fetch_online_structure(
+    request: OnlineStructureFetchRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<OnlineStructureFetchReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.fetch_online_structure(&request))
+        .await
+        .map_err(|e| join_err_to_structured("Online structure fetch worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn fetch_online_ligand(
+    request: OnlineLigandFetchRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<OnlineLigandFetchReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.fetch_online_ligand(&request))
+        .await
+        .map_err(|e| join_err_to_structured("Online ligand fetch worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn search_chembl_target_actives(
+    request: ChemblTargetSearchRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<ChemblBioactivityReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.search_chembl_target_actives(&request))
+        .await
+        .map_err(|e| join_err_to_structured("ChEMBL search worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
 async fn compute_molecular_surface(
     req: MolecularSurfaceRequest,
     request_id: Option<u64>,
@@ -2673,6 +2826,18 @@ pub fn run() {
             get_complex_sequence,
             measure_geometry,
             superpose_complexes,
+            mutate_residue,
+            run_alanine_scan,
+            discover_pockets,
+            track_md_cryptic_pockets,
+            analyze_medchem,
+            mutate_ligand_rgroup,
+            export_md_medoids_to_ensemble,
+            extract_pharmacophore,
+            screen_pharmacophore_library,
+            fetch_online_structure,
+            fetch_online_ligand,
+            search_chembl_target_actives,
             compute_molecular_surface,
             pick_binary_file,
             pick_affinity_path,

@@ -10,6 +10,7 @@ import {
   renderMdComparisonChartSvg,
   renderMdThermodynamicsChartSvg,
 } from '../mdAdvancedCharts.js';
+import { renderMdCrypticPocketsSvg } from './pocketHunterPanel.js';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -26,6 +27,7 @@ export function renderMdEnergyDockHtml() {
         <div class="kite-md-d2-themes" role="group" aria-label="Energy view mode">
           <button type="button" class="kite-chip xs active" id="btn-md-en-mode-bind" data-md-en-mode="binding">Binding Energy (ΔG)</button>
           <button type="button" class="kite-chip xs" id="btn-md-en-mode-edr" data-md-en-mode="edr">GROMACS .edr / .xvg</button>
+          <button type="button" class="kite-chip xs" id="btn-md-en-mode-cryptic" data-md-en-mode="cryptic">Cryptic Pockets</button>
         </div>
         <div class="kite-md-geo-form" id="md-en-bind-controls">
           <select id="md-en-engine" class="kite-select-sm" aria-label="MD scoring engine">
@@ -46,6 +48,14 @@ export function renderMdEnergyDockHtml() {
           <select id="md-edr-series" class="kite-select-sm" aria-label="Thermodynamic property" disabled>
             <option value="0">No file loaded</option>
           </select>
+        </div>
+        <div class="kite-md-geo-form" id="md-en-cryptic-controls" style="display:none;">
+          <select id="md-cryptic-samples" class="kite-select-sm" aria-label="Cryptic pocket snapshots">
+            <option value="8">8 Snapshots</option>
+            <option value="12" selected>12 Snapshots</option>
+            <option value="18">18 Snapshots</option>
+          </select>
+          <button id="btn-md-cryptic-run" class="kite-btn primary sm" type="button" disabled>Scan Cryptic Pockets</button>
         </div>
       </div>
       <div class="kite-md-geo-chart" id="md-energy-chart-host"></div>
@@ -82,6 +92,7 @@ export function attachMdAdvancedPanels(
     onScoreBindingEnergy,
     onLoadThermodynamicsFile,
     onCompareMdRuns,
+    onTrackMdCrypticPockets,
     onSeekFrame,
     onFocusResidue,
     onDownloadArtifact,
@@ -90,17 +101,22 @@ export function attachMdAdvancedPanels(
   let session = null;
   let mdReport = null;
   let activeFrame = 0;
-  let energyMode = 'binding'; // 'binding' | 'edr'
+  let energyMode = 'binding'; // 'binding' | 'edr' | 'cryptic'
   let energyReport = null;
   let thermoReport = null;
+  let crypticReport = null;
   let thermoSeriesIdx = 0;
   let pinnedRuns = [];
   let comparisonReport = null;
 
   const btnModeBind = mount.querySelector('#btn-md-en-mode-bind');
   const btnModeEdr = mount.querySelector('#btn-md-en-mode-edr');
+  const btnModeCryptic = mount.querySelector('#btn-md-en-mode-cryptic');
   const bindControls = mount.querySelector('#md-en-bind-controls');
   const edrControls = mount.querySelector('#md-en-edr-controls');
+  const crypticControls = mount.querySelector('#md-en-cryptic-controls');
+  const crypticSamplesSel = mount.querySelector('#md-cryptic-samples');
+  const btnCrypticRun = mount.querySelector('#btn-md-cryptic-run');
   const engineSel = mount.querySelector('#md-en-engine');
   const samplingSel = mount.querySelector('#md-en-sampling');
   const btnEnRun = mount.querySelector('#btn-md-en-run');
@@ -119,10 +135,14 @@ export function attachMdAdvancedPanels(
 
   function syncEnergyMode() {
     const isBind = energyMode === 'binding';
+    const isEdr = energyMode === 'edr';
+    const isCryptic = energyMode === 'cryptic';
     btnModeBind?.classList.toggle('active', isBind);
-    btnModeEdr?.classList.toggle('active', !isBind);
+    btnModeEdr?.classList.toggle('active', isEdr);
+    btnModeCryptic?.classList.toggle('active', isCryptic);
     if (bindControls) bindControls.style.display = isBind ? 'flex' : 'none';
-    if (edrControls) edrControls.style.display = isBind ? 'none' : 'flex';
+    if (edrControls) edrControls.style.display = isEdr ? 'flex' : 'none';
+    if (crypticControls) crypticControls.style.display = isCryptic ? 'flex' : 'none';
     renderEnergyChart();
   }
 
@@ -136,6 +156,19 @@ export function attachMdAdvancedPanels(
           if (Number.isFinite(idx)) onSeekFrame?.(Math.max(0, Math.round(idx)));
         });
       });
+    } else if (energyMode === 'cryptic') {
+      if (!crypticReport) {
+        energyHost.innerHTML =
+          '<div class="kite-muted" style="font-size:11px;padding:12px">Click <strong>Scan Cryptic Pockets</strong> to track transient &amp; allosteric cavity volume openings across the trajectory.</div>';
+      } else {
+        energyHost.innerHTML = renderMdCrypticPocketsSvg(crypticReport);
+        energyHost.querySelectorAll('.kite-cryptic-chip').forEach((el) => {
+          el.addEventListener('click', () => {
+            const idx = Number(el.getAttribute('data-frame'));
+            if (Number.isFinite(idx)) onSeekFrame?.(Math.max(0, Math.round(idx)));
+          });
+        });
+      }
     } else {
       energyHost.innerHTML = renderMdThermodynamicsChartSvg(thermoReport, {
         seriesIndex: thermoSeriesIdx,
@@ -143,6 +176,7 @@ export function attachMdAdvancedPanels(
     }
     if (btnEnRun) btnEnRun.disabled = !session?.session_id || !(session?.ligand_atoms > 0);
     if (btnEnCsv) btnEnCsv.disabled = !energyReport?.points?.length;
+    if (btnCrypticRun) btnCrypticRun.disabled = !session?.session_id;
   }
 
   function renderPinnedRuns() {
@@ -197,6 +231,29 @@ export function attachMdAdvancedPanels(
   btnModeEdr?.addEventListener('click', () => {
     energyMode = 'edr';
     syncEnergyMode();
+  });
+  btnModeCryptic?.addEventListener('click', () => {
+    energyMode = 'cryptic';
+    syncEnergyMode();
+  });
+  btnCrypticRun?.addEventListener('click', async () => {
+    if (!session?.session_id || !onTrackMdCrypticPockets) return;
+    btnCrypticRun.disabled = true;
+    btnCrypticRun.textContent = 'Scanning...';
+    try {
+      const rep = await onTrackMdCrypticPockets({
+        session_id: session.session_id,
+        sample_count: Math.max(4, Number(crypticSamplesSel?.value) || 12),
+        min_volume_angstrom3: 45.0,
+      });
+      if (rep) {
+        crypticReport = rep;
+        renderEnergyChart();
+      }
+    } finally {
+      btnCrypticRun.textContent = 'Scan Cryptic Pockets';
+      btnCrypticRun.disabled = !session?.session_id;
+    }
   });
 
   btnEnRun?.addEventListener('click', () => {

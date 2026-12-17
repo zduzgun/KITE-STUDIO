@@ -233,6 +233,54 @@ export class WsTransport {
     return this._postJson('/api/analyze/superpose', normalized);
   }
 
+  async mutateResidue(req) {
+    return this._postJson('/api/analyze/mutate-residue', req);
+  }
+
+  async runAlanineScan(req) {
+    return this._postJson('/api/analyze/alanine-scan', req);
+  }
+
+  async discoverPockets(req) {
+    return this._postJson('/api/analyze/pockets', req);
+  }
+
+  async trackMdCrypticPockets(req) {
+    return this._postJson('/api/md/cryptic-pockets', req);
+  }
+
+  async analyzeMedchem(req) {
+    return this._postJson('/api/analyze/medchem', req);
+  }
+
+  async mutateLigandRgroup(req) {
+    return this._postJson('/api/analyze/rgroup', req);
+  }
+
+  async exportMdMedoidsToEnsemble(req) {
+    return this._postJson('/api/md/ensemble-export', req);
+  }
+
+  async extractPharmacophore(req) {
+    return this._postJson('/api/analyze/pharmacophore/extract', req);
+  }
+
+  async screenPharmacophoreLibrary(req) {
+    return this._postJson('/api/analyze/pharmacophore/screen', req);
+  }
+
+  async fetchOnlineStructure(req) {
+    return this._postJson('/api/online/structure', req);
+  }
+
+  async fetchOnlineLigand(req) {
+    return this._postJson('/api/online/ligand', req);
+  }
+
+  async searchChemblActives(req) {
+    return this._postJson('/api/online/chembl', req);
+  }
+
   async computeMolecularSurface(req) {
     const normalized = normalizeMolecularSurfaceRequest(req);
     const buf = await this._postBuffer('/api/surface/mesh', normalized);

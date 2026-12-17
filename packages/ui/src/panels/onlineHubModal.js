@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: Apache-2.0
+// Topbar Modal: Live Online Scientific Database Hub (RCSB PDB · AlphaFold DB · PubChem 3D · ChEMBL).
+
+function esc(v) {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function renderOnlineHubModalHtml() {
+  return `
+    <div id="online-hub-backdrop" style="display:none;position:fixed;inset:0;z-index:1200;background:rgba(15,23,42,0.42);align-items:center;justify-content:center;padding:16px">
+      <div role="dialog" aria-modal="true" aria-label="Online Scientific Database Hub" style="background:#fff;border:1px solid #cbd5e1;border-radius:10px;width:min(680px,96vw);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(15,23,42,0.22);overflow:hidden">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid #e2e8f0;background:#f8fafc">
+          <div>
+            <div style="font-size:14px;font-weight:700;color:#0f172a">Online Scientific Database Hub</div>
+            <div style="font-size:11px;color:#64748b">Direct HTTPS fetch from RCSB PDB · AlphaFold DB · PubChem 3D · ChEMBL Bioactives</div>
+          </div>
+          <button type="button" id="btn-online-hub-close" class="kite-btn sm">Close</button>
+        </div>
+        <div style="display:flex;gap:6px;padding:10px 16px;border-bottom:1px solid #e2e8f0;background:#fff">
+          <button type="button" class="kite-chip active" data-hub-tab="pdb">RCSB PDB</button>
+          <button type="button" class="kite-chip" data-hub-tab="alphafold">AlphaFold DB</button>
+          <button type="button" class="kite-chip" data-hub-tab="pubchem">PubChem 3D</button>
+          <button type="button" class="kite-chip" data-hub-tab="chembl">ChEMBL Actives</button>
+        </div>
+        <div style="padding:14px 16px;overflow-y:auto;flex:1">
+          <div data-hub-pane="pdb">
+            <label class="kite-label" for="hub-pdb-input">4-Character RCSB PDB ID</label>
+            <div style="display:flex;gap:8px;margin-top:4px">
+              <input id="hub-pdb-input" class="kite-text-input mono" type="text" maxlength="4" placeholder="e.g. 7L10, 6LU7, 1M17" style="flex:1" />
+              <button type="button" id="btn-hub-pdb-fetch" class="kite-btn primary">Fetch &amp; Load</button>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;font-size:11px;color:#64748b">
+              <span>Quick examples:</span>
+              <button type="button" class="kite-btn sm hub-quick-pdb" data-q="1M17">1M17 (EGFR)</button>
+              <button type="button" class="kite-btn sm hub-quick-pdb" data-q="3HS4">3HS4 (hCA II)</button>
+              <button type="button" class="kite-btn sm hub-quick-pdb" data-q="6LU7">6LU7 (Mpro)</button>
+            </div>
+          </div>
+
+          <div data-hub-pane="alphafold" style="display:none">
+            <label class="kite-label" for="hub-af-input">UniProt Accession ID (auto-colors surface by pLDDT confidence)</label>
+            <div style="display:flex;gap:8px;margin-top:4px">
+              <input id="hub-af-input" class="kite-text-input mono" type="text" maxlength="16" placeholder="e.g. P00519 (ABL1), P00918 (CA2)" style="flex:1" />
+              <button type="button" id="btn-hub-af-fetch" class="kite-btn primary">Fetch AlphaFold</button>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;font-size:11px;color:#64748b">
+              <span>Quick examples:</span>
+              <button type="button" class="kite-btn sm hub-quick-af" data-q="P00519">P00519 (ABL1)</button>
+              <button type="button" class="kite-btn sm hub-quick-af" data-q="P00918">P00918 (hCA II)</button>
+              <button type="button" class="kite-btn sm hub-quick-af" data-q="P00533">P00533 (EGFR)</button>
+            </div>
+          </div>
+
+          <div data-hub-pane="pubchem" style="display:none">
+            <label class="kite-label" for="hub-pc-input">Drug Name, PubChem CID, or SMILES (imports 3D .sdf directly into Ligand Library)</label>
+            <div style="display:flex;gap:8px;margin-top:4px">
+              <input id="hub-pc-input" class="kite-text-input" type="text" placeholder="e.g. Imatinib, Osimertinib, 5291, or CC(=O)Oc1ccccc1C(=O)O" style="flex:1" />
+              <button type="button" id="btn-hub-pc-fetch" class="kite-btn primary">Fetch 3D Ligand</button>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;font-size:11px;color:#64748b">
+              <span>Quick drugs:</span>
+              <button type="button" class="kite-btn sm hub-quick-pc" data-q="Imatinib">Imatinib</button>
+              <button type="button" class="kite-btn sm hub-quick-pc" data-q="Dasatinib">Dasatinib</button>
+              <button type="button" class="kite-btn sm hub-quick-pc" data-q="Nilotinib">Nilotinib</button>
+              <button type="button" class="kite-btn sm hub-quick-pc" data-q="Acetazolamide">Acetazolamide</button>
+            </div>
+          </div>
+
+          <div data-hub-pane="chembl" style="display:none">
+            <label class="kite-label" for="hub-ch-input">Target Gene / Name or ChEMBL Target ID (fetches potent IC50 / Ki / Kd actives)</label>
+            <div style="display:flex;gap:8px;margin-top:4px">
+              <input id="hub-ch-input" class="kite-text-input" type="text" placeholder="e.g. ABL1, EGFR, CA2, CHEMBL1862" style="flex:1" />
+              <button type="button" id="btn-hub-ch-search" class="kite-btn primary">Search ChEMBL</button>
+            </div>
+            <div id="hub-chembl-results" style="margin-top:10px"></div>
+          </div>
+
+          <div id="hub-status-box" style="margin-top:12px;font-size:11.5px;min-height:20px"></div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function createOnlineHubController({
+  root,
+  onFetchStructure,
+  onFetchLigand,
+  onSearchChembl,
+}) {
+  const backdrop = root.querySelector('#online-hub-backdrop');
+  const closeBtn = root.querySelector('#btn-online-hub-close');
+  const statusBox = root.querySelector('#hub-status-box');
+  const pdbInput = root.querySelector('#hub-pdb-input');
+  const afInput = root.querySelector('#hub-af-input');
+  const pcInput = root.querySelector('#hub-pc-input');
+  const chInput = root.querySelector('#hub-ch-input');
+  const chemblResults = root.querySelector('#hub-chembl-results');
+
+  let activeTab = 'pdb';
+  let busy = false;
+  let lastChembl = null;
+
+  function setStatus(msg, kind = 'info') {
+    if (!statusBox) return;
+    const color = kind === 'error' ? '#b91c1c' : kind === 'ok' ? '#15803d' : '#334155';
+    statusBox.innerHTML = msg ? `<div style="color:${color};font-weight:500">${esc(msg)}</div>` : '';
+  }
+
+  function setTab(tab) {
+    activeTab = tab;
+    backdrop?.querySelectorAll('[data-hub-tab]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-hub-tab') === tab);
+    });
+    backdrop?.querySelectorAll('[data-hub-pane]').forEach((pane) => {
+      pane.style.display = pane.getAttribute('data-hub-pane') === tab ? 'block' : 'none';
+    });
+    setStatus('');
+  }
+
+  function open(tab = null) {
+    if (tab) setTab(tab);
+    if (backdrop) backdrop.style.display = 'flex';
+  }
+
+  function close() {
+    if (backdrop) backdrop.style.display = 'none';
+  }
+
+  backdrop?.querySelectorAll('[data-hub-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => setTab(btn.getAttribute('data-hub-tab')));
+  });
+  closeBtn?.addEventListener('click', close);
+  backdrop?.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+
+  backdrop?.querySelectorAll('.hub-quick-pdb').forEach((b) => {
+    b.addEventListener('click', () => {
+      if (pdbInput) pdbInput.value = b.getAttribute('data-q') || '';
+    });
+  });
+  backdrop?.querySelectorAll('.hub-quick-af').forEach((b) => {
+    b.addEventListener('click', () => {
+      if (afInput) afInput.value = b.getAttribute('data-q') || '';
+    });
+  });
+  backdrop?.querySelectorAll('.hub-quick-pc').forEach((b) => {
+    b.addEventListener('click', () => {
+      if (pcInput) pcInput.value = b.getAttribute('data-q') || '';
+    });
+  });
+
+  async function doStructureFetch(source, query) {
+    if (busy || !query.trim()) return;
+    busy = true;
+    setStatus(`Fetching ${query.trim()} from ${source === 'alphafold' ? 'AlphaFold DB' : 'RCSB PDB'}...`);
+    try {
+      const rep = await onFetchStructure?.({ source, query: query.trim() });
+      if (rep) {
+        setStatus(`✓ Loaded ${rep.resolved_id} (${rep.title}) in ${rep.compute_ms} ms.`, 'ok');
+        setTimeout(close, 550);
+      }
+    } catch (err) {
+      setStatus(err?.message || String(err), 'error');
+    } finally {
+      busy = false;
+    }
+  }
+
+  backdrop?.querySelector('#btn-hub-pdb-fetch')?.addEventListener('click', () => {
+    void doStructureFetch('rcsb_pdb', pdbInput?.value || '');
+  });
+  backdrop?.querySelector('#btn-hub-af-fetch')?.addEventListener('click', () => {
+    void doStructureFetch('alphafold', afInput?.value || '');
+  });
+
+  backdrop?.querySelector('#btn-hub-pc-fetch')?.addEventListener('click', async () => {
+    const q = (pcInput?.value || '').trim();
+    if (busy || !q) return;
+    busy = true;
+    setStatus(`Downloading 3D conformer for "${q}" from PubChem...`);
+    try {
+      const rep = await onFetchLigand?.({ query_kind: 'auto', query: q });
+      if (rep) {
+        setStatus(
+          `✓ Added ${rep.added_count} ligand (${rep.is_3d_conformer ? '3D conformer' : '2D fallback'}) to Docking Library in ${rep.compute_ms} ms.`,
+          'ok',
+        );
+      }
+    } catch (err) {
+      setStatus(err?.message || String(err), 'error');
+    } finally {
+      busy = false;
+    }
+  });
+
+  backdrop?.querySelector('#btn-hub-ch-search')?.addEventListener('click', async () => {
+    const q = (chInput?.value || '').trim();
+    if (busy || !q) return;
+    busy = true;
+    setStatus(`Searching ChEMBL bioactivities for "${q}"...`);
+    try {
+      const rep = await onSearchChembl?.({ query: q, limit: 12 });
+      lastChembl = rep;
+      renderChemblTable(rep);
+      setStatus(
+        `✓ Found ${rep?.compounds?.length || 0} potent actives for ${rep?.target_chembl_id} (${rep?.target_name}).`,
+        'ok',
+      );
+    } catch (err) {
+      setStatus(err?.message || String(err), 'error');
+    } finally {
+      busy = false;
+    }
+  });
+
+  function renderChemblTable(rep) {
+    if (!chemblResults) return;
+    const rows = Array.isArray(rep?.compounds) ? rep.compounds : [];
+    if (rows.length === 0) {
+      chemblResults.innerHTML = '<div class="kite-muted" style="font-size:11px">No potent bioactives (pChEMBL ≥ 6.0) found.</div>';
+      return;
+    }
+    chemblResults.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+        <span style="font-size:11px;color:#334155"><strong>${esc(rep.target_chembl_id)}</strong> · ${esc(rep.target_name)} (${esc(rep.organism)})</span>
+        <button type="button" id="btn-hub-ch-import-top" class="kite-btn sm primary">Import Top 5 (3D → Library)</button>
+      </div>
+      <div style="max-height:220px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:6px">
+        <table class="kite-table" style="font-size:11px">
+          <thead><tr><th>Compound</th><th>Type</th><th class="num">nM</th><th class="num">pChEMBL</th><th>Action</th></tr></thead>
+          <tbody>
+            ${rows
+              .map(
+                (c, i) => `
+                  <tr>
+                    <td><strong>${esc(c.pref_name)}</strong> <span style="color:#64748b;font-size:10px">${esc(c.molecule_chembl_id)}</span></td>
+                    <td>${esc(c.standard_type)}</td>
+                    <td class="num">${Number(c.standard_value_nm).toFixed(1)}</td>
+                    <td class="num" style="font-weight:700;color:#15803d">${Number(c.pchembl_value).toFixed(2)}</td>
+                    <td><button type="button" class="kite-btn sm hub-ch-import-one" data-idx="${i}">+ 3D</button></td>
+                  </tr>
+                `,
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    chemblResults.querySelectorAll('.hub-ch-import-one').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const c = rows[Number(btn.getAttribute('data-idx'))];
+        if (!c || busy) return;
+        busy = true;
+        btn.disabled = true;
+        btn.textContent = '...';
+        try {
+          await onFetchLigand?.({
+            query_kind: 'smiles',
+            query: c.canonical_smiles,
+            label: c.pref_name || c.molecule_chembl_id,
+          });
+          btn.textContent = '✓';
+          setStatus(`✓ Imported ${c.pref_name} (3D SDF) into Docking Ligand Library.`, 'ok');
+        } catch (err) {
+          btn.textContent = 'Err';
+          setStatus(err?.message || String(err), 'error');
+        } finally {
+          busy = false;
+        }
+      });
+    });
+
+    chemblResults.querySelector('#btn-hub-ch-import-top')?.addEventListener('click', async () => {
+      if (busy) return;
+      busy = true;
+      let added = 0;
+      for (const c of rows.slice(0, 5)) {
+        setStatus(`Importing ${c.pref_name} (${added + 1}/5) via PubChem 3D...`);
+        try {
+          await onFetchLigand?.({
+            query_kind: 'smiles',
+            query: c.canonical_smiles,
+            label: c.pref_name || c.molecule_chembl_id,
+          });
+          added += 1;
+        } catch {
+          // continue importing remaining compounds
+        }
+      }
+      busy = false;
+      setStatus(`✓ Imported ${added}/5 ChEMBL actives into your Docking Ligand Library.`, 'ok');
+    });
+  }
+
+  return { open, close, setTab, getLastChembl: () => lastChembl };
+}

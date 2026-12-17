@@ -25,24 +25,32 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use kite_proto::{
-    AffinityValidationReport, AffinityValidationRequest, ApexCalibrateRequest,
+    AffinityValidationReport, AffinityValidationRequest, AlanineScanReport, AlanineScanRequest,
+    ApexCalibrateRequest,
     ApexCalibrationReport, ApexCiteRequest, ApexCiteResponse, ApexDoctorReport, ApexDoctorRequest,
     ApexLicensesRequest, ApexLicensesResponse, ApexRescoreReport, ApexRescoreRequest,
     ApexScoreReport, ApexScoreRequest, ApexSupportReport, ApexSupportRequest, ApexTypeRawReport,
     ApexTypeRawRequest, ApexVerifyScoresReport, ApexVerifyScoresRequest, BatchDockingReport,
     BatchDockingSpec, BatchExportFormat, BatchProgressEvent, BatchRescoreTopRequest,
-    BlenderBridgeScriptInfo, BlenderRenderResult, BlenderSceneManifest, ComplexSequenceReport,
+    BlenderBridgeScriptInfo, BlenderRenderResult, BlenderSceneManifest, ChemblBioactivityReport,
+    ChemblTargetSearchRequest, ComplexSequenceReport,
     ComplexSummary, DockingCapabilities, DockingJobResult, DockingJobSpec, DockingProgressEvent,
     GridBox, InteractionDiagram2dReport, InteractionRow, KiteErrorCode, LigandLibraryItem,
     MdAlignMode, MdAnalysisReport, MdAnalyzeRequest, MdBindingEnergyReport, MdBindingEnergyRequest,
-    MdComparisonReport, MdComparisonRequest, MdExportKind, MdGeometrySeriesReport,
+    MdComparisonReport, MdComparisonRequest, MdCrypticPocketReport, MdCrypticPocketRequest,
+    MdEnsembleExportReport, MdEnsembleExportRequest, MdExportKind, MdGeometrySeriesReport,
     MdGeometrySeriesRequest, MdOpenRequest, MdSessionSummary, MdThermodynamicsReport,
     MdThermodynamicsRequest,
-    MdUploadRequest, MeasureGeometryRequest, MeasurementResult, MolecularSurfaceRequest,
+    MdUploadRequest, MeasureGeometryRequest, MeasurementResult, MedChemAnalyzeReport,
+    MedChemAnalyzeRequest, MolecularSurfaceRequest,
     MultiProteinBatchProgressEvent, MultiProteinBatchReport, MultiProteinBatchSpec,
-    PoseComparisonReport, PoseComparisonRequest, PrepConfig, ProjectAuditSnapshot,
+    OnlineLigandFetchReport, OnlineLigandFetchRequest, OnlineStructureFetchReport,
+    OnlineStructureFetchRequest, PharmacophoreExtractRequest, PharmacophoreModel, PharmacophoreScreenReport,
+    PharmacophoreScreenRequest, PocketDiscoveryReport, PocketDiscoveryRequest, PoseComparisonReport, PoseComparisonRequest,
+    PointMutationReport, PointMutationRequest, PrepConfig, ProjectAuditSnapshot,
     ProjectInspectReport, ProjectLoadResponse, ProjectSaveRequest, ReceptorPrepReport,
-    ResolvedMatrixPlan, RunExternalDockerAffinityReport, RunExternalDockerAffinityRequest,
+    ResolvedMatrixPlan, RGroupDesignReport, RGroupMutateRequest,
+    RunExternalDockerAffinityReport, RunExternalDockerAffinityRequest,
     RuntimeManifest,
     StagedBlenderScene, StructuredError, SuperposeRequest, SuperposeResult,
     UniversalScoreBatchReport, UniversalScoreBatchRequest, UploadLigandsRequest,
@@ -374,6 +382,18 @@ fn build_router_full(
         .route("/api/sequence", post(handle_post_sequence))
         .route("/api/measure", post(handle_measure_geometry))
         .route("/api/analyze/superpose", post(handle_analyze_superpose))
+        .route("/api/analyze/mutate-residue", post(handle_mutate_residue))
+        .route("/api/analyze/alanine-scan", post(handle_alanine_scan))
+        .route("/api/analyze/pockets", post(handle_discover_pockets))
+        .route("/api/analyze/medchem", post(handle_analyze_medchem))
+        .route("/api/analyze/rgroup", post(handle_mutate_ligand_rgroup))
+        .route("/api/analyze/pharmacophore/extract", post(handle_extract_pharmacophore))
+        .route("/api/analyze/pharmacophore/screen", post(handle_screen_pharmacophore))
+        .route("/api/online/structure", post(handle_fetch_online_structure))
+        .route("/api/online/ligand", post(handle_fetch_online_ligand))
+        .route("/api/online/chembl", post(handle_search_chembl_actives))
+        .route("/api/md/cryptic-pockets", post(handle_md_cryptic_pockets))
+        .route("/api/md/ensemble-export", post(handle_md_ensemble_export))
         .route("/api/analyze/compare-poses", post(handle_analyze_compare_poses))
         .route("/api/surface/mesh", post(handle_surface_mesh))
         .route("/api/md/open", post(handle_md_open))
@@ -984,6 +1004,282 @@ async fn handle_analyze_superpose(
                 error: StructuredError {
                     code: KiteErrorCode::InternalError,
                     message: format!("Superpose worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_mutate_residue(
+    State(state): State<DaemonState>,
+    Json(req): Json<PointMutationRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.mutate_residue(&req)).await {
+        Ok(Ok(res)) => Json::<PointMutationReport>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("Point mutation worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_alanine_scan(
+    State(state): State<DaemonState>,
+    Json(req): Json<AlanineScanRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.run_alanine_scan(&req)).await {
+        Ok(Ok(res)) => Json::<AlanineScanReport>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("Alanine scan worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_discover_pockets(
+    State(state): State<DaemonState>,
+    Json(req): Json<PocketDiscoveryRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.discover_pockets(&req)).await {
+        Ok(Ok(res)) => Json::<PocketDiscoveryReport>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("Pocket discovery worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_analyze_medchem(
+    State(state): State<DaemonState>,
+    Json(req): Json<MedChemAnalyzeRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.analyze_medchem(&req)).await {
+        Ok(Ok(res)) => Json::<MedChemAnalyzeReport>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("MedChem worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_mutate_ligand_rgroup(
+    State(state): State<DaemonState>,
+    Json(req): Json<RGroupMutateRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.mutate_ligand_rgroup(&req)).await {
+        Ok(Ok(res)) => Json::<RGroupDesignReport>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("R-Group worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_md_cryptic_pockets(
+    State(state): State<DaemonState>,
+    Json(req): Json<MdCrypticPocketRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.track_md_cryptic_pockets(&req)).await {
+        Ok(Ok(res)) => Json::<MdCrypticPocketReport>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("MD cryptic pocket worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_md_ensemble_export(
+    State(state): State<DaemonState>,
+    Json(req): Json<MdEnsembleExportRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.export_md_medoids_to_ensemble(&req)).await {
+        Ok(Ok(res)) => Json::<MdEnsembleExportReport>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("MD ensemble export worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_extract_pharmacophore(
+    State(state): State<DaemonState>,
+    Json(req): Json<PharmacophoreExtractRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.extract_pharmacophore(&req)).await {
+        Ok(Ok(res)) => Json::<PharmacophoreModel>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("Pharmacophore extract worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_screen_pharmacophore(
+    State(state): State<DaemonState>,
+    Json(req): Json<PharmacophoreScreenRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.screen_pharmacophore_library(&req)).await {
+        Ok(Ok(res)) => Json::<PharmacophoreScreenReport>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("Pharmacophore screen worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_fetch_online_structure(
+    State(state): State<DaemonState>,
+    Json(req): Json<OnlineStructureFetchRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.fetch_online_structure(&req)).await {
+        Ok(Ok(res)) => Json::<OnlineStructureFetchReport>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("Online structure fetch worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_fetch_online_ligand(
+    State(state): State<DaemonState>,
+    Json(req): Json<OnlineLigandFetchRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.fetch_online_ligand(&req)).await {
+        Ok(Ok(res)) => Json::<OnlineLigandFetchReport>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("Online ligand fetch worker join error: {err}"),
+                    field: None,
+                    detail: None,
+                },
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_search_chembl_actives(
+    State(state): State<DaemonState>,
+    Json(req): Json<ChemblTargetSearchRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.search_chembl_target_actives(&req)).await {
+        Ok(Ok(res)) => Json::<ChemblBioactivityReport>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponseBody {
+                error: StructuredError {
+                    code: KiteErrorCode::InternalError,
+                    message: format!("ChEMBL search worker join error: {err}"),
                     field: None,
                     detail: None,
                 },

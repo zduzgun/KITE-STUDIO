@@ -48,6 +48,17 @@ pub enum SurfaceCarveMode {
     Preset,
 }
 
+/// Per-vertex scalar property field baked into the watertight surface `MeshChunk`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SurfaceScalarField {
+    #[default]
+    Sasa,
+    Electrostatic,
+    Lipophilicity,
+    Plddt,
+}
+
 /// Request payload for pure-Rust molecular surface & Shrake-Rupley SASA computation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MolecularSurfaceRequest {
@@ -56,6 +67,8 @@ pub struct MolecularSurfaceRequest {
     pub scope: SurfaceScope,
     #[serde(default)]
     pub mode: SurfaceMode,
+    #[serde(default)]
+    pub scalar_field: SurfaceScalarField,
     #[serde(default = "default_surface_probe")]
     pub probe_radius: f32,
     #[serde(default = "default_surface_resolution")]
@@ -96,6 +109,7 @@ impl Default for MolecularSurfaceRequest {
             complex_id: String::new(),
             scope: SurfaceScope::Receptor,
             mode: SurfaceMode::Ses,
+            scalar_field: SurfaceScalarField::Sasa,
             probe_radius: default_surface_probe(),
             resolution: default_surface_resolution(),
             chains: None,

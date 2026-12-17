@@ -2401,7 +2401,10 @@ export class StudioEngine {
           bundle.cfg.carveMode === 'pocket_window')
     );
     const carveMode = sliceSpec ? 'none' : (useCarve ? 'preset' : 'none');
-    const useSasaUv = appearance?.components?.surface?.colorMode === 'sasa';
+    const surfColorMode = appearance?.components?.surface?.colorMode || 'chain';
+    const isScalarFieldMode = ['sasa', 'electrostatic', 'lipophilicity', 'plddt'].includes(surfColorMode);
+    const scalarField = isScalarFieldMode ? surfColorMode : 'sasa';
+    const useSasaUv = isScalarFieldMode;
     const aoStrength = useSasaUv
       ? 0
       : Math.round(Math.min(1, Math.max(0, Number(appearance?.ambientOcclusion ?? 0.72))) * 100) / 100;
@@ -2413,7 +2416,7 @@ export class StudioEngine {
     const sliceKeyPart = sliceSpec ? `|sl:${sliceSpec.cacheTag}` : '';
     const exclKeyPart = ro.hidden.length > 0 ? `|ex:${ro.hidden.join(',')}` : '';
     const aoKeyPart = aoStrength > 0.005 ? `|ao:${aoStrength.toFixed(2)}` : '|ao:0';
-    const cacheKey = `${mode}|${qual.id}|s${smoothPasses}|${probeRadius.toFixed(2)}|${carveMode}|${useSasaUv ? 'sasa' : 'planar'}|${poseKey}${sliceKeyPart}${exclKeyPart}${aoKeyPart}`;
+    const cacheKey = `${mode}|${qual.id}|s${smoothPasses}|${probeRadius.toFixed(2)}|${carveMode}|${useSasaUv ? scalarField : 'planar'}|${poseKey}${sliceKeyPart}${exclKeyPart}${aoKeyPart}`;
 
     const cached = bundle.surfaceCache.get(cacheKey);
     if (cached) {
@@ -2428,6 +2431,7 @@ export class StudioEngine {
         const chunk = await this._surfaceProvider({
           complex_id: bundle.complexKey,
           mode,
+          scalar_field: scalarField,
           probe_radius: probeRadius,
           resolution: qual.resolution,
           chains: useCarve && bundle.cfg?.surfaceChainFilter?.length ? bundle.cfg.surfaceChainFilter : null,
@@ -3914,7 +3918,7 @@ export class StudioEngine {
         });
         const hasAoColors = Boolean(
           surfaceGeo.getAttribute('color') &&
-            comp.surface.colorMode !== 'sasa' &&
+            !['sasa', 'electrostatic', 'lipophilicity', 'plddt'].includes(comp.surface.colorMode) &&
             comp.surface.material !== 'frosted-glass'
         );
         if (hasAoColors) {

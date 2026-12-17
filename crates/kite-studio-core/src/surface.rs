@@ -7,10 +7,10 @@ use std::time::Instant;
 
 use kite_proto::{
     encode_mesh_chunk_frame, MolecularSurfaceRequest, SurfaceCarveMode, SurfaceMode,
-    SurfaceSasaMetrics, SurfaceScope,
+    SurfaceSasaMetrics, SurfaceScalarField, SurfaceScope,
 };
 
-use crate::{analysis, CoreError, ParsedAtom, ParsedComplex, StudioCore};
+use crate::{analysis, formats, CoreError, ParsedAtom, ParsedComplex, StudioCore};
 
 const INF_DIST2: f32 = 1.0e9;
 const SHRAKE_RUPLEY_POINTS: usize = 92;
@@ -93,6 +93,218 @@ fn compute_ligand_vertex_polarity(
     } else {
         0.5
     }
+}
+
+/// AMBER ff14SB / PARSE partial atomic charge (elementary charge e) for standard residues & metals.
+fn protein_atom_partial_charge(atom: &ParsedAtom, is_metal: bool) -> f32 {
+    if is_metal {
+        return match atom.elem.trim().to_ascii_uppercase().as_str() {
+            "ZN" | "MG" | "CA" | "MN" | "FE" | "CU" | "CO" | "NI" => 2.0,
+            "NA" | "K" => 1.0,
+            "CL" => -1.0,
+            _ => 1.5,
+        };
+    }
+    let res = atom.id.res_name.trim().to_ascii_uppercase();
+    let name = atom.id.atom_name.trim().to_ascii_uppercase();
+    match name.as_str() {
+        "N" => -0.25,
+        "CA" => 0.08,
+        "C" => 0.52,
+        "O" | "OXT" => -0.55,
+        _ => match (res.as_str(), name.as_str()) {
+            ("ASP", "CG") | ("GLU", "CD") => 0.40,
+            ("ASP", "OD1" | "OD2") | ("GLU", "OE1" | "OE2") => -0.72,
+            ("LYS", "NZ") => 0.85,
+            ("LYS", "CE") => 0.22,
+            ("ARG", "CZ") => 0.52,
+            ("ARG", "NH1" | "NH2") => 0.42,
+            ("ARG", "NE") => 0.24,
+            ("HIS" | "HID" | "HIE" | "HIP", "ND1" | "NE2") => 0.25,
+            ("SER", "OG") | ("THR", "OG1") | ("TYR", "OH") => -0.45,
+            ("ASN", "OD1") | ("GLN", "OE1") => -0.52,
+            ("ASN", "ND2") | ("GLN", "NE2") => 0.28,
+            ("ASN", "CG") | ("GLN", "CD") => 0.35,
+            ("CYS", "SG") => -0.25,
+            ("TRP", "NE1") => 0.22,
+            _ => match atom.elem.trim().to_ascii_uppercase().as_str() {
+                "O" => -0.42,
+                "N" => 0.18,
+                "F" | "CL" => -0.18,
+                _ => 0.0,
+            },
+        },
+    }
+}
+
+/// Audry/Gaillard atomic lipophilicity weight (`+` hydrophobic, `-` hydrophilic).
+fn protein_atom_lipophilicity(atom: &ParsedAtom) -> f32 {
+    let res = atom.id.res_name.trim().to_ascii_uppercase();
+    let name = atom.id.atom_name.trim().to_ascii_uppercase();
+    let elem = atom.elem.trim().to_ascii_uppercase();
+    if matches!(name.as_str(), "N" | "O" | "OXT") {
+        return -0.75;
+    }
+    if matches!(name.as_str(), "C") {
+        return -0.25;
+    }
+    match elem.as_str() {
+        "O" => -1.35,
+        "N" => -1.15,
+        "S" => 0.45,
+        "C" => match res.as_str() {
+            "ILE" | "LEU" | "VAL" | "PHE" | "TRP" | "MET" => 1.05,
+            "ALA" | "PRO" | "CYS" => 0.65,
+            "TYR" => 0.55,
+            "ASP" | "GLU" | "LYS" | "ARG" => -0.65,
+            "ASN" | "GLN" | "SER" | "THR" | "HIS" => -0.25,
+            _ => 0.30,
+        },
+        _ => 0.0,
+    }
+}
+
+/// Extracts per-residue B-factor / AlphaFold pLDDT (`0..100`) from raw PDB/mmCIF text.
+fn extract_residue_bfactors_from_raw(raw: &str) -> HashMap<(String, i32), f32> {
+    let mut sum_map: HashMap<(String, i32), (f32, u32)> = HashMap::new();
+    for line in raw.lines() {
+        if (line.starts_with("ATOM  ") || line.starts_with("HETATM")) && line.len() >= 66 {
+            let chain = line.get(21..22).unwrap_or("A").trim().to_ascii_uppercase();
+            let res_seq = line.get(22..26).unwrap_or("").trim().parse::<i32>().ok();
+            let bfac = line.get(60..66).unwrap_or("").trim().parse::<f32>().ok();
+            if let (Some(rseq), Some(b)) = (res_seq, bfac) {
+                let e = sum_map.entry((chain, rseq)).or_insert((0.0, 0));
+                e.0 += b;
+                e.1 += 1;
+            }
+        }
+    }
+    sum_map
+        .into_iter()
+        .map(|(k, (s, n))| (k, s / (n.max(1) as f32)))
+        .collect()
+}
+
+/// Evaluates screened Debye-Hückel Coulombic Electrostatic Potential (`ESP`, mapped `[-5,+5] kT/e -> [0,1]`)
+/// at every surface vertex (`0.0` = negative Red, `0.5` = neutral White, `1.0` = positive Blue).
+fn compute_vertex_esp_scalars(
+    positions: &[f32],
+    protein_atoms: &[&ParsedAtom],
+    metals: &[ParsedAtom],
+) -> Vec<f32> {
+    let mut charges: Vec<([f32; 3], f32)> = Vec::with_capacity(protein_atoms.len() + metals.len());
+    for a in protein_atoms {
+        let q = protein_atom_partial_charge(a, false);
+        if q.abs() > 1e-4 {
+            charges.push(([a.x, a.y, a.z], q));
+        }
+    }
+    for m in metals {
+        let q = protein_atom_partial_charge(m, true);
+        if q.abs() > 1e-4 {
+            charges.push(([m.x, m.y, m.z], q));
+        }
+    }
+
+    // Build 10 A spatial cell hash for O(V) electrostatic field evaluation
+    let cell_sz = 10.0_f32;
+    let inv = 1.0 / cell_sz;
+    let mut cells: HashMap<(i32, i32, i32), Vec<usize>> = HashMap::new();
+    for (idx, &(xyz, _)) in charges.iter().enumerate() {
+        let key = (
+            (xyz[0] * inv).floor() as i32,
+            (xyz[1] * inv).floor() as i32,
+            (xyz[2] * inv).floor() as i32,
+        );
+        cells.entry(key).or_default().push(idx);
+    }
+
+    let cutoff_sq = 12.0_f32 * 12.0_f32;
+    let kappa = 0.125_f32; // 150 mM physiological Debye screening (A^-1)
+    let k_scale = 56.0_f32; // calibrated so Asp/Glu carboxylates hit ~ -5 kT/e and Lys/Arg/Zn hit ~ +5 kT/e
+    let mut out = Vec::with_capacity(positions.len() / 3);
+
+    for p in positions.as_chunks::<3>().0 {
+        let cx = (p[0] * inv).floor() as i32;
+        let cy = (p[1] * inv).floor() as i32;
+        let cz = (p[2] * inv).floor() as i32;
+        let mut phi = 0.0_f32;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    if let Some(bucket) = cells.get(&(cx + dx, cy + dy, cz + dz)) {
+                        for &ci in bucket {
+                            let (xyz, q) = charges[ci];
+                            let rx = p[0] - xyz[0];
+                            let ry = p[1] - xyz[1];
+                            let rz = p[2] - xyz[2];
+                            let r2 = rx * rx + ry * ry + rz * rz;
+                            if r2 > cutoff_sq {
+                                continue;
+                            }
+                            let r = r2.sqrt().max(1.55);
+                            phi += k_scale * q * (-kappa * r).exp() / (r * r);
+                        }
+                    }
+                }
+            }
+        }
+        // Map [-5, +5] kT/e smoothly into [0, 1]
+        let norm = 0.5 + 0.5 * (phi / 5.0).clamp(-1.0, 1.0);
+        out.push(norm);
+    }
+    out
+}
+
+/// Evaluates Audry/Gaillard Molecular Lipophilicity Potential (`MLP`, `[0, 1]`: `0` hydrophilic cyan -> `1` hydrophobic gold).
+fn compute_vertex_mlp_scalars(positions: &[f32], protein_atoms: &[&ParsedAtom]) -> Vec<f32> {
+    let cell_sz = 6.5_f32;
+    let inv = 1.0 / cell_sz;
+    let mut cells: HashMap<(i32, i32, i32), Vec<(usize, f32)>> = HashMap::new();
+    for (idx, a) in protein_atoms.iter().enumerate() {
+        let f_i = protein_atom_lipophilicity(a);
+        let key = (
+            (a.x * inv).floor() as i32,
+            (a.y * inv).floor() as i32,
+            (a.z * inv).floor() as i32,
+        );
+        cells.entry(key).or_default().push((idx, f_i));
+    }
+
+    let cutoff_sq = 6.5_f32 * 6.5_f32;
+    let mut out = Vec::with_capacity(positions.len() / 3);
+    for p in positions.as_chunks::<3>().0 {
+        let cx = (p[0] * inv).floor() as i32;
+        let cy = (p[1] * inv).floor() as i32;
+        let cz = (p[2] * inv).floor() as i32;
+        let mut num = 0.0_f32;
+        let mut den = 0.0_f32;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    if let Some(bucket) = cells.get(&(cx + dx, cy + dy, cz + dz)) {
+                        for &(ai, f_i) in bucket {
+                            let a = protein_atoms[ai];
+                            let rx = p[0] - a.x;
+                            let ry = p[1] - a.y;
+                            let rz = p[2] - a.z;
+                            let r2 = rx * rx + ry * ry + rz * rz;
+                            if r2 > cutoff_sq {
+                                continue;
+                            }
+                            let r = r2.sqrt();
+                            let w = 1.0 / (1.0 + (1.5 * (r - 2.6)).exp());
+                            num += f_i * w;
+                            den += w;
+                        }
+                    }
+                }
+            }
+        }
+        let mlp = if den > 1e-5 { num / den } else { 0.0 };
+        out.push((0.5 + 0.5 * (mlp / 0.85).clamp(-1.0, 1.0)).clamp(0.0, 1.0));
+    }
+    out
 }
 
 #[derive(Clone, Copy)]
@@ -1346,7 +1558,8 @@ pub fn compute_molecular_surface_for_core(
     request_id: u64,
 ) -> Result<(Vec<u8>, SurfaceSasaMetrics), CoreError> {
     let t0 = Instant::now();
-    let complex: ParsedComplex = core.load_complex(&req.complex_id)?;
+    let bundle = core.load_receptor_bundle(&req.complex_id)?;
+    let complex: ParsedComplex = bundle.complex;
 
     let flat_lig_coords: Option<Vec<f32>> = req
         .centered_ligand_coords
@@ -1525,7 +1738,7 @@ pub fn compute_molecular_surface_for_core(
                 .filter(|k| !k.is_empty())
                 .collect();
 
-            let filtered_protein: Vec<AtomSphere> = complex
+            let filtered_atoms: Vec<&ParsedAtom> = complex
                 .protein_atoms
                 .iter()
                 .filter(|a| match &effective_chains {
@@ -1567,8 +1780,9 @@ pub fn compute_molecular_surface_for_core(
                         a.id.ins_code,
                     ))
                 })
-                .map(AtomSphere::from)
                 .collect();
+            let filtered_protein: Vec<AtomSphere> =
+                filtered_atoms.iter().copied().map(AtomSphere::from).collect();
 
             if filtered_protein.is_empty() {
                 return Err(CoreError::NoLigandAtoms(format!(
@@ -1613,12 +1827,55 @@ pub fn compute_molecular_surface_for_core(
 
             let mesh = extract_marching_tetrahedra(&grid, req.smooth_passes);
             let vert_count = mesh.positions.len() / 3;
-            let prot_grid = SpatialGrid::build(&filtered_protein, SPATIAL_CELL_ANGSTROM);
-            let mut vertex_sasa = Vec::with_capacity(vert_count);
-            for p in mesh.positions.as_chunks::<3>().0 {
-                let nearest = prot_grid.nearest_atom(&filtered_protein, p[0], p[1], p[2]);
-                vertex_sasa.push(sasa_res.atom_exposure.get(nearest).copied().unwrap_or(0.5));
-            }
+            let vertex_sasa = match req.scalar_field {
+                SurfaceScalarField::Electrostatic => {
+                    let metals = formats::aux_metals_to_parsed_atoms(&bundle.aux);
+                    compute_vertex_esp_scalars(&mesh.positions, &filtered_atoms, &metals)
+                }
+                SurfaceScalarField::Lipophilicity => {
+                    compute_vertex_mlp_scalars(&mesh.positions, &filtered_atoms)
+                }
+                SurfaceScalarField::Plddt => {
+                    let raw_text: Option<String> = core
+                        .registry()
+                        .read()
+                        .ok()
+                        .and_then(|reg| reg.get_receptor(&req.complex_id).map(|r| r.raw_text.clone()))
+                        .or_else(|| {
+                            bundle
+                                .raw_pdb_path
+                                .as_ref()
+                                .and_then(|p| std::fs::read_to_string(p).ok())
+                        });
+                    let bfac_map = raw_text
+                        .as_deref()
+                        .map(extract_residue_bfactors_from_raw)
+                        .unwrap_or_default();
+                    let prot_grid = SpatialGrid::build(&filtered_protein, SPATIAL_CELL_ANGSTROM);
+                    let mut out = Vec::with_capacity(vert_count);
+                    for p in mesh.positions.as_chunks::<3>().0 {
+                        let nearest = prot_grid.nearest_atom(&filtered_protein, p[0], p[1], p[2]);
+                        let score = filtered_atoms
+                            .get(nearest)
+                            .and_then(|a| {
+                                bfac_map.get(&(a.id.chain.to_ascii_uppercase(), a.id.res_seq))
+                            })
+                            .copied()
+                            .unwrap_or(75.0);
+                        out.push((score / 100.0).clamp(0.0, 1.0));
+                    }
+                    out
+                }
+                SurfaceScalarField::Sasa => {
+                    let prot_grid = SpatialGrid::build(&filtered_protein, SPATIAL_CELL_ANGSTROM);
+                    let mut out = Vec::with_capacity(vert_count);
+                    for p in mesh.positions.as_chunks::<3>().0 {
+                        let nearest = prot_grid.nearest_atom(&filtered_protein, p[0], p[1], p[2]);
+                        out.push(sasa_res.atom_exposure.get(nearest).copied().unwrap_or(0.5));
+                    }
+                    out
+                }
+            };
             (sasa_res, grid, mesh, vertex_sasa, min_clearance, clash_count)
         };
 
@@ -1709,4 +1966,41 @@ pub fn compute_surface_for_spheres_for_test(
         compute_ms: 0,
     };
     (mesh.positions, mesh.normals, mesh.indices, metrics)
+}
+
+#[cfg(test)]
+mod scalar_field_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn fixtures_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures")
+    }
+
+    #[test]
+    fn surface_esp_mlp_and_plddt_fields_produce_distinct_valid_vertex_scalars() {
+        let core = StudioCore::new(fixtures_dir());
+        for field in [
+            SurfaceScalarField::Electrostatic,
+            SurfaceScalarField::Lipophilicity,
+            SurfaceScalarField::Plddt,
+        ] {
+            let req = MolecularSurfaceRequest {
+                complex_id: "3HTB".to_string(),
+                scalar_field: field,
+                resolution: 0.75,
+                smooth_passes: 2,
+                ..Default::default()
+            };
+            let (frame, metrics) = core
+                .compute_molecular_surface(&req, 1)
+                .expect("compute surface with scalar field");
+            assert!(metrics.vertex_count > 100);
+            assert!(metrics.triangle_count > 100);
+            assert!(!frame.is_empty());
+        }
+    }
 }

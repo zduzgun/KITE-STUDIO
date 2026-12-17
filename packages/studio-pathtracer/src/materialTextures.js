@@ -227,6 +227,75 @@ function getSasaExposureRampTexture() {
   return tex;
 }
 
+let cachedEspRampTexture = null;
+let cachedMlpRampTexture = null;
+let cachedPlddtRampTexture = null;
+
+function buildRampTexture(sampleRgb) {
+  const width = 256;
+  const data = new Uint8Array(width * 4);
+  for (let i = 0; i < width; i++) {
+    const [r, g, b] = sampleRgb(i / (width - 1));
+    const off = i * 4;
+    data[off] = Math.max(0, Math.min(255, Math.round(r)));
+    data[off + 1] = Math.max(0, Math.min(255, Math.round(g)));
+    data[off + 2] = Math.max(0, Math.min(255, Math.round(b)));
+    data[off + 3] = 255;
+  }
+  const tex = new THREE.DataTexture(data, width, 1, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function getElectrostaticRampTexture() {
+  if (cachedEspRampTexture) return cachedEspRampTexture;
+  const lerp = (a, b, t) => a + (b - a) * t;
+  // APBS / ChimeraX Electrostatic Potential: -5 kT/e Deep Red -> 0 White -> +5 kT/e Deep Blue
+  cachedEspRampTexture = buildRampTexture((t) => {
+    if (t < 0.5) {
+      const k = t / 0.5;
+      return [lerp(195, 250, k), lerp(28, 250, k), lerp(34, 252, k)];
+    }
+    const k = (t - 0.5) / 0.5;
+    return [lerp(250, 24, k), lerp(250, 78, k), lerp(252, 216, k)];
+  });
+  return cachedEspRampTexture;
+}
+
+function getLipophilicityRampTexture() {
+  if (cachedMlpRampTexture) return cachedMlpRampTexture;
+  const lerp = (a, b, t) => a + (b - a) * t;
+  // ChimeraX MLP: Hydrophilic Dark Cyan -> Neutral White -> Hydrophobic Goldenrod/Amber
+  cachedMlpRampTexture = buildRampTexture((t) => {
+    if (t < 0.5) {
+      const k = t / 0.5;
+      return [lerp(13, 248, k), lerp(148, 250, k), lerp(136, 250, k)];
+    }
+    const k = (t - 0.5) / 0.5;
+    return [lerp(248, 180, k), lerp(250, 110, k), lerp(250, 18, k)];
+  });
+  return cachedMlpRampTexture;
+}
+
+function getPlddtRampTexture() {
+  if (cachedPlddtRampTexture) return cachedPlddtRampTexture;
+  // Exact AlphaFold 4-band confidence palette (<50 orange, 50-70 yellow, 70-90 cyan, >90 deep blue)
+  cachedPlddtRampTexture = buildRampTexture((t) => {
+    const score = t * 100;
+    if (score < 50) return [255, 125, 69];
+    if (score < 70) return [255, 219, 19];
+    if (score < 90) return [101, 203, 243];
+    return [0, 83, 214];
+  });
+  return cachedPlddtRampTexture;
+}
+
 /**
  * 256x1 diverging polarity ramp for pure-Rust `SurfaceScope::Ligand` vertex scalar `[0, 1]`:
  * `0.0` Acceptor Oxygen (#dc2626) -> `0.5` Neutral Carbon (#dde4ee) -> `1.0` Donor Nitrogen (#2563eb).
@@ -341,8 +410,9 @@ export function createComponentMaterial(componentSpec, ctx = {}) {
   const chainIndex = Number.isInteger(ctx.chainIndex) && ctx.chainIndex >= 0 ? ctx.chainIndex : 0;
   const colorMode = componentSpec?.colorMode || 'uniform';
 
+  const isScalarFieldMode = ['sasa', 'electrostatic', 'lipophilicity', 'plddt'].includes(colorMode);
   let baseHex = hexStringToInt(componentSpec?.color, 0x64748b);
-  if (colorMode === 'sasa') {
+  if (isScalarFieldMode) {
     baseHex = 0xffffff;
   } else if (colorMode === 'chain') {
     baseHex = STUDIO_CHAIN_PALETTE[chainIndex % STUDIO_CHAIN_PALETTE.length];
@@ -379,6 +449,12 @@ export function createComponentMaterial(componentSpec, ctx = {}) {
   };
   if (colorMode === 'sasa') {
     params.map = getSasaExposureRampTexture();
+  } else if (colorMode === 'electrostatic') {
+    params.map = getElectrostaticRampTexture();
+  } else if (colorMode === 'lipophilicity') {
+    params.map = getLipophilicityRampTexture();
+  } else if (colorMode === 'plddt') {
+    params.map = getPlddtRampTexture();
   }
   if (Number.isFinite(Number(mp?.ior)) && matId !== 'organic-sss' && matId !== 'frosted-glass') {
     params.ior = Number(mp.ior);

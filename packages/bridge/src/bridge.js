@@ -122,6 +122,54 @@ export class KiteBridge {
     return this.transport.superposeComplexes(req);
   }
 
+  mutateResidue(req) {
+    return this.transport.mutateResidue(req);
+  }
+
+  runAlanineScan(req) {
+    return this.transport.runAlanineScan(req);
+  }
+
+  discoverPockets(req) {
+    return this.transport.discoverPockets(req);
+  }
+
+  trackMdCrypticPockets(req) {
+    return this.transport.trackMdCrypticPockets(req);
+  }
+
+  analyzeMedchem(req) {
+    return this.transport.analyzeMedchem(req);
+  }
+
+  mutateLigandRgroup(req) {
+    return this.transport.mutateLigandRgroup(req);
+  }
+
+  exportMdMedoidsToEnsemble(req) {
+    return this.transport.exportMdMedoidsToEnsemble(req);
+  }
+
+  extractPharmacophore(req) {
+    return this.transport.extractPharmacophore(req);
+  }
+
+  screenPharmacophoreLibrary(req) {
+    return this.transport.screenPharmacophoreLibrary(req);
+  }
+
+  fetchOnlineStructure(req) {
+    return this.transport.fetchOnlineStructure(req);
+  }
+
+  fetchOnlineLigand(req) {
+    return this.transport.fetchOnlineLigand(req);
+  }
+
+  searchChemblActives(req) {
+    return this.transport.searchChemblActives(req);
+  }
+
   computeMolecularSurface(req) {
     return this.transport.computeMolecularSurface?.(req) ?? Promise.resolve(null);
   }

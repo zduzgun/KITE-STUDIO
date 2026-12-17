@@ -329,7 +329,11 @@ export const SCENE_COMPONENT_IDS = Object.freeze([
 
 export const SCENE_COMPONENT_META = Object.freeze({
   cartoon: { id: 'cartoon', label: 'Protein Cartoon', allowColorModes: ['chain', 'uniform'] },
-  surface: { id: 'surface', label: 'Molecular Surface', allowColorModes: ['chain', 'uniform', 'sasa'] },
+  surface: {
+    id: 'surface',
+    label: 'Molecular Surface',
+    allowColorModes: ['chain', 'uniform', 'sasa', 'electrostatic', 'lipophilicity', 'plddt'],
+  },
   pocket: { id: 'pocket', label: 'Pocket Residues', allowColorModes: ['cpk', 'uniform'] },
   ligand: { id: 'ligand', label: 'Ligand', allowColorModes: ['cpk', 'uniform'] },
   crystalLigand: { id: 'crystalLigand', label: 'Crystal Ligand', allowColorModes: ['cpk', 'uniform'] },

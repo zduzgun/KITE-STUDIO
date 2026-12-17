@@ -10,6 +10,11 @@ pub mod compare;
 pub mod diagram2d;
 pub mod export;
 pub mod formats;
+pub mod medchem;
+pub mod mutation;
+pub mod online_hub;
+pub mod pharmacophore;
+pub mod pockets;
 pub mod project;
 pub mod registry;
 pub(crate) mod runtime;
@@ -30,21 +35,28 @@ use kite_md::{
     parse_thermodynamics_file, MdError, MdSession,
 };
 use kite_proto::{
-    encode_frame, encode_pose_frame, fnv1a32, ApexCalibrateRequest, ApexCalibrationReport,
+    encode_frame, encode_pose_frame, fnv1a32, AlanineScanReport, AlanineScanRequest,
+    ApexCalibrateRequest, ApexCalibrationReport,
     ApexCiteRequest, ApexCiteResponse, ApexDoctorReport, ApexDoctorRequest, ApexLicensesRequest,
     ApexLicensesResponse, ApexScoreMode, ApexScoreReport, ApexScoreRequest, ApexTypeRawReport,
     ApexTypeRawRequest, ApexVerifyScoresReport, ApexVerifyScoresRequest, BatchDockingReport,
-    BatchDockingSpec, BatchExportFormat, BatchProgressEvent, ComplexSequenceReport, ComplexSummary,
+    BatchDockingSpec, BatchExportFormat, BatchProgressEvent, ChemblBioactivityReport,
+    ChemblTargetSearchRequest, ComplexSequenceReport, ComplexSummary,
     DockingCapabilities, DockingJobResult, DockingJobSpec, DockingProgressEvent, FrameKind,
     GridBox, InteractionDiagram2dReport, InteractionKind, InteractionRow, KiteErrorCode,
     LigandLibraryItem, MdAlignMode, MdAnalysisReport, MdAnalyzeRequest, MdBindingEnergyReport,
     MdBindingEnergyRequest, MdBindingScoreEngine, MdComparisonReport, MdComparisonRequest,
-    MdExportKind, MdGeometrySeriesReport, MdGeometrySeriesRequest, MdOpenRequest, MdSessionSummary,
+    MdCrypticPocketReport, MdCrypticPocketRequest, MdEnsembleExportReport,
+    MdEnsembleExportRequest, MdExportKind, MdGeometrySeriesReport, MdGeometrySeriesRequest, MdOpenRequest, MdSessionSummary,
     MdThermodynamicsReport, MdThermodynamicsRequest, MdUploadRequest, MeasureGeometryRequest,
-    MeasurementResult,
+    MeasurementResult, MedChemAnalyzeReport, MedChemAnalyzeRequest,
     MolecularSurfaceRequest, MultiProteinBatchProgressEvent, MultiProteinBatchReport,
-    MultiProteinBatchSpec, PosePayload, PrepConfig, ProvenanceActor, ProvenanceEntry,
-    ReceptorFormat, ReceptorPrepReport, ResolvedMatrixPlan, RuntimeManifest, StructuredError,
+    MultiProteinBatchSpec, OnlineLigandFetchReport, OnlineLigandFetchRequest,
+    OnlineStructureFetchReport, OnlineStructureFetchRequest, PharmacophoreExtractRequest, PharmacophoreModel,
+    PharmacophoreScreenReport, PharmacophoreScreenRequest, PocketDiscoveryReport, PocketDiscoveryRequest, PointMutationReport,
+    PointMutationRequest, PosePayload, PrepConfig, ProvenanceActor, ProvenanceEntry,
+    ReceptorFormat, ReceptorPrepReport, ResolvedMatrixPlan, RGroupDesignReport,
+    RGroupMutateRequest, RuntimeManifest, StructuredError,
     SuperposeRequest,
     SuperposeResult, SurfaceSasaMetrics, UploadLigandsRequest, UploadLigandsResponse,
     UploadReceptorRequest, UploadedReceptorResponse, PROTOCOL_VERSION,
@@ -1251,6 +1263,105 @@ impl StudioCore {
             &metals,
             centered_ligand_coords,
         ))
+    }
+
+    /// Runs an in-silico point mutation with Dunbrack/Lovell rotamer packing and Vina empirical ΔΔG scoring.
+    pub fn mutate_residue(
+        &self,
+        req: &PointMutationRequest,
+    ) -> Result<PointMutationReport, CoreError> {
+        mutation::run_point_mutation(self, req)
+    }
+
+    /// Runs automated binding-pocket Alanine (or custom target AA) hotspot scanning.
+    pub fn run_alanine_scan(
+        &self,
+        req: &AlanineScanRequest,
+    ) -> Result<AlanineScanReport, CoreError> {
+        mutation::run_alanine_scan(self, req)
+    }
+
+    /// Discovers binding pockets and buried cryptic cavities with SiteMap/fpocket druggability scoring.
+    pub fn discover_pockets(
+        &self,
+        req: &PocketDiscoveryRequest,
+    ) -> Result<PocketDiscoveryReport, CoreError> {
+        pockets::discover_pockets(self, req)
+    }
+
+    /// Tracks cryptic and allosteric pocket volume/druggability opening across an MD trajectory.
+    pub fn track_md_cryptic_pockets(
+        &self,
+        req: &MdCrypticPocketRequest,
+    ) -> Result<MdCrypticPocketReport, CoreError> {
+        pockets::track_md_cryptic_pockets(self, req)
+    }
+
+    /// Computes pure-Rust physicochemical/ADMET descriptors (MW, cLogP, TPSA, QED, CNS-MPO, PAINS)
+    /// and detects 3D pocket growth vectors on the active bound ligand.
+    pub fn analyze_medchem(
+        &self,
+        req: &MedChemAnalyzeRequest,
+    ) -> Result<MedChemAnalyzeReport, CoreError> {
+        medchem::analyze_medchem(self, req)
+    }
+
+    /// Attaches a 3D med-chem R-group substituent (or sweeps all 16) inside the binding pocket
+    /// with dihedral clash minimization and instant Vina ΔΔG / ADMET diff.
+    pub fn mutate_ligand_rgroup(
+        &self,
+        req: &RGroupMutateRequest,
+    ) -> Result<RGroupDesignReport, CoreError> {
+        medchem::mutate_ligand_rgroup(self, req)
+    }
+
+    /// Exports top GROMOS cluster medoids (or uniform MD snapshots) as aligned receptor conformations
+    /// ready for Tab 1 Multi-Protein Matrix Ensemble Docking.
+    pub fn export_md_medoids_to_ensemble(
+        &self,
+        req: &MdEnsembleExportRequest,
+    ) -> Result<MdEnsembleExportReport, CoreError> {
+        pharmacophore::export_md_medoids_to_ensemble(self, req)
+    }
+
+    /// Extracts a 3D interaction-weighted or MD-dynamic pharmacophore model.
+    pub fn extract_pharmacophore(
+        &self,
+        req: &PharmacophoreExtractRequest,
+    ) -> Result<PharmacophoreModel, CoreError> {
+        pharmacophore::extract_pharmacophore(self, req)
+    }
+
+    /// Screens the active session ligand library against a 3D pharmacophore model in milliseconds.
+    pub fn screen_pharmacophore_library(
+        &self,
+        req: &PharmacophoreScreenRequest,
+    ) -> Result<PharmacophoreScreenReport, CoreError> {
+        pharmacophore::screen_pharmacophore_library(self, req)
+    }
+
+    /// Fetches a protein structure from RCSB PDB or AlphaFold DB into the active session registry.
+    pub fn fetch_online_structure(
+        &self,
+        req: &OnlineStructureFetchRequest,
+    ) -> Result<OnlineStructureFetchReport, CoreError> {
+        online_hub::fetch_online_structure(self, req)
+    }
+
+    /// Fetches a 3D ligand conformer SDF from PubChem by name, CID, or SMILES into the ligand library.
+    pub fn fetch_online_ligand(
+        &self,
+        req: &OnlineLigandFetchRequest,
+    ) -> Result<OnlineLigandFetchReport, CoreError> {
+        online_hub::fetch_online_ligand(self, req)
+    }
+
+    /// Searches ChEMBL for potent bioactive inhibitors of a target gene/name or ChEMBL target ID.
+    pub fn search_chembl_target_actives(
+        &self,
+        req: &ChemblTargetSearchRequest,
+    ) -> Result<ChemblBioactivityReport, CoreError> {
+        online_hub::search_chembl_target_actives(req)
     }
 
     fn allocate_run_id(&self) -> u32 {

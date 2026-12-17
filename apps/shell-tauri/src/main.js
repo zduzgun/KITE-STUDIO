@@ -58,8 +58,10 @@ import {
   serializeMdStoryboard,
 } from '@kite-studio/studio-pathtracer';
 import {
+  buildLivingFigureHtml,
   computeRmsfHeatmapColors,
   createWorkbenchUI,
+  extractLivingSceneFromPdb,
   renderInteractionDiagram2dSvg,
   svgMarkupToPngBytes,
 } from '@kite-studio/ui';
@@ -505,6 +507,59 @@ async function bootstrap() {
     onExportAlignedPdb: () => exportAlignedPdb(),
     onFocusSuperposePair: (pair) => focusSuperposePair(pair),
     onUploadMobileReceptor: (fileInfo) => uploadMobileReceptorFile(fileInfo),
+    onMutateResidue: (spec, opts) => runPointMutationHandler(spec, opts),
+    onRunAlanineScan: (opts) => runAlanineScanHandler(opts),
+    onClearMutationOverlay: () => {
+      if (molstarInitialized) void molstar.clearMutationOverlay?.();
+    },
+    onLoadRegisteredMutant: (report) => void loadRegisteredMutantHandler(report),
+    onSaveMutantPdb: (report) => saveMutantPdbHandler(report),
+    onExportDiscoveryCsv: (filename, csvText) => {
+      void downloadBinaryFile(
+        filename,
+        'text/csv;charset=utf-8',
+        new TextEncoder().encode(csvText),
+        { filterName: 'CSV Data', extensions: ['csv'] }
+      ).catch(reportError);
+    },
+    onDiscoverPockets: () => discoverPocketsHandler(),
+    onFocusPocket: (pocket) => focusPocketHandler(pocket),
+    onSendPocketToGridBox: (pocket) => sendPocketToGridBoxHandler(pocket),
+    onTogglePocketOverlay: (pockets) => {
+      if (molstarInitialized) void molstar.setPocketOverlay?.(pockets || []);
+    },
+    onAnalyzeMedchem: () => analyzeMedchemHandler(),
+    onMutateRgroup: (opts) => mutateRgroupHandler(opts),
+    onPreviewRgroup3d: (analog) => {
+      if (molstarInitialized && analog?.added_atoms?.length) {
+        void molstar.setMutationOverlay?.({
+          short_label: analog.analog_name,
+          mutated_atoms: analog.added_atoms,
+          clashes: [],
+        });
+        molstar.focusAtoms?.(analog.added_atoms.map((a) => a.coords));
+      }
+    },
+    onClearRgroup3d: () => {
+      if (molstarInitialized) void molstar.clearMutationOverlay?.();
+    },
+    onSaveAnalogSdf: (analog, design) => void saveAnalogSdfHandler(analog, design),
+    onRegisterAnalogLibrary: (analog, design) => registerAnalogLibraryHandler(analog, design),
+    onFocusDiscoveryCoords: (coords) => {
+      if (molstarInitialized && Array.isArray(coords)) molstar.focusAtoms?.([coords]);
+    },
+    onExtractPharmacophore: (opts) => extractPharmacophoreHandler(opts),
+    onScreenPharmacophore: (req) => bridge.screenPharmacophoreLibrary(req),
+    onTogglePharmacophoreOverlay: (features) => {
+      if (molstarInitialized) void molstar.setPharmacophoreOverlay?.(features || []);
+    },
+    onSendPharmacophoreHitsToBatch: (ligandIds) => {
+      if (Array.isArray(ligandIds) && ligandIds.length > 0) {
+        ui.setSelectedLigandIds?.(ligandIds);
+        ui.setActiveTab?.('docking');
+      }
+    },
+    onMdSendEnsembleToMatrix: () => void sendMdMedoidsToEnsembleMatrixHandler(),
     onSendToStudio: () => sendToStudio(),
     onSyncFromMolstar: () => syncFromMolstar(),
     onLevelStudioCamera: () => levelStudioCamera(),
@@ -539,6 +594,7 @@ async function bootstrap() {
     onMdScoreBindingEnergy: (req) => void scoreMdBindingEnergy(req),
     onMdLoadThermodynamics: (opts) => void loadMdThermodynamics(opts),
     onMdCompareRuns: (req) => void compareMdRuns(req),
+    onMdTrackCrypticPockets: (req) => bridge.trackMdCrypticPockets(req),
     onMdExportCsv: (kind) => exportMdCsv(kind),
     onMdFocusResidue: (res) => {
       if (res?.chain && res?.res_seq != null) {
@@ -703,6 +759,10 @@ async function bootstrap() {
         reportError(err);
       }
     },
+    onExportLivingHtml: () => void exportLivingFigureHtmlHandler(),
+    onFetchOnlineStructure: (req) => fetchOnlineStructureHandler(req),
+    onFetchOnlineLigand: (req) => fetchOnlineLigandHandler(req),
+    onSearchChemblActives: (req) => bridge.searchChemblActives(req),
   });
 
   function formatError(err) {
@@ -2049,6 +2109,328 @@ async function bootstrap() {
   function focusSuperposePair(pair) {
     if (!pair) return false;
     return focusResidue(pair.ref_chain, pair.ref_res_seq);
+  }
+
+  async function runPointMutationHandler(spec, { register = false, includePdb = true } = {}) {
+    ui.clearError();
+    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
+    const req = {
+      complex_id: activeComplex,
+      mutation: spec,
+      ligand_id: activeBatchLigandId || null,
+      centered_ligand_coords: activeCoords,
+      register_mutant_complex: Boolean(register),
+      include_pdb: Boolean(includePdb),
+    };
+    const report = await bridge.mutateResidue(req);
+    if (molstarInitialized) {
+      await molstar.setMutationOverlay?.(report);
+      focusResidue(report.chain, report.res_seq);
+    }
+    return report;
+  }
+
+  async function runAlanineScanHandler(opts = {}) {
+    ui.clearError();
+    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
+    return bridge.runAlanineScan({
+      complex_id: activeComplex,
+      ligand_id: activeBatchLigandId || null,
+      centered_ligand_coords: activeCoords,
+      pocket_radius_angstrom: Number(opts.pocket_radius_angstrom ?? 5.0),
+      target_res_name: String(opts.target_res_name || 'ALA'),
+    });
+  }
+
+  async function loadRegisteredMutantHandler(report) {
+    if (!report) return;
+    try {
+      ui.clearError();
+      let targetId = report.registered_complex_id;
+      if (!targetId) {
+        const regReport = await runPointMutationHandler(
+          {
+            chain: report.chain,
+            res_seq: report.res_seq,
+            ins_code: '',
+            target_res_name: report.mut_res_name,
+          },
+          { register: true, includePdb: false },
+        );
+        targetId = regReport?.registered_complex_id;
+      }
+      if (!targetId) return;
+      const complexes = await bridge.listComplexes().catch(() => []);
+      if (Array.isArray(complexes) && complexes.length > 0) {
+        complexInventory = complexes.map((c) => ({
+          ...c,
+          title: COMPLEX_CONFIGS[c.id]?.title || c.title || c.id,
+        }));
+      }
+      ui.setComplexOptions(complexInventory, targetId);
+      if (molstarInitialized) await molstar.clearMutationOverlay?.();
+      await loadComplex(targetId);
+    } catch (err) {
+      reportError(err);
+    }
+  }
+
+  function saveMutantPdbHandler(report) {
+    if (!report?.mutant_pdb_text) return false;
+    const slug = String(report.short_label || 'mutant').replace(/[^A-Za-z0-9_-]+/g, '_');
+    const filename = `${report.complex_id || activeComplex}_${slug}.pdb`;
+    void downloadBinaryFile(
+      filename,
+      'chemical/x-pdb;charset=utf-8',
+      new TextEncoder().encode(report.mutant_pdb_text),
+      { filterName: 'PDB Structure', extensions: ['pdb'] }
+    ).catch(reportError);
+    return true;
+  }
+
+  async function discoverPocketsHandler() {
+    ui.clearError();
+    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
+    const report = await bridge.discoverPockets({
+      complex_id: activeComplex,
+      grid_spacing_angstrom: 1.0,
+      min_volume_angstrom3: 45.0,
+      max_pockets: 10,
+      ligand_id: activeBatchLigandId || null,
+      centered_ligand_coords: activeCoords,
+    });
+    if (molstarInitialized) {
+      await molstar.setPocketOverlay?.(report.pockets || []);
+    }
+    return report;
+  }
+
+  function focusPocketHandler(pocket) {
+    if (!pocket || !molstarInitialized) return;
+    void molstar.setPocketOverlay?.([pocket]);
+    if (Array.isArray(pocket.center)) {
+      molstar.focusAtoms?.([pocket.center]);
+    }
+  }
+
+  function sendPocketToGridBoxHandler(pocket) {
+    if (!pocket || !Array.isArray(pocket.center)) return;
+    const size = Array.isArray(pocket.grid_box_size) ? pocket.grid_box_size : [20, 20, 20];
+    void applyGridBox(
+      {
+        center: [...pocket.center],
+        size: [...size],
+        padding_angstrom: 4.0,
+        visible: true,
+      },
+      { boxMode: 'custom', syncMode: true }
+    );
+    ui.setActiveTab?.('docking');
+  }
+
+  async function analyzeMedchemHandler() {
+    ui.clearError();
+    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
+    return bridge.analyzeMedchem({
+      complex_id: activeComplex,
+      ligand_id: activeBatchLigandId || null,
+      centered_ligand_coords: activeCoords,
+    });
+  }
+
+  async function mutateRgroupHandler(opts = {}) {
+    ui.clearError();
+    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
+    return bridge.mutateLigandRgroup({
+      complex_id: activeComplex,
+      ligand_id: activeBatchLigandId || null,
+      centered_ligand_coords: activeCoords,
+      anchor_atom_index: Number(opts.anchor_atom_index ?? 0),
+      substituent_id: String(opts.substituent_id || 'ALL'),
+      register_in_library: Boolean(opts.register_in_library),
+    });
+  }
+
+  async function saveAnalogSdfHandler(analog, design) {
+    try {
+      let sdf = analog?.analog_sdf_text;
+      if (!sdf && design) {
+        const res = await mutateRgroupHandler({
+          anchor_atom_index: design.anchor_atom_index,
+          substituent_id: analog.substituent_id,
+          register_in_library: false,
+        });
+        sdf = res?.analogs?.[0]?.analog_sdf_text;
+      }
+      if (!sdf) return;
+      const fname = `${String(analog.analog_name || 'analog').replace(/[^A-Za-z0-9_-]+/g, '_')}.sdf`;
+      await downloadBinaryFile(
+        fname,
+        'chemical/x-mdl-sdfile;charset=utf-8',
+        new TextEncoder().encode(sdf),
+        { filterName: 'SDF Molecule', extensions: ['sdf'] }
+      );
+    } catch (err) {
+      reportError(err);
+    }
+  }
+
+  async function registerAnalogLibraryHandler(analog, design) {
+    try {
+      const res = await mutateRgroupHandler({
+        anchor_atom_index: design.anchor_atom_index,
+        substituent_id: analog.substituent_id,
+        register_in_library: true,
+      });
+      const libs = await bridge.listLigands().catch(() => null);
+      if (Array.isArray(libs)) ui.setLigandLibrary?.(libs);
+      return Boolean(res?.analogs?.[0]?.registered_ligand_id);
+    } catch (err) {
+      reportError(err);
+      return false;
+    }
+  }
+
+  async function extractPharmacophoreHandler({ fromMd = false } = {}) {
+    ui.clearError();
+    if (fromMd) {
+      if (!mdSession?.session_id) {
+        throw new Error('Load and analyze an MD trajectory in Tab 4 before extracting an MD dynamic pharmacophore.');
+      }
+      return bridge.extractPharmacophore({
+        md_session_id: mdSession.session_id,
+        min_occupancy_pct: 45.0,
+      });
+    }
+    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
+    return bridge.extractPharmacophore({
+      complex_id: activeComplex,
+      ligand_id: activeBatchLigandId || null,
+      centered_ligand_coords: activeCoords,
+    });
+  }
+
+  async function sendMdMedoidsToEnsembleMatrixHandler() {
+    if (!mdSession?.session_id) return;
+    try {
+      ui.clearError();
+      const rep = await bridge.exportMdMedoidsToEnsemble({
+        session_id: mdSession.session_id,
+        max_conformations: 5,
+        include_ligand_in_snapshot: false,
+      });
+      const complexes = await bridge.listComplexes().catch(() => []);
+      if (Array.isArray(complexes) && complexes.length > 0) {
+        complexInventory = complexes.map((c) => ({
+          ...c,
+          title: COMPLEX_CONFIGS[c.id]?.title || c.title || c.id,
+        }));
+      }
+      ui.setComplexOptions(complexInventory, activeComplex);
+      ui.clearMultiProteinTargets?.();
+      for (const conf of rep.conformations || []) {
+        ui.addMultiProteinTarget?.(conf.complex_id);
+        if (rep.shared_grid_box) {
+          receptorGridBoxes.set(conf.complex_id, {
+            ...rep.shared_grid_box,
+            box_mode: 'custom',
+          });
+        }
+      }
+      if (rep.shared_grid_box) {
+        ui.setMultiProteinTargetBoxes?.(receptorGridBoxes);
+      }
+      ui.openEnsembleMatrixMode?.();
+      ui.setActiveTab?.('docking');
+    } catch (err) {
+      reportError(err);
+    }
+  }
+
+  async function fetchOnlineStructureHandler(req) {
+    ui.clearError();
+    const rep = await bridge.fetchOnlineStructure(req);
+    const complexes = await bridge.listComplexes().catch(() => []);
+    if (Array.isArray(complexes) && complexes.length > 0) {
+      complexInventory = complexes.map((c) => ({
+        ...c,
+        title: COMPLEX_CONFIGS[c.id]?.title || c.title || c.id,
+      }));
+    }
+    ui.setComplexOptions(complexInventory, rep.resolved_id);
+    await loadComplex(rep.resolved_id);
+    if (rep.is_alphafold) {
+      const nextApp = normalizeSceneAppearance({
+        ...sceneAppearance,
+        components: {
+          ...sceneAppearance.components,
+          surface: {
+            ...sceneAppearance.components.surface,
+            visible: true,
+            colorMode: 'plddt',
+          },
+        },
+      });
+      updateSceneAppearance(nextApp);
+      ui.setSceneAppearance?.(nextApp);
+    }
+    return rep;
+  }
+
+  async function fetchOnlineLigandHandler(req) {
+    ui.clearError();
+    const rep = await bridge.fetchOnlineLigand(req);
+    const libs = await bridge.listLigands().catch(() => null);
+    if (Array.isArray(libs)) ui.setLigandLibrary?.(libs);
+    return rep;
+  }
+
+  async function exportLivingFigureHtmlHandler() {
+    try {
+      ui.clearError();
+      const rawPdb = await bridge.loadRawPdbText(activeComplex);
+      const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
+      const interactions = await bridge
+        .analyzeInteractions(activeComplex, activeCoords, activeBatchLigandId || null)
+        .catch(() => []);
+      const d2Report = await bridge
+        .getInteractionDiagram2d(activeComplex, {
+          ligandId: activeBatchLigandId || null,
+          centeredCoords: activeCoords,
+        })
+        .catch(() => null);
+      const d2Svg = d2Report ? renderInteractionDiagram2dSvg(d2Report) : '';
+      const sceneData = extractLivingSceneFromPdb(rawPdb, {
+        interactions,
+        title: `${activeComplex} — Interactive Complex`,
+      });
+      const summaryPills = [
+        { label: 'Complex', value: activeComplex },
+        { label: 'Contacts', value: String(interactions.length) },
+      ];
+      if (activePose?.native_score != null) {
+        summaryPills.push({ label: 'Score', value: `${Number(activePose.native_score).toFixed(2)} kcal/mol` });
+      }
+      if (activePose?.cnn_score != null) {
+        summaryPills.push({ label: 'CNN', value: Number(activePose.cnn_score).toFixed(3) });
+      }
+      const html = buildLivingFigureHtml({
+        complexId: activeComplex,
+        title: `${activeComplex} — KITE Studio Living Figure`,
+        sceneData,
+        diagram2dSvg: d2Svg,
+        interactions,
+        summaryPills,
+      });
+      await downloadBinaryFile(
+        `${activeComplex}_living_figure.html`,
+        'text/html;charset=utf-8',
+        new TextEncoder().encode(html),
+        { filterName: 'Interactive HTML Living Figure', extensions: ['html'] }
+      );
+    } catch (err) {
+      reportError(err);
+    }
   }
 
   async function uploadMobileReceptorFile(fileInfo) {

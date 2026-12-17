@@ -63,11 +63,11 @@ body,
   min-height: 50px;
   background: var(--kite-surface);
   border-bottom: 1px solid var(--kite-border);
-  padding: 0 14px;
+  padding: 0 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   z-index: 20;
 }
 
@@ -115,18 +115,18 @@ body,
 
 .kite-tab {
   height: 30px;
-  padding: 0 12px;
+  padding: 0 9px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--kite-text-muted);
   font-family: var(--kite-font-sans);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
   white-space: nowrap;
 }
@@ -233,9 +233,25 @@ body,
 .kite-toolbar-controls {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   flex-wrap: nowrap;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.kite-toolbar-controls .kite-btn {
+  padding: 0 7px;
+  font-size: 11px;
+  white-space: nowrap;
   flex-shrink: 0;
+}
+
+.kite-toolbar-controls .kite-select {
+  max-width: 150px;
+  padding: 0 6px;
+  font-size: 11px;
 }
 
 .kite-select,

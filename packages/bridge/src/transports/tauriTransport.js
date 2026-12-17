@@ -211,6 +211,54 @@ export class TauriTransport {
     return this._invoke('superpose_complexes', { request: normalized });
   }
 
+  async mutateResidue(req) {
+    return this._invoke('mutate_residue', { request: req });
+  }
+
+  async runAlanineScan(req) {
+    return this._invoke('run_alanine_scan', { request: req });
+  }
+
+  async discoverPockets(req) {
+    return this._invoke('discover_pockets', { request: req });
+  }
+
+  async trackMdCrypticPockets(req) {
+    return this._invoke('track_md_cryptic_pockets', { request: req });
+  }
+
+  async analyzeMedchem(req) {
+    return this._invoke('analyze_medchem', { request: req });
+  }
+
+  async mutateLigandRgroup(req) {
+    return this._invoke('mutate_ligand_rgroup', { request: req });
+  }
+
+  async exportMdMedoidsToEnsemble(req) {
+    return this._invoke('export_md_medoids_to_ensemble', { request: req });
+  }
+
+  async extractPharmacophore(req) {
+    return this._invoke('extract_pharmacophore', { request: req });
+  }
+
+  async screenPharmacophoreLibrary(req) {
+    return this._invoke('screen_pharmacophore_library', { request: req });
+  }
+
+  async fetchOnlineStructure(req) {
+    return this._invoke('fetch_online_structure', { request: req });
+  }
+
+  async fetchOnlineLigand(req) {
+    return this._invoke('fetch_online_ligand', { request: req });
+  }
+
+  async searchChemblActives(req) {
+    return this._invoke('search_chembl_target_actives', { request: req });
+  }
+
   async computeMolecularSurface(req) {
     const normalized = normalizeMolecularSurfaceRequest(req);
     const requestId = nextRequestId();

@@ -139,6 +139,10 @@ export function normalizeMolecularSurfaceRequest(req = {}) {
   const scope = rawScope === 'ligand' ? 'ligand' : 'receptor';
   const rawMode = String(req.mode ?? 'ses').trim().toLowerCase();
   const mode = ['ses', 'sas', 'vdw'].includes(rawMode) ? rawMode : 'ses';
+  const rawScalar = String(req.scalar_field ?? req.scalarField ?? 'sasa').trim().toLowerCase();
+  const scalar_field = ['sasa', 'electrostatic', 'lipophilicity', 'plddt'].includes(rawScalar)
+    ? rawScalar
+    : 'sasa';
   const rawProbe = Number(req.probe_radius ?? req.probeRadius ?? 1.4);
   const probe_radius = Number.isFinite(rawProbe) ? Math.min(3.0, Math.max(0.0, rawProbe)) : 1.4;
   const rawRes = Number(req.resolution ?? 0.35);
@@ -190,6 +194,7 @@ export function normalizeMolecularSurfaceRequest(req = {}) {
     complex_id: complexId,
     scope,
     mode,
+    ...(scalar_field !== 'sasa' ? { scalar_field } : {}),
     probe_radius,
     resolution,
     chains: rawChains && rawChains.length > 0 ? rawChains : null,
