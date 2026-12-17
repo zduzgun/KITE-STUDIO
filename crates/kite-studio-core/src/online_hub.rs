@@ -74,7 +74,7 @@ fn https_get_allowlisted(url: &str) -> Result<String, CoreError> {
             "--show-error",
             "--fail",
             "--user-agent",
-            "KITE-Studio/0.2.3 (Scientific Molecular Workbench)",
+            "KITE-Studio/0.2.4 (Scientific Molecular Workbench)",
             url,
         ])
         .output()
