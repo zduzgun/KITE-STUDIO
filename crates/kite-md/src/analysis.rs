@@ -152,18 +152,31 @@ pub fn unwrap_pbc_solute_coords(
         }
     }
 
-    // 2. Shift whole groups to nearest periodic image of the protein anchor
-    let anchor_idx = topo
-        .ca_indices
-        .first()
-        .copied()
-        .or_else(|| topo.protein_indices.first().copied())
-        .unwrap_or(0);
-    let anchor = [
-        f64::from(coords[anchor_idx * 3]),
-        f64::from(coords[anchor_idx * 3 + 1]),
-        f64::from(coords[anchor_idx * 3 + 2]),
-    ];
+    // 2. Shift whole groups to nearest periodic image of the protein Cα centroid
+    // (centered like `gmx trjconv -pbc mol -center` rather than anchoring to a floppy N-terminus).
+    let anchor_indices: &[usize] = if !topo.ca_indices.is_empty() {
+        &topo.ca_indices
+    } else if !topo.protein_indices.is_empty() {
+        &topo.protein_indices
+    } else {
+        &[]
+    };
+    let anchor = if !anchor_indices.is_empty() {
+        let mut s = [0.0f64; 3];
+        for &idx in anchor_indices {
+            s[0] += f64::from(coords[idx * 3]);
+            s[1] += f64::from(coords[idx * 3 + 1]);
+            s[2] += f64::from(coords[idx * 3 + 2]);
+        }
+        let inv_a = 1.0 / (anchor_indices.len() as f64);
+        [s[0] * inv_a, s[1] * inv_a, s[2] * inv_a]
+    } else {
+        [
+            f64::from(coords[0]),
+            f64::from(coords[1]),
+            f64::from(coords[2]),
+        ]
+    };
 
     for g in &groups {
         if g.is_empty() {

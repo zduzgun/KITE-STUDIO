@@ -394,8 +394,10 @@ fn assign_dssp_frame(residues: &[BackboneRes], coords: &[f32]) -> Vec<u8> {
             }
             let parallel = (has_hb(j, i - 1) && has_hb(i + 1, j))
                 || (has_hb(i, j - 1) && has_hb(j + 1, i));
+            // Kabsch & Sander (1983) Table 1 antiparallel bridge patterns:
+            // close pair: Hbond(i, j) & Hbond(j, i); wide pair: Hbond(i+1, j-1) & Hbond(j+1, i-1)
             let antiparallel = (has_hb(i, j) && has_hb(j, i))
-                || (has_hb(j - 1, i + 1) && has_hb(i - 1, j + 1));
+                || (has_hb(i + 1, j - 1) && has_hb(j + 1, i - 1));
             if parallel {
                 bridges[i].push((j, true));
                 bridges[j].push((i, true));
@@ -406,34 +408,117 @@ fn assign_dssp_frame(residues: &[BackboneRes], coords: &[f32]) -> Vec<u8> {
         }
     }
 
+    let chain_linked = |a: usize, b: usize| -> bool {
+        let lo = a.min(b);
+        let hi = a.max(b);
+        (lo..hi).all(|k| linked[k])
+    };
+
     let mut is_sheet = vec![false; n];
     let mut is_bridge = vec![false; n];
     for i in 0..n {
-        if bridges[i].is_empty() {
-            continue;
+        if !bridges[i].is_empty() {
+            is_bridge[i] = true;
         }
-        is_bridge[i] = true;
-        // Extend to sheet 'E' if adjacent residue (i-1 or i+1) shares a compatible bridge (ladder >= 2)
-        for &(j, par) in &bridges[i] {
-            let extended = (i + 1 < n
-                && bridges[i + 1].iter().any(|&(j2, p2)| {
-                    p2 == par && ((par && j2 == j + 1) || (!par && j2 + 1 == j))
-                }))
-                || (i > 0
-                    && bridges[i - 1].iter().any(|&(j2, p2)| {
-                        p2 == par && ((par && j2 + 1 == j) || (!par && j2 == j + 1))
-                    }));
-            if extended {
-                is_sheet[i] = true;
-                break;
+    }
+
+    // Merge consecutive or β-bulge bridges of the same orientation into extended β-ladders ('E')
+    // Kabsch & Sander (1983) bulge rule: <= 1 extra residue on one strand and <= 4 on the partner strand.
+    for i1 in 0..n {
+        for &(j1, par) in &bridges[i1] {
+            if j1 <= i1 {
+                continue;
+            }
+            let max_i2 = (i1 + 5).min(n - 1);
+            for (i2, b2_list) in bridges.iter().enumerate().take(max_i2 + 1).skip(i1 + 1) {
+                let di = i2 - i1;
+                if !chain_linked(i1, i2) {
+                    break;
+                }
+                for &(j2, par2) in b2_list {
+                    if par2 != par {
+                        continue;
+                    }
+                    let valid_bulge = if par {
+                        if j2 <= j1 {
+                            false
+                        } else {
+                            let dj = j2 - j1;
+                            ((di <= 2 && dj <= 5) || (di <= 5 && dj <= 2)) && chain_linked(j1, j2)
+                        }
+                    } else if j1 <= j2 {
+                        false
+                    } else {
+                        let dj = j1 - j2;
+                        ((di <= 2 && dj <= 5) || (di <= 5 && dj <= 2)) && chain_linked(j2, j1)
+                    };
+                    if valid_bulge {
+                        is_sheet[i1..=i2].fill(true);
+                        let (jlo, jhi) = if j1 < j2 { (j1, j2) } else { (j2, j1) };
+                        is_sheet[jlo..=jhi].fill(true);
+                    }
+                }
             }
         }
     }
 
-    // 3. Assign by DSSP priority: H (α) > B/E (β) > G (3_10) > I (π) > T (turn) > S (bend) > C (coil)
-    // First bend S (curvature > 70 deg)
+    // 3. Assign by exact Kabsch & Sander (1983) forward priority:
+    //    H (α-helix) > B/E (β-sheet/bridge) > G (3_10-helix, non-overlapping) > I (π-helix, non-overlapping) > T (turn) > S (bend) > C (coil)
+    // Priority 1: α-helix H (two consecutive 4-turns)
+    for i in 1..n {
+        if turn4[i - 1] && turn4[i] {
+            codes[i..=(i + 3).min(n - 1)].fill(b'H');
+        }
+    }
+    // Priority 2: β-sheet E & isolated β-bridge B (never overwrite H)
+    for i in 0..n {
+        if codes[i] == b'C' {
+            if is_sheet[i] {
+                codes[i] = b'E';
+            } else if is_bridge[i] {
+                codes[i] = b'B';
+            }
+        }
+    }
+    // Priority 3: 3_10-helix G (two consecutive 3-turns, only when all 3 slots are unassigned)
+    for i in 1..n {
+        if turn3[i - 1] && turn3[i] && i + 2 < n && codes[i..=(i + 2)].iter().all(|&c| c == b'C') {
+            codes[i..=(i + 2)].fill(b'G');
+        }
+    }
+    // Priority 4: π-helix I (two consecutive 5-turns, only when all 5 slots are unassigned)
+    for i in 1..n {
+        if turn5[i - 1] && turn5[i] && i + 4 < n && codes[i..=(i + 4)].iter().all(|&c| c == b'C') {
+            codes[i..=(i + 4)].fill(b'I');
+        }
+    }
+    // Priority 5: H-bonded Turns T (only on unassigned slots)
+    for i in 0..n {
+        if turn3[i] {
+            for c in &mut codes[(i + 1)..=(i + 2).min(n - 1)] {
+                if *c == b'C' {
+                    *c = b'T';
+                }
+            }
+        }
+        if turn4[i] {
+            for c in &mut codes[(i + 1)..=(i + 3).min(n - 1)] {
+                if *c == b'C' {
+                    *c = b'T';
+                }
+            }
+        }
+        if turn5[i] {
+            for c in &mut codes[(i + 1)..=(i + 4).min(n - 1)] {
+                if *c == b'C' {
+                    *c = b'T';
+                }
+            }
+        }
+    }
+    // Priority 6: Bend S (Cα curvature > 70 deg, only on unassigned slots)
     for i in 2..(n.saturating_sub(2)) {
-        if linked[i - 2] && linked[i - 1] && linked[i] && linked[i + 1] {
+        if codes[i] == b'C' && linked[i - 2] && linked[i - 1] && linked[i] && linked[i + 1] {
             if let (Some(cm2), Some(ci), Some(cp2)) = (ca_pos[i - 2], ca_pos[i], ca_pos[i + 2]) {
                 let u = [ci[0] - cm2[0], ci[1] - cm2[1], ci[2] - cm2[2]];
                 let v = [cp2[0] - ci[0], cp2[1] - ci[1], cp2[2] - ci[2]];
@@ -447,46 +532,6 @@ fn assign_dssp_frame(residues: &[BackboneRes], coords: &[f32]) -> Vec<u8> {
                     }
                 }
             }
-        }
-    }
-
-    // Turns T
-    for i in 0..n {
-        if turn3[i] {
-            codes[(i + 1)..=(i + 2).min(n - 1)].fill(b'T');
-        }
-        if turn4[i] {
-            codes[(i + 1)..=(i + 3).min(n - 1)].fill(b'T');
-        }
-        if turn5[i] {
-            codes[(i + 1)..=(i + 4).min(n - 1)].fill(b'T');
-        }
-    }
-
-    // π-helix I (two consecutive 5-turns)
-    for i in 1..n {
-        if turn5[i - 1] && turn5[i] {
-            codes[i..=(i + 4).min(n - 1)].fill(b'I');
-        }
-    }
-    // 3_10-helix G (two consecutive 3-turns)
-    for i in 1..n {
-        if turn3[i - 1] && turn3[i] {
-            codes[i..=(i + 2).min(n - 1)].fill(b'G');
-        }
-    }
-    // β-bridge B & β-sheet E
-    for i in 0..n {
-        if is_sheet[i] {
-            codes[i] = b'E';
-        } else if is_bridge[i] && codes[i] != b'E' {
-            codes[i] = b'B';
-        }
-    }
-    // α-helix H (highest priority: two consecutive 4-turns)
-    for i in 1..n {
-        if turn4[i - 1] && turn4[i] {
-            codes[i..=(i + 3).min(n - 1)].fill(b'H');
         }
     }
 
