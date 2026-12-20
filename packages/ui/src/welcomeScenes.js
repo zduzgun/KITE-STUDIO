@@ -4,11 +4,11 @@
  */
 
 export const DEFAULT_WELCOME_SCENE_ID = 'antigravity';
-export const WELCOME_SCENE_STORAGE_KEY = 'kite_studio.welcome_scene.v6';
+export const WELCOME_SCENE_STORAGE_KEY = 'kite_studio.welcome_scene.v7';
 
 const AG_SCENE_SVG = `<svg class="ag-scene agx-plate" viewBox="0 0 560 315" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="ag-title ag-desc">
-  <title id="ag-title">KITE Studio — Protein Cavity Docking, 4-Engine Ensemble &amp; Live Affinity Tail</title>
-  <desc id="ag-desc">Sculpted protein binding cavity with alpha-helix and beta-sheet ribbons, 3D docking grid box, four rotating drug ligands condensing into a luminous orb that travels along the kite string to KITE3, GNINA, KITE-GA, and VINA, converges into the 3-CNN Boltz-2 core, and appends each affinity bead onto the waving ΔpK tail.</desc>
+  <title id="ag-title">KITE Studio - Protein Cavity Docking, 4-Engine Ensemble &amp; Live Affinity Tail</title>
+  <desc id="ag-desc">Sculpted protein binding cavity with alpha-helix and beta-sheet ribbons, 3D docking grid box, four rotating drug ligands condensing into a luminous orb that travels along the kite string to KITE3, GNINA, KITE-GA, and QVINA2, converges into the 3-CNN Boltz-2 core, and appends each affinity bead onto the waving ΔpK tail.</desc>
   <style>
     .agx-plate { display: block; width: 100%; height: auto; overflow: hidden; --agx-cycle: 6s; --agx-loop: 24s; --agx-ease: cubic-bezier(.45,.05,.55,.95); }
     .agx-plate .kite-svg-kite-group { animation: none !important; transform: none !important; }
@@ -528,7 +528,7 @@ const AG_SCENE_SVG = `<svg class="ag-scene agx-plate" viewBox="0 0 560 315" xmln
         <text class="agx-hubt" x="392" y="26.5" text-anchor="end">3-CNN · Boltz-2</text>
 
         <!-- L4: 3-Point Aerodynamic Bridle + Stage 2 Corner Charge Orbs -->
-        <g class="kite-bridle-3pt" data-bridle-targets="VINA,KITE3,GNINA">
+        <g class="kite-bridle-3pt" data-bridle-targets="QVINA2,KITE3,GNINA">
           <g stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" opacity=".88">
             <line x1="424" y1="70" x2="408" y2="54"/>
             <line x1="424" y1="70" x2="446" y2="16"/>
@@ -635,7 +635,7 @@ const AG_SCENE_SVG = `<svg class="ag-scene agx-plate" viewBox="0 0 560 315" xmln
           <circle class="agx-corner-halo" cx="408" cy="54" r="7.5" fill="#38bdf8"/>
           <circle class="agx-ping-corner" cx="408" cy="54" r="4.8" fill="none" stroke="#0b63ce" stroke-width="1.05"/>
           <use class="agx-m" href="#agx-gd" transform="translate(408 54) scale(3.4)"/>
-          <text class="agx-eng" x="399" y="57" text-anchor="end">VINA</text>
+          <text class="agx-eng" x="399" y="57" text-anchor="end">QVINA2</text>
         </g>
       </g>
 
@@ -660,7 +660,7 @@ const AG_SCENE_SVG = `<svg class="ag-scene agx-plate" viewBox="0 0 560 315" xmln
     <path d="M0 20H10" stroke="#18a595" stroke-width="1"/>
     <text class="agx-note" x="15" y="22.5">ΔpK affinity tail · ±1.0 pK band</text>
     <circle cx="5" cy="34" r="3" fill="#ff9a6e"/>
-    <text class="agx-lead" x="15" y="36.5">● KITE3 ■ GNINA ▲ GA ◆ VINA → Boltz-2 pK</text>
+    <text class="agx-lead" x="15" y="36.5">● KITE3 ■ GNINA ▲ GA ◆ QVINA2 → Boltz-2 pK</text>
   </g>
 
   <rect x=".5" y=".5" width="559" height="314" rx="14" fill="none" stroke="#d6dde8" pointer-events="none"/>

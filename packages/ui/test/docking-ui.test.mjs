@@ -5334,11 +5334,11 @@ test('Welcome overlay renders scientific docking pocket scene, empty complex pla
       'KITE3',
       'GNINA',
       'KITE-GA',
-      'VINA',
+      'QVINA2',
       'Boltz-2',
       'pK',
       'kite-bridle-3pt',
-      'data-bridle-targets="VINA,KITE3,GNINA"',
+      'data-bridle-targets="QVINA2,KITE3,GNINA"',
       'ABL1',
       'Met318',
       'Thr315',
@@ -5378,6 +5378,7 @@ test('Welcome overlay renders scientific docking pocket scene, empty complex pla
   assert.ok(communityCard.textContent.includes('under active development'));
   assert.ok(communityCard.textContent.includes('Acknowledgments'));
   assert.ok(communityCard.textContent.includes('co-authors'));
+  assert.equal(overlay.textContent.includes('—'), false, 'welcome screen copy should avoid em dashes');
   const validationBox = mount.querySelector('#kite-welcome-validation');
   assert.ok(validationBox, 'welcome overlay should render collapsible module validation summary');
   assert.ok(validationBox.textContent.includes('MedChem 2D/3D'));

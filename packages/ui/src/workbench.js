@@ -2958,7 +2958,7 @@ export function createWorkbenchUI({
               }
               <h2 class="kite-welcome-title">KITE Studio</h2>
               <p class="kite-welcome-sub">
-                Drop a structure (<code>.pdb</code> / <code>.cif</code>), ligand library (<code>.sdf</code> / <code>.mol2</code>), or project (<code>.kiteproj</code>) here — or open a file to begin.
+                Drop a structure (<code>.pdb</code> / <code>.cif</code>), ligand library (<code>.sdf</code> / <code>.mol2</code>), or project (<code>.kiteproj</code>) here - or open a file to begin.
               </p>
               <div class="kite-welcome-actions">
                 <button id="btn-welcome-open-receptor" class="kite-btn primary" type="button">Open Structure (.pdb / .cif)</button>
@@ -2981,7 +2981,7 @@ export function createWorkbenchUI({
                   </div>
                 </div>
                 <p class="kite-welcome-letter">
-                  <strong>Thank you for using KITE Studio.</strong> This workbench is under active development, and module-level scientific validation benchmarks are summarized below. Ideas, bug reports, and critical feedback are warmly welcomed — every perspective helps strengthen the platform. Community contributors are credited on this welcome screen and, depending on the scope of their contribution, recognized in the <strong>Acknowledgments</strong> or invited as <strong>co-authors</strong> (under standard academic authorship criteria) on future publications.
+                  <strong>Thank you for using KITE Studio.</strong> This workbench is under active development, and module-level scientific validation benchmarks are summarized below. Ideas, bug reports, and critical feedback are warmly welcomed - every perspective helps strengthen the platform. Community contributors are credited on this welcome screen and, depending on the scope of their contribution, recognized in the <strong>Acknowledgments</strong> or invited as <strong>co-authors</strong> (under standard academic authorship criteria) on future publications.
                 </p>
                 <details class="kite-welcome-validation" id="kite-welcome-validation">
                   <summary>Module Scientific Validation Summary (5 Stages · In-Sample &amp; Held-Out Parity)</summary>
@@ -3031,7 +3031,7 @@ export function createWorkbenchUI({
                 </details>
                 <div class="kite-welcome-contributors" id="kite-welcome-contributors">
                   <div><strong>Lead Author:</strong> Zekeriya Düzgün (Giresun University)</div>
-                  <div><strong>Contributors:</strong> Open to community contributors — merged contributors are listed here and credited in future publications (Acknowledgments or co-authorship based on contribution scope).</div>
+                  <div><strong>Contributors:</strong> Open to community contributors - merged contributors are listed here and credited in future publications (Acknowledgments or co-authorship based on contribution scope).</div>
                 </div>
               </section>
             </div>

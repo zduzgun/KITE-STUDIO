@@ -41,7 +41,7 @@
 
 ## Quick Start
 
-> **Note:** Release `v0.3.3` — download cross-platform desktop installers from GitHub Releases or build from a cloned checkout below (Windows x64 verified on hardware; Linux and macOS artifacts remain unvalidated on physical hardware).
+> **Note:** Release `v0.3.4` — download cross-platform desktop installers from GitHub Releases or build from a cloned checkout below (Windows x64 verified on hardware; Linux and macOS artifacts remain unvalidated on physical hardware).
 
 ### 1. Clone & Launch Desktop App
 
@@ -181,7 +181,7 @@ npm run tauri -- dev
 
 ## 2D Pocket Interaction Gallery
 
-KITE Studio generates 2D ligand–pocket diagrams without a Python or cheminformatics runtime (`crates/kite-studio-core/src/diagram2d.rs` + `packages/ui/src/diagram2d.js`), using template-based ring/scaffold layout (stereo wedges, bridged cages, and large macrocycles remain known `v0.3.3` layout constraints). All exports include an opaque white plate for legibility across light and dark themes and offer five customizable pastel palettes inspired by scientific illustration conventions (no journal endorsement implied).
+KITE Studio generates 2D ligand–pocket diagrams without a Python or cheminformatics runtime (`crates/kite-studio-core/src/diagram2d.rs` + `packages/ui/src/diagram2d.js`), using template-based ring/scaffold layout (stereo wedges, bridged cages, and large macrocycles remain known `v0.3.4` layout constraints). All exports include an opaque white plate for legibility across light and dark themes and offer five customizable pastel palettes inspired by scientific illustration conventions (no journal endorsement implied).
 
 <p align="center">
   <a href="docs/assets/diagrams/2HYY_imatinib_2d.svg">
@@ -279,7 +279,7 @@ For cover-grade structural figures requiring **Oren-Nayar `Diffuse Roughness` + 
 
 ---
 
-## Where KITE Studio Fits & Known Limitations (`v0.3.3`)
+## Where KITE Studio Fits & Known Limitations (`v0.3.4`)
 
 | Workflow Need | Recommended Tool |
 | --- | --- |
@@ -288,9 +288,9 @@ For cover-grade structural figures requiring **Oren-Nayar `Diffuse Roughness` + 
 | GUI workflow with bundled AutoDock Vina | **PyRx** |
 | **Permissively licensed desktop workbench linking multi-protein docking &rarr; contact inspection &rarr; 2D diagram &rarr; WebGPU/Cycles figure &rarr; streaming MD preview &rarr; AI Co-Pilot** | **KITE Studio** |
 
-**Not in `v0.3.3`:** In-process Python scripting API, full quantum-mechanical DFT/ab-initio or alchemical FEP+ dynamics, `.trr` / `.psf` / AMBER NetCDF trajectory readers, or hardware ray-tracing (`DXR`/`RTX`) acceleration (WebGPU compute path tracing only). (Bundled AutoDock Vina `v1.2.7` handles built-in docking via `fetch:vina`, while optional GPU 3-CNN and Boltz-2 affinity ensembles use external `kite` / `kite-apex-plus-aff` executables.)
+**Not in `v0.3.4`:** In-process Python scripting API, full quantum-mechanical DFT/ab-initio or alchemical FEP+ dynamics, `.trr` / `.psf` / AMBER NetCDF trajectory readers, or hardware ray-tracing (`DXR`/`RTX`) acceleration (WebGPU compute path tracing only). (Bundled AutoDock Vina `v1.2.7` handles built-in docking via `fetch:vina`, while optional GPU 3-CNN and Boltz-2 affinity ensembles use external `kite` / `kite-apex-plus-aff` executables.)
 
-**Scientific Validation (`v0.3.3`):** Full 5-stage cross-validation benchmarks against **RDKit `2026.09.3`**, **wwPDB Validation XML** (`30` X-ray complexes), **C++ FreeSASA**, **PLIP `3.0.2`**, **MDTraj `1.11.2`** (`3 × 1,001` GROMACS trajectories), and **Biopython `1.89`** — plus calibration of all 4 exploratory discovery modules — are documented with exact reproduction commands in [`docs/08_SCIENTIFIC_VALIDATION_REPORT.md`](docs/08_SCIENTIFIC_VALIDATION_REPORT.md).
+**Scientific Validation (`v0.3.4`):** Full 5-stage cross-validation benchmarks against **RDKit `2026.09.3`**, **wwPDB Validation XML** (`30` X-ray complexes), **C++ FreeSASA**, **PLIP `3.0.2`**, **MDTraj `1.11.2`** (`3 × 1,001` GROMACS trajectories), and **Biopython `1.89`** — plus calibration of all 4 exploratory discovery modules — are documented with exact reproduction commands in [`docs/08_SCIENTIFIC_VALIDATION_REPORT.md`](docs/08_SCIENTIFIC_VALIDATION_REPORT.md).
 
 ---
 
@@ -399,7 +399,7 @@ npm run audit:licenses
 
 ---
 
-## Platform Status & Roadmap (`v0.3.3`)
+## Platform Status & Roadmap (`v0.3.4`)
 
 | Platform | Desktop Build | Tabs 1 / 2 / 4 | Tab 3 (WebGPU + OIDN) | Verification Status |
 | --- | --- | --- | --- | --- |
@@ -421,13 +421,14 @@ If you use KITE Studio in academic work, please cite [`CITATION.cff`](CITATION.c
   title   = {KITE Studio: Open-Source Molecular Docking, Boltz-2 GPU Affinity, 2D/3D Structural Analysis, MD Trajectory, and WebGPU/Cycles Rendering Workbench},
   author  = {Düzgün, Zekeriya},
   year    = {2026},
-  version = {0.3.3},
+  version = {0.3.4},
   license = {Apache-2.0},
   url     = {https://github.com/zduzgun/KITE-STUDIO}
 }
 ```
 
 - **AutoDock Vina & Vinardo:** Eberhardt, J. *et al.* *J. Chem. Inf. Model.* **61**(8), 3891–3898 (2021); Trott, O. & Olson, A. J. *J. Comput. Chem.* **31**(2), 455–461 (2010); Quiroga, R. & Villarreal, M. A. *PLoS ONE* **11**(5), e0155183 (2016).
+- **QuickVina 2 (`QVina2`, KITE Apex ensemble):** Alhossary, A., Handoko, S. D., Mu, Y. & Kwoh, C.-K. *Bioinformatics* **31**(13), 2214–2216 (2015), [`doi:10.1093/bioinformatics/btv082`](https://doi.org/10.1093/bioinformatics/btv082).
 - **Mol\* Viewer:** Sehnal, D. *et al.* *Nucleic Acids Res.* **49**(W1), W431–W437 (2021).
 - **SASA & vdW Radii:** Shrake, A. & Rupley, J. A. *J. Mol. Biol.* **79**(2), 351–371 (1973); Bondi, A. *J. Phys. Chem.* **68**, 441–451 (1964); Mantina, M. *et al.* *J. Phys. Chem. A* **113**, 5806–5812 (2009).
 - **Rigid-Body Superposition & BLOSUM62:** Kabsch, W. *Acta Crystallogr. A* **32**, 922–923 (1976); Horn, B. K. P. *J. Opt. Soc. Am. A* **4**(4), 629–642 (1987); Needleman, S. B. & Wunsch, C. D. *J. Mol. Biol.* **48**, 443–453 (1970); Henikoff, S. & Henikoff, J. G. *PNAS* **89**, 10915–10919 (1992).
@@ -472,7 +473,7 @@ The Apache-2.0 software license does not grant rights to use `KITE` or `KITE Stu
 
 ## Acknowledgments
 
-- **Core Visualization, Rendering, Desktop & Simulation Ecosystem:** We thank the [Mol*](https://github.com/molstar/molstar), [Three.js](https://threejs.org), [`three-mesh-bvh`](https://github.com/gkjohnson/three-mesh-bvh), [`three-gpu-pathtracer`](https://github.com/gkjohnson/three-gpu-pathtracer), [Intel Open Image Denoise (OIDN)](https://github.com/RenderKit/oidn), [`oidn-webgpu`](https://github.com/pissang/oidn-webgpu), [`mp4-muxer`](https://github.com/Vanilagy/mp4-muxer), [Tauri](https://github.com/tauri-apps/tauri), and [Rust](https://www.rust-lang.org) communities, as well as the [AutoDock Vina](https://github.com/ccsb-scripps/AutoDock-Vina), [GNINA](https://github.com/gnina/gnina), [Boltz-2](https://github.com/jwohlwend/boltz), [GROMACS](https://www.gromacs.org), and [Blender](https://www.blender.org) teams for the open-source molecular docking, trajectory, visualization, and rendering tools and conventions that power or interoperate with KITE Studio.
+- **Core Visualization, Rendering, Desktop & Simulation Ecosystem:** We thank the [Mol*](https://github.com/molstar/molstar), [Three.js](https://threejs.org), [`three-mesh-bvh`](https://github.com/gkjohnson/three-mesh-bvh), [`three-gpu-pathtracer`](https://github.com/gkjohnson/three-gpu-pathtracer), [Intel Open Image Denoise (OIDN)](https://github.com/RenderKit/oidn), [`oidn-webgpu`](https://github.com/pissang/oidn-webgpu), [`mp4-muxer`](https://github.com/Vanilagy/mp4-muxer), [Tauri](https://github.com/tauri-apps/tauri), and [Rust](https://www.rust-lang.org) communities, as well as the [AutoDock Vina](https://github.com/ccsb-scripps/AutoDock-Vina), [QuickVina 2](https://qvina.github.io), [GNINA](https://github.com/gnina/gnina), [Boltz-2](https://github.com/jwohlwend/boltz), [GROMACS](https://www.gromacs.org), and [Blender](https://www.blender.org) teams for the open-source molecular docking, trajectory, visualization, and rendering tools and conventions that power or interoperate with KITE Studio.
 - **Open Scientific Data Resources & Live APIs:** We thank [RCSB PDB](https://www.rcsb.org) and the [wwPDB](https://www.wwpdb.org), [PDBe (EMBL-EBI)](https://www.ebi.ac.uk/pdbe) (CCP4 `2Fo−Fc`/`Fo−Fc` electron-density maps), the [AlphaFold Protein Structure Database](https://alphafold.ebi.ac.uk) (Google DeepMind & EMBL-EBI), [UniProt](https://www.uniprot.org), [PubChem (NCBI / NIH)](https://pubchem.ncbi.nlm.nih.gov), and [ChEMBL (EMBL-EBI)](https://www.ebi.ac.uk/chembl) for open structural biology, chemical structure, and bioactivity resources.
 - **Independent Validation & Benchmark Standards:** For offline scientific parity verification and held-out benchmarking ([`docs/08_SCIENTIFIC_VALIDATION_REPORT.md`](docs/08_SCIENTIFIC_VALIDATION_REPORT.md); not bundled in KITE Studio), we thank the [RDKit](https://www.rdkit.org), [FreeSASA](https://freesasa.github.io), [PLIP](https://github.com/pharmai/plip), [MDTraj](https://www.mdtraj.org), [Biopython](https://biopython.org), [PoseBusters](https://github.com/maabuu/posebusters), and [Platinum](https://biosig.lab.uq.edu.au/platinum/) teams.
 - **Development Environment & AI Tooling:** We also thank **Google** (Google Antigravity) and **Anthropic** (Claude) for providing free access to the AI-assisted engineering environment and tools used during the development, scientific auditing, and testing of KITE Studio.

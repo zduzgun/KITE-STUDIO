@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-20
+
+### Welcome Experience & Scientific Transparency
+- **Animated Protein Cavity Welcome Plate (`packages/ui/src/welcomeScenes.js`):** Replaced the legacy abstract welcome illustration with a sculpted protein binding cavity (α-helix & β-sheet ribbons, cutaway molecular surface cleft, 3D docking grid box, key residues) cycling through 4 drug ligands (`Imatinib`, `Dasatinib`, `Methotrexate`, `Erlotinib`) that condense into a luminous orb, travel along the kite string to all four KITE Apex physical engines (`KITE3`, `GNINA`, `KITE-GA`, `QVINA2`), converge at `3-CNN · Boltz-2` with synchronized hub/leader glint, and append cycle-gated affinity beads (`pK`) along the waving ΔpK tail; added QuickVina 2 (Alhossary et al., *Bioinformatics* 2015) attribution to `README.md`, `CITATION.cff`, and `THIRD_PARTY_NOTICES.md`.
+- **English Community Welcome Note, Offline Validation Summary & Contributor Credits (`packages/ui/src/workbench.js`, `packages/ui/src/styles/theme.css`, `apps/shell-tauri/src/main.js`):** Added an active-development welcome card on the start screen with direct OS-browser links (`Feedback & Issues`, `Full Validation Report`, `Contribute`), an offline expandable 5-stage scientific validation & held-out parity summary table (`MedChem`, `Density Studio`, `SASA`, `Contacts/IFP`, `MD & Superpose`, `Discovery Beta`), and a Contributors credit bar specifying recognition in Acknowledgments or co-authorship under standard academic authorship criteria based on contribution scope.
+
 ## [0.3.3] - 2026-12-20
 
 ### Brand Identity & Documentation Polish
