@@ -419,7 +419,7 @@ If you use KITE Studio in academic work, please cite [`CITATION.cff`](CITATION.c
 ```bibtex
 @software{kite_studio_2026,
   title   = {KITE Studio: Open-Source Molecular Docking, Boltz-2 GPU Affinity, 2D/3D Structural Analysis, MD Trajectory, and WebGPU/Cycles Rendering Workbench},
-  author  = {D{\"u}zg{\"u}n, Zekeriya},
+  author  = {Düzgün, Zekeriya},
   year    = {2026},
   version = {0.3.2},
   license = {Apache-2.0},
