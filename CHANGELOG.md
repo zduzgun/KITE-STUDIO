@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-20
+
+### Welcome Screen Citation Guide & Upstream References
+- **Module-by-Module Citation Guide & 1-Click BibTeX (`packages/ui/src/workbench.js`, `packages/ui/src/styles/theme.css`):** Added a collapsible **Citation Guide** accordion on the start screen mapping each workflow module and engine (`KITE Studio`, `AutoDock Vina` / `Vinardo`, optional `QuickVina 2` / `GNINA` / `Boltz-2`, `Mol*`, `EDT Surface` / `SASA`, `Superpose` / `BLOSUM62`, `MedChem` / `Density Studio`, `MD Analysis` DSSP/GROMOS, `Studio Render` / `Online DBs`) to its primary peer-reviewed references, with 1-click **Copy BibTeX** and direct `CITATION.cff` access.
+- **Complete Upstream Citations (`README.md`, `THIRD_PARTY_NOTICES.md`):** Added explicit DOI citations for **GNINA 1.0** (McNutt *et al.*, *J. Cheminform.* 2021, `doi:10.1186/s13321-021-00522-2`) and **Boltz-2** (Passaro *et al.*, *bioRxiv* 2025, `doi:10.1101/2025.06.14.659707`) alongside **QuickVina 2**.
+
 ## [0.3.4] - 2026-12-20
 
 ### Welcome Experience & Scientific Transparency
