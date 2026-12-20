@@ -70,6 +70,7 @@ fn pocket_hunter_apo_blind_recovery_cryptic_cavity_and_large_multimer_guard() {
             max_pockets: 10,
             ligand_id: None,
             centered_ligand_coords: None,
+            ligand_target_mode: None,
         })
         .expect("discover apo 2HYY");
     assert!(!p2.pockets.is_empty());
@@ -118,6 +119,7 @@ fn pocket_hunter_apo_blind_recovery_cryptic_cavity_and_large_multimer_guard() {
             max_pockets: 8,
             ligand_id: None,
             centered_ligand_coords: None,
+            ligand_target_mode: None,
         })
         .expect("discover apo 3HTB");
     let best_top3_dca_3htb = p3
@@ -179,6 +181,7 @@ fn pocket_hunter_apo_blind_recovery_cryptic_cavity_and_large_multimer_guard() {
             max_pockets: 10,
             ligand_id: None,
             centered_ligand_coords: None,
+            ligand_target_mode: None,
         })
         .expect("discover wide multimer");
     let has_far_pocket = pw.pockets.iter().any(|p| p.center[0] > 180.0);
@@ -201,6 +204,7 @@ fn trust_shield_crystal_strain_and_organic_chemistry_protonation_invariants() {
                 ligand_id: None,
                 centered_ligand_coords: None,
                 candidate_poses: Vec::new(),
+                ligand_target_mode: None,
             })
             .expect("crystal pose strain");
         assert_ne!(
@@ -237,6 +241,7 @@ fn trust_shield_crystal_strain_and_organic_chemistry_protonation_invariants() {
                 ligand_id: None,
                 centered_ligand_coords: Some(clashed),
                 candidate_poses: Vec::new(),
+                ligand_target_mode: None,
             })
             .expect("clashed strain");
         assert_eq!(
@@ -254,6 +259,7 @@ fn trust_shield_crystal_strain_and_organic_chemistry_protonation_invariants() {
             ligand_id: None,
             centered_ligand_coords: None,
             include_pocket_his: true,
+            ligand_target_mode: None,
         })
         .expect("2HYY prot");
     assert_eq!(p_sti.dominant_ligand_charge, 1, "Imatinib at pH 7.4 must be +1 (monoprotonated piperazine)");
@@ -269,6 +275,7 @@ fn trust_shield_crystal_strain_and_organic_chemistry_protonation_invariants() {
             ligand_id: None,
             centered_ligand_coords: None,
             include_pocket_his: false,
+            ligand_target_mode: None,
         })
         .expect("4DFR prot");
     assert_eq!(p_mtx.dominant_ligand_charge, -2, "Methotrexate at pH 7.4 must be -2 (two carboxylates)");
@@ -301,6 +308,7 @@ END\n";
             ligand_id: None,
             centered_ligand_coords: None,
             include_pocket_his: false,
+            ligand_target_mode: None,
         })
         .expect("urea prot");
     assert_eq!(p_urea.dominant_ligand_charge, 0, "Urea must be neutral (q=0) at pH 7.4");
@@ -338,6 +346,7 @@ END\n";
             ligand_id: None,
             centered_ligand_coords: None,
             include_pocket_his: false,
+            ligand_target_mode: None,
         })
         .expect("tsulf prot");
     assert_eq!(p_tsu.dominant_ligand_charge, 0);
@@ -351,6 +360,7 @@ END\n";
             ligand_id: None,
             centered_ligand_coords: None,
             candidate_poses: Vec::new(),
+            ligand_target_mode: None,
         })
         .expect("tsulf strain");
     assert!(
@@ -449,7 +459,9 @@ fn hydrosite_static_honesty_and_structural_vs_hydrophobic_separation() {
                 temperature_k: 300.0,
                 ligand_id: None,
                 centered_ligand_coords: None,
+                center_angstrom: None,
                 include_rgroup_suggestions: true,
+                ligand_target_mode: None,
             })
             .expect("hydrosite");
         assert_eq!(rep.mode, "crystal_probe_grid");
@@ -476,7 +488,9 @@ fn hydrosite_static_honesty_and_structural_vs_hydrophobic_separation() {
             temperature_k: 300.0,
             ligand_id: None,
             centered_ligand_coords: None,
+            center_angstrom: None,
             include_rgroup_suggestions: false,
+            ligand_target_mode: None,
         })
         .expect("2HYY hydrosite");
     let cryst_scores: Vec<f32> = h2

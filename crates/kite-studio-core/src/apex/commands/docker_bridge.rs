@@ -15,7 +15,7 @@ use crate::apex::commands::score_batch::build_and_reconcile_external_pose_result
 use crate::apex::discovery::discover_affinity_binaries;
 use crate::apex::discovery::resolve_affinity_binary_with_fallback;
 use crate::apex::external::{
-    clean_display_path, resolve_single_dock_target, run_command_with_timeout,
+    clean_display_path, resolve_single_dock_target, run_command_with_cancel,
 };
 use crate::apex::validate_affinity_config;
 use crate::apex::vina::{
@@ -29,24 +29,46 @@ use crate::{CoreError, StudioCore};
 
 /// Runs an external molecular docking CLI (`vina`, `qvina2`, `smina`, `gnina`, `kite`, or template)
 /// followed immediately by GPU Boltz-2 Affinity rescoring (`kite-affinity run-docker`).
+#[allow(dead_code)]
 pub(crate) fn run_external_docker_affinity_impl(
     core: &StudioCore,
     req: RunExternalDockerAffinityRequest,
 ) -> Result<RunExternalDockerAffinityReport, CoreError> {
-    run_external_docker_affinity_with_progress(core, req, |_| {})
+    let session = core.capture_project_session();
+    run_external_docker_affinity_with_progress_for_session(core, req, session, |_| {})
 }
 
+#[allow(dead_code)]
 pub(crate) fn run_external_docker_affinity_with_progress<F>(
     core: &StudioCore,
     req: RunExternalDockerAffinityRequest,
+    on_progress: F,
+) -> Result<RunExternalDockerAffinityReport, CoreError>
+where
+    F: FnMut(DockingProgressEvent),
+{
+    let session = core.capture_project_session();
+    run_external_docker_affinity_with_progress_for_session(core, req, session, on_progress)
+}
+
+pub(crate) fn run_external_docker_affinity_with_progress_for_session<F>(
+    core: &StudioCore,
+    req: RunExternalDockerAffinityRequest,
+    session: crate::ProjectSessionToken,
     mut on_progress: F,
 ) -> Result<RunExternalDockerAffinityReport, CoreError>
 where
     F: FnMut(DockingProgressEvent),
 {
+    core.ensure_project_session_current(&session, "run_external_docker_affinity")?;
+    let mut emit_progress = |ev: DockingProgressEvent| {
+        if core.is_project_session_current(&session) {
+            on_progress(ev);
+        }
+    };
     validate_affinity_config(&req.affinity)?;
     let t0 = Instant::now();
-    on_progress(DockingProgressEvent {
+    emit_progress(DockingProgressEvent {
         percent: 10,
         stage: format!("Preparing inputs for external docker ({})", req.driver.as_cli_str()),
         elapsed_ms: 0,
@@ -220,7 +242,14 @@ where
         other => other.as_cli_str().to_string(),
     };
 
-    let _gpu_permit = acquire_gpu_permit(None, Duration::from_secs(1200))?;
+    let _gpu_permit =
+        match acquire_gpu_permit(Some(session.cancel_flag()), Duration::from_secs(1200)) {
+            Ok(p) => p,
+            Err(err) => {
+                core.ensure_project_session_current(&session, "run_external_docker_affinity")?;
+                return Err(err);
+            }
+        };
     let mut args = vec![
         "run-docker".to_string(),
         "--docker".to_string(),
@@ -275,14 +304,27 @@ where
         &mut args,
     )?;
 
-    on_progress(DockingProgressEvent {
+    emit_progress(DockingProgressEvent {
         percent: 28,
         stage: format!("Running {} docking + Boltz-2 GPU Affinity", req.driver.as_cli_str()),
         elapsed_ms: t0.elapsed().as_millis() as u64,
         detail: None,
     });
-    let out = run_command_with_timeout(&aff_bin.path, &args, req.runtime.as_ref(), 1200)?;
+    let out = match run_command_with_cancel(
+        &aff_bin.path,
+        &args,
+        req.runtime.as_ref(),
+        1200,
+        Some(session.cancel_flag()),
+    ) {
+        Ok(out) => out,
+        Err(err) => {
+            core.ensure_project_session_current(&session, "run_external_docker_affinity")?;
+            return Err(err);
+        }
+    };
     if !out.success {
+        core.ensure_project_session_current(&session, "run_external_docker_affinity")?;
         let err_tail = String::from_utf8_lossy(&out.stderr).trim().to_string();
         let out_tail = String::from_utf8_lossy(&out.stdout).trim().to_string();
         return Err(CoreError::ExternalBinaryFailed {
@@ -295,7 +337,7 @@ where
         });
     }
 
-    on_progress(DockingProgressEvent {
+    emit_progress(DockingProgressEvent {
         percent: 92,
         stage: "Reconciling docked poses & interactions".to_string(),
         elapsed_ms: t0.elapsed().as_millis() as u64,
@@ -354,9 +396,9 @@ where
         affinity: Some(cfg),
         ..Default::default()
     };
-    let stored = core.store_docking_run(spec, result);
+    let stored = core.store_docking_run_for_session(&session, spec, result)?;
     let summary = stored.boltz2_affinity.clone().unwrap_or_default();
-    on_progress(DockingProgressEvent {
+    emit_progress(DockingProgressEvent {
         percent: 100,
         stage: "Complete".to_string(),
         elapsed_ms: t0.elapsed().as_millis() as u64,

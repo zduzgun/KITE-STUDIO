@@ -18,6 +18,9 @@ pub struct ComplexSummary {
     pub ligand_atom_count: usize,
     pub chain_ids: Vec<String>,
     pub fnv1a_hex: String,
+    /// True for transient preview structures (e.g. MD frame inspection in Analyze/Studio) that are NOT permanent docking targets (`KS-33`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_ephemeral: bool,
 }
 
 /// Runtime build, licensing, and protocol manifest exposed by core and daemon.
@@ -365,6 +368,19 @@ impl Default for FlexibleSideChainConfig {
     }
 }
 
+/// Starting ligand Cartesian coordinate placement policy prior to docking (`T-6b`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LigandCoordinateMode {
+    /// Keep original input Cartesian coordinates unchanged (`translation = [0, 0, 0]`).
+    #[default]
+    PreserveOriginal,
+    /// Translate ligand centroid to the docking `GridBox` center.
+    CenterInGridBox,
+    /// Translate ligand centroid to the docking `GridBox` center only if it lies outside the box.
+    AutoCenterIfOutsideBox,
+}
+
 /// Ligand preparation options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LigandPrepConfig {
@@ -374,6 +390,12 @@ pub struct LigandPrepConfig {
     pub assign_partial_charges: bool,
     #[serde(default = "default_true")]
     pub allow_torsion_sampling: bool,
+    #[serde(default)]
+    pub coordinate_mode: LigandCoordinateMode,
+    /// Explicit opt-in required to proceed when stripping explicit hydrogens destroys stereochemical
+    /// definition (e.g., `C=N-H` E/Z imine or wedged 2D chiral H) (`T-4 / R-6`).
+    #[serde(default)]
+    pub allow_lossy_stereo_h_strip: bool,
 }
 
 impl Default for LigandPrepConfig {
@@ -382,6 +404,8 @@ impl Default for LigandPrepConfig {
             strip_explicit_h: true,
             assign_partial_charges: true,
             allow_torsion_sampling: true,
+            coordinate_mode: LigandCoordinateMode::PreserveOriginal,
+            allow_lossy_stereo_h_strip: false,
         }
     }
 }
@@ -472,6 +496,92 @@ impl Default for GridBox {
     }
 }
 
+/// Explicit pre-run and manifest decision record for each HETATM group in a receptor (`T-6a`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrepHetGroupDecision {
+    #[serde(default)]
+    pub model: u16,
+    #[serde(default)]
+    pub chain: String,
+    #[serde(default)]
+    pub res_seq: i32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ins_code: String,
+    #[serde(default)]
+    pub res_name: String,
+    #[serde(default)]
+    pub atom_count: usize,
+    /// `"cofactor" | "metal" | "unsupported_metal" | "bound_ligand" | "other_hetatm" | "solvent_buffer" | "water"`
+    #[serde(default)]
+    pub role: String,
+    /// `"retained" | "removed" | "extracted_as_ligand" | "partially_retained"`
+    #[serde(default)]
+    pub action: String,
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// Complete auditable provenance record of exact staged receptor and ligand preparation (`T-6a`, `T-6b`, `T-4`).
+///
+/// Traceability note (`C-06` / Round 17):
+/// - `receptor_sha256_in` hashes the raw receptor structure text held in the session registry.
+/// - `receptor_sha256_staged` and `ligand_sha256_staged` hash the exact byte streams written to the
+///   staging files passed to the external docking worker.
+/// - `ligand_sha256_in` hashes the LF-normalized (`\r\n` -> `\n`) SDF/MOL2 record ingested into the
+///   session ligand library; when the original file on disk uses CRLF line endings, `ligand_sha256_in`
+///   can differ from the raw disk file's SHA-256 while `ligand_sha256_staged` matches the exact staged
+///   input bytes consumed by the worker.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct InputPrepAudit {
+    #[serde(default)]
+    pub receptor_sha256_in: String,
+    #[serde(default)]
+    pub receptor_sha256_staged: String,
+    #[serde(default)]
+    pub receptor_atoms_in: usize,
+    #[serde(default)]
+    pub receptor_atoms_staged: usize,
+    #[serde(default)]
+    pub receptor_explicit_h_stripped: usize,
+    /// SHA-256 of the LF-normalized SDF/MOL2 ligand record ingested into the session library
+    /// (may differ from raw CRLF disk bytes; see `ligand_sha256_staged` for exact staged worker bytes).
+    #[serde(default)]
+    pub ligand_sha256_in: String,
+    /// Exact raw-byte SHA-256 of the prepared ligand file staged for the external docking worker.
+    #[serde(default)]
+    pub ligand_sha256_staged: String,
+    #[serde(default)]
+    pub ligand_atoms_in: usize,
+    #[serde(default)]
+    pub ligand_heavy_atoms_in: usize,
+    #[serde(default)]
+    pub ligand_atoms_staged: usize,
+    #[serde(default)]
+    pub ligand_bonds_staged: usize,
+    #[serde(default)]
+    pub ligand_stereo_bonds_preserved: usize,
+    #[serde(default)]
+    pub ligand_formal_charge_sum: i32,
+    #[serde(default)]
+    pub ligand_dim_tag: String,
+    #[serde(default)]
+    pub coordinate_mode: LigandCoordinateMode,
+    #[serde(default)]
+    pub coordinate_frame: String,
+    #[serde(default)]
+    pub translation_vector_angstrom: [f64; 3],
+    #[serde(default)]
+    pub explicit_h_in: usize,
+    #[serde(default)]
+    pub explicit_h_stripped: bool,
+    #[serde(default)]
+    pub lossy_stereo_h_stripped: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affected_stereo_bonds: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub het_group_decisions: Vec<PrepHetGroupDecision>,
+}
+
 /// Receptor preparation diagnostic report for a molecular complex.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReceptorPrepReport {
@@ -491,6 +601,10 @@ pub struct ReceptorPrepReport {
     pub flexible_residues: Vec<String>,
     #[serde(default)]
     pub ligand_rotatable_bonds: usize,
+    #[serde(default)]
+    pub stripped_buffer_atoms: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub het_group_decisions: Vec<PrepHetGroupDecision>,
 }
 
 /// Non-covalent protein-ligand interaction category.
@@ -811,6 +925,8 @@ pub struct DockingJobResult {
     pub best_crystal_rmsd_angstrom: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boltz2_affinity: Option<Boltz2AffinityRunSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_prep_audit: Option<InputPrepAudit>,
 }
 
 /// Compares all deterministic docking output fields while excluding wall-clock telemetry.
@@ -848,6 +964,7 @@ impl PartialEq for DockingJobResult {
             && self.crystal_ligand_res == other.crystal_ligand_res
             && self.best_crystal_rmsd_angstrom == other.best_crystal_rmsd_angstrom
             && self.boltz2_affinity == other.boltz2_affinity
+            && self.input_prep_audit == other.input_prep_audit
     }
 }
 
@@ -890,6 +1007,7 @@ impl Default for DockingJobResult {
             crystal_ligand_res: None,
             best_crystal_rmsd_angstrom: None,
             boltz2_affinity: None,
+            input_prep_audit: None,
         }
     }
 }

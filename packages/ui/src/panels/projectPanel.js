@@ -4,15 +4,24 @@ function shortSha(sha, len = 12) {
   return s.length > len ? `${s.slice(0, len)}...` : s;
 }
 
-function formatGradeMeta(grade) {
+export function formatGradeMeta(grade) {
   const g = String(grade || '').trim().toLowerCase();
   if (g === 'exact_deterministic') {
-    return { label: 'Exact Deterministic', cls: 'ok' };
+    return { label: 'Exact Deterministic (CPU)', cls: 'ok' };
+  }
+  if (g === 'cpu_seeded') {
+    return { label: 'CPU Seeded', cls: 'ok' };
+  }
+  if (g === 'mixed_cpu_gpu_seeded') {
+    return { label: 'CPU Docking + GPU Affinity (Seeded)', cls: 'accent' };
+  }
+  if (g === 'gpu_stochastic_seeded') {
+    return { label: 'GPU Stochastic Seeded', cls: 'accent' };
   }
   if (g === 'external_unpinned') {
     return { label: 'External Unpinned', cls: 'warn' };
   }
-  return { label: 'GPU Stochastic Seeded', cls: 'accent' };
+  return { label: 'Device Unknown (Seeded)', cls: 'warn' };
 }
 
 function formatBytesSummary(bytes) {
@@ -193,6 +202,24 @@ export function bindProjectPanel({
   function renderRunManifestCard(rm) {
     const grade = formatGradeMeta(rm?.reproducibility_grade);
     const binaries = Array.isArray(rm?.binaries) ? rm.binaries : [];
+    const reqSeed = rm?.requested_seed != null ? String(rm.requested_seed) : null;
+    const effSeed = rm?.effective_seed ?? 0;
+    const seedSourceTag = rm?.seed_source ? ` (${rm.seed_source})` : '';
+    const seedDisplay =
+      reqSeed !== null && Number(reqSeed) !== Number(effSeed)
+        ? `${effSeed}${seedSourceTag} · requested ${reqSeed}`
+        : `${effSeed}${seedSourceTag}`;
+    const dockDev =
+      rm?.docking_device ||
+      binaries.find((b) => b.role === 'docking')?.compute_device ||
+      binaries.find((b) => b.role === 'docking')?.gpu_device ||
+      'unknown';
+    const affDev =
+      rm?.affinity_device ||
+      binaries.find((b) => b.role === 'boltz2_affinity')?.compute_device ||
+      binaries.find((b) => b.role === 'boltz2_affinity')?.gpu_device ||
+      null;
+    const deviceSummary = affDev ? `docking: ${dockDev} · affinity: ${affDev}` : `docking: ${dockDev}`;
     return `
       <article class="kite-run-manifest-card">
         <div class="kite-run-manifest-head">
@@ -206,8 +233,10 @@ export function bindProjectPanel({
           </div>
         </div>
         <div class="kite-digest-grid">
+          <span class="kite-kv-k">compute device</span>
+          <span class="kite-digest-hash">${escapeHtml(deviceSummary)}</span>
           <span class="kite-kv-k">effective seed</span>
-          <span class="kite-digest-hash">${escapeHtml(rm?.effective_seed ?? 0)}</span>
+          <span class="kite-digest-hash">${escapeHtml(seedDisplay)}</span>
           <span class="kite-kv-k">receptor SHA-256</span>
           <span class="kite-digest-hash" title="${escapeHtml(rm?.receptor_sha256 || '')}">${escapeHtml(shortSha(rm?.receptor_sha256, 20))}</span>
           <span class="kite-kv-k">ligand SHA-256</span>
@@ -219,18 +248,47 @@ export function bindProjectPanel({
           <span class="kite-kv-k">output poses SHA-256</span>
           <span class="kite-digest-hash" title="${escapeHtml(rm?.output_poses_sha256 || '')}">${escapeHtml(shortSha(rm?.output_poses_sha256, 20))}</span>
         </div>
+        ${(() => {
+          const aud = rm?.input_prep_audit;
+          if (!aud) return '';
+          const tv = Array.isArray(aud.translation_vector_angstrom)
+            ? aud.translation_vector_angstrom.map((v) => Number(v || 0).toFixed(4)).join(', ')
+            : '0.0000, 0.0000, 0.0000';
+          const hets = Array.isArray(aud.het_group_decisions)
+            ? aud.het_group_decisions.filter((d) => d.role !== 'water')
+            : [];
+          const hetStr = hets.length
+            ? hets
+                .map((d) => `${d.res_name} ${d.chain}:${d.res_seq}${d.ins_code || ''}(${d.atom_count})=${d.action}`)
+                .join(', ')
+            : 'none';
+          const stereoWarn = aud.lossy_stereo_h_stripped
+            ? `<div style="margin-top:4px;padding:4px 6px;border-radius:4px;background:#fef3c7;color:#92400e;font-size:10px;"><strong>Lossy stereo-H strip confirmed:</strong> ${escapeHtml((aud.affected_stereo_bonds || []).join('; '))}</div>`
+            : '';
+          return `<div class="kite-digest-grid" style="margin-top:6px;padding-top:6px;border-top:1px dashed #cbd5e1;">
+            <span class="kite-kv-k">ligand coord mode</span>
+            <span class="kite-digest-hash">${escapeHtml(aud.coordinate_mode || 'preserve_original')} (${escapeHtml(aud.coordinate_frame || 'original_input')}) · shift [${escapeHtml(tv)}] Å</span>
+            <span class="kite-kv-k">staged receptor</span>
+            <span class="kite-digest-hash" title="${escapeHtml(aud.receptor_sha256_staged || '')}">${Number(aud.receptor_atoms_staged || 0)} atoms (H stripped: ${Number(aud.receptor_explicit_h_stripped || 0)}) · ${escapeHtml(shortSha(aud.receptor_sha256_staged, 16))}</span>
+            <span class="kite-kv-k">staged ligand</span>
+            <span class="kite-digest-hash" title="${escapeHtml(aud.ligand_sha256_staged || '')}">${Number(aud.ligand_atoms_staged || 0)} atoms · ${Number(aud.ligand_bonds_staged || 0)} bonds · ${escapeHtml(aud.ligand_dim_tag || '3D')} · stereo ${Number(aud.ligand_stereo_bonds_preserved || 0)} · q=${Number(aud.ligand_formal_charge_sum || 0)} · ${escapeHtml(shortSha(aud.ligand_sha256_staged, 16))}</span>
+            <span class="kite-kv-k">HETATM audit</span>
+            <span class="kite-digest-hash">${escapeHtml(hetStr)}</span>
+          </div>${stereoWarn}`;
+        })()}
         ${
           binaries.length > 0
             ? `<div class="kite-bin-fp-list">
                 ${binaries
-                  .map(
-                    (b) => `
+                  .map((b) => {
+                    const devTag = b.compute_device || b.gpu_device || '';
+                    return `
                   <div class="kite-bin-fp-row">
                     <span class="kite-badge">${escapeHtml(b.role || 'binary')}</span>
-                    <span class="kite-mono-meta">${escapeHtml(b.binary_version || 'unknown')} · ${escapeHtml(b.host_os || '?')}/${escapeHtml(b.host_arch || '?')}${b.gpu_device ? ` · ${escapeHtml(b.gpu_device)}` : ''}</span>
+                    <span class="kite-mono-meta">${escapeHtml(b.binary_version || 'unknown')} · ${escapeHtml(b.host_os || '?')}/${escapeHtml(b.host_arch || '?')}${devTag ? ` · ${escapeHtml(devTag)}` : ''}</span>
                     <span class="kite-digest-hash" title="${escapeHtml(b.sha256 || '')}">${escapeHtml(shortSha(b.sha256, 16))}</span>
-                  </div>`
-                  )
+                  </div>`;
+                  })
                   .join('')}
               </div>`
             : ''

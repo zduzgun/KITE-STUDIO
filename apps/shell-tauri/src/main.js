@@ -4,11 +4,21 @@ import {
   MdAlignMode,
   MdExportKind,
   MeasurementKind,
+  computeDockingJobFingerprint,
   createKiteBridge,
+  createStereoConfirmController,
+  formatBatchRowErrorDetail,
+  formatPoseScoreSummary,
+  hashTextFnv1a,
+  isBatchRowPoseAvailable,
   normalizeBatchDockingSpec,
   normalizeCampaignOutputConfig,
   normalizeDockingSpec,
+  normalizeMdAnalyzeRequest,
   normalizeMultiProteinBatchSpec,
+  resolveAnalyzeLigandTargetState,
+  resolveMolstarPosePillLabel,
+  resolveProjectMdRestorePlan,
 } from '@kite-studio/bridge';
 import {
   DEFAULT_RESIDUE_LABEL_CONFIG,
@@ -172,6 +182,7 @@ async function bootstrap() {
   let studioInitialized = false;
   let studioInitPromise = null;
   let studioComplexId = null;
+  let studioLoadedEntityId = null;
   let studioLoadedPoseKey = null;
   let hasSyncedCamera = false;
 
@@ -195,6 +206,10 @@ async function bootstrap() {
   let mdActiveViewMode = false;
   let mdSyncedFrameKey = '';
   let mdSyncedComplexId = '';
+  let mdPreViewPermanentComplexId = null;
+  const ephemeralComplexIds = new Set();
+  const isEphemeralComplexId = (cid) =>
+    Boolean(cid && ephemeralComplexIds.has(String(cid).toUpperCase()));
   let mdSession = null;
   let mdTopologyPdb = null;
   let mdReport = null;
@@ -211,6 +226,9 @@ async function bootstrap() {
   let mdSmoothWindow = 0;
   let mdPlaybackLoop = true;
   let mdLiveAlign = true;
+  let mdActiveAlignMode = MdAlignMode.Backbone;
+  let mdActiveRefFrame = 0;
+  let mdFrameStateRev = 0;
   let mdMovieAbortController = null;
   let mdMovieRendering = false;
   let mdStoryboard = { version: 1, title: 'MD Scenario', templateId: null, shots: [], totalDurationSec: 0 };
@@ -229,6 +247,7 @@ async function bootstrap() {
   let activeBatchId = null;
   let activeBatchLigandId = null;
   let activeBatchLigandTopology = null;
+  let activeBatchRowFailed = null;
   const receptorGridBoxes = new Map();
   let activeMultiProteinReport = null;
   let activeMultiProteinMatrixId = null;
@@ -240,6 +259,251 @@ async function bootstrap() {
   const diagram2dGuard = createRevisionGuard();
   const poseCompareGuard = createRevisionGuard();
   const rescoreGuard = createRevisionGuard();
+  const tab5OpGuard = createRevisionGuard();
+  const pocketGuard = createRevisionGuard();
+  const medchemGuard = createRevisionGuard();
+  const mutationGuard = createRevisionGuard();
+  const pharmacophoreGuard = createRevisionGuard();
+  const densityGuard = createRevisionGuard();
+  const hydrositeGuard = createRevisionGuard();
+  const trustShieldGuard = createRevisionGuard();
+  const dockingGuard = createRevisionGuard();
+  const batchGuard = createRevisionGuard();
+  const batchSelectGuard = createRevisionGuard();
+  const selectComplexGuard = createRevisionGuard();
+  const superposeGuard = createRevisionGuard();
+  const mdAnalyzeGuard = createRevisionGuard();
+  const stereoConfirmCtrl = createStereoConfirmController();
+  let receptorUploadSeq = 0;
+  let ligandLibrarySeq = 0;
+  const ligandUploadRevMap = new Map();
+  let activeSuperposeInputKey = null;
+  let activeRescoreOp = null;
+  let activePoseCompareRev = null;
+  let activeTab5Op = null;
+  let projectEpoch = 1;
+  let complexEpoch = 1;
+  let ligandEpoch = 1;
+  let poseEpoch = 1;
+  let userTabSwitchSeq = 0;
+  let highResPngAbortController = null;
+
+  function activeReceptorDigest() {
+    return String(
+      activeLoadedPayload?.parsedComplex?.summary?.fnv1a_hex ||
+        activeLoadedPayload?.summary?.fnv1a_hex ||
+        activeLoadedPayload?.fnv1aHex ||
+        ''
+    );
+  }
+
+  function snapshotWorkContext() {
+    return {
+      projectEpoch,
+      complexEpoch,
+      ligandEpoch,
+      poseEpoch,
+      complexId: activeComplex ? String(activeComplex).toUpperCase() : '',
+      receptorDigest: activeReceptorDigest(),
+      ligandId: activeBatchLigandId || null,
+      runId: activeDockingResult?.run_id ?? null,
+      poseId: activePose?.pose_id ?? null,
+      batchId: activeBatchId || null,
+      analyzeLigandTarget: activeAnalyzeLigandTarget,
+      mdSessionId: mdSession?.session_id || null,
+      mdFrameIndex,
+    };
+  }
+
+  function isWorkContextCurrent(snap, scope = 'complex') {
+    if (!snap) return false;
+    if (snap.projectEpoch !== projectEpoch) return false;
+    if (scope === 'project') return true;
+    const curCid = activeComplex ? String(activeComplex).toUpperCase() : '';
+    if (snap.complexEpoch !== complexEpoch || snap.complexId !== curCid) return false;
+    if (snap.receptorDigest && activeReceptorDigest() && snap.receptorDigest !== activeReceptorDigest()) {
+      return false;
+    }
+    if (scope === 'complex') return true;
+    if (snap.ligandEpoch !== ligandEpoch || snap.ligandId !== (activeBatchLigandId || null)) {
+      return false;
+    }
+    if (scope === 'ligand') return true;
+    if (
+      snap.poseEpoch !== poseEpoch ||
+      snap.poseId !== (activePose?.pose_id ?? null) ||
+      snap.runId !== (activeDockingResult?.run_id ?? null)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  function clearAllAnalysisOverlays3d(scope = 'complex') {
+    if (!molstarInitialized) return;
+    if (scope === 'complex') {
+      void molstar.setPocketOverlay?.([]);
+    }
+    void molstar.setMutationOverlay?.(null);
+    void molstar.clearMutationOverlay?.();
+    void molstar.setAnalogOverlay?.(null);
+    void molstar.clearAnalogOverlay?.();
+    void molstar.setPharmacophoreOverlay?.([]);
+    void molstar.setDensityOverlay?.(null);
+    void molstar.setHydrositeOverlay?.([]);
+    void molstar.setStrainOverlay?.([]);
+  }
+
+  function invalidateTab5OpGuard({
+    reason = '',
+    resetPanel = false,
+    clearStaged = false,
+    clearExperimental = false,
+    resetEndpointPolicy = false,
+  } = {}) {
+    tab5OpGuard.invalidate();
+    if (activeTab5Op) {
+      activeTab5Op = null;
+      if (!resetPanel) {
+        ui.setTab5Busy?.(false, '', {
+          cancelled: true,
+          note: reason || undefined,
+        });
+      }
+    }
+    if (resetPanel) {
+      ui.resetTab5SessionState?.({
+        clearStaged,
+        clearExperimental,
+        resetEndpointPolicy: true,
+      });
+    } else if (resetEndpointPolicy) {
+      ui.resetTab5EndpointPolicy?.();
+    }
+  }
+
+  function invalidateRescoreGuard({ reason = '' } = {}) {
+    rescoreGuard.invalidate();
+    if (activeRescoreOp) {
+      const prev = activeRescoreOp;
+      activeRescoreOp = null;
+      ui.setRescoreBusy?.(false);
+      if (prev.fromTab5) {
+        ui.setTab5Busy?.(false, '', {
+          cancelled: true,
+          note: reason || undefined,
+        });
+      }
+    }
+  }
+
+  function invalidatePoseCompareGuard() {
+    poseCompareGuard.invalidate();
+    if (activePoseCompareRev !== null) {
+      activePoseCompareRev = null;
+      ui.setPoseComparisonBusy?.(false);
+    }
+  }
+
+  function invalidatePendingStereoConfirm(reason = 'docking settings changed', { showNotice = true } = {}) {
+    const res = stereoConfirmCtrl.invalidate(reason);
+    if (res.wasPending) {
+      if (showNotice) {
+        ui.showStereoInvalidatedNotice?.(reason);
+      } else {
+        ui.clearStereoConfirmPrompt?.();
+      }
+    }
+    return res.wasPending;
+  }
+
+  function getCurrentReceptorRevision() {
+    const dig = activeReceptorDigest();
+    const rawHash = activeLoadedPayload?.rawPdbText
+      ? hashTextFnv1a(activeLoadedPayload.rawPdbText)
+      : '';
+    return `${receptorUploadSeq}:${dig}:${rawHash}`;
+  }
+
+  function getCurrentLigandRevision(ligandId) {
+    if (!ligandId) return `crystal:${activeReceptorPrep?.ligand_atoms ?? 0}`;
+    const seq = ligandUploadRevMap.get(ligandId) ?? 0;
+    const item = ligandLibrary.find((l) => l.ligand_id === ligandId);
+    if (!item) return `missing:${seq}:${ligandLibrarySeq}`;
+    return [
+      seq,
+      item.ligand_id,
+      item.name || '',
+      item.source_file || '',
+      item.format || '',
+      item.atom_count ?? '',
+      item.heavy_atom_count ?? '',
+      item.rotatable_bonds ?? '',
+      item.molecular_weight ?? '',
+      item.sha256 || item.content_sha256 || '',
+    ].join('|');
+  }
+
+  function invalidateWorkContext(scope = 'complex', { reason = '', clearTab5 = true } = {}) {
+    if (scope === 'project') {
+      projectEpoch += 1;
+      complexEpoch += 1;
+      ligandEpoch += 1;
+      poseEpoch += 1;
+    } else if (scope === 'complex') {
+      complexEpoch += 1;
+      ligandEpoch += 1;
+      poseEpoch += 1;
+    } else if (scope === 'ligand') {
+      ligandEpoch += 1;
+      poseEpoch += 1;
+    } else if (scope === 'pose') {
+      poseEpoch += 1;
+    }
+
+    if (scope === 'project' || scope === 'complex') {
+      dockingGuard.invalidate();
+      batchGuard.invalidate();
+      batchSelectGuard.invalidate();
+      invalidatePendingStereoConfirm(
+        reason || (scope === 'project' ? 'project changed' : 'receptor changed'),
+        { showNotice: false }
+      );
+      superposeGuard.invalidate();
+      activeSuperposeResult = null;
+      activeSuperposeInputKey = null;
+      interactionsGuard.invalidate();
+      sequenceGuard.invalidate();
+      diagram2dGuard.invalidate();
+      pocketGuard.invalidate();
+      medchemGuard.invalidate();
+      mutationGuard.invalidate();
+      pharmacophoreGuard.invalidate();
+      densityGuard.invalidate();
+      hydrositeGuard.invalidate();
+      trustShieldGuard.invalidate();
+      invalidateRescoreGuard({ reason });
+      invalidatePoseCompareGuard();
+      invalidateTab5OpGuard({
+        reason,
+        resetPanel: clearTab5,
+        clearStaged: clearTab5,
+        clearExperimental: scope === 'project',
+        resetEndpointPolicy: clearTab5 || scope === 'project',
+      });
+      ui.resetAnalysisPanels?.({ scope: 'complex' });
+      clearAllAnalysisOverlays3d('complex');
+    } else {
+      medchemGuard.invalidate();
+      mutationGuard.invalidate();
+      pharmacophoreGuard.invalidate();
+      densityGuard.invalidate();
+      hydrositeGuard.invalidate();
+      trustShieldGuard.invalidate();
+      ui.resetAnalysisPanels?.({ scope });
+      clearAllAnalysisOverlays3d(scope);
+    }
+  }
   let uiRevision = 1;
   let activeSelectedResidue = null;
   let activeSelectedResidues = [];
@@ -303,6 +567,7 @@ async function bootstrap() {
       const smoothPasses = Number.isFinite(Number(activeSceneAppearance.surfaceSmoothness))
         ? Math.max(0, Math.min(10, Math.round(Number(activeSceneAppearance.surfaceSmoothness))))
         : qual.smoothPasses;
+      const surfTarget = resolveActiveAnalyzeLigandRequest();
       const rawProbe = Number(activeSceneAppearance.surfaceProbeRadius ?? 1.4);
       const chunk = await bridge.computeMolecularSurface({
         complex_id: activeComplex,
@@ -310,8 +575,9 @@ async function bootstrap() {
         probe_radius: mode === 'vdw' ? 0.0 : rawProbe,
         resolution: qual.resolution,
         carve_mode: activeSceneAppearance.surfaceCarve === 'preset' ? 'preset' : 'none',
-        centered_ligand_coords: activePose?.coords_centered || activePose?.centered_coords || null,
-        ligand_id: activeBatchLigandId || null,
+        centered_ligand_coords: surfTarget.centered_ligand_coords,
+        ligand_id: surfTarget.ligand_id,
+        ligand_target_mode: surfTarget.ligand_target_mode,
         smooth_passes: smoothPasses,
         exclude_residues: activeSceneAppearance.residueOverrides?.hidden || [],
       });
@@ -338,10 +604,19 @@ async function bootstrap() {
     initialTab,
     transportKind: bridge.transportKind,
     hideHud: HIDE_HUD,
-    onTabChange: (tab) => switchTab(tab),
+    onTabChange: (tab) => {
+      userTabSwitchSeq += 1;
+      return switchTab(tab);
+    },
     onComplexChange: (id) => selectComplex(id),
     onPresetChange: (presetId, opts) => selectPreset(presetId, opts),
-    onPrepConfigChange: (prepConfig) => refreshReceptorPrep(prepConfig),
+    onPrepConfigChange: (prepConfig) => {
+      invalidatePendingStereoConfirm('preparation settings changed');
+      return refreshReceptorPrep(prepConfig);
+    },
+    onDockingSettingsChange: (reason) => {
+      invalidatePendingStereoConfirm(reason || 'docking settings changed');
+    },
     onAutoGridBox: (padding) => runAutoBox(padding),
     onBlindGridBox: (padding) => runBlindBox(padding),
     onGridBoxChange: (box) => applyGridBox(box, { boxMode: 'custom', syncMode: true }),
@@ -418,7 +693,15 @@ async function bootstrap() {
     onTab5RunKite2Diffusion: (opts) => runTab5Kite2Diffusion(opts),
     onTab5RunExternalDocker: (opts) => runTab5ExternalDocker(opts),
     onTab5EvaluateBenchmark: (opts) => evaluateTab5Benchmark(opts),
+    onTab5InvalidateBenchmark: () => {
+      if (activeTab5Op?.kind === 'validate') {
+        tab5OpGuard.next();
+        activeTab5Op = null;
+      }
+    },
     onTab5SelectTelemetryTarget: (target) => focusTab5TelemetryTarget(target),
+    onTab5ExportAffinityCsv: (target) => exportTab5AffinityResults(BatchExportFormat.AffinityCsv, target),
+    onTab5ExportXlsx: (target) => exportTab5AffinityResults(BatchExportFormat.Xlsx, target),
     onComparePoses: (opts) => comparePoses(opts),
     onSelectComparisonCandidate: (cand) => {
       if (cand?.pose_id != null) {
@@ -457,6 +740,18 @@ async function bootstrap() {
           source: 'sequence_strip',
         };
         pushAiHumanEvent('select_residue', { ...activeSelectedResidue });
+      }
+    },
+    onDoubleClickSequenceResidue: (res) => {
+      if (res && res.chain != null && res.res_seq != null) {
+        activeSelectedResidue = {
+          chain: String(res.chain || 'A'),
+          res_seq: Number(res.res_seq),
+          res_name: res.res_name || null,
+          atom_name: null,
+          source: 'sequence_strip',
+        };
+        pushAiHumanEvent('focus_residue', { ...activeSelectedResidue });
         focusResidue(res.chain, res.res_seq);
       }
     },
@@ -476,6 +771,7 @@ async function bootstrap() {
       });
     },
     onFocusResidues: (keys) => (molstarInitialized ? molstar.focusResidues?.(keys) : false),
+    getExtraEntityMeta: (key) => (molstarInitialized ? molstar.getSelectableEntityMeta?.(key) : null),
     onResidueLabelConfigChange: (cfg) => setResidueLabelConfig(cfg),
     onDiagram2dThemeChange: (themeId) => {
       activeDiagram2dTheme = themeId;
@@ -501,6 +797,10 @@ async function bootstrap() {
     onClearMeasurements: () => clearMeasurements(),
     onRunSuperpose: (opts) => runSuperpose(opts),
     onClearSuperpose: () => clearSuperpose(),
+    onSuperposeInputsChange: () =>
+      void clearSuperpose({
+        statusMessage: 'Alignment inputs changed — click Align & Overlay to compute updated fit.',
+      }),
     onSuperposeStyleChange: (style) => applySuperposeOverlayStyle(style),
     onExportAlignedPdb: () => exportAlignedPdb(),
     onFocusSuperposePair: (pair) => focusSuperposePair(pair),
@@ -554,20 +854,26 @@ async function bootstrap() {
     onSendPharmacophoreHitsToBatch: (ligandIds) => {
       if (Array.isArray(ligandIds) && ligandIds.length > 0) {
         ui.setSelectedLigandIds?.(ligandIds);
-        ui.setActiveTab?.('docking');
+        void switchTab('docking');
       }
     },
     getActiveComplexId: () => activeComplex,
-    getActiveMdSessionId: () => mdSession?.session_id || null,
+    getActiveMdSessionId: () => (mdActiveViewMode && mdSession?.session_id ? mdSession.session_id : null),
     getActiveCandidatePoses: () => collectCandidatePosesForAudit(),
     onLoadDensityMap: (req) => loadDensityMapHandler(req),
     onRecontourDensityMap: (req) => recontourDensityMapHandler(req),
     onToggleDensityOverlay: (report, opts) => {
       if (molstarInitialized) void molstar.setDensityOverlay?.(report, opts);
     },
+    onInvalidateDensity: () => {
+      densityGuard.invalidate();
+    },
     onAnalyzeHydrosite: (req) => analyzeHydrositeHandler(req),
     onToggleHydrositeOverlay: (sites, opts) => {
       if (molstarInitialized) void molstar.setHydrositeOverlay?.(sites || [], opts);
+    },
+    onInvalidateHydrosite: () => {
+      hydrositeGuard.invalidate();
     },
     onAnalyzePoseStrain: (req) => analyzePoseStrainHandler(req),
     onAnalyzeProtonationSensitivity: (req) => analyzeProtonationSensitivityHandler(req),
@@ -578,6 +884,11 @@ async function bootstrap() {
     onSendToStudio: () => sendToStudio(),
     onSyncFromMolstar: () => syncFromMolstar(),
     onLevelStudioCamera: () => levelStudioCamera(),
+    onStudioFullView: () => fitStudioFullView(),
+    onStudioPocketView: () => focusStudioPocketView(),
+    onGetStudioPngCapabilities: () => getStudioPngExportCapabilities(),
+    onRenderHighResStudioPng: (opts, hooks) => renderHighResStudioPng(opts, hooks),
+    onCancelHighResStudioPng: () => cancelHighResStudioPng(),
     onOpenStudioInBrowser: () => openStudioInBrowser(),
     onDetectBlender: (pathVal) => refreshBlenderCapabilities(pathVal || null),
     onBrowseBlenderBin: () => browseBlenderBinary(),
@@ -738,24 +1049,7 @@ async function bootstrap() {
     onRequestProjectAudit: () => refreshProjectAudit(),
     onRunBench: () => runIpcBench(),
     onExportPng: async () => {
-      try {
-        await ensureStudioReady();
-        const dataUrl = engine.exportPngDataUrl?.();
-        if (dataUrl) {
-          const commaIdx = dataUrl.indexOf(',');
-          const bin = atob(commaIdx !== -1 ? dataUrl.slice(commaIdx + 1) : dataUrl);
-          const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-          await downloadBinaryFile(`kite_${engine.complexKey}_${engine.presetKey}.png`, 'image/png', bytes, {
-            filterName: 'PNG Image',
-            extensions: ['png'],
-          });
-        } else {
-          engine.downloadPng();
-        }
-      } catch (err) {
-        reportError(err);
-      }
+      ui.openStudioPngModal?.(getStudioPngExportCapabilities());
     },
     onExportGlb: async () => {
       try {
@@ -1499,6 +1793,7 @@ async function bootstrap() {
     const isRedock = isRedockingPose(pose, result);
     return {
       isRedock,
+      isExternalLigand: Boolean(activeBatchLigandId || result?.ligand_id),
       showCrystalReference: isRedock && showCrystalOverlay,
       crystalRmsd: pose?.crystal_rmsd_angstrom ?? null,
     };
@@ -1560,9 +1855,15 @@ async function bootstrap() {
       Number.isFinite(Number(activePose.crystal_rmsd_angstrom))
         ? ` · RMSD ${Number(activePose.crystal_rmsd_angstrom).toFixed(2)} Å`
         : '';
-    const poseStr = activePose
-      ? `Pose #${activePose.pose_id} (${Number(activePose.affinity_kcal).toFixed(2)} kcal/mol${rmsdStr})`
-      : 'Crystal Pose';
+    const scoreSummary = formatPoseScoreSummary(activePose, activeDockingResult);
+    const hasCrystalLigand = Number(activeReceptorPrep?.ligand_atoms || 0) > 0;
+    const poseStr = resolveMolstarPosePillLabel({
+      activePose,
+      scoreSummary,
+      rmsdStr,
+      activeBatchRowFailed,
+      hasCrystalLigand,
+    });
     const boxStr =
       activeTab === 'docking'
         ? activeGridBox.visible
@@ -1570,6 +1871,310 @@ async function bootstrap() {
           : ' · Grid Box OFF'
         : ` · ${activeInteractions.length} contacts`;
     ui.setMolstarPill(`${activeComplex} · Mol* · ${fps} · ${poseStr}${boxStr}`);
+  }
+
+  function openMolstarContextMenu({ info = null, clientX = 0, clientY = 0 } = {}) {
+    const ro = normalizeResidueOverrides(activeSceneAppearance?.residueOverrides);
+    const hiddenSet = new Set(ro.hidden);
+    const sticksSet = new Set(ro.sticks);
+    const pinnedSet = new Set(activeResidueLabelConfig?.pinnedKeys || []);
+
+    if (info && info.source === 'receptor' && info.chain != null && Number.isFinite(Number(info.resSeq))) {
+      const chain = String(info.chain).trim() || 'A';
+      const resSeq = Number(info.resSeq);
+      const resKey = normalizeResidueKey(`${chain}:${resSeq}`) || `${chain}:${resSeq}`;
+      const label = `${chain}:${info.resName || 'RES'}${resSeq}`;
+      const isSelected = activeSelectedResidues.includes(resKey);
+      const actionKeys = isSelected && activeSelectedResidues.length > 1 ? [...activeSelectedResidues] : [resKey];
+      const allSticks = actionKeys.every((k) => sticksSet.has(k));
+      const allHidden = actionKeys.every((k) => hiddenSet.has(k));
+      const allPinned = actionKeys.every((k) => pinnedSet.has(k));
+      const multiSuffix = actionKeys.length > 1 ? ` (${actionKeys.length})` : '';
+
+      const items = [
+        {
+          label: `Focus ${label}`,
+          shortcut: 'Dbl-Click',
+          onClick: () => focusResidue(chain, resSeq),
+        },
+        {
+          label: isSelected ? `Deselect ${label}` : `Select ${label}`,
+          shortcut: 'Ctrl+Click',
+          checked: isSelected,
+          onClick: () => {
+            ui.setActiveSequenceResidue(chain, resSeq, {
+              hovered: false,
+              modifiers: { ctrl: true, shift: false },
+              fromViewer: true,
+            });
+          },
+        },
+        { separator: true },
+        {
+          label: `${allSticks ? 'Hide Sticks' : 'Show Sticks'}${multiSuffix}`,
+          shortcut: 'S',
+          checked: allSticks,
+          onClick: () =>
+            ui.applyResidueOverrideAction?.({
+              type: allSticks ? 'sticks-off' : 'sticks-on',
+              keys: actionKeys,
+            }),
+        },
+        {
+          label: `${allPinned ? 'Unpin 3D Label' : 'Pin 3D Label'}${multiSuffix}`,
+          shortcut: 'P',
+          checked: allPinned,
+          onClick: () => ui.togglePinResidueLabels?.(actionKeys),
+        },
+        {
+          label: `${allHidden ? 'Show Residue' : 'Hide Residue'}${multiSuffix}`,
+          shortcut: 'H',
+          onClick: () =>
+            ui.applyResidueOverrideAction?.({
+              type: allHidden ? 'show' : 'hide',
+              keys: actionKeys,
+            }),
+        },
+        {
+          label: `Isolate${multiSuffix} (+Ligand)`,
+          onClick: () => ui.applyResidueOverrideAction?.({ type: 'isolate', keys: actionKeys }),
+        },
+      ];
+      if (info.atomName && Array.isArray(info.coords)) {
+        items.push({ separator: true });
+        items.push({
+          label: `Measure Distance from ${info.atomName}`,
+          onClick: () => {
+            setMeasurementMode(MeasurementKind.Distance);
+            void handlePickAtomFrom3D({
+              source: info.source,
+              chain,
+              resSeq,
+              resName: info.resName,
+              atomName: info.atomName,
+              elem: info.elem,
+              coords: info.coords,
+              atomIndex: info.atomIndex ?? null,
+            });
+          },
+        });
+      }
+      ui.showViewerContextMenu?.({
+        title: label,
+        subtitle: info.atomName ? `Atom ${info.atomName}` : 'Residue',
+        clientX,
+        clientY,
+        items,
+      });
+      return;
+    }
+
+    if (info && (info.source === 'ligand' || info.source === 'crystal-ligand')) {
+      const chain = String(info.chain || 'A').trim() || 'A';
+      const resSeq = Number.isFinite(Number(info.resSeq)) ? Number(info.resSeq) : 1;
+      const ligKey = normalizeResidueKey(`${chain}:${resSeq}`) || `${chain}:${resSeq}`;
+      const ligTitle = `${chain}:${info.resName || 'LIG'}${resSeq}`;
+      const isSelected = activeSelectedResidues.includes(ligKey);
+      const actionKeys = isSelected && activeSelectedResidues.length > 1 ? [...activeSelectedResidues] : [ligKey];
+      const allHidden = actionKeys.every((k) => hiddenSet.has(k));
+      const allPinned = actionKeys.every((k) => pinnedSet.has(k));
+      const multiSuffix = actionKeys.length > 1 ? ` (${actionKeys.length})` : '';
+
+      const ligItems = [
+        {
+          label: 'Focus Ligand',
+          shortcut: 'Dbl-Click · L',
+          onClick: () => focusLigand(),
+        },
+        {
+          label: isSelected ? `Deselect ${ligTitle}` : `Select ${ligTitle}`,
+          shortcut: 'Ctrl+Click',
+          checked: isSelected,
+          onClick: () => {
+            ui.setActiveSequenceResidue(chain, resSeq, {
+              hovered: false,
+              modifiers: { ctrl: true, shift: false },
+              fromViewer: true,
+            });
+          },
+        },
+        { separator: true },
+        {
+          label: `${allPinned ? 'Unpin 3D Label' : 'Pin 3D Label'}${multiSuffix}`,
+          shortcut: 'P',
+          checked: allPinned,
+          onClick: () => ui.togglePinResidueLabels?.(actionKeys),
+        },
+        {
+          label: `${allHidden ? 'Show Ligand' : 'Hide Ligand'}${multiSuffix}`,
+          shortcut: 'H',
+          onClick: () =>
+            ui.applyResidueOverrideAction?.({
+              type: allHidden ? 'show' : 'hide',
+              keys: actionKeys,
+            }),
+        },
+        { separator: true },
+        {
+          label: 'Select Pocket 5 Å',
+          onClick: () => ui.triggerQuickSelect?.('pocket'),
+        },
+        {
+          label: 'Select Contacts',
+          onClick: () => ui.triggerQuickSelect?.('contacts'),
+        },
+        {
+          label: 'Auto Pocket Slab',
+          onClick: () => autoFitPocketSlab(),
+        },
+        {
+          label: 'Full Complex View',
+          shortcut: 'R',
+          onClick: () => molstar.resetCamera?.(),
+        },
+      ];
+      if (info.atomName && Array.isArray(info.coords)) {
+        ligItems.push({ separator: true });
+        ligItems.push({
+          label: `Measure Distance from ${info.atomName}`,
+          onClick: () => {
+            setMeasurementMode(MeasurementKind.Distance);
+            void handlePickAtomFrom3D({
+              source: info.source,
+              chain,
+              resSeq,
+              resName: info.resName,
+              atomName: info.atomName,
+              elem: info.elem,
+              coords: info.coords,
+              atomIndex: info.atomIndex ?? null,
+            });
+          },
+        });
+      }
+      ui.showViewerContextMenu?.({
+        title: ligTitle,
+        subtitle: info.source === 'crystal-ligand' ? 'Crystal Reference' : (info.atomName ? `Ligand · ${info.atomName}` : 'Ligand'),
+        clientX,
+        clientY,
+        items: ligItems,
+      });
+      return;
+    }
+
+    if (info && info.source === 'metal' && info.chain != null && Number.isFinite(Number(info.resSeq))) {
+      const chain = String(info.chain).trim() || 'A';
+      const resSeq = Number(info.resSeq);
+      const ionKey = normalizeResidueKey(`${chain}:${resSeq}`) || `${chain}:${resSeq}`;
+      const ionTitle = `${chain}:${info.resName || 'ION'}${resSeq}`;
+      const isSelected = activeSelectedResidues.includes(ionKey);
+      const actionKeys = isSelected && activeSelectedResidues.length > 1 ? [...activeSelectedResidues] : [ionKey];
+      const allHidden = actionKeys.every((k) => hiddenSet.has(k));
+      const allPinned = actionKeys.every((k) => pinnedSet.has(k));
+      const multiSuffix = actionKeys.length > 1 ? ` (${actionKeys.length})` : '';
+
+      const ionItems = [
+        {
+          label: `Focus ${ionTitle}`,
+          shortcut: 'Dbl-Click',
+          onClick: () => (Array.isArray(info.coords) ? molstar.focusAtoms?.([info.coords]) : focusResidue(chain, resSeq)),
+        },
+        {
+          label: isSelected ? `Deselect ${ionTitle}` : `Select ${ionTitle}`,
+          shortcut: 'Ctrl+Click',
+          checked: isSelected,
+          onClick: () => {
+            ui.setActiveSequenceResidue(chain, resSeq, {
+              hovered: false,
+              modifiers: { ctrl: true, shift: false },
+              fromViewer: true,
+            });
+          },
+        },
+        { separator: true },
+        {
+          label: `${allPinned ? 'Unpin 3D Label' : 'Pin 3D Label'}${multiSuffix}`,
+          shortcut: 'P',
+          checked: allPinned,
+          onClick: () => ui.togglePinResidueLabels?.(actionKeys),
+        },
+        {
+          label: `${allHidden ? 'Show Ion' : 'Hide Ion'}${multiSuffix}`,
+          shortcut: 'H',
+          onClick: () =>
+            ui.applyResidueOverrideAction?.({
+              type: allHidden ? 'show' : 'hide',
+              keys: actionKeys,
+            }),
+        },
+      ];
+      if (info.atomName && Array.isArray(info.coords)) {
+        ionItems.push({ separator: true });
+        ionItems.push({
+          label: `Measure Distance from ${info.atomName}`,
+          onClick: () => {
+            setMeasurementMode(MeasurementKind.Distance);
+            void handlePickAtomFrom3D({
+              source: info.source,
+              chain,
+              resSeq,
+              resName: info.resName,
+              atomName: info.atomName,
+              elem: info.elem,
+              coords: info.coords,
+              atomIndex: info.atomIndex ?? null,
+            });
+          },
+        });
+      }
+      ui.showViewerContextMenu?.({
+        title: ionTitle,
+        subtitle: info.atomName ? `Metal / Ion · ${info.atomName}` : 'Metal / Ion',
+        clientX,
+        clientY,
+        items: ionItems,
+      });
+      return;
+    }
+
+    const hasSel = activeSelectedResidues.length > 0;
+    const hiddenCount = ro.hidden.length;
+    ui.showViewerContextMenu?.({
+      title: activeComplex || '3D Viewport',
+      subtitle: 'Quick Actions',
+      clientX,
+      clientY,
+      items: [
+        {
+          label: 'Full Complex View',
+          shortcut: 'Dbl-Click · R',
+          onClick: () => molstar.resetCamera?.(),
+        },
+        {
+          label: 'Focus Ligand',
+          shortcut: 'L',
+          onClick: () => focusLigand(),
+        },
+        {
+          label: hasSel ? `Focus Selected (${activeSelectedResidues.length})` : 'Focus Selected',
+          shortcut: 'F',
+          disabled: !hasSel,
+          onClick: () => molstar.focusResidues?.(activeSelectedResidues),
+        },
+        { separator: true },
+        {
+          label: `Show All Hidden (${hiddenCount})`,
+          disabled: hiddenCount === 0,
+          onClick: () => ui.applyResidueOverrideAction?.({ type: 'show-all' }),
+        },
+        {
+          label: 'Clear Selection',
+          shortcut: 'Esc',
+          disabled: !hasSel,
+          onClick: () => ui.triggerQuickSelect?.('clear'),
+        },
+      ],
+    });
   }
 
   async function ensureMolstar() {
@@ -1584,14 +2189,50 @@ async function bootstrap() {
         }
         ui.setActiveSequenceResidue(info.chain, info.resSeq, { hovered: true });
       },
-      onClickResidue: (info) => {
+      onClickResidue: () => {
+        // Plain single left-click is passive inspect only (never moves camera or alters selection).
+        ui.hideViewerContextMenu?.();
+      },
+      onSelectResidue: (info) => {
         if (!info || info.chain == null || info.resSeq == null) return;
+        ui.hideViewerContextMenu?.();
         ui.setActiveSequenceResidue(info.chain, info.resSeq, {
           hovered: false,
-          modifiers: info.modifiers || null,
+          modifiers: info.modifiers || { ctrl: true, shift: false },
           fromViewer: true,
         });
       },
+      onBoxSelectResidues: ({ selectedKeys } = {}) => {
+        ui.hideViewerContextMenu?.();
+        if (!Array.isArray(selectedKeys)) return;
+        ui.setSelectedResidues?.(selectedKeys, { emit: true, scrollSelected: true });
+      },
+      onClearSelection: () => {
+        ui.hideViewerContextMenu?.();
+        if (activeSelectedResidues.length > 0) {
+          ui.triggerQuickSelect?.('clear');
+        }
+      },
+      onDoubleClickResidue: (info) => {
+        if (!info || info.chain == null || info.resSeq == null) return;
+        ui.hideViewerContextMenu?.();
+        activeSelectedResidue = {
+          chain: String(info.chain || 'A'),
+          res_seq: Number(info.resSeq),
+          res_name: info.resName || null,
+          atom_name: info.atomName || null,
+          source: '3d_double_click',
+        };
+        pushAiHumanEvent('focus_residue', { ...activeSelectedResidue });
+      },
+      onDoubleClickLigand: () => {
+        ui.hideViewerContextMenu?.();
+      },
+      onDoubleClickEmpty: () => {
+        ui.hideViewerContextMenu?.();
+      },
+      onContextMenu: (ctx) => openMolstarContextMenu(ctx),
+      onDismissContextMenu: () => ui.hideViewerContextMenu?.(),
       onPickAtom: (atomInfo) => handlePickAtomFrom3D(atomInfo),
       onCameraChanged: () => {
         if (ui.getSideViewVisible?.('molstar')) {
@@ -1624,7 +2265,15 @@ async function bootstrap() {
   }
 
   async function ensureStudioEngine() {
-    if (studioInitialized) return;
+    if (studioInitialized) {
+      if (engine._deviceLost) {
+        await engine.recoverDevice({ reason: 'studio_ready' });
+        studioComplexId = null;
+        studioLoadedEntityId = null;
+        studioLoadedPoseKey = null;
+      }
+      return;
+    }
     if (studioInitPromise) return studioInitPromise;
 
     studioInitPromise = (async () => {
@@ -1715,16 +2364,24 @@ async function bootstrap() {
     if (!activeLoadedPayload) {
       activeLoadedPayload = await bridge.loadComplexPdb(activeComplex);
     }
-    const metalAtoms =
-      activeSequenceReport?.selectable_atoms?.filter((a) => a.source === 'metal') || null;
-    if (studioComplexId !== activeComplex) {
-      await engine.setComplexFromPdb(activeComplex, activeLoadedPayload, {
+    const seqMetals =
+      activeSequenceReport?.selectable_atoms?.filter((a) => a.source === 'metal') || [];
+    const hasCanonicalMetals =
+      Array.isArray(activeLoadedPayload?.parsedComplex?.metal_atoms) &&
+      activeLoadedPayload.parsedComplex.metal_atoms.length > 0;
+    const metalAtoms = !hasCanonicalMetals && seqMetals.length > 0 ? seqMetals : null;
+    const isEph = isEphemeralComplexId(activeComplex);
+    const desiredStudioKey = isEph ? '__md_preview__' : activeComplex;
+    if (studioComplexId !== desiredStudioKey || studioLoadedEntityId !== activeComplex) {
+      await engine.setComplexFromPdb(desiredStudioKey, activeLoadedPayload, {
         sceneAppearance: activeSceneAppearance,
         resetCamera: !cameraSnapshot && !hasSyncedCamera,
         cameraSnapshot,
         metalAtoms,
+        forceRebuild: isEph,
       });
-      studioComplexId = activeComplex;
+      studioComplexId = desiredStudioKey;
+      studioLoadedEntityId = activeComplex;
       studioAppliedAppearanceJson = JSON.stringify(activeSceneAppearance);
       studioLoadedPoseKey = null;
       if (cameraSnapshot) {
@@ -1762,11 +2419,18 @@ async function bootstrap() {
         }
       );
       studioLoadedPoseKey = desiredPoseKey;
+    } else if (!activePose && (activeBatchRowFailed || (studioLoadedPoseKey && studioLoadedPoseKey !== '__cleared_no_pose__'))) {
+      const restoreCrystal = !activeBatchRowFailed && Number(activeReceptorPrep?.ligand_atoms || 0) > 0;
+      await engine.clearDockedLigandPose?.({ restoreCrystal });
+      studioLoadedPoseKey = activeBatchRowFailed ? '__cleared_no_pose__' : null;
     }
     syncResidueLabels();
   }
 
   async function applyGridBox(box, opts = {}) {
+    if (!opts?.fromProjectLoad && !opts?.ephemeralPreview) {
+      invalidatePendingStereoConfirm('search box changed');
+    }
     const clamped = clampGridBox(box, { minSize: 12.0, maxSize: 200.0 });
     activeGridBox = {
       center: clamped.center,
@@ -1774,7 +2438,7 @@ async function bootstrap() {
       padding_angstrom: Number(box.padding_angstrom ?? clamped.padding_angstrom ?? 4.0),
       visible: box.visible !== undefined ? Boolean(box.visible) : activeGridBox.visible,
     };
-    if (activeComplex) {
+    if (activeComplex && !isEphemeralComplexId(activeComplex) && !opts.ephemeralPreview) {
       const prevSaved = receptorGridBoxes.get(activeComplex);
       const nextMode = opts.boxMode || prevSaved?.box_mode || 'custom';
       receptorGridBoxes.set(activeComplex, {
@@ -1786,6 +2450,15 @@ async function bootstrap() {
       ui.setMultiProteinTargetBoxes?.(receptorGridBoxes, {
         updatedComplexId: opts.syncMode ? activeComplex : null,
       });
+      if (!opts.skipBackendSync && typeof bridge.setGridBox === 'function') {
+        void bridge
+          .setGridBox(activeComplex, {
+            center: [...activeGridBox.center],
+            size: [...activeGridBox.size],
+            padding_angstrom: activeGridBox.padding_angstrom,
+          })
+          .catch(() => {});
+      }
     }
     ui.setGridBox(activeGridBox);
     if (molstarInitialized) {
@@ -1861,6 +2534,7 @@ async function bootstrap() {
     const nextTarget = target === 'crystal' && isRedock ? 'crystal' : 'pose';
     activeAnalyzeLigandTarget = nextTarget;
     ui.setAnalyzeLigandTarget?.(nextTarget);
+    invalidateWorkContext('pose');
     const targetCoords =
       nextTarget === 'crystal' ? null : (activePose?.coords_centered ?? null);
     const targetLigId = nextTarget === 'crystal' ? null : activeBatchLigandId;
@@ -1897,6 +2571,10 @@ async function bootstrap() {
       {
         ...activeResidueLabelConfig,
         hiddenResidues: activeSceneAppearance?.residueOverrides?.hidden || [],
+      },
+      {
+        hiddenResidues: activeSceneAppearance?.residueOverrides?.hidden || [],
+        extraEntities: molstarInitialized ? (molstar.getSelectableEntities?.() || []) : [],
       }
     );
     ui.setResidueLabelCount(activeResidueLabels.length, activeResidueLabelConfig);
@@ -2044,7 +2722,23 @@ async function bootstrap() {
     return [];
   }
 
+  function superposeRequestKey(req) {
+    if (!req || typeof req !== 'object') return '';
+    const refId = String(req.reference_id || '').trim().toUpperCase();
+    const mobId = String(req.mobile_id || '').trim().toUpperCase();
+    const refCh = String(req.reference_chain || '').trim().toUpperCase();
+    const mobCh = String(req.mobile_chain || '').trim().toUpperCase();
+    const mode = String(req.mode || 'ca_sequence').trim().toLowerCase();
+    const prune = Boolean(req.iterative_prune ?? true) ? '1' : '0';
+    const cut = Number.isFinite(Number(req.prune_cutoff_angstrom))
+      ? Number(req.prune_cutoff_angstrom).toFixed(2)
+      : '2.00';
+    return `${refId}|${mobId}|${refCh}|${mobCh}|${mode}|${prune}|${cut}`;
+  }
+
   async function runSuperpose(opts = {}) {
+    const ctx = snapshotWorkContext();
+    const rev = superposeGuard.next();
     try {
       ui.clearError();
       if (typeof bridge.superposeComplexes !== 'function') {
@@ -2072,9 +2766,27 @@ async function bootstrap() {
               ? Array.from(activePose.coords_centered)
               : null,
       };
+      const reqKey = superposeRequestKey(req);
+      // KS-32: immediately invalidate any previous alignment result, 3D overlay, and PDB export before starting.
+      const hadPrevSuperpose = Boolean(activeSuperposeResult);
+      activeSuperposeResult = null;
+      activeSuperposeInputKey = null;
+      ui.clearSuperposeResult?.({
+        statusMessage: `Aligning ${req.mobile_id} onto ${req.reference_id}...`,
+      });
+      if (molstarInitialized && hadPrevSuperpose) {
+        await molstar.clearSuperposeOverlay?.();
+      }
+      if (!superposeGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'complex')) {
+        return null;
+      }
       ui.setSuperposeBusy?.(true, `Aligning ${req.mobile_id} onto ${req.reference_id}...`);
       const res = await bridge.superposeComplexes(req);
+      if (!superposeGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'complex')) {
+        return null;
+      }
       activeSuperposeResult = res;
+      activeSuperposeInputKey = reqKey;
       if (molstarInitialized && res?.aligned_pdb_text) {
         await molstar.setSuperposeOverlay?.(res.aligned_pdb_text, {
           ...activeSuperposeStyle,
@@ -2082,18 +2794,34 @@ async function bootstrap() {
           label: `Aligned ${res.mobile_id}`,
         });
       }
+      if (!superposeGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'complex')) {
+        return null;
+      }
       ui.setSuperposeResult?.(res);
       return res;
     } catch (err) {
-      ui.setSuperposeBusy?.(false, formatError(err));
-      reportError(err);
+      if (superposeGuard.isCurrent(rev) && isWorkContextCurrent(ctx, 'complex')) {
+        activeSuperposeResult = null;
+        activeSuperposeInputKey = null;
+        if (molstarInitialized) {
+          await molstar.clearSuperposeOverlay?.().catch(() => {});
+        }
+        ui.clearSuperposeResult?.({
+          statusMessage: formatError(err),
+          badgeText: 'Error',
+          badgeCls: 'err',
+        });
+        reportError(err);
+      }
       throw err;
     }
   }
 
-  async function clearSuperpose() {
+  async function clearSuperpose(opts = {}) {
+    superposeGuard.next();
     activeSuperposeResult = null;
-    ui.clearSuperposeResult?.();
+    activeSuperposeInputKey = null;
+    ui.clearSuperposeResult?.(opts);
     if (molstarInitialized) {
       await molstar.clearSuperposeOverlay?.();
     }
@@ -2110,6 +2838,12 @@ async function bootstrap() {
 
   function exportAlignedPdb() {
     if (!activeSuperposeResult?.aligned_pdb_text) return false;
+    if (activeSuperposeInputKey && typeof ui.getSuperposeRequest === 'function') {
+      const currentKey = superposeRequestKey(ui.getSuperposeRequest());
+      if (currentKey && currentKey !== activeSuperposeInputKey) {
+        return false;
+      }
+    }
     const filename = `${activeSuperposeResult.mobile_id}_aligned_to_${activeSuperposeResult.reference_id}.pdb`;
     void downloadBinaryFile(
       filename,
@@ -2127,16 +2861,25 @@ async function bootstrap() {
 
   async function runPointMutationHandler(spec, { register = false, includePdb = true } = {}) {
     ui.clearError();
-    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
+    const target = resolveActiveAnalyzeLigandRequest();
+    if (target.requires_target_selection) {
+      throw new Error(target.block_reason || 'Select a valid pose or Crystal ligand before running Mutation Lab.');
+    }
+    const ctx = snapshotWorkContext();
+    const rev = mutationGuard.next();
     const req = {
       complex_id: activeComplex,
       mutation: spec,
-      ligand_id: activeBatchLigandId || null,
-      centered_ligand_coords: activeCoords,
+      ligand_id: target.ligand_id,
+      centered_ligand_coords: target.centered_ligand_coords,
+      ligand_target_mode: target.ligand_target_mode,
       register_mutant_complex: Boolean(register),
       include_pdb: Boolean(includePdb),
     };
     const report = await bridge.mutateResidue(req);
+    if (!mutationGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'ligand')) {
+      return null;
+    }
     if (molstarInitialized) {
       await molstar.setMutationOverlay?.(report);
       focusResidue(report.chain, report.res_seq);
@@ -2146,14 +2889,24 @@ async function bootstrap() {
 
   async function runAlanineScanHandler(opts = {}) {
     ui.clearError();
-    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
-    return bridge.runAlanineScan({
+    const target = resolveActiveAnalyzeLigandRequest();
+    if (target.requires_target_selection) {
+      throw new Error(target.block_reason || 'Select a valid pose or Crystal ligand before running Alanine Scan.');
+    }
+    const ctx = snapshotWorkContext();
+    const rev = mutationGuard.next();
+    const report = await bridge.runAlanineScan({
       complex_id: activeComplex,
-      ligand_id: activeBatchLigandId || null,
-      centered_ligand_coords: activeCoords,
+      ligand_id: target.ligand_id,
+      centered_ligand_coords: target.centered_ligand_coords,
+      ligand_target_mode: target.ligand_target_mode,
       pocket_radius_angstrom: Number(opts.pocket_radius_angstrom ?? 5.0),
       target_res_name: String(opts.target_res_name || 'ALA'),
     });
+    if (!mutationGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'ligand')) {
+      return null;
+    }
+    return report;
   }
 
   async function loadRegisteredMutantHandler(report) {
@@ -2183,7 +2936,7 @@ async function bootstrap() {
       }
       ui.setComplexOptions(complexInventory, targetId);
       if (molstarInitialized) await molstar.clearMutationOverlay?.();
-      await loadComplex(targetId);
+      await selectComplex(targetId);
     } catch (err) {
       reportError(err);
     }
@@ -2204,31 +2957,83 @@ async function bootstrap() {
 
   async function discoverPocketsHandler() {
     ui.clearError();
-    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
+    const ctx = snapshotWorkContext();
+    const rev = pocketGuard.next();
+    const target = resolveActiveAnalyzeLigandRequest();
     const report = await bridge.discoverPockets({
       complex_id: activeComplex,
       grid_spacing_angstrom: 1.0,
       min_volume_angstrom3: 45.0,
       max_pockets: 10,
-      ligand_id: activeBatchLigandId || null,
-      centered_ligand_coords: activeCoords,
+      ligand_id: target.ligand_id,
+      centered_ligand_coords: target.centered_ligand_coords,
+      ligand_target_mode: target.ligand_target_mode,
     });
-    if (molstarInitialized) {
-      await molstar.setPocketOverlay?.(report.pockets || []);
+    if (!pocketGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'complex')) {
+      return null;
     }
-    return report;
+    const ctxTag = { ...ctx, analysisRev: rev };
+    const taggedReport = {
+      ...report,
+      _context: ctxTag,
+      pockets: (report.pockets || []).map((p) => ({ ...p, _context: ctxTag })),
+    };
+    if (molstarInitialized) {
+      await molstar.setPocketOverlay?.(taggedReport.pockets);
+    }
+    return taggedReport;
+  }
+
+  function validatePocketContext(pocket, actionLabel = 'apply pocket') {
+    const curComplex = activeComplex ? String(activeComplex).toUpperCase() : '';
+    const ctx = pocket?._context || null;
+    if (ctx) {
+      if (!isWorkContextCurrent(ctx, 'complex')) {
+        const src = ctx.complexId || 'previous receptor';
+        return {
+          ok: false,
+          reason: `Cannot ${actionLabel}: pocket belongs to "${src}" (stale context), while active target is "${curComplex || 'none'}". Re-scan pockets on ${curComplex || 'the active receptor'} first.`,
+        };
+      }
+      return { ok: true };
+    }
+    const explicitCid = pocket?.complex_id ? String(pocket.complex_id).toUpperCase() : '';
+    if (explicitCid && explicitCid !== curComplex) {
+      return {
+        ok: false,
+        reason: `Cannot ${actionLabel}: pocket belongs to "${explicitCid}", while active target is "${curComplex || 'none'}".`,
+      };
+    }
+    if (!explicitCid && !ctx) {
+      return {
+        ok: false,
+        reason: `Cannot ${actionLabel}: pocket payload is missing receptor context metadata for "${curComplex || 'active target'}". Re-scan pockets first.`,
+      };
+    }
+    return { ok: true };
   }
 
   function focusPocketHandler(pocket) {
-    if (!pocket || !molstarInitialized) return;
+    if (!pocket || !molstarInitialized) return false;
+    const check = validatePocketContext(pocket, 'focus 3D pocket');
+    if (!check.ok) {
+      reportError(new Error(check.reason));
+      return false;
+    }
     void molstar.setPocketOverlay?.([pocket]);
     if (Array.isArray(pocket.center)) {
       molstar.focusAtoms?.([pocket.center]);
     }
+    return true;
   }
 
   function sendPocketToGridBoxHandler(pocket) {
-    if (!pocket || !Array.isArray(pocket.center)) return;
+    if (!pocket || !Array.isArray(pocket.center)) return false;
+    const check = validatePocketContext(pocket, 'transfer pocket to Docking GridBox');
+    if (!check.ok) {
+      reportError(new Error(check.reason));
+      return false;
+    }
     const size = Array.isArray(pocket.grid_box_size) ? pocket.grid_box_size : [20, 20, 20];
     void applyGridBox(
       {
@@ -2239,30 +3044,51 @@ async function bootstrap() {
       },
       { boxMode: 'custom', syncMode: true }
     );
-    ui.setActiveTab?.('docking');
+    void switchTab('docking');
+    return true;
   }
 
   async function analyzeMedchemHandler() {
     ui.clearError();
-    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
-    return bridge.analyzeMedchem({
+    const target = resolveActiveAnalyzeLigandRequest();
+    if (target.requires_target_selection) {
+      throw new Error(target.block_reason || 'Select a valid pose or Crystal ligand before running MedChem profiling.');
+    }
+    const ctx = snapshotWorkContext();
+    const rev = medchemGuard.next();
+    const report = await bridge.analyzeMedchem({
       complex_id: activeComplex,
-      ligand_id: activeBatchLigandId || null,
-      centered_ligand_coords: activeCoords,
+      ligand_id: target.ligand_id,
+      centered_ligand_coords: target.centered_ligand_coords,
+      ligand_target_mode: target.ligand_target_mode,
     });
+    if (!medchemGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'pose')) {
+      return null;
+    }
+    return report;
   }
 
   async function mutateRgroupHandler(opts = {}) {
     ui.clearError();
-    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
-    return bridge.mutateLigandRgroup({
+    const target = resolveActiveAnalyzeLigandRequest();
+    if (target.requires_target_selection) {
+      throw new Error(target.block_reason || 'Select a valid pose or Crystal ligand before running R-Group design.');
+    }
+    const ctx = snapshotWorkContext();
+    const rev = medchemGuard.next();
+    const design = await bridge.mutateLigandRgroup({
       complex_id: activeComplex,
-      ligand_id: activeBatchLigandId || null,
-      centered_ligand_coords: activeCoords,
+      ligand_id: target.ligand_id,
+      centered_ligand_coords: target.centered_ligand_coords,
+      ligand_target_mode: target.ligand_target_mode,
       anchor_atom_index: Number(opts.anchor_atom_index ?? 0),
       substituent_id: String(opts.substituent_id || 'ALL'),
       register_in_library: Boolean(opts.register_in_library),
     });
+    if (!medchemGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'pose')) {
+      return null;
+    }
+    return design;
   }
 
   async function saveAnalogSdfHandler(analog, design) {
@@ -2296,8 +3122,7 @@ async function bootstrap() {
         substituent_id: analog.substituent_id,
         register_in_library: true,
       });
-      const libs = await bridge.listLigands().catch(() => null);
-      if (Array.isArray(libs)) ui.setLigandLibrary?.(libs);
+      await refreshLigandLibrary().catch(() => []);
       return Boolean(res?.analogs?.[0]?.registered_ligand_id);
     } catch (err) {
       reportError(err);
@@ -2307,24 +3132,39 @@ async function bootstrap() {
 
   async function extractPharmacophoreHandler({ fromMd = false } = {}) {
     ui.clearError();
+    const ctx = snapshotWorkContext();
+    const rev = pharmacophoreGuard.next();
     if (fromMd) {
       if (!mdSession?.session_id) {
         throw new Error('Load and analyze an MD trajectory in Tab 4 before extracting an MD dynamic pharmacophore.');
       }
-      return bridge.extractPharmacophore({
+      const model = await bridge.extractPharmacophore({
         md_session_id: mdSession.session_id,
         min_occupancy_pct: 45.0,
       });
+      if (!pharmacophoreGuard.isCurrent(rev) || ctx.mdSessionId !== (mdSession?.session_id || null)) {
+        return null;
+      }
+      return model;
     }
-    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
-    return bridge.extractPharmacophore({
+    const target = resolveActiveAnalyzeLigandRequest();
+    if (target.requires_target_selection) {
+      throw new Error(target.block_reason || 'Select a valid pose or Crystal ligand before extracting a 3D pharmacophore.');
+    }
+    const model = await bridge.extractPharmacophore({
       complex_id: activeComplex,
-      ligand_id: activeBatchLigandId || null,
-      centered_ligand_coords: activeCoords,
+      ligand_id: target.ligand_id,
+      centered_ligand_coords: target.centered_ligand_coords,
+      ligand_target_mode: target.ligand_target_mode,
     });
+    if (!pharmacophoreGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'pose')) {
+      return null;
+    }
+    return model;
   }
 
   function collectCandidatePosesForAudit() {
+    if (activeBatchRowFailed) return [];
     const poses = Array.isArray(activeDockingResult?.poses) ? activeDockingResult.poses : [];
     return poses
       .slice(0, 10)
@@ -2339,60 +3179,266 @@ async function bootstrap() {
       }));
   }
 
+  function resolveActiveCrystalLigandResName() {
+    if (activeDockingResult?.crystal_ligand_res) {
+      const s = String(activeDockingResult.crystal_ligand_res).trim();
+      if (s) return s;
+    }
+    const curId = activeComplex ? String(activeComplex).toUpperCase() : '';
+    const meta =
+      complexInventory.find((c) => String(c.id || '').toUpperCase() === curId) ||
+      COMPLEX_CONFIGS[activeComplex] ||
+      COMPLEX_CONFIGS[curId] ||
+      {};
+    const fromMeta = String(meta.ligand_res || meta.ligandRes || '').trim();
+    if (fromMeta) return fromMeta;
+    const fromPayload = String(
+      activeLoadedPayload?.parsedComplex?.summary?.ligand_res_name ||
+        activeLoadedPayload?.summary?.ligand_res_name ||
+        activeLoadedPayload?.parsedComplex?.ligand_res ||
+        ''
+    ).trim();
+    if (fromPayload) return fromPayload;
+    if (Number(activeReceptorPrep?.ligand_atoms || 0) > 0) return 'Ligand';
+    return null;
+  }
+
+  function resolveActiveAnalyzeLigandRequest() {
+    const isRedock = Boolean(activePose && isRedockingPose(activePose, activeDockingResult));
+    const crystalLigRes = resolveActiveCrystalLigandResName();
+    return resolveAnalyzeLigandTargetState({
+      activePose,
+      activeBatchRowFailed,
+      activeBatchLigandId,
+      activeAnalyzeLigandTarget,
+      isRedock,
+      crystalLigandResName: crystalLigRes,
+      mdActiveViewMode,
+    });
+  }
+
+  async function selectCrystalLigandForAnalyze() {
+    const crystalLigRes = resolveActiveCrystalLigandResName();
+    if (!crystalLigRes) return false;
+    activeBatchRowFailed = null;
+    activeBatchLigandId = null;
+    activeBatchLigandTopology = null;
+    activePose = null;
+    activeDockingResult = null;
+    activePoseComparisonReport = null;
+    ui.setPoseComparisonReport?.(null);
+    ui.setSelectedBatchLigandId?.(null);
+    ui.setDockingResult?.(null, null);
+    invalidateWorkContext('ligand');
+    syncAnalyzeLigandTargetGuard();
+    if (molstarInitialized) {
+      await molstar.applyPoseCoords(null);
+    }
+    if (studioInitialized) {
+      await engine.clearDockedLigandPose?.({ restoreCrystal: true });
+      studioLoadedPoseKey = null;
+    }
+    await Promise.all([
+      refreshInteractions(null, null),
+      refreshSequence(null, null).catch(() => null),
+      refreshDiagram2d(null, null).catch(() => null),
+    ]);
+    syncResidueLabels();
+    updateMolstarPill();
+    bumpUiRevision();
+    return true;
+  }
+
+  function syncAnalyzeLigandTargetGuard() {
+    const target = resolveActiveAnalyzeLigandRequest();
+    const crystalLigRes = resolveActiveCrystalLigandResName();
+    if (target.requires_target_selection) {
+      ui.setAnalysisLigandTargetGuard?.({
+        blocked: true,
+        reason: target.block_reason,
+        canSelectCrystal: Boolean(crystalLigRes),
+        crystalLabel: crystalLigRes ? `Crystal ${crystalLigRes}` : 'Crystal Ligand',
+        onSelectCrystal: () => {
+          void selectCrystalLigandForAnalyze();
+        },
+      });
+    } else {
+      ui.setAnalysisLigandTargetGuard?.(null);
+    }
+  }
+
   async function loadDensityMapHandler(req = {}) {
     ui.clearError();
-    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
-    return bridge.loadDensityMap({
-      ...req,
-      complex_id: req.complex_id || activeComplex,
-      ligand_id: activeBatchLigandId || null,
-      centered_ligand_coords: activeCoords,
-    });
+    const ctx = snapshotWorkContext();
+    const rev = densityGuard.next();
+    const target = resolveActiveAnalyzeLigandRequest();
+    const hasExplicitTargetOverride =
+      req.ligand_target_mode !== undefined ||
+      req.ligand_id !== undefined ||
+      req.centered_ligand_coords !== undefined;
+    const ligandId = req.ligand_id !== undefined ? req.ligand_id : target.ligand_id;
+    const activeCoords =
+      req.centered_ligand_coords !== undefined ? req.centered_ligand_coords : target.centered_ligand_coords;
+    const ligandTargetMode =
+      req.ligand_target_mode !== undefined ? req.ligand_target_mode : target.ligand_target_mode;
+    const targetLabel = req.target_label !== undefined ? req.target_label : target.target_label;
+    const candidatePoses =
+      target.requires_target_selection && !hasExplicitTargetOverride ? [] : req.candidate_poses;
+    const isStillCurrent = () =>
+      densityGuard.isCurrent(rev) &&
+      isWorkContextCurrent(ctx, 'pose') &&
+      ctx.analyzeLigandTarget === activeAnalyzeLigandTarget;
+    try {
+      const report = await bridge.loadDensityMap({
+        ...req,
+        ...(candidatePoses !== undefined ? { candidate_poses: candidatePoses } : {}),
+        complex_id: req.complex_id || activeComplex,
+        ligand_id: ligandId,
+        centered_ligand_coords: activeCoords,
+        ligand_target_mode: ligandTargetMode,
+        target_label: targetLabel,
+      });
+      if (!isStillCurrent()) return null;
+      return report;
+    } catch (err) {
+      if (!isStillCurrent()) return null;
+      throw err;
+    }
   }
 
   async function recontourDensityMapHandler(req = {}) {
     ui.clearError();
-    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
-    return bridge.recontourDensityMap({
-      ...req,
-      complex_id: req.complex_id || activeComplex,
-      ligand_id: activeBatchLigandId || null,
-      centered_ligand_coords: activeCoords,
-    });
+    const ctx = snapshotWorkContext();
+    const rev = densityGuard.next();
+    const target = resolveActiveAnalyzeLigandRequest();
+    const hasExplicitTargetOverride =
+      req.ligand_target_mode !== undefined ||
+      req.ligand_id !== undefined ||
+      req.centered_ligand_coords !== undefined;
+    const ligandId = req.ligand_id !== undefined ? req.ligand_id : target.ligand_id;
+    const activeCoords =
+      req.centered_ligand_coords !== undefined ? req.centered_ligand_coords : target.centered_ligand_coords;
+    const ligandTargetMode =
+      req.ligand_target_mode !== undefined ? req.ligand_target_mode : target.ligand_target_mode;
+    const targetLabel = req.target_label !== undefined ? req.target_label : target.target_label;
+    const candidatePoses =
+      target.requires_target_selection && !hasExplicitTargetOverride ? [] : req.candidate_poses;
+    const isStillCurrent = () =>
+      densityGuard.isCurrent(rev) &&
+      isWorkContextCurrent(ctx, 'pose') &&
+      ctx.analyzeLigandTarget === activeAnalyzeLigandTarget;
+    try {
+      const report = await bridge.recontourDensityMap({
+        ...req,
+        ...(candidatePoses !== undefined ? { candidate_poses: candidatePoses } : {}),
+        complex_id: req.complex_id || activeComplex,
+        ligand_id: ligandId,
+        centered_ligand_coords: activeCoords,
+        ligand_target_mode: ligandTargetMode,
+        target_label: targetLabel,
+      });
+      if (!isStillCurrent()) return null;
+      return report;
+    } catch (err) {
+      if (!isStillCurrent()) return null;
+      throw err;
+    }
   }
 
   async function analyzeHydrositeHandler(req = {}) {
     ui.clearError();
-    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
-    return bridge.analyzeHydrosite({
-      ...req,
-      complex_id: req.complex_id || activeComplex,
-      md_session_id: req.md_session_id ?? (mdSession?.session_id || null),
-      ligand_id: activeBatchLigandId || null,
-      centered_ligand_coords: activeCoords,
-    });
+    const ctx = snapshotWorkContext();
+    const rev = hydrositeGuard.next();
+    const target = resolveActiveAnalyzeLigandRequest();
+    const effectiveMdSessionId =
+      req.md_session_id !== undefined
+        ? req.md_session_id
+        : (mdActiveViewMode && mdSession?.session_id ? mdSession.session_id : null);
+    const hasExplicitOverride =
+      req.ligand_target_mode !== undefined ||
+      req.ligand_id !== undefined ||
+      req.centered_ligand_coords !== undefined ||
+      req.center_angstrom !== undefined ||
+      Boolean(effectiveMdSessionId);
+    if (target.requires_target_selection && !hasExplicitOverride) {
+      throw new Error(target.block_reason || 'Select a valid pose, Crystal ligand, or MD trajectory before mapping pocket waters.');
+    }
+    const activeCoords =
+      req.centered_ligand_coords !== undefined ? req.centered_ligand_coords : target.centered_ligand_coords;
+    const activeLigId = req.ligand_id !== undefined ? req.ligand_id : target.ligand_id;
+    const ligandTargetMode =
+      req.ligand_target_mode !== undefined ? req.ligand_target_mode : target.ligand_target_mode;
+    const isStillCurrent = () =>
+      hydrositeGuard.isCurrent(rev) &&
+      isWorkContextCurrent(ctx, 'pose') &&
+      ctx.analyzeLigandTarget === activeAnalyzeLigandTarget &&
+      ctx.mdSessionId === (mdSession?.session_id || null);
+    try {
+      const report = await bridge.analyzeHydrosite({
+        ...req,
+        complex_id: req.complex_id || activeComplex,
+        md_session_id: effectiveMdSessionId,
+        ligand_id: activeLigId,
+        centered_ligand_coords: activeCoords,
+        ligand_target_mode: ligandTargetMode,
+      });
+      if (!isStillCurrent()) return null;
+      return report;
+    } catch (err) {
+      if (!isStillCurrent()) return null;
+      throw err;
+    }
   }
 
   async function analyzePoseStrainHandler(req = {}) {
     ui.clearError();
-    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
-    return bridge.analyzePoseStrain({
+    const target = resolveActiveAnalyzeLigandRequest();
+    const hasExplicitOverride =
+      req.ligand_target_mode !== undefined ||
+      req.ligand_id !== undefined ||
+      req.centered_ligand_coords !== undefined;
+    if (target.requires_target_selection && !hasExplicitOverride) {
+      throw new Error(target.block_reason || 'Select a valid pose or Crystal ligand before checking pose strain.');
+    }
+    const ctx = snapshotWorkContext();
+    const rev = trustShieldGuard.next();
+    const report = await bridge.analyzePoseStrain({
       ...req,
       complex_id: req.complex_id || activeComplex,
-      ligand_id: activeBatchLigandId || null,
-      centered_ligand_coords: activeCoords,
+      ligand_id: req.ligand_id !== undefined ? req.ligand_id : target.ligand_id,
+      centered_ligand_coords:
+        req.centered_ligand_coords !== undefined ? req.centered_ligand_coords : target.centered_ligand_coords,
+      ligand_target_mode:
+        req.ligand_target_mode !== undefined ? req.ligand_target_mode : target.ligand_target_mode,
+      candidate_poses: target.requires_target_selection && !hasExplicitOverride ? [] : req.candidate_poses,
     });
+    if (!trustShieldGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'pose')) return null;
+    return report;
   }
 
   async function analyzeProtonationSensitivityHandler(req = {}) {
     ui.clearError();
-    const activeCoords = activePose?.coords_centered ? Array.from(activePose.coords_centered) : null;
-    return bridge.analyzeProtonationSensitivity({
+    const target = resolveActiveAnalyzeLigandRequest();
+    const hasExplicitOverride =
+      req.ligand_target_mode !== undefined ||
+      req.ligand_id !== undefined ||
+      req.centered_ligand_coords !== undefined;
+    if (target.requires_target_selection && !hasExplicitOverride) {
+      throw new Error(target.block_reason || 'Select a valid pose or Crystal ligand before running the pH matrix.');
+    }
+    const ctx = snapshotWorkContext();
+    const rev = trustShieldGuard.next();
+    const report = await bridge.analyzeProtonationSensitivity({
       ...req,
       complex_id: req.complex_id || activeComplex,
-      ligand_id: activeBatchLigandId || null,
-      centered_ligand_coords: activeCoords,
+      ligand_id: req.ligand_id !== undefined ? req.ligand_id : target.ligand_id,
+      centered_ligand_coords:
+        req.centered_ligand_coords !== undefined ? req.centered_ligand_coords : target.centered_ligand_coords,
+      ligand_target_mode:
+        req.ligand_target_mode !== undefined ? req.ligand_target_mode : target.ligand_target_mode,
     });
+    if (!trustShieldGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'pose')) return null;
+    return report;
   }
 
   async function sendMdMedoidsToEnsembleMatrixHandler() {
@@ -2426,7 +3472,7 @@ async function bootstrap() {
         ui.setMultiProteinTargetBoxes?.(receptorGridBoxes);
       }
       ui.openEnsembleMatrixMode?.();
-      ui.setActiveTab?.('docking');
+      await switchTab('docking');
     } catch (err) {
       reportError(err);
     }
@@ -2442,22 +3488,23 @@ async function bootstrap() {
         title: COMPLEX_CONFIGS[c.id]?.title || c.title || c.id,
       }));
     }
+    ui.setWelcomeVisible?.(false);
     ui.setComplexOptions(complexInventory, rep.resolved_id);
-    await loadComplex(rep.resolved_id);
+    ui.addMultiProteinTarget?.(rep.resolved_id);
+    await selectComplex(rep.resolved_id);
     if (rep.is_alphafold) {
       const nextApp = normalizeSceneAppearance({
-        ...sceneAppearance,
+        ...activeSceneAppearance,
         components: {
-          ...sceneAppearance.components,
+          ...activeSceneAppearance.components,
           surface: {
-            ...sceneAppearance.components.surface,
+            ...activeSceneAppearance.components?.surface,
             visible: true,
             colorMode: 'plddt',
           },
         },
       });
-      updateSceneAppearance(nextApp);
-      ui.setSceneAppearance?.(nextApp);
+      await updateSceneAppearance(nextApp);
     }
     return rep;
   }
@@ -2465,8 +3512,24 @@ async function bootstrap() {
   async function fetchOnlineLigandHandler(req) {
     ui.clearError();
     const rep = await bridge.fetchOnlineLigand(req);
-    const libs = await bridge.listLigands().catch(() => null);
-    if (Array.isArray(libs)) ui.setLigandLibrary?.(libs);
+    if (Array.isArray(rep?.ligand_ids)) {
+      for (const lid of rep.ligand_ids) {
+        ligandLibrarySeq += 1;
+        ligandUploadRevMap.set(lid, ligandLibrarySeq);
+      }
+      invalidatePendingStereoConfirm('ligand library updated');
+    }
+    const libs = await refreshLigandLibrary().catch(() => []);
+    if (Array.isArray(rep?.ligand_ids) && rep.ligand_ids.length > 0) {
+      const idSet = new Set(rep.ligand_ids);
+      const addedItems = libs.filter((it) => idSet.has(it.ligand_id));
+      if (addedItems.length > 0) {
+        ui.notifyLigandsImported?.({
+          addedItems,
+          sourceFiles: [rep.query ? `${rep.query}.sdf` : 'online_pubchem.sdf'],
+        });
+      }
+    }
     return rep;
   }
 
@@ -2555,6 +3618,8 @@ async function bootstrap() {
     try {
       ui.clearError();
       const res = await bridge.uploadReceptor(fileInfo);
+      receptorUploadSeq += 1;
+      invalidatePendingStereoConfirm('receptor uploaded', { showNotice: false });
       const complexes = await bridge.listComplexes().catch(() => []);
       if (Array.isArray(complexes) && complexes.length > 0) {
         complexInventory = complexes.map((c) => ({
@@ -2582,9 +3647,20 @@ async function bootstrap() {
       for (const f of list) {
         if (!f) continue;
         const res = await bridge.uploadLigands(f);
-        if (Array.isArray(res?.added)) added.push(...res.added);
+        if (Array.isArray(res?.added)) {
+          added.push(...res.added);
+          for (const item of res.added) {
+            if (item?.ligand_id) {
+              ligandLibrarySeq += 1;
+              ligandUploadRevMap.set(item.ligand_id, ligandLibrarySeq);
+            }
+          }
+        }
         if (Array.isArray(res?.skipped)) skipped.push(...res.skipped);
         if (res?.total_library_count !== undefined) totalCount = res.total_library_count;
+      }
+      if (added.length > 0) {
+        invalidatePendingStereoConfirm('ligand uploaded or updated');
       }
       await refreshLigandLibrary();
       if (added.length > 0) {
@@ -2607,6 +3683,9 @@ async function bootstrap() {
     try {
       ui.clearError();
       const removed = await bridge.removeLigand(ligandId);
+      ligandLibrarySeq += 1;
+      ligandUploadRevMap.delete(ligandId);
+      invalidatePendingStereoConfirm('ligand removed');
       if (activeBatchLigandId === ligandId) {
         activeBatchLigandId = null;
         activeBatchLigandTopology = null;
@@ -2623,6 +3702,9 @@ async function bootstrap() {
     try {
       ui.clearError();
       const cleared = await bridge.clearLigands();
+      ligandLibrarySeq += 1;
+      ligandUploadRevMap.clear();
+      invalidatePendingStereoConfirm('ligand library cleared');
       activeBatchLigandId = null;
       activeBatchLigandTopology = null;
       await refreshLigandLibrary();
@@ -2637,7 +3719,11 @@ async function bootstrap() {
     if (!activeComplex) return null;
     try {
       ui.clearError();
-      const prep = await bridge.getReceptorPrep(activeComplex, prepConfig);
+      const gb =
+        activeGridBox && Array.isArray(activeGridBox.center) && Array.isArray(activeGridBox.size)
+          ? activeGridBox
+          : null;
+      const prep = await bridge.getReceptorPrep(activeComplex, prepConfig, gb);
       activeReceptorPrep = prep;
       ui.setReceptorPrep(prep);
       return prep;
@@ -2773,22 +3859,39 @@ async function bootstrap() {
     }
   }
 
-  async function applyCompletedDockingResult(result, { dockedLigIdOverride = null } = {}) {
+  async function resolveLigandTopology(ligandId) {
+    if (!ligandId) return null;
+    let libItem = ligandLibrary.find((l) => l.ligand_id === ligandId);
+    if (!libItem || !Array.isArray(libItem.atoms) || libItem.atoms.length === 0) {
+      const refreshed = await refreshLigandLibrary().catch(() => []);
+      libItem = refreshed.find((l) => l.ligand_id === ligandId) || libItem;
+    }
+    return libItem && Array.isArray(libItem.atoms) && libItem.atoms.length > 0
+      ? { atoms: libItem.atoms, bonds: Array.isArray(libItem.bonds) ? libItem.bonds : [] }
+      : null;
+  }
+
+  async function applyCompletedDockingResult(
+    result,
+    { dockedLigIdOverride = null, preserveRescoreGuard = false } = {}
+  ) {
     const dockedLigId = result?.ligand_id || dockedLigIdOverride || null;
+    activeBatchRowFailed = null;
+    syncAnalyzeLigandTargetGuard();
+    batchSelectGuard.invalidate();
     if (dockedLigId) {
       activeBatchLigandId = dockedLigId;
-      const libItem = ligandLibrary.find((l) => l.ligand_id === dockedLigId);
-      activeBatchLigandTopology = libItem
-        ? { atoms: libItem.atoms || [], bonds: libItem.bonds || [] }
-        : null;
+      activeBatchLigandTopology = await resolveLigandTopology(dockedLigId);
     } else {
       activeBatchLigandId = null;
       activeBatchLigandTopology = null;
     }
 
     activeDockingResult = result;
-    rescoreGuard.invalidate();
-    poseCompareGuard.invalidate();
+    if (!preserveRescoreGuard) {
+      invalidateRescoreGuard();
+    }
+    invalidatePoseCompareGuard();
     activePoseComparisonReport = null;
     ui.setPoseComparisonReport?.(null);
     if (Array.isArray(result?.ligand_centroid) && result.ligand_centroid.length === 3) {
@@ -2796,6 +3899,7 @@ async function bootstrap() {
     }
     const firstPose = result?.poses?.[0] ?? null;
     activePose = firstPose;
+    invalidateWorkContext('pose');
     studioLoadedPoseKey = null;
     activeAnalyzeLigandTarget = 'pose';
     ui.setAnalyzeLigandTarget?.('pose');
@@ -2866,6 +3970,94 @@ async function bootstrap() {
     return result;
   }
 
+  function resolveEffectiveDockingSpec(opts = {}) {
+    const baseSpec = ui.getDockingSpec();
+    const rawGridBox = opts.grid_box || opts.gridBox || baseSpec.grid_box;
+    const explicitLigand = opts.ligand_id !== undefined || opts.ligandId !== undefined;
+    let effectiveLigandId =
+      opts.ligand_id !== undefined
+        ? opts.ligand_id
+        : opts.ligandId !== undefined
+          ? opts.ligandId
+          : baseSpec.ligand_id;
+    const receptorIsApo =
+      activeReceptorPrep && Number(activeReceptorPrep.ligand_atoms || 0) === 0;
+    if (!explicitLigand && !effectiveLigandId && receptorIsApo) {
+      const selectedIds = ui.getSelectedLigandIds?.() || [];
+      if (selectedIds.length === 1) {
+        effectiveLigandId = selectedIds[0];
+      } else if (selectedIds.length === 0 && ligandLibrary.length > 0) {
+        effectiveLigandId = ligandLibrary[0].ligand_id;
+      }
+    }
+    const mergedInput = {
+      ...baseSpec,
+      ...opts,
+      complex_id: opts.complex_id ?? opts.complexId ?? activeComplex,
+      ligand_id: effectiveLigandId,
+      pipeline: opts.pipeline ?? baseSpec.pipeline,
+      grid_box: {
+        center: rawGridBox.center,
+        size: rawGridBox.size,
+        padding_angstrom:
+          rawGridBox.padding_angstrom ?? rawGridBox.paddingAngstrom ?? 4.0,
+      },
+      num_modes: opts.num_modes ?? opts.numModes ?? baseSpec.num_modes,
+      export_all_poses: opts.export_all_poses ?? opts.exportAllPoses ?? baseSpec.export_all_poses,
+      exhaustiveness: opts.exhaustiveness ?? baseSpec.exhaustiveness,
+      seed: opts.seed ?? baseSpec.seed,
+      search: opts.search ? { ...baseSpec.search, ...opts.search } : baseSpec.search,
+      scoring: opts.scoring ? { ...baseSpec.scoring, ...opts.scoring } : baseSpec.scoring,
+      runtime: opts.runtime ? { ...baseSpec.runtime, ...opts.runtime } : baseSpec.runtime,
+      prep: opts.prep
+        ? {
+            ...baseSpec.prep,
+            ...opts.prep,
+            flexible_side_chains:
+              opts.prep.flexible_side_chains || opts.prep.flexibleSideChains
+                ? {
+                    ...baseSpec.prep.flexible_side_chains,
+                    ...(opts.prep.flexible_side_chains || opts.prep.flexibleSideChains),
+                  }
+                : baseSpec.prep.flexible_side_chains,
+            ligand: opts.prep.ligand
+              ? { ...baseSpec.prep.ligand, ...opts.prep.ligand }
+              : baseSpec.prep.ligand,
+          }
+        : baseSpec.prep,
+      prepared_inputs: opts.prepared_inputs
+        ? { ...baseSpec.prepared_inputs, ...opts.prepared_inputs }
+        : opts.preparedInputs
+          ? { ...baseSpec.prepared_inputs, ...opts.preparedInputs }
+          : baseSpec.prepared_inputs,
+      execution: opts.execution
+        ? { ...baseSpec.execution, ...opts.execution }
+        : opts.kite_bin_path !== undefined ||
+            opts.kiteBinPath !== undefined ||
+            opts.vina_bin_path !== undefined ||
+            opts.vinaBinPath !== undefined
+          ? {
+              ...baseSpec.execution,
+              kite_bin_path: opts.kite_bin_path ?? opts.kiteBinPath ?? baseSpec.execution.kite_bin_path,
+              vina_bin_path: opts.vina_bin_path ?? opts.vinaBinPath ?? baseSpec.execution.vina_bin_path,
+            }
+          : baseSpec.execution,
+    };
+    return normalizeDockingSpec(mergedInput);
+  }
+
+  function snapshotDockingJobFingerprint(spec) {
+    return computeDockingJobFingerprint(spec, {
+      projectEpoch,
+      complexEpoch,
+      complexId: activeComplex,
+      receptorRevision: getCurrentReceptorRevision(),
+      workflowMode: ui.getDockWorkflowMode?.() || 'single',
+      ligandRevision: getCurrentLigandRevision(spec?.ligand_id || null),
+      selectedLigandIds: ui.getSelectedLigandIds?.() || [],
+    });
+  }
+
   async function runDocking(opts = {}) {
     const targetComplex = opts.complex_id ?? opts.complexId ?? activeComplex;
     if (!targetComplex) {
@@ -2874,11 +4066,12 @@ async function bootstrap() {
     }
     try {
       ui.clearError();
+      invalidatePendingStereoConfirm('starting new docking run', { showNotice: false });
+      ui.clearStereoConfirmPrompt?.();
       ui.setDockingBusy(true);
       const baseSpec = ui.getDockingSpec();
-      const rawGridBox = opts.grid_box || opts.gridBox || baseSpec.grid_box;
       const explicitLigand = opts.ligand_id !== undefined || opts.ligandId !== undefined;
-      let effectiveLigandId =
+      const effectiveLigandHint =
         opts.ligand_id !== undefined
           ? opts.ligand_id
           : opts.ligandId !== undefined
@@ -2886,97 +4079,122 @@ async function bootstrap() {
             : baseSpec.ligand_id;
       const receptorIsApo =
         activeReceptorPrep && Number(activeReceptorPrep.ligand_atoms || 0) === 0;
-      if (!explicitLigand && !effectiveLigandId && receptorIsApo) {
+      if (!explicitLigand && !effectiveLigandHint && receptorIsApo) {
         const selectedIds = ui.getSelectedLigandIds?.() || [];
         if (selectedIds.length > 1) {
           ui.setDockingBusy(false);
           return await runBatchDocking({ ...opts, ligand_ids: selectedIds });
         }
-        if (selectedIds.length === 1) {
-          effectiveLigandId = selectedIds[0];
-        } else if (ligandLibrary.length > 0) {
-          effectiveLigandId = ligandLibrary[0].ligand_id;
+      }
+      const spec = resolveEffectiveDockingSpec(opts);
+      const startFingerprint = snapshotDockingJobFingerprint(spec);
+      const startStereoEpoch = stereoConfirmCtrl.getEpoch();
+      const dockCtx = snapshotWorkContext();
+      const dockRev = dockingGuard.next();
+      invalidateRescoreGuard();
+      invalidatePoseCompareGuard();
+      try {
+        const result = await bridge.runDockingJob(spec, {
+          onProgress: (evt) => {
+            if (dockingGuard.isCurrent(dockRev) && isWorkContextCurrent(dockCtx, 'complex')) {
+              ui.setDockingProgress?.(evt);
+            }
+          },
+        });
+        if (!dockingGuard.isCurrent(dockRev) || !isWorkContextCurrent(dockCtx, 'complex')) {
+          return result;
+        }
+        return await applyCompletedDockingResult(result, {
+          dockedLigIdOverride: spec.ligand_id || null,
+        });
+      } catch (dockErr) {
+        if (dockingGuard.isCurrent(dockRev) && isWorkContextCurrent(dockCtx, 'complex')) {
+          reportError(dockErr);
+          const errCode = dockErr?.code || dockErr?.error?.code || '';
+          const errMsg = dockErr?.message || String(dockErr);
+          if (
+            errCode === 'STEREO_DEFINING_H_LOSS' ||
+            errMsg.includes('STEREO_DEFINING_H_LOSS')
+          ) {
+            // KS-90: Never arm a delayed stereo prompt if any docking setting already changed while failing!
+            const curLiveSpec = resolveEffectiveDockingSpec({});
+            const curLiveFp = snapshotDockingJobFingerprint(curLiveSpec);
+            const unchangedSinceStart =
+              stereoConfirmCtrl.getEpoch() === startStereoEpoch &&
+              curLiveFp === startFingerprint;
+            if (unchangedSinceStart) {
+              const armed = stereoConfirmCtrl.arm({
+                jobFingerprint: startFingerprint,
+                dockRev,
+                label: `${spec.complex_id}:${spec.ligand_id || 'crystal'}:${spec.pipeline}`,
+                message: errMsg,
+              });
+              ui.showStereoConfirmPrompt?.(errMsg, {
+                onCancel: () => {
+                  stereoConfirmCtrl.invalidate('cancelled by user');
+                  ui.clearStereoConfirmPrompt?.();
+                },
+                onConfirm: () => {
+                  // KS-90: Always re-evaluate the CURRENT live docking setup (never replay stale captured opts!)
+                  const liveSpecAtConfirm = resolveEffectiveDockingSpec({});
+                  const liveFpAtConfirm = snapshotDockingJobFingerprint(liveSpecAtConfirm);
+                  const verdict = stereoConfirmCtrl.tryConsume({
+                    token: armed.token,
+                    currentFingerprint: liveFpAtConfirm,
+                    isContextValid: () =>
+                      dockingGuard.isCurrent(dockRev) &&
+                      isWorkContextCurrent(dockCtx, 'complex'),
+                  });
+                  if (!verdict.ok) {
+                    ui.showStereoInvalidatedNotice?.(verdict.reason);
+                    return;
+                  }
+                  // Strictly single-run opt-in on the verified current job (never modifies UI checkbox).
+                  const confirmedSpec = {
+                    ...liveSpecAtConfirm,
+                    prep: {
+                      ...liveSpecAtConfirm.prep,
+                      ligand: {
+                        ...liveSpecAtConfirm.prep.ligand,
+                        strip_explicit_h: true,
+                        allow_lossy_stereo_h_strip: true,
+                      },
+                    },
+                  };
+                  void runDocking(confirmedSpec).catch(() => {});
+                },
+              });
+            }
+          }
+        }
+        dockErr._kiteHandled = true;
+        throw dockErr;
+      } finally {
+        if (dockingGuard.isCurrent(dockRev) && isWorkContextCurrent(dockCtx, 'complex')) {
+          ui.setDockingBusy(false);
         }
       }
-      const mergedInput = {
-        ...baseSpec,
-        ...opts,
-        complex_id: opts.complex_id ?? opts.complexId ?? activeComplex,
-        ligand_id: effectiveLigandId,
-        pipeline: opts.pipeline ?? baseSpec.pipeline,
-        grid_box: {
-          center: rawGridBox.center,
-          size: rawGridBox.size,
-          padding_angstrom:
-            rawGridBox.padding_angstrom ?? rawGridBox.paddingAngstrom ?? 4.0,
-        },
-        num_modes: opts.num_modes ?? opts.numModes ?? baseSpec.num_modes,
-        export_all_poses: opts.export_all_poses ?? opts.exportAllPoses ?? baseSpec.export_all_poses,
-        exhaustiveness: opts.exhaustiveness ?? baseSpec.exhaustiveness,
-        seed: opts.seed ?? baseSpec.seed,
-        search: opts.search ? { ...baseSpec.search, ...opts.search } : baseSpec.search,
-        scoring: opts.scoring ? { ...baseSpec.scoring, ...opts.scoring } : baseSpec.scoring,
-        runtime: opts.runtime ? { ...baseSpec.runtime, ...opts.runtime } : baseSpec.runtime,
-        prep: opts.prep
-          ? {
-              ...baseSpec.prep,
-              ...opts.prep,
-              flexible_side_chains:
-                opts.prep.flexible_side_chains || opts.prep.flexibleSideChains
-                  ? {
-                      ...baseSpec.prep.flexible_side_chains,
-                      ...(opts.prep.flexible_side_chains || opts.prep.flexibleSideChains),
-                    }
-                  : baseSpec.prep.flexible_side_chains,
-              ligand: opts.prep.ligand
-                ? { ...baseSpec.prep.ligand, ...opts.prep.ligand }
-                : baseSpec.prep.ligand,
-            }
-          : baseSpec.prep,
-        prepared_inputs: opts.prepared_inputs
-          ? { ...baseSpec.prepared_inputs, ...opts.prepared_inputs }
-          : opts.preparedInputs
-            ? { ...baseSpec.prepared_inputs, ...opts.preparedInputs }
-            : baseSpec.prepared_inputs,
-        execution: opts.execution
-          ? { ...baseSpec.execution, ...opts.execution }
-          : opts.kite_bin_path !== undefined ||
-              opts.kiteBinPath !== undefined ||
-              opts.vina_bin_path !== undefined ||
-              opts.vinaBinPath !== undefined
-            ? {
-                ...baseSpec.execution,
-                kite_bin_path: opts.kite_bin_path ?? opts.kiteBinPath ?? baseSpec.execution.kite_bin_path,
-                vina_bin_path: opts.vina_bin_path ?? opts.vinaBinPath ?? baseSpec.execution.vina_bin_path,
-              }
-            : baseSpec.execution,
-      };
-      const spec = normalizeDockingSpec(mergedInput);
-      rescoreGuard.invalidate();
-      poseCompareGuard.invalidate();
-      const result = await bridge.runDockingJob(spec, {
-        onProgress: (evt) => ui.setDockingProgress?.(evt),
-      });
-      return await applyCompletedDockingResult(result, {
-        dockedLigIdOverride: spec.ligand_id || null,
-      });
     } catch (err) {
-      reportError(err);
+      if (!err?._kiteHandled) {
+        reportError(err);
+        ui.setDockingBusy(false);
+      }
       throw err;
-    } finally {
-      ui.setDockingBusy(false);
     }
   }
 
   async function selectBatchLigand(row) {
+    const rowRev = batchSelectGuard.next();
     try {
       ui.clearError();
       if (!row) return null;
-      activeBatchLigandId = row.ligand_id;
-      const libItem = ligandLibrary.find((l) => l.ligand_id === row.ligand_id);
-      activeBatchLigandTopology = libItem
-        ? { atoms: libItem.atoms || [], bonds: libItem.bonds || [] }
-        : null;
+      invalidatePendingStereoConfirm('selected batch ligand row', { showNotice: false });
+      invalidateWorkContext('ligand');
+      invalidateRescoreGuard();
+      invalidatePoseCompareGuard();
+      interactionsGuard.invalidate();
+      sequenceGuard.invalidate();
+      diagram2dGuard.invalidate();
 
       const centroid =
         Array.isArray(activeBatchReport?.ligand_centroid) &&
@@ -2985,6 +4203,7 @@ async function bootstrap() {
           : activeLigandCentroid;
       activeLigandCentroid = centroid;
 
+      const hasPoses = isBatchRowPoseAvailable(row);
       const synthResult = {
         run_id: null,
         batch_id: activeBatchReport?.batch_id ?? null,
@@ -2993,45 +4212,137 @@ async function bootstrap() {
         engine_mode: activeBatchReport?.engine_mode || 'kite-apex-batch',
         grid_box: activeBatchReport?.grid_box || activeGridBox,
         ligand_centroid: centroid,
-        poses: Array.isArray(row.poses) ? row.poses : [],
+        poses: hasPoses ? row.poses : [],
+        status: row.status || (hasPoses ? 'completed' : 'failed'),
+        error: row.error || null,
         profile: activeBatchReport?.profile,
         scoring_function: activeBatchReport?.scoring_function,
         seed: activeBatchReport?.seed,
         elapsed_ms: row.elapsed_ms,
       };
-      activeDockingResult = synthResult;
-      rescoreGuard.invalidate();
-      poseCompareGuard.invalidate();
+
       activePoseComparisonReport = null;
       ui.setPoseComparisonReport?.(null);
-      const firstPose = synthResult.poses[0] ?? null;
-      activePose = firstPose;
-      studioLoadedPoseKey = null;
       activeAnalyzeLigandTarget = 'pose';
       ui.setAnalyzeLigandTarget?.('pose');
+
+      if (!hasPoses) {
+        // KS-91: Failed or 0-pose batch row — completely clear previous ligand's 3D pose, Studio pose,
+        // contacts, 2D diagram, sequence pocket highlights, and derived panels; never leave phantom Crystal Pose.
+        const errDetail = formatBatchRowErrorDetail(row);
+        activeBatchRowFailed = {
+          ligand_id: row.ligand_id,
+          ligand_name: row.ligand_name || row.ligand_id,
+          status: row.status || 'failed',
+          statusLabel: errDetail.statusLabel || 'Failed',
+          error: errDetail.message,
+        };
+        activeBatchLigandId = null;
+        activeBatchLigandTopology = null;
+        activeDockingResult = synthResult;
+        activePose = null;
+        activeInteractions = [];
+        activeDiagram2dReport = null;
+        cachedLigandMeshKey = null;
+        cachedLigandMeshChunk = null;
+        latestSurfaceMetrics = null;
+        latestSurfaceMetricsKey = null;
+        surfaceMetricsReqSeq += 1;
+        ligandSurfaceReqSeq += 1;
+        syncAnalyzeLigandTargetGuard();
+        ui.setSelectedBatchLigandId(row.ligand_id);
+        ui.setDockingResult(synthResult, null);
+        ui.setInteractions([]);
+        ui.setDiagram2dReport(null);
+        if (molstarInitialized) {
+          await molstar.applyPoseCoords(null, null, null, { suppressCrystal: true });
+        }
+        if (!batchSelectGuard.isCurrent(rowRev)) return null;
+        if (studioInitialized) {
+          await engine.clearDockedLigandPose?.({ restoreCrystal: false });
+          studioLoadedPoseKey = '__cleared_no_pose__';
+        } else {
+          studioLoadedPoseKey = null;
+        }
+        if (!batchSelectGuard.isCurrent(rowRev)) return null;
+        if (typeof bridge.getComplexSequence === 'function' && activeComplex) {
+          const seqRev = sequenceGuard.next();
+          const cleanSeq = await bridge
+            .getComplexSequence(activeComplex, {
+              ligandId: null,
+              centeredCoords: null,
+              ligandTargetMode: 'none',
+            })
+            .catch(() => null);
+          if (batchSelectGuard.isCurrent(rowRev) && sequenceGuard.isCurrent(seqRev)) {
+            if (cleanSeq && Array.isArray(cleanSeq.chains)) {
+              // Ensure failed batch row displays receptor sequence only, never inherited pocket highlights.
+              activeSequenceReport = {
+                ...cleanSeq,
+                pocket_residues: [],
+                chains: cleanSeq.chains.map((ch) => ({
+                  ...ch,
+                  residues: Array.isArray(ch.residues)
+                    ? ch.residues.map((r) => ({ ...r, is_pocket: false, interaction_kinds: [] }))
+                    : [],
+                })),
+              };
+            } else {
+              activeSequenceReport = cleanSeq || null;
+            }
+            ui.setSequenceReport(activeSequenceReport);
+          }
+        }
+        if (!batchSelectGuard.isCurrent(rowRev)) return null;
+        syncResidueLabels();
+        updateMolstarPill();
+        notifyBlenderStudioStale();
+        bumpUiRevision();
+        return synthResult;
+      }
+
+      const resolvedTopo = await resolveLigandTopology(row.ligand_id);
+      if (!batchSelectGuard.isCurrent(rowRev)) return null;
+
+      activeBatchRowFailed = null;
+      syncAnalyzeLigandTargetGuard();
+      activeBatchLigandId = row.ligand_id;
+      activeBatchLigandTopology = resolvedTopo;
+      activeDockingResult = synthResult;
+      const firstPose = synthResult.poses[0];
+      activePose = firstPose;
+      studioLoadedPoseKey = null;
       ui.setSelectedBatchLigandId(row.ligand_id);
       ui.setDockingResult(synthResult, firstPose?.pose_id ?? null);
 
-      if (firstPose) {
-        if (molstarInitialized) {
-          await molstar.applyPoseCoords(
-            firstPose.coords_centered,
-            centroid,
-            activeBatchLigandTopology,
-            { isRedock: false, showCrystalReference: false, crystalRmsd: null }
-          );
-        }
-        await Promise.all([
-          refreshInteractions(firstPose.coords_centered, row.ligand_id),
-          refreshSequence(firstPose.coords_centered, row.ligand_id).catch(() => null),
-          refreshDiagram2d(firstPose.coords_centered, row.ligand_id).catch(() => null),
-        ]);
-        syncResidueLabels();
+      if (molstarInitialized) {
+        await molstar.applyPoseCoords(
+          firstPose.coords_centered,
+          centroid,
+          activeBatchLigandTopology,
+          { isRedock: false, isExternalLigand: true, showCrystalReference: false, crystalRmsd: null }
+        );
       }
+      if (!batchSelectGuard.isCurrent(rowRev)) return null;
+      if (studioInitialized && activeTab === 'studio') {
+        await ensureStudioReady();
+      }
+      if (!batchSelectGuard.isCurrent(rowRev)) return null;
+      await Promise.all([
+        refreshInteractions(firstPose.coords_centered, row.ligand_id),
+        refreshSequence(firstPose.coords_centered, row.ligand_id).catch(() => null),
+        refreshDiagram2d(firstPose.coords_centered, row.ligand_id).catch(() => null),
+      ]);
+      if (!batchSelectGuard.isCurrent(rowRev)) return null;
+      syncResidueLabels();
       updateMolstarPill();
+      notifyBlenderStudioStale();
+      bumpUiRevision();
       return synthResult;
     } catch (err) {
-      reportError(err);
+      if (batchSelectGuard.isCurrent(rowRev)) {
+        reportError(err);
+      }
       throw err;
     }
   }
@@ -3039,6 +4350,7 @@ async function bootstrap() {
   async function runBatchDocking(opts = {}) {
     try {
       ui.clearError();
+      invalidatePendingStereoConfirm('starting batch docking', { showNotice: false });
       ui.setBatchBusy(true);
       const baseSpec = ui.getDockingSpec();
       const rawGridBox = opts.grid_box || opts.gridBox || baseSpec.grid_box;
@@ -3061,21 +4373,40 @@ async function bootstrap() {
             rawGridBox.padding_angstrom ?? rawGridBox.paddingAngstrom ?? 4.0,
         },
       });
+      const batchCtx = snapshotWorkContext();
+      const batchRev = batchGuard.next();
       const report = await bridge.runBatchDocking(mergedBatch, {
         onProgress: (evt) => {
+          if (!batchGuard.isCurrent(batchRev) || !isWorkContextCurrent(batchCtx, 'complex')) return;
           if (evt?.batch_id) activeBatchId = evt.batch_id;
           ui.setBatchProgress(evt);
         },
       });
+      if (!batchGuard.isCurrent(batchRev) || !isWorkContextCurrent(batchCtx, 'complex')) {
+        return report;
+      }
       activeBatchReport = report;
       activeBatchId = report.batch_id;
       ui.setBatchReport(report);
       const topResult =
-        report.results?.find((r) => r.status === 'completed' && r.poses?.length > 0) ||
+        report.results?.find((r) => isBatchRowPoseAvailable(r)) ||
         report.results?.[0] ||
         null;
       if (topResult) {
         await selectBatchLigand(topResult);
+      } else {
+        activeBatchRowFailed = null;
+        syncAnalyzeLigandTargetGuard();
+        activeBatchLigandId = null;
+        activeBatchLigandTopology = null;
+        activePose = null;
+        activeInteractions = [];
+        activeDiagram2dReport = null;
+        ui.setInteractions([]);
+        ui.setDiagram2dReport(null);
+        if (molstarInitialized) await molstar.applyPoseCoords(null);
+        if (studioInitialized) await engine.clearDockedLigandPose?.({ restoreCrystal: false });
+        updateMolstarPill();
       }
       return report;
     } catch (err) {
@@ -3104,6 +4435,44 @@ async function bootstrap() {
       const out = await bridge.exportBatchResults(activeBatchId, format);
       await downloadBinaryFile(out.filename, out.mimeType, out.bytes);
       return out;
+    } catch (err) {
+      reportError(err);
+      throw err;
+    }
+  }
+
+  async function exportTab5AffinityResults(format = BatchExportFormat.AffinityCsv, target = null) {
+    try {
+      ui.clearError();
+      if (target?.kind === 'batch') {
+        const bid = target.batchId || activeBatchId;
+        if (!bid) {
+          throw new Error('No batch screening report available to export.');
+        }
+        const out = await bridge.exportBatchResults(bid, format);
+        await downloadBinaryFile(out.filename, out.mimeType, out.bytes);
+        return out;
+      }
+      if (target?.kind === 'run') {
+        const rid = target.runId ?? activeDockingResult?.run_id;
+        if (rid == null) {
+          throw new Error('No active docking run available to export.');
+        }
+        const out = await bridge.exportRunAffinityResults(rid, format);
+        await downloadBinaryFile(out.filename, out.mimeType, out.bytes);
+        return out;
+      }
+      if (activeBatchId) {
+        const out = await bridge.exportBatchResults(activeBatchId, format);
+        await downloadBinaryFile(out.filename, out.mimeType, out.bytes);
+        return out;
+      }
+      if (activeDockingResult?.run_id != null) {
+        const out = await bridge.exportRunAffinityResults(activeDockingResult.run_id, format);
+        await downloadBinaryFile(out.filename, out.mimeType, out.bytes);
+        return out;
+      }
+      throw new Error('No active batch report or docking run available to export.');
     } catch (err) {
       reportError(err);
       throw err;
@@ -3259,6 +4628,7 @@ async function bootstrap() {
   async function runMultiProteinBatchDocking(opts = {}) {
     try {
       ui.clearError();
+      invalidatePendingStereoConfirm('starting multi-protein batch docking', { showNotice: false });
       ui.setMultiProteinBusy?.(true);
       const baseSpec = ui.getDockingSpec();
       const rawTargets = Array.isArray(opts.targets)
@@ -3744,10 +5114,12 @@ async function bootstrap() {
   });
 
   async function runApexRescore(opts = {}) {
+    const ctx = snapshotWorkContext();
     const rev = rescoreGuard.next();
     const capturedRunId = activeDockingResult?.run_id ?? null;
     const capturedLigId = activeBatchLigandId;
     const fromTab5 = Boolean(opts?.fromTab5);
+    activeRescoreOp = { rev, fromTab5 };
     let failed = false;
     let errorMessage = '';
     try {
@@ -3758,7 +5130,7 @@ async function bootstrap() {
       }
       const report = await affinityController.runApexRescore(opts, {
         onProgress: (evt) => {
-          if (fromTab5 && rescoreGuard.isCurrent(rev)) {
+          if (fromTab5 && rescoreGuard.isCurrent(rev) && isWorkContextCurrent(ctx, 'complex')) {
             ui.setTab5Progress?.(evt);
           }
         },
@@ -3766,20 +5138,26 @@ async function bootstrap() {
       if (
         report?.updated_run &&
         rescoreGuard.isCurrent(rev) &&
+        isWorkContextCurrent(ctx, 'complex') &&
         activeDockingResult?.run_id === capturedRunId
       ) {
         await applyCompletedDockingResult(report.updated_run, {
           dockedLigIdOverride: capturedLigId,
+          preserveRescoreGuard: true,
         });
       }
       return report;
     } catch (err) {
       failed = true;
       errorMessage = err?.message || String(err);
-      if (rescoreGuard.isCurrent(rev)) reportError(err);
+      if (!rescoreGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'complex')) {
+        return null;
+      }
+      reportError(err);
       throw err;
     } finally {
-      if (rescoreGuard.isCurrent(rev)) {
+      if (rescoreGuard.isCurrent(rev) && isWorkContextCurrent(ctx, 'complex')) {
+        activeRescoreOp = null;
         ui.setRescoreBusy?.(false);
         if (fromTab5) {
           ui.setTab5Busy?.(false, '', failed ? { failed: true, errorMessage } : {});
@@ -3789,15 +5167,21 @@ async function bootstrap() {
   }
 
   async function runBatchRescoreTop(opts = {}) {
+    const ctx = snapshotWorkContext();
+    const rev = batchGuard.next();
     try {
       ui.clearError();
       ui.setBatchBusy(true);
       const report = await affinityController.runBatchRescoreTop(opts, {
         onProgress: (evt) => {
+          if (!batchGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'complex')) return;
           if (evt?.batch_id) activeBatchId = evt.batch_id;
           ui.setBatchProgress(evt);
         },
       });
+      if (!batchGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'complex')) {
+        return null;
+      }
       if (report) {
         activeBatchReport = report;
         activeBatchId = report.batch_id;
@@ -3812,32 +5196,51 @@ async function bootstrap() {
       }
       return report;
     } catch (err) {
-      reportError(err);
+      if (batchGuard.isCurrent(rev) && isWorkContextCurrent(ctx, 'complex')) reportError(err);
       throw err;
     } finally {
-      ui.setBatchBusy(false);
+      if (batchGuard.isCurrent(rev) && isWorkContextCurrent(ctx, 'complex')) {
+        ui.setBatchBusy(false);
+      }
     }
   }
 
   async function comparePoses(opts = {}) {
+    const ctx = snapshotWorkContext();
+    const rev = poseCompareGuard.next();
+    activePoseCompareRev = rev;
+    const isStillCurrent = () =>
+      poseCompareGuard.isCurrent(rev) &&
+      isWorkContextCurrent(ctx, 'complex') &&
+      ctx.runId === (activeDockingResult?.run_id ?? null);
     try {
       ui.clearError();
-      const rev = poseCompareGuard.next();
       ui.setPoseComparisonBusy?.(true);
       const report = await affinityController.comparePoses(opts);
-      if (!poseCompareGuard.isCurrent(rev)) return activePoseComparisonReport;
+      if (!isStillCurrent()) {
+        return activePoseComparisonReport;
+      }
       activePoseComparisonReport = report || null;
       ui.setPoseComparisonReport?.(activePoseComparisonReport);
       return activePoseComparisonReport;
     } catch (err) {
+      if (!isStillCurrent()) {
+        return activePoseComparisonReport;
+      }
       reportError(err);
       throw err;
     } finally {
-      ui.setPoseComparisonBusy?.(false);
+      if (isStillCurrent()) {
+        activePoseCompareRev = null;
+        ui.setPoseComparisonBusy?.(false);
+      }
     }
   }
 
   async function runTab5ApexPlus(opts = {}) {
+    const ctx = snapshotWorkContext();
+    const rev = tab5OpGuard.next();
+    activeTab5Op = { rev, kind: 'apex' };
     let failed = false;
     let errorMessage = '';
     try {
@@ -3865,35 +5268,57 @@ async function bootstrap() {
     } catch (err) {
       failed = true;
       errorMessage = err?.message || String(err);
-      reportError(err);
+      if (tab5OpGuard.isCurrent(rev) && isWorkContextCurrent(ctx, 'complex')) reportError(err);
       throw err;
     } finally {
-      ui.setTab5Busy?.(false, '', failed ? { failed: true, errorMessage } : {});
+      if (tab5OpGuard.isCurrent(rev) && isWorkContextCurrent(ctx, 'complex')) {
+        activeTab5Op = null;
+        ui.setTab5Busy?.(false, '', failed ? { failed: true, errorMessage } : {});
+      }
     }
   }
 
   async function runTab5UniversalScoreBatch(opts = {}) {
+    const ctx = snapshotWorkContext();
+    const rev = tab5OpGuard.next();
+    activeTab5Op = { rev, kind: 'universal' };
     let failed = false;
     let errorMessage = '';
     try {
       ui.clearError();
       ui.setTab5Busy?.(true, 'Starting Score Batch...', { action: 'universal' });
       const report = await affinityController.runUniversalScoreBatch(opts, {
-        onProgress: (evt) => ui.setTab5Progress?.(evt),
+        onProgress: (evt) => {
+          if (tab5OpGuard.isCurrent(rev) && isWorkContextCurrent(ctx, 'complex')) {
+            ui.setTab5Progress?.(evt);
+          }
+        },
       });
+      if (!tab5OpGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'complex')) {
+        return null;
+      }
       ui.setTab5UniversalBatchReport?.(report);
       return report;
     } catch (err) {
       failed = true;
       errorMessage = err?.message || String(err);
+      if (!tab5OpGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'complex')) {
+        return null;
+      }
       reportError(err);
       throw err;
     } finally {
-      ui.setTab5Busy?.(false, '', failed ? { failed: true, errorMessage } : {});
+      if (tab5OpGuard.isCurrent(rev) && isWorkContextCurrent(ctx, 'complex')) {
+        activeTab5Op = null;
+        ui.setTab5Busy?.(false, '', failed ? { failed: true, errorMessage } : {});
+      }
     }
   }
 
   async function runTab5Kite2Diffusion(opts = {}) {
+    const ctx = snapshotWorkContext();
+    const rev = tab5OpGuard.next();
+    activeTab5Op = { rev, kind: 'kite2' };
     let failed = false;
     let errorMessage = '';
     try {
@@ -3907,9 +5332,16 @@ async function bootstrap() {
           prep: baseSpec.prep,
         },
         {
-          onProgress: (evt) => ui.setTab5Progress?.(evt),
+          onProgress: (evt) => {
+            if (tab5OpGuard.isCurrent(rev) && isWorkContextCurrent(ctx, 'complex')) {
+              ui.setTab5Progress?.(evt);
+            }
+          },
         }
       );
+      if (!tab5OpGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'complex')) {
+        return null;
+      }
       if (report?.updated_run) {
         await applyCompletedDockingResult(report.updated_run);
       }
@@ -3918,14 +5350,23 @@ async function bootstrap() {
     } catch (err) {
       failed = true;
       errorMessage = err?.message || String(err);
+      if (!tab5OpGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'complex')) {
+        return null;
+      }
       reportError(err);
       throw err;
     } finally {
-      ui.setTab5Busy?.(false, '', failed ? { failed: true, errorMessage } : {});
+      if (tab5OpGuard.isCurrent(rev) && isWorkContextCurrent(ctx, 'complex')) {
+        activeTab5Op = null;
+        ui.setTab5Busy?.(false, '', failed ? { failed: true, errorMessage } : {});
+      }
     }
   }
 
   async function runTab5ExternalDocker(opts = {}) {
+    const ctx = snapshotWorkContext();
+    const rev = tab5OpGuard.next();
+    activeTab5Op = { rev, kind: 'docker' };
     let failed = false;
     let errorMessage = '';
     try {
@@ -3939,9 +5380,16 @@ async function bootstrap() {
           prep: baseSpec.prep,
         },
         {
-          onProgress: (evt) => ui.setTab5Progress?.(evt),
+          onProgress: (evt) => {
+            if (tab5OpGuard.isCurrent(rev) && isWorkContextCurrent(ctx, 'complex')) {
+              ui.setTab5Progress?.(evt);
+            }
+          },
         }
       );
+      if (!tab5OpGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'complex')) {
+        return null;
+      }
       if (report?.updated_run) {
         await applyCompletedDockingResult(report.updated_run);
       }
@@ -3949,29 +5397,48 @@ async function bootstrap() {
     } catch (err) {
       failed = true;
       errorMessage = err?.message || String(err);
+      if (!tab5OpGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'complex')) {
+        return null;
+      }
       reportError(err);
       throw err;
     } finally {
-      ui.setTab5Busy?.(false, '', failed ? { failed: true, errorMessage } : {});
+      if (tab5OpGuard.isCurrent(rev) && isWorkContextCurrent(ctx, 'complex')) {
+        activeTab5Op = null;
+        ui.setTab5Busy?.(false, '', failed ? { failed: true, errorMessage } : {});
+      }
     }
   }
 
   async function evaluateTab5Benchmark(opts = {}) {
+    const ctx = snapshotWorkContext();
+    const rev = tab5OpGuard.next();
+    activeTab5Op = { rev, kind: 'validate' };
     let failed = false;
     let errorMessage = '';
     try {
       ui.clearError();
       ui.setTab5Busy?.(true, 'Evaluating benchmark stats...', { action: 'validate' });
       const report = await affinityController.evaluateAffinityBenchmark(opts);
+      if (!tab5OpGuard.isCurrent(rev) || !isWorkContextCurrent(ctx, 'complex')) {
+        return null;
+      }
       ui.setTab5ValidationReport?.(report);
       return report;
     } catch (err) {
       failed = true;
       errorMessage = err?.message || String(err);
-      reportError(err);
+      if (tab5OpGuard.isCurrent(rev) && isWorkContextCurrent(ctx, 'complex')) {
+        // Clear any stale benchmark stats so failed evaluation never shows old figures (KS-21).
+        ui.setTab5ValidationReport?.(null, { failed: true, errorMessage });
+        reportError(err);
+      }
       throw err;
     } finally {
-      ui.setTab5Busy?.(false, '', failed ? { failed: true, errorMessage } : {});
+      if (tab5OpGuard.isCurrent(rev) && isWorkContextCurrent(ctx, 'complex')) {
+        activeTab5Op = null;
+        ui.setTab5Busy?.(false, '', failed ? { failed: true, errorMessage } : {});
+      }
     }
   }
 
@@ -4020,6 +5487,12 @@ async function bootstrap() {
         throw new Error(`Pose #${poseId} not found`);
       }
       activePose = pose;
+      invalidateWorkContext('pose');
+      if (activeSuperposeResult?.mode === 'pocket_5a') {
+        void clearSuperpose({
+          statusMessage: 'Active pose changed — click Align & Overlay to refresh Pocket 5 Å alignment.',
+        });
+      }
       ui.setSelectedPoseId(pose.pose_id);
 
       const overlayOpts = getPoseOverlayOptions(pose, activeDockingResult);
@@ -4135,6 +5608,15 @@ async function bootstrap() {
     if (typeof bridge.computeMolecularSurface !== 'function') {
       return false;
     }
+    const ligTarget = resolveActiveAnalyzeLigandRequest();
+    if (ligTarget.requires_target_selection || !ligTarget.has_valid_ligand) {
+      cachedLigandMeshKey = null;
+      cachedLigandMeshChunk = null;
+      if (molstarInitialized) {
+        await molstar.setLigandSurfaceMesh?.(null);
+      }
+      return false;
+    }
     const seq = ++ligandSurfaceReqSeq;
     try {
       const chunk = await bridge.computeMolecularSurface({
@@ -4144,8 +5626,9 @@ async function bootstrap() {
         probe_radius: ligSurfMode === 'vdw' ? 0.0 : 1.4,
         resolution: 0.22,
         carve_mode: 'none',
-        centered_ligand_coords: activePose?.coords_centered || activePose?.centered_coords || null,
-        ligand_id: activeBatchLigandId || null,
+        centered_ligand_coords: ligTarget.centered_ligand_coords,
+        ligand_id: ligTarget.ligand_id,
+        ligand_target_mode: ligTarget.ligand_target_mode,
         smooth_passes: 6,
         slice_mode: ligRustSliceMode,
         slice_normal: ligRustSliceMode ? ligSliceNormal : null,
@@ -4413,6 +5896,126 @@ async function bootstrap() {
     }
   }
 
+  async function fitStudioFullView(opts = {}) {
+    try {
+      ui.clearError();
+      await ensureStudioReady();
+      const snapped = engine.fitFullView?.(opts) || null;
+      hasSyncedCamera = true;
+      ui.setStudioSyncStatus('Full View', 'ok');
+      syncResidueLabels();
+      return snapped;
+    } catch (err) {
+      reportError(err);
+      throw err;
+    }
+  }
+
+  async function focusStudioPocketView(opts = {}) {
+    try {
+      ui.clearError();
+      await ensureStudioReady();
+      const snapped = engine.focusPocketView?.(opts) || null;
+      hasSyncedCamera = true;
+      ui.setStudioSyncStatus('Pocket View', 'ok');
+      syncResidueLabels();
+      return snapped;
+    } catch (err) {
+      reportError(err);
+      throw err;
+    }
+  }
+
+  function getStudioPngExportCapabilities() {
+    if (studioInitialized && typeof engine.getPngExportCapabilities === 'function') {
+      return engine.getPngExportCapabilities();
+    }
+    const w = Math.max(320, Math.round(ui.canvas?.clientWidth || ui.canvas?.width || 1064));
+    const h = Math.max(240, Math.round(ui.canvas?.clientHeight || ui.canvas?.height || 868));
+    return {
+      viewportWidth: w,
+      viewportHeight: h,
+      maxTextureDimension2D: 8192,
+      renderBackend: 'webgpu',
+      targetSamples: 64,
+    };
+  }
+
+  function cancelHighResStudioPng() {
+    if (highResPngAbortController) {
+      highResPngAbortController.abort();
+      highResPngAbortController = null;
+      return true;
+    }
+    return false;
+  }
+
+  async function renderHighResStudioPng(opts = {}, { onProgress = null } = {}) {
+    if (highResPngAbortController) {
+      highResPngAbortController.abort();
+    }
+    const abortCtrl = new AbortController();
+    highResPngAbortController = abortCtrl;
+    try {
+      ui.clearError();
+      await ensureStudioReady();
+      const rendered = await engine.renderHighResPng({
+        presetId: opts.presetId || 'fhd',
+        width: opts.width ?? null,
+        height: opts.height ?? null,
+        dpi: opts.dpi ?? 300,
+        background: opts.background || 'current',
+        samples: opts.samples ?? null,
+        onProgress,
+        signal: abortCtrl.signal,
+      });
+      const filename = `kite_${engine.complexKey || activeComplex || 'scene'}_${rendered.width}x${rendered.height}_${rendered.dpi}dpi.png`;
+      if (opts.skipDownload) {
+        return {
+          saved: false,
+          cancelled: false,
+          encodedOnly: true,
+          filename,
+          width: rendered.width,
+          height: rendered.height,
+          dpi: rendered.dpi,
+          renderMs: rendered.renderMs,
+          backend: rendered.backend,
+          bytesWritten: 0,
+          byteLength: rendered.bytes.byteLength,
+          ...(opts.returnBytes ? { bytes: rendered.bytes } : {}),
+        };
+      }
+      onProgress?.({ stage: 'Awaiting save location…', percent: 99, width: rendered.width, height: rendered.height });
+      const saveRes = await downloadBinaryFile(filename, 'image/png', rendered.bytes, {
+        filterName: 'PNG Image',
+        extensions: ['png'],
+      });
+      const trulySaved = Boolean(
+        saveRes?.saved === true && !saveRes?.cancelled && Number(saveRes?.bytes_written ?? 0) > 0
+      );
+      return {
+        saved: trulySaved,
+        cancelled: Boolean(saveRes?.cancelled),
+        encodedOnly: false,
+        path: saveRes?.path || null,
+        filename,
+        width: rendered.width,
+        height: rendered.height,
+        dpi: rendered.dpi,
+        renderMs: rendered.renderMs,
+        backend: rendered.backend,
+        bytesWritten: Number(saveRes?.bytes_written ?? 0),
+        byteLength: rendered.bytes.byteLength,
+        ...(opts.returnBytes ? { bytes: rendered.bytes } : {}),
+      };
+    } finally {
+      if (highResPngAbortController === abortCtrl) {
+        highResPngAbortController = null;
+      }
+    }
+  }
+
   async function sendToStudio() {
     try {
       ui.clearError();
@@ -4536,7 +6139,14 @@ async function bootstrap() {
   }
 
   function currentPoseLabel() {
-    return activePose ? `Pose #${activePose.pose_id}` : 'Crystal Pose';
+    const hasCrystalLigand = Number(activeReceptorPrep?.ligand_atoms || 0) > 0;
+    return resolveMolstarPosePillLabel({
+      activePose,
+      scoreSummary: null,
+      rmsdStr: '',
+      activeBatchRowFailed,
+      hasCrystalLigand,
+    });
   }
 
   function buildBlenderGeometryKey() {
@@ -4997,8 +6607,8 @@ async function bootstrap() {
     }
   }
 
-  function mdCacheKey(sessionId, alignMode, smoothWindow, idx) {
-    return `${sessionId}:${alignMode}:${smoothWindow}:${idx}`;
+  function mdCacheKey(sessionId, alignMode, smoothWindow, refFrame, idx) {
+    return `${sessionId}:${alignMode}:${smoothWindow}:${refFrame}:${idx}`;
   }
 
   function cacheMdFrame(key, frame) {
@@ -5011,15 +6621,20 @@ async function bootstrap() {
   }
 
   function currentMdAlignMode() {
-    return mdLiveAlign ? MdAlignMode.Backbone : MdAlignMode.None;
+    if (!mdLiveAlign) return MdAlignMode.None;
+    return mdActiveAlignMode || MdAlignMode.Backbone;
   }
 
-  async function fetchMdFrameCached(idx) {
+  async function fetchMdFrameCached(idx, { alignModeOverride = null, refFrameOverride = null } = {}) {
     if (!mdSession) return null;
     const sessionId = mdSession.session_id;
-    const alignMode = currentMdAlignMode();
+    const alignMode = alignModeOverride || currentMdAlignMode();
     const smoothWindow = mdSmoothWindow;
-    const key = mdCacheKey(sessionId, alignMode, smoothWindow, idx);
+    const refFrame =
+      refFrameOverride !== null && refFrameOverride !== undefined
+        ? Math.max(0, Math.trunc(Number(refFrameOverride) || 0))
+        : mdActiveRefFrame;
+    const key = mdCacheKey(sessionId, alignMode, smoothWindow, refFrame, idx);
     const cached = mdFrameCache.get(key);
     if (cached) {
       cacheMdFrame(key, cached);
@@ -5028,7 +6643,7 @@ async function bootstrap() {
     let pending = mdInflightFrames.get(key);
     if (!pending) {
       pending = bridge
-        .getMdFrame(sessionId, idx, alignMode, smoothWindow)
+        .getMdFrame(sessionId, idx, alignMode, smoothWindow, refFrame)
         .then((frame) => {
           if (mdSession?.session_id === sessionId && frame) {
             cacheMdFrame(key, frame);
@@ -5049,6 +6664,7 @@ async function bootstrap() {
     if (total <= 1) return;
     const alignMode = currentMdAlignMode();
     const smoothWindow = mdSmoothWindow;
+    const refFrame = mdActiveRefFrame;
     const step = Math.max(1, mdPlaybackStep);
     for (let k = 1; k <= lookahead; k++) {
       let nextIdx = centerIdx + k * step;
@@ -5056,7 +6672,7 @@ async function bootstrap() {
         if (!mdPlaybackLoop) break;
         nextIdx %= total;
       }
-      const key = mdCacheKey(mdSession.session_id, alignMode, smoothWindow, nextIdx);
+      const key = mdCacheKey(mdSession.session_id, alignMode, smoothWindow, refFrame, nextIdx);
       if (!mdFrameCache.has(key) && !mdInflightFrames.has(key)) {
         void fetchMdFrameCached(nextIdx).catch(() => {});
       }
@@ -5196,7 +6812,27 @@ async function bootstrap() {
       mdLiveAlign = opts.liveAlign;
       invalidateCache = true;
     }
+    if (
+      typeof opts.alignMode === 'string' &&
+      Object.values(MdAlignMode).includes(opts.alignMode) &&
+      opts.alignMode !== mdActiveAlignMode
+    ) {
+      mdActiveAlignMode = opts.alignMode;
+      invalidateCache = true;
+    }
+    if (opts.referenceFrame !== undefined && opts.referenceFrame !== null) {
+      const nextRef = Number(opts.referenceFrame);
+      const total = Number(mdSession?.frame_count ?? 0);
+      if (Number.isInteger(nextRef) && nextRef >= 0 && (total <= 0 || nextRef < total)) {
+        if (nextRef !== mdActiveRefFrame) {
+          mdActiveRefFrame = nextRef;
+          invalidateCache = true;
+        }
+      }
+    }
     if (invalidateCache) {
+      mdAnalyzeGuard.invalidate();
+      mdFrameStateRev += 1;
       mdFrameCache.clear();
       mdInflightFrames.clear();
       if (mdSession) {
@@ -5205,7 +6841,7 @@ async function bootstrap() {
     }
   }
 
-  async function seekMdFrame(targetIdx, { isPlaybackTick = false } = {}) {
+  async function seekMdFrame(targetIdx, { isPlaybackTick = false, uiOnly = false } = {}) {
     if (!mdSession) return null;
     const total = Number(mdSession.frame_count ?? 0);
     if (total <= 0) return null;
@@ -5219,20 +6855,37 @@ async function bootstrap() {
       while (mdPendingSeekIndex !== null && mdSession) {
         const idx = mdPendingSeekIndex;
         mdPendingSeekIndex = null;
+        const reqSessionId = mdSession.session_id;
+        const reqRev = mdFrameStateRev;
+        const reqRefFrame = mdActiveRefFrame;
         const frame = await fetchMdFrameCached(idx);
-        if (!frame || !mdSession) break;
+        if (!frame || !mdSession || mdSession.session_id !== reqSessionId || reqRev !== mdFrameStateRev) {
+          if (mdPendingSeekIndex !== null) continue;
+          break;
+        }
         mdFrameIndex = idx;
         lastDecoded = frame;
-        prefetchMdFrames(idx, mdPlaying ? 8 : 3);
+        if (!uiOnly) {
+          prefetchMdFrames(idx, mdPlaying ? 8 : 3);
+        }
         ui.setMdFrameState?.({
           frameIndex: idx,
           totalFrames: total,
           timePs: frame.timePs,
           rmsdAngstrom: frame.rmsdAngstrom,
+          ligandRmsdAngstrom: frame.ligandRmsdAngstrom ?? null,
           rgAngstrom: frame.rgAngstrom,
+          referenceFrame: frame.referenceFrame ?? reqRefFrame,
           playing: mdPlaying,
         });
-        if (molstarInitialized && molstarShowingMd) {
+        if (
+          !uiOnly &&
+          mdActiveViewMode &&
+          molstarInitialized &&
+          molstarShowingMd &&
+          mdSession?.session_id === reqSessionId &&
+          reqRev === mdFrameStateRev
+        ) {
           await molstar.applyMdFrame({
             frameIndex: idx,
             timePs: frame.timePs,
@@ -5243,7 +6896,7 @@ async function bootstrap() {
           }
         }
       }
-      if (!isPlaybackTick) {
+      if (!isPlaybackTick && !uiOnly) {
         bumpUiRevision();
       }
       return lastDecoded;
@@ -5256,28 +6909,66 @@ async function bootstrap() {
     }
   }
 
-  async function finishOpenMdSession(summary) {
-    ui.setWelcomeVisible?.(false);
+  async function finishOpenMdSession(
+    summary,
+    { activateView = true, initialFrameIndex = 0, fromProjectLoad = false } = {}
+  ) {
+    if (!fromProjectLoad || activateView) {
+      ui.setWelcomeVisible?.(false);
+    }
     stopMdStoryboardPreview();
+    if (activeComplex && !isEphemeralComplexId(activeComplex)) {
+      mdPreViewPermanentComplexId = activeComplex;
+    }
+    const totalFrames = Math.max(1, Number(summary?.frame_count ?? 1));
+    const clampedFrame = Math.max(
+      0,
+      Math.min(totalFrames - 1, Math.round(Number(initialFrameIndex) || 0))
+    );
     mdSession = summary;
-    mdActiveViewMode = true;
+    mdActiveViewMode = Boolean(activateView);
     mdSyncedFrameKey = '';
     mdSyncedComplexId = '';
-    mdFrameIndex = 0;
+    mdFrameIndex = clampedFrame;
+    mdActiveRefFrame = 0;
+    mdActiveAlignMode = MdAlignMode.Backbone;
+    mdAnalyzeGuard.invalidate();
+    if (activateView || !fromProjectLoad) {
+      hydrositeGuard.invalidate();
+      ui.resetAnalysisPanels?.({ scope: 'md' });
+      if (molstarInitialized) void molstar.setHydrositeOverlay?.([]);
+    }
+    const openRev = ++mdFrameStateRev;
+    mdPendingSeekIndex = null;
     mdReport = null;
-    mdStoryboard = normalizeMdStoryboard({ title: summary.title || 'MD Scenario', shots: [] }, { totalFrames: summary.frame_count || 1 });
+    mdStoryboard = normalizeMdStoryboard(
+      { title: summary.title || 'MD Scenario', shots: [] },
+      { totalFrames }
+    );
     mdFrameCache.clear();
     mdInflightFrames.clear();
     mdLastTickMs = 0;
-    mdTopologyPdb = await bridge.getMdTopologyPdb(summary.session_id);
+    const fetchedTopoPdb = await bridge.getMdTopologyPdb(summary.session_id);
+    if (openRev !== mdFrameStateRev || mdSession?.session_id !== summary.session_id) {
+      return null;
+    }
+    mdTopologyPdb = fetchedTopoPdb;
     ui.setMdSession?.(summary);
     ui.setMdStoryboard?.(mdStoryboard);
-    ui.setMdStoryboardKeyMoments?.(detectMdKeyMoments(null, summary.frame_count || 1));
-    if (activeTab === 'md' || molstarInitialized) {
-      await ensureMdIntoMolstar();
+    ui.setMdStoryboardKeyMoments?.(detectMdKeyMoments(null, totalFrames));
+    if (activateView) {
+      if (activeTab === 'md' || molstarInitialized) {
+        await ensureMdIntoMolstar();
+      }
+      await seekMdFrame(clampedFrame);
+      updateMolstarPill();
+    } else {
+      ui.setMdFrameState?.({
+        frameIndex: clampedFrame,
+        totalFrames,
+        playing: false,
+      });
     }
-    await seekMdFrame(0);
-    updateMolstarPill();
     return summary;
   }
 
@@ -5325,6 +7016,12 @@ async function bootstrap() {
       stopMdPlayback();
       stopMdStoryboardPreview();
       const prevId = mdSession?.session_id;
+      const wasViewingEphemeral = isEphemeralComplexId(activeComplex);
+      for (const ephId of Array.from(ephemeralComplexIds)) {
+        bridge._rawPdbCache?.delete?.(ephId);
+        bridge._rawPdbCache?.delete?.(ephId.toLowerCase());
+      }
+      ephemeralComplexIds.clear();
       mdSession = null;
       mdActiveViewMode = false;
       mdSyncedFrameKey = '';
@@ -5341,13 +7038,38 @@ async function bootstrap() {
       mdInflightFrames.clear();
       mdLastTickMs = 0;
       mdFrameIndex = 0;
+      mdActiveRefFrame = 0;
+      mdActiveAlignMode = MdAlignMode.Backbone;
+      mdAnalyzeGuard.invalidate();
+      hydrositeGuard.invalidate();
+      ui.resetAnalysisPanels?.({ scope: 'md' });
+      if (molstarInitialized) void molstar.setHydrositeOverlay?.([]);
+      mdFrameStateRev += 1;
       ui.setMdSession?.(null);
       ui.setMdStoryboard?.(mdStoryboard);
       ui.setMdStoryboardKeyMoments?.([]);
       if (prevId) {
         await bridge.closeMdSession(prevId).catch(() => false);
       }
-      if (molstarInitialized && molstarShowingMd) {
+      if (studioInitialized && (studioComplexId === '__md_live__' || studioComplexId === '__md_preview__' || wasViewingEphemeral)) {
+        await engine.clearCachedBundles?.({ preserveActive: false });
+        studioComplexId = null;
+        studioLoadedEntityId = null;
+      }
+      if (wasViewingEphemeral) {
+        const restoreId =
+          mdPreViewPermanentComplexId &&
+          complexInventory.some((c) => c.id === mdPreViewPermanentComplexId)
+            ? mdPreViewPermanentComplexId
+            : complexInventory[0]?.id || null;
+        if (restoreId) {
+          molstarShowingMd = false;
+          await selectComplex(restoreId);
+        } else {
+          activeComplex = null;
+          ui.setWelcomeVisible?.(true);
+        }
+      } else if (molstarInitialized && molstarShowingMd) {
         molstarShowingMd = false;
         if (activeComplex) {
           await loadComplexIntoMolstar(activeComplex);
@@ -5364,28 +7086,79 @@ async function bootstrap() {
   }
 
   async function analyzeMdTrajectory(req = {}) {
+    if (!mdSession?.session_id) return null;
+    const reqSessionId = mdSession.session_id;
+    const analyzeRev = mdAnalyzeGuard.next();
+    let startedBusy = false;
     try {
-      if (!mdSession?.session_id) return null;
       ui.clearError();
-      ui.setMdBusy?.(true, 'Analyzing...');
+      ui.setMdAnalyzeError?.(null);
       const baseCfg = ui.getMdAnalyzeConfig ? ui.getMdAnalyzeConfig() : {};
-      const report = await bridge.analyzeMdTrajectory({
+      const merged = {
         ...baseCfg,
         ...req,
-        session_id: mdSession.session_id,
+        session_id: reqSessionId,
+      };
+      // KS-29 & KS-36: validate all ranges/cutoffs/temperature/SASA strictly BEFORE starting analysis or invoking Rust.
+      const normalizedReq = normalizeMdAnalyzeRequest(merged, {
+        totalFrames: Number(mdSession.frame_count ?? 0) || null,
       });
+      // KS-41: Sync any explicit programmatic overrides to the form BEFORE invoking async analysis so
+      // subsequent user edits during execution are preserved and never overwritten on completion.
+      if (req && typeof req === 'object' && Object.keys(req).length > 0) {
+        ui.syncMdAnalyzeInputs?.(req);
+      }
+      ui.setMdFieldErrors?.([]);
+      startedBusy = true;
+      ui.setMdBusy?.(true, 'Analyzing...');
+      const report = await bridge.analyzeMdTrajectory(normalizedReq);
+      if (!mdAnalyzeGuard.isCurrent(analyzeRev) || !mdSession || mdSession.session_id !== reqSessionId) {
+        return null;
+      }
       mdReport = report;
-      ui.setMdAnalysisReport?.(report);
+      const nextRef = Number(report?.reference_frame ?? 0);
+      const nextAlign = report?.align_mode || MdAlignMode.Backbone;
+      const refOrAlignChanged =
+        nextRef !== mdActiveRefFrame ||
+        nextAlign !== mdActiveAlignMode ||
+        (nextAlign === MdAlignMode.None && mdLiveAlign);
+      mdActiveRefFrame = nextRef;
+      mdActiveAlignMode = nextAlign;
+      if (refOrAlignChanged) {
+        mdFrameStateRev += 1;
+        mdFrameCache.clear();
+        mdInflightFrames.clear();
+      }
+      ui.setMdAnalysisReport?.(report, normalizedReq, { syncInputs: false });
       ui.setMdStoryboardKeyMoments?.(detectMdKeyMoments(report, mdSession.frame_count || 1));
-      if (mdRmsfHeatmapActive) {
+      if (mdSession && mdSession.session_id === reqSessionId && mdAnalyzeGuard.isCurrent(analyzeRev)) {
+        await seekMdFrame(mdFrameIndex).catch(() => {});
+      }
+      if (mdRmsfHeatmapActive && mdAnalyzeGuard.isCurrent(analyzeRev)) {
         void setMdRmsfHeatmap(true);
       }
       return report;
     } catch (err) {
-      reportError(err);
+      if (mdAnalyzeGuard.isCurrent(analyzeRev) && mdSession?.session_id === reqSessionId) {
+        const fieldErrors = Array.isArray(err?.fieldErrors) && err.fieldErrors.length
+          ? err.fieldErrors
+          : err?.field
+            ? [{ field: err.field, message: err?.message || String(err) }]
+            : [];
+        if (fieldErrors.length > 0) {
+          ui.setMdFieldErrors?.(fieldErrors);
+        }
+        // KS-29 & KS-36: invalidate stale report & disable CSV export when analysis request is rejected or fails.
+        mdReport = null;
+        ui.setMdAnalysisReport?.(null);
+        ui.setMdAnalyzeError?.(err?.message || String(err));
+        reportError(err);
+      }
       throw err;
     } finally {
-      ui.setMdBusy?.(false);
+      if (startedBusy && mdAnalyzeGuard.isCurrent(analyzeRev)) {
+        ui.setMdBusy?.(false);
+      }
     }
   }
 
@@ -5406,11 +7179,22 @@ async function bootstrap() {
       if (typeof bridge.computeMdGeometrySeries !== 'function') return null;
       ui.clearError();
       const baseCfg = ui.getMdAnalyzeConfig ? ui.getMdAnalyzeConfig() : {};
+      const safeNonNegInt = (v, fallback) => {
+        const n = Number(v);
+        return v !== '' && v !== null && v !== undefined && Number.isInteger(n) && n >= 0 ? n : fallback;
+      };
+      const safePosInt = (v, fallback) => {
+        const n = Number(v);
+        return v !== '' && v !== null && v !== undefined && Number.isInteger(n) && n >= 1 ? n : fallback;
+      };
       const report = await bridge.computeMdGeometrySeries({
         align_mode: baseCfg.align_mode || currentMdAlignMode(),
-        start_frame: baseCfg.start_frame ?? 0,
-        end_frame: baseCfg.end_frame ?? null,
-        stride: baseCfg.stride ?? 1,
+        start_frame: safeNonNegInt(baseCfg.start_frame, 0),
+        end_frame:
+          baseCfg.end_frame === null || baseCfg.end_frame === undefined || baseCfg.end_frame === ''
+            ? null
+            : safePosInt(baseCfg.end_frame, null),
+        stride: safePosInt(baseCfg.stride, 1),
         ...req,
         session_id: mdSession.session_id,
       });
@@ -5484,9 +7268,13 @@ async function bootstrap() {
       const snap = await bridge.snapshotMdFrameToComplex(
         mdSession.session_id,
         targetIdx,
-        currentMdAlignMode()
+        currentMdAlignMode(),
+        { ephemeral: true }
       );
       if (!snap?.id) return null;
+      if (snap.is_ephemeral) {
+        ephemeralComplexIds.add(String(snap.id).toUpperCase());
+      }
       const diagram = await bridge.getInteractionDiagram2d(snap.id, {
         ligandId: null,
         centeredCoords: null,
@@ -5587,7 +7375,23 @@ async function bootstrap() {
         binding_energy: MdExportKind.BindingEnergy,
       };
       const mappedKind = map[kind] || kind;
-      const out = await bridge.exportMdCsv(mdSession.session_id, mappedKind);
+      // KS-36 & KS-39: block stale/outdated analysis exports AND assert exact cached report revision in Rust.
+      let expectedReportRevision = null;
+      if (mappedKind !== MdExportKind.BindingEnergy) {
+        const refMismatch =
+          mdReport && Number(mdReport.reference_frame ?? 0) !== Number(mdActiveRefFrame ?? 0);
+        if (!mdReport || ui.isMdReportStale?.() || refMismatch) {
+          throw new Error(
+            'MD analysis report is missing or outdated for the current parameters/reference; run Trajectory Analytics before exporting.'
+          );
+        }
+        if (mdReport.report_revision != null && Number.isFinite(Number(mdReport.report_revision))) {
+          expectedReportRevision = Math.trunc(Number(mdReport.report_revision));
+        }
+      }
+      const out = await bridge.exportMdCsv(mdSession.session_id, mappedKind, {
+        expectedReportRevision,
+      });
       const isPdb = mappedKind === MdExportKind.ClusterMedoidsPdb;
       return await downloadBinaryFile(
         out.filename,
@@ -5598,6 +7402,15 @@ async function bootstrap() {
           : { filterName: 'CSV Spreadsheet', extensions: ['csv'] }
       );
     } catch (err) {
+      const msg = String(err?.message || err || '');
+      if (
+        msg.includes('no valid cached MD analysis report') ||
+        msg.includes('MD analysis report changed')
+      ) {
+        mdReport = null;
+        ui.setMdAnalysisReport?.(null);
+        ui.setMdAnalyzeError?.(msg);
+      }
       reportError(err);
       throw err;
     }
@@ -5607,7 +7420,11 @@ async function bootstrap() {
     if (!mdSession?.session_id || !mdTopologyPdb) return false;
     const alignMode = currentMdAlignMode();
     const frameIdx = Math.max(0, Number(mdFrameIndex) || 0);
-    const desiredKey = `${mdSession.session_id}:${frameIdx}:${alignMode}`;
+    const desiredKey = `${mdSession.session_id}:${frameIdx}:${alignMode}:${mdActiveRefFrame}`;
+
+    if (activeComplex && !isEphemeralComplexId(activeComplex)) {
+      mdPreViewPermanentComplexId = activeComplex;
+    }
 
     // Already synced to this exact MD frame & alignment: just ensure target renderer shows it.
     if (desiredKey === mdSyncedFrameKey && mdSyncedComplexId && activeComplex === mdSyncedComplexId) {
@@ -5625,25 +7442,27 @@ async function bootstrap() {
 
     if (typeof bridge.snapshotMdFrameToComplex === 'function') {
       try {
+        const prevSyncedId = mdSyncedComplexId;
+        // KS-33: transient MD frame inspection NEVER registers a permanent docking receptor or mutates campaign targets.
         const summary = await bridge.snapshotMdFrameToComplex(
           mdSession.session_id,
           frameIdx,
-          alignMode
+          alignMode,
+          { ephemeral: true }
         );
         if (summary?.id) {
-          const complexes = await bridge.listComplexes().catch(() => []);
-          if (Array.isArray(complexes) && complexes.length > 0) {
-            complexInventory = complexes.map((c) => ({
-              ...c,
-              title: COMPLEX_CONFIGS[c.id]?.title || c.title || c.id,
-            }));
+          if (prevSyncedId && prevSyncedId !== summary.id && isEphemeralComplexId(prevSyncedId)) {
+            bridge._rawPdbCache?.delete?.(prevSyncedId);
+            bridge._rawPdbCache?.delete?.(prevSyncedId.toLowerCase());
+            ephemeralComplexIds.delete(String(prevSyncedId).toUpperCase());
           }
-          ui.setComplexOptions(complexInventory, summary.id);
+          ephemeralComplexIds.add(String(summary.id).toUpperCase());
           mdSyncedFrameKey = desiredKey;
           mdSyncedComplexId = summary.id;
           molstarShowingMd = false;
           await selectComplex(summary.id, {
             fromMdSync: true,
+            ephemeralPreview: true,
             preserveMolstarWorldCam: preserveWorldCam,
           });
           return true;
@@ -5692,7 +7511,11 @@ async function bootstrap() {
     return false;
   }
 
-  async function snapshotMdFrameToComplex(frameIdx = mdFrameIndex, targetTab = 'studio') {
+  async function snapshotMdFrameToComplex(
+    frameIdx = mdFrameIndex,
+    targetTab = 'studio',
+    { promoteToLibrary = false } = {}
+  ) {
     try {
       if (!mdSession?.session_id) return null;
       ui.clearError();
@@ -5700,26 +7523,42 @@ async function bootstrap() {
       const targetIdx = Number(frameIdx ?? mdFrameIndex) || 0;
       const alignMode = currentMdAlignMode();
       const prevWorldCam = molstarInitialized ? molstar.getCameraSnapshot?.([0, 0, 0]) : null;
+      if (activeComplex && !isEphemeralComplexId(activeComplex)) {
+        mdPreViewPermanentComplexId = activeComplex;
+      }
+      const prevSyncedId = mdSyncedComplexId;
       const summary = await bridge.snapshotMdFrameToComplex(
         mdSession.session_id,
         targetIdx,
-        alignMode
+        alignMode,
+        { ephemeral: !promoteToLibrary }
       );
-      const complexes = await bridge.listComplexes().catch(() => []);
-      if (Array.isArray(complexes) && complexes.length > 0) {
-        complexInventory = complexes.map((c) => ({
-          ...c,
-          title: COMPLEX_CONFIGS[c.id]?.title || c.title || c.id,
-        }));
+      if (promoteToLibrary) {
+        const complexes = await bridge.listComplexes().catch(() => []);
+        if (Array.isArray(complexes) && complexes.length > 0) {
+          complexInventory = complexes.map((c) => ({
+            ...c,
+            title: COMPLEX_CONFIGS[c.id]?.title || c.title || c.id,
+          }));
+        }
+        ui.setComplexOptions(complexInventory, summary.id);
+        mdPreViewPermanentComplexId = summary.id;
+      } else {
+        if (prevSyncedId && prevSyncedId !== summary.id && isEphemeralComplexId(prevSyncedId)) {
+          bridge._rawPdbCache?.delete?.(prevSyncedId);
+          bridge._rawPdbCache?.delete?.(prevSyncedId.toLowerCase());
+          ephemeralComplexIds.delete(String(prevSyncedId).toUpperCase());
+        }
+        ephemeralComplexIds.add(String(summary.id).toUpperCase());
       }
-      ui.setComplexOptions(complexInventory, summary.id);
-      mdActiveViewMode = true;
+      mdActiveViewMode = !promoteToLibrary;
       mdFrameIndex = targetIdx;
-      mdSyncedFrameKey = `${mdSession.session_id}:${targetIdx}:${alignMode}`;
+      mdSyncedFrameKey = `${mdSession.session_id}:${targetIdx}:${alignMode}:${mdActiveRefFrame}`;
       mdSyncedComplexId = summary.id;
       molstarShowingMd = false;
       await selectComplex(summary.id, {
-        fromMdSync: true,
+        fromMdSync: !promoteToLibrary,
+        ephemeralPreview: !promoteToLibrary,
         preserveMolstarWorldCam: prevWorldCam,
       });
       if (targetTab === 'studio') {
@@ -6158,25 +7997,35 @@ async function bootstrap() {
     return previewMdStoryboard();
   }
 
-  function buildMdMovieRmsdSeries(frameIndices) {
+  function buildMdMovieRmsdSeries(frameIndices, { activeRefFrame = mdActiveRefFrame, activeAlignMode = currentMdAlignMode() } = {}) {
     const frames = [];
-    if (Array.isArray(mdReport?.frames) && mdReport.frames.length > 0) {
+    const reportMatchesActive =
+      Boolean(mdReport && Array.isArray(mdReport.frames) && mdReport.frames.length > 0) &&
+      !ui.isMdReportStale?.() &&
+      Number(mdReport.reference_frame ?? 0) === activeRefFrame &&
+      (mdReport.align_mode || MdAlignMode.Backbone) === activeAlignMode;
+    if (reportMatchesActive) {
       for (const f of mdReport.frames) {
         frames.push({
           frameIndex: Number(f.frame_index ?? 0),
           timePs: Number(f.time_ps ?? 0),
-          backbone: Number.isFinite(Number(f.backbone_rmsd_angstrom))
-            ? Number(f.backbone_rmsd_angstrom)
-            : null,
+          backbone:
+            f.backbone_rmsd_angstrom !== null &&
+            f.backbone_rmsd_angstrom !== undefined &&
+            Number.isFinite(Number(f.backbone_rmsd_angstrom))
+              ? Number(f.backbone_rmsd_angstrom)
+              : null,
           ligand:
-            f.ligand_rmsd_angstrom != null && Number.isFinite(Number(f.ligand_rmsd_angstrom))
+            f.ligand_rmsd_angstrom !== null &&
+            f.ligand_rmsd_angstrom !== undefined &&
+            Number.isFinite(Number(f.ligand_rmsd_angstrom))
               ? Number(f.ligand_rmsd_angstrom)
               : null,
         });
       }
-      return { frames, fromReport: true };
+      return { frames, fromReport: true, reportMatchesActive: true };
     }
-    return { frames, fromReport: false, plannedCount: frameIndices.length };
+    return { frames, fromReport: false, reportMatchesActive: false, plannedCount: frameIndices.length };
   }
 
   function formatMovieEta(ms) {
@@ -6250,13 +8099,35 @@ async function bootstrap() {
     previewCanvas.height = Math.max(180, Math.round((320 * plan.height) / Math.max(1, plan.width)));
     const previewCtx = previewCanvas.getContext('2d');
 
-    const rmsdSeries = buildMdMovieRmsdSeries(plannedMdIndices);
+    const movieRefFrame = mdActiveRefFrame;
+    const movieAlignMode = currentMdAlignMode();
+    const rmsdSeries = buildMdMovieRmsdSeries(plannedMdIndices, {
+      activeRefFrame: movieRefFrame,
+      activeAlignMode: movieAlignMode,
+    });
     const reportByFrame = new Map();
-    if (Array.isArray(mdReport?.frames)) {
+    if (rmsdSeries.reportMatchesActive && Array.isArray(mdReport?.frames)) {
       for (const rf of mdReport.frames) {
         reportByFrame.set(Number(rf.frame_index), rf);
       }
     }
+    const resolveMovieFrameMetrics = (frameIdx, frame) => {
+      const repRow = reportByFrame.get(frameIdx);
+      const pickMetric = (primary, fallback) => {
+        if (primary !== null && primary !== undefined && Number.isFinite(Number(primary))) {
+          return Number(primary);
+        }
+        if (fallback !== null && fallback !== undefined && Number.isFinite(Number(fallback))) {
+          return Number(fallback);
+        }
+        return null;
+      };
+      return {
+        bbRmsd: pickMetric(repRow?.backbone_rmsd_angstrom, frame?.rmsdAngstrom),
+        ligRmsd: pickMetric(repRow?.ligand_rmsd_angstrom, frame?.ligandRmsdAngstrom),
+        rgVal: pickMetric(repRow?.rg_angstrom, frame?.rgAngstrom),
+      };
+    };
 
     const modeTag = sbPlan ? `Scenario (${sbPlan.storyboard.shots.length} shots)` : 'Linear';
     ui.setMdMovieProgress?.({
@@ -6370,16 +8241,12 @@ async function bootstrap() {
           if (!frame) throw new Error(`Failed to decode MD frame ${frameIdx}`);
           prefetchMdFrames(frameIdx, 4);
 
-          const repRow = reportByFrame.get(frameIdx);
-          const ligRmsd =
-            repRow?.ligand_rmsd_angstrom != null && Number.isFinite(Number(repRow.ligand_rmsd_angstrom))
-              ? Number(repRow.ligand_rmsd_angstrom)
-              : null;
+          const { bbRmsd, ligRmsd, rgVal } = resolveMovieFrameMetrics(frameIdx, frame);
           if (!rmsdSeries.fromReport) {
             rmsdSeries.frames.push({
               frameIndex: frameIdx,
               timePs: Number(frame.timePs ?? 0),
-              backbone: Number.isFinite(Number(frame.rmsdAngstrom)) ? Number(frame.rmsdAngstrom) : 0,
+              backbone: bbRmsd,
               ligand: ligRmsd,
             });
           }
@@ -6451,9 +8318,9 @@ async function bootstrap() {
               totalFrames,
               timePs: frame.timePs,
               totalDurationPs,
-              rmsdAngstrom: repRow?.backbone_rmsd_angstrom ?? frame.rmsdAngstrom,
+              rmsdAngstrom: bbRmsd,
               ligandRmsdAngstrom: ligRmsd,
-              rgAngstrom: repRow?.rg_angstrom ?? frame.rgAngstrom,
+              rgAngstrom: rgVal,
             },
             {
               width: plan.width,
@@ -6497,16 +8364,12 @@ async function bootstrap() {
           if (!frame) throw new Error(`Failed to decode MD frame ${frameIdx}`);
           prefetchMdFrames(frameIdx, 6);
 
-          const repRow = reportByFrame.get(frameIdx);
-          const ligRmsd =
-            repRow?.ligand_rmsd_angstrom != null && Number.isFinite(Number(repRow.ligand_rmsd_angstrom))
-              ? Number(repRow.ligand_rmsd_angstrom)
-              : null;
+          const { bbRmsd, ligRmsd, rgVal } = resolveMovieFrameMetrics(frameIdx, frame);
           if (!rmsdSeries.fromReport) {
             rmsdSeries.frames.push({
               frameIndex: frameIdx,
               timePs: Number(frame.timePs ?? 0),
-              backbone: Number.isFinite(Number(frame.rmsdAngstrom)) ? Number(frame.rmsdAngstrom) : 0,
+              backbone: bbRmsd,
               ligand: ligRmsd,
             });
           }
@@ -6553,9 +8416,9 @@ async function bootstrap() {
               totalFrames,
               timePs: frame.timePs,
               totalDurationPs,
-              rmsdAngstrom: repRow?.backbone_rmsd_angstrom ?? frame.rmsdAngstrom,
+              rmsdAngstrom: bbRmsd,
               ligandRmsdAngstrom: ligRmsd,
-              rgAngstrom: repRow?.rg_angstrom ?? frame.rgAngstrom,
+              rgAngstrom: rgVal,
             },
             {
               width: plan.width,
@@ -6596,28 +8459,79 @@ async function bootstrap() {
         .slice(0, 48) || 'md_trajectory';
       const filename = `kite_md_${safeStem}_${cfg.engine}_${cfg.resolution}_${cfg.fps}fps.${encoded.extension}`;
 
-      let saveRes = { saved: false, cancelled: false, path: null, bytes_written: encoded.bytes.byteLength };
-      if (!opts.skipDownload) {
+      let saveRes = { saved: false, cancelled: false, path: null, bytes_written: 0 };
+      const sizeMb = (encoded.bytes.byteLength / (1024 * 1024)).toFixed(2);
+      const noticeTxt = encoded.fallbackNotice ? ` (${encoded.fallbackNotice})` : '';
+      const fmtExt = encoded.actualFormat === 'mp4' ? '.mp4' : '.zip';
+
+      if (opts.skipDownload) {
+        ui.setMdMovieProgress?.({
+          active: false,
+          done: true,
+          saved: false,
+          encodedOnly: true,
+          percent: 100,
+          savedLabel: `Encoded ${fmtExt} (not saved)`,
+          message: `Encoded in memory (not written to disk): ${encoded.frameCount} frames · ${encoded.durationSec}s · ${sizeMb} MB (${(elapsedMs / 1000).toFixed(1)}s)${noticeTxt}`,
+        });
+      } else {
+        ui.setMdMovieProgress?.({
+          active: true,
+          percent: 99,
+          stageBadge: 'Saving…',
+          message: `Encoding complete (${sizeMb} MB) · awaiting save location...`,
+        });
         saveRes = await downloadBinaryFile(filename, encoded.mimeType, encoded.bytes, {
           filterName: encoded.actualFormat === 'mp4' ? 'MP4 Video (H.264)' : 'ZIP PNG Sequence',
           extensions: [encoded.extension],
         });
+        const trulySaved = Boolean(
+          saveRes?.saved === true && !saveRes?.cancelled && Number(saveRes?.bytes_written ?? 0) > 0
+        );
+        if (trulySaved) {
+          ui.setMdMovieProgress?.({
+            active: false,
+            done: true,
+            saved: true,
+            percent: 100,
+            savedLabel: encoded.actualFormat === 'mp4' ? 'Saved .mp4' : 'Saved .zip',
+            message: `Saved ${encoded.frameCount} frames · ${encoded.durationSec}s · ${sizeMb} MB (${(elapsedMs / 1000).toFixed(1)}s)${noticeTxt}`,
+          });
+        } else if (saveRes?.cancelled) {
+          ui.setMdMovieProgress?.({
+            active: false,
+            done: false,
+            saved: false,
+            saveCancelled: true,
+            percent: 100,
+            message: `Save cancelled — encoded ${fmtExt} (${sizeMb} MB) was not written to disk.`,
+          });
+        } else {
+          ui.setMdMovieProgress?.({
+            active: false,
+            done: false,
+            saved: false,
+            error: true,
+            errorBadge: 'Save Failed',
+            percent: 0,
+            message: `Save failed — ${fmtExt} file was not written to disk.`,
+          });
+        }
       }
 
-      const sizeMb = (encoded.bytes.byteLength / (1024 * 1024)).toFixed(2);
-      const noticeTxt = encoded.fallbackNotice ? ` (${encoded.fallbackNotice})` : '';
-      ui.setMdMovieProgress?.({
-        active: false,
-        done: true,
-        percent: 100,
-        savedLabel: encoded.actualFormat === 'mp4' ? 'Saved .mp4' : 'Saved .zip',
-        message: `${encoded.frameCount} frames · ${encoded.durationSec}s · ${sizeMb} MB (${(elapsedMs / 1000).toFixed(1)}s)${noticeTxt}`,
-      });
-
+      let finalSaved = Boolean(
+        !opts.skipDownload &&
+          saveRes?.saved === true &&
+          !saveRes?.cancelled &&
+          Number(saveRes?.bytes_written ?? 0) > 0
+      );
       return {
         filename,
         ...encoded,
         elapsedMs,
+        saved: finalSaved,
+        cancelled: Boolean(saveRes?.cancelled),
+        encodedOnly: Boolean(opts.skipDownload),
         saveResult: saveRes,
         ...(opts.returnBytes ? {} : { bytes: undefined, byteLength: encoded.bytes.byteLength }),
       };
@@ -6681,13 +8595,19 @@ async function bootstrap() {
   }
 
   function collectProjectBookmark() {
+    const bookmarkComplex = isEphemeralComplexId(activeComplex)
+      ? mdPreViewPermanentComplexId
+      : activeComplex;
+    const hasMd = Boolean(mdSession?.session_id);
     return {
       active_tab: activeTab,
-      active_complex: activeComplex,
+      active_complex: bookmarkComplex,
       active_run_id: activeDockingResult?.run_id ?? null,
       selected_pose_id: activePose?.pose_id ?? null,
       active_batch_id: activeBatchId ?? null,
       active_md_session_id: mdSession?.session_id ?? null,
+      md_view_active: hasMd ? Boolean(mdActiveViewMode) : null,
+      active_md_frame_index: hasMd ? Math.max(0, Math.round(Number(mdFrameIndex) || 0)) : null,
       studio_preset: activePreset || null,
       camera: captureCurrentCameraSnapshot(),
       view_optics: normalizeViewOptics(activeSceneAppearance?.viewOptics),
@@ -6697,14 +8617,33 @@ async function bootstrap() {
     };
   }
 
-  async function applyLoadedProjectResponse(resp) {
+  async function applyLoadedProjectResponse(resp, { tabSeqAtOpen = userTabSwitchSeq } = {}) {
     if (!resp) return null;
     ui.setWelcomeVisible?.(false);
-    rescoreGuard.invalidate();
-    poseCompareGuard.invalidate();
+    invalidateWorkContext('project', { clearTab5: true });
+    activeBatchRowFailed = null;
+    syncAnalyzeLigandTargetGuard();
+    ligandUploadRevMap.clear();
+    ligandLibrarySeq += 1;
+    receptorUploadSeq += 1;
     stopPoseStream();
     stopMdPlayback();
+    stopMdStoryboardPreview();
+    mdFrameStateRev += 1;
+    mdPendingSeekIndex = null;
+    mdFrameCache.clear();
+    mdInflightFrames.clear();
     bridge._rawPdbCache?.clear?.();
+    ephemeralComplexIds.clear();
+    mdPreViewPermanentComplexId = null;
+    studioLoadedEntityId = null;
+    receptorGridBoxes.clear();
+    studioComplexId = null;
+    studioLoadedPoseKey = null;
+    hasSyncedCamera = false;
+    if (studioInitialized && typeof engine?.clearCachedBundles === 'function') {
+      await engine.clearCachedBundles({ preserveActive: false }).catch(() => {});
+    }
 
     const fallbackComplexes = Array.isArray(resp.restored_complexes) ? resp.restored_complexes : [];
     const complexes = await bridge.listComplexes().catch(() => fallbackComplexes);
@@ -6729,15 +8668,47 @@ async function bootstrap() {
       complexInventory[0]?.id ||
       activeComplex;
 
-    molstarShowingMd = false;
-    ui.setComplexOptions(complexInventory, targetComplex);
-    await selectComplex(targetComplex);
-
-    if (resp.active_grid_box) {
-      await applyGridBox({ ...resp.active_grid_box, visible: true });
+    // Seed per-receptor GridBoxes strictly from THIS restored project archive (never prior project!)
+    if (resp.restored_boxes && typeof resp.restored_boxes === 'object') {
+      for (const [cid, gb] of Object.entries(resp.restored_boxes)) {
+        if (cid && gb && Array.isArray(gb.center) && Array.isArray(gb.size)) {
+          receptorGridBoxes.set(String(cid).toUpperCase(), {
+            center: [...gb.center],
+            size: [...gb.size],
+            padding_angstrom: Number(gb.padding_angstrom ?? 4.0),
+            box_mode: 'custom',
+          });
+        }
+      }
+    }
+    if (
+      targetComplex &&
+      resp.active_grid_box &&
+      Array.isArray(resp.active_grid_box.center) &&
+      Array.isArray(resp.active_grid_box.size)
+    ) {
+      receptorGridBoxes.set(String(targetComplex).toUpperCase(), {
+        center: [...resp.active_grid_box.center],
+        size: [...resp.active_grid_box.size],
+        padding_angstrom: Number(resp.active_grid_box.padding_angstrom ?? 4.0),
+        box_mode: 'custom',
+      });
     }
 
-    if (resp.active_batch_report) {
+    molstarShowingMd = false;
+    ui.setComplexOptions(complexInventory, targetComplex);
+    await selectComplex(targetComplex, { fromProjectLoad: true });
+
+    if (resp.active_grid_box) {
+      await applyGridBox({ ...resp.active_grid_box, visible: true }, { skipBackendSync: true, fromProjectLoad: true });
+    }
+
+    if (
+      resp.active_batch_report &&
+      (!targetComplex ||
+        String(resp.active_batch_report.complex_id || '').toUpperCase() ===
+          String(targetComplex).toUpperCase())
+    ) {
       activeBatchReport = resp.active_batch_report;
       activeBatchId = resp.active_batch_report.batch_id;
       ui.setBatchReport(resp.active_batch_report);
@@ -6747,36 +8718,85 @@ async function bootstrap() {
       ui.setBatchReport?.(null);
     }
 
-    if (resp.active_docking_result) {
-      await applyCompletedDockingResult(resp.active_docking_result);
-      const bmPose = bookmark?.selected_pose_id;
-      if (
-        bmPose != null &&
-        Number(bmPose) !== Number(activePose?.pose_id) &&
-        resp.active_docking_result.poses?.some((p) => Number(p.pose_id) === Number(bmPose))
-      ) {
-        await selectPose(Number(bmPose));
+    if (
+      resp.active_docking_result &&
+      (!targetComplex ||
+        String(resp.active_docking_result.complex_id || '').toUpperCase() ===
+          String(targetComplex).toUpperCase())
+    ) {
+      try {
+        await applyCompletedDockingResult(resp.active_docking_result);
+        const bmPose = bookmark?.selected_pose_id;
+        if (
+          bmPose != null &&
+          Number(bmPose) !== Number(activePose?.pose_id) &&
+          resp.active_docking_result.poses?.some((p) => Number(p.pose_id) === Number(bmPose))
+        ) {
+          await selectPose(Number(bmPose));
+        }
+      } catch (dockRestoreErr) {
+        reportError(dockRestoreErr);
       }
     }
 
-    if (Array.isArray(resp.restored_md_sessions) && resp.restored_md_sessions.length > 0) {
-      const mdTarget =
-        resp.restored_md_sessions.find((s) => s.session_id === bookmark?.active_md_session_id) ||
-        resp.restored_md_sessions[0];
-      if (mdTarget) {
-        await finishOpenMdSession(mdTarget);
-        if (resp.active_md_report) {
-          mdReport = resp.active_md_report;
-          ui.setMdAnalysisReport?.(resp.active_md_report);
-        }
+    const userChangedTabDuringLoad = userTabSwitchSeq !== tabSeqAtOpen;
+    const targetTab = userChangedTabDuringLoad
+      ? activeTab
+      : bookmark?.active_tab &&
+          ['docking', 'analyze', 'studio', 'md', 'affinity'].includes(bookmark.active_tab)
+        ? bookmark.active_tab
+        : activeTab;
+
+    // KS-79: Never let a passive/background MD session inside a .kiteproj archive hijack a permanent
+    // receptor (e.g., FEPDB / FE B:161 / HydroSite). Activate MD view ONLY when the bookmark explicitly
+    // saved an active MD view or Tab 4 (MD Analysis) was active.
+    const mdPlan = resolveProjectMdRestorePlan(bookmark, resp.restored_md_sessions, targetTab);
+    if (mdPlan.shouldAttachMd && mdPlan.targetSession) {
+      const opened = await finishOpenMdSession(mdPlan.targetSession, {
+        activateView: mdPlan.activateView,
+        initialFrameIndex: mdPlan.initialFrameIndex,
+        fromProjectLoad: true,
+      });
+      if (
+        opened &&
+        mdPlan.allowReportAttach &&
+        resp.active_md_report &&
+        resp.active_md_report.session_id === mdPlan.targetSession.session_id
+      ) {
+        mdReport = resp.active_md_report;
+        mdActiveRefFrame = Number(resp.active_md_report.reference_frame ?? 0);
+        mdActiveAlignMode = resp.active_md_report.align_mode || MdAlignMode.Backbone;
+        mdFrameStateRev += 1;
+        mdFrameCache.clear();
+        mdInflightFrames.clear();
+        ui.setMdAnalysisReport?.(resp.active_md_report, null, { syncInputs: true });
+        await seekMdFrame(mdPlan.initialFrameIndex, { uiOnly: !mdPlan.activateView }).catch(() => {});
       }
-    } else if (mdSession) {
+    } else if (mdSession || mdActiveViewMode || mdTopologyPdb || mdReport) {
+      stopMdStoryboardPreview();
       mdSession = null;
+      mdActiveViewMode = false;
+      mdSyncedFrameKey = '';
+      mdSyncedComplexId = '';
       mdTopologyPdb = null;
       mdReport = null;
+      mdStoryboard = { version: 1, title: 'MD Scenario', templateId: null, shots: [], totalDurationSec: 0 };
+      mdGeometryReport = null;
+      md2dOccupancyDiagram = null;
       mdFrameCache.clear();
       mdInflightFrames.clear();
+      mdLastTickMs = 0;
+      mdFrameIndex = 0;
+      mdActiveRefFrame = 0;
+      mdActiveAlignMode = MdAlignMode.Backbone;
+      mdAnalyzeGuard.invalidate();
+      hydrositeGuard.invalidate();
+      ui.resetAnalysisPanels?.({ scope: 'md' });
+      if (molstarInitialized) void molstar.setHydrositeOverlay?.([]);
+      mdFrameStateRev += 1;
       ui.setMdSession?.(null);
+      ui.setMdStoryboard?.(mdStoryboard);
+      ui.setMdStoryboardKeyMoments?.([]);
     }
 
     if (bookmark?.residue_label_config && typeof bookmark.residue_label_config === 'object') {
@@ -6786,14 +8806,7 @@ async function bootstrap() {
     const restoredCamera = normalizeBookmarkCameraSnapshot(bookmark?.camera);
     if (restoredCamera && molstarInitialized && !molstarShowingMd) {
       molstar.setCameraSnapshot?.(restoredCamera, activeLigandCentroid);
-      hasSyncedCamera = true;
     }
-
-    const targetTab =
-      bookmark?.active_tab &&
-      ['docking', 'analyze', 'studio', 'md', 'affinity'].includes(bookmark.active_tab)
-        ? bookmark.active_tab
-        : activeTab;
 
     const nextAppearance = resolveSceneAppearanceFromBookmark(activeSceneAppearance, bookmark, {
       activeSceneSnapshot: lastActiveSceneAppearance,
@@ -6809,6 +8822,22 @@ async function bootstrap() {
     } else {
       if (targetTab !== activeTab) {
         await switchTab(targetTab);
+      } else if (mdPlan.activateView && targetTab === 'analyze' && mdSession && mdTopologyPdb) {
+        await syncActiveMdFrameToWorkspace({ targetTab: 'analyze' });
+        if (molstarInitialized) {
+          await molstar.setGridBox({
+            center: activeGridBox.center,
+            size: activeGridBox.size,
+            visible: false,
+          });
+          requestAnimationFrame(() => molstar.resize());
+          updateMolstarPill();
+        }
+      } else if (mdPlan.activateView && targetTab === 'md' && mdSession && mdTopologyPdb && !molstarShowingMd) {
+        await ensureMolstar();
+        await ensureMdIntoMolstar();
+        await seekMdFrame(mdPlan.initialFrameIndex).catch(() => {});
+        updateMolstarPill();
       }
       if (restoredCamera && molstarInitialized && !molstarShowingMd) {
         molstar.setCameraSnapshot?.(restoredCamera, activeLigandCentroid);
@@ -6845,6 +8874,28 @@ async function bootstrap() {
       ui.clearError();
       ui.setProjectBusy?.(true);
       const uiOpts = ui.getProjectSaveOptions?.() || {};
+      const gridBoxesObj = {};
+      for (const [cid, gb] of receptorGridBoxes.entries()) {
+        if (cid && !isEphemeralComplexId(cid) && Array.isArray(gb?.center) && Array.isArray(gb?.size)) {
+          gridBoxesObj[String(cid).toUpperCase()] = {
+            center: [...gb.center],
+            size: [...gb.size],
+            padding_angstrom: Number(gb.padding_angstrom ?? 4.0),
+          };
+        }
+      }
+      if (
+        activeComplex &&
+        !isEphemeralComplexId(activeComplex) &&
+        Array.isArray(activeGridBox?.center) &&
+        Array.isArray(activeGridBox?.size)
+      ) {
+        gridBoxesObj[String(activeComplex).toUpperCase()] = {
+          center: [...activeGridBox.center],
+          size: [...activeGridBox.size],
+          padding_angstrom: Number(activeGridBox.padding_angstrom ?? 4.0),
+        };
+      }
       const req = {
         title: opts.title ?? uiOpts.title ?? 'KITE Studio Session',
         notes: opts.notes !== undefined ? opts.notes : uiOpts.notes ?? null,
@@ -6853,13 +8904,11 @@ async function bootstrap() {
         auto_embed_max_bytes: opts.auto_embed_max_bytes ?? null,
         bookmark: opts.bookmark !== undefined ? opts.bookmark : collectProjectBookmark(),
         campaign: opts.campaign !== undefined ? opts.campaign : ui.getCampaignSpec?.() ?? null,
+        grid_boxes: gridBoxesObj,
       };
       const res = await bridge.saveProject(req);
       if (!res?.cancelled) {
-        if (resp.manifest?.campaign) {
-      ui.loadCampaignSpec?.(resp.manifest.campaign);
-    }
-    await refreshProjectAudit();
+        await refreshProjectAudit();
       }
       return res;
     } catch (err) {
@@ -6871,6 +8920,7 @@ async function bootstrap() {
   }
 
   async function openProject(fileOrNull = null) {
+    const tabSeqAtOpen = userTabSwitchSeq;
     try {
       ui.clearError();
       ui.setProjectBusy?.(true);
@@ -6878,7 +8928,7 @@ async function bootstrap() {
       if (!res || res.cancelled || !res.response) {
         return res;
       }
-      await applyLoadedProjectResponse(res.response);
+      await applyLoadedProjectResponse(res.response, { tabSeqAtOpen });
       return res;
     } catch (err) {
       reportError(err);
@@ -6892,6 +8942,7 @@ async function bootstrap() {
     if (!['docking', 'analyze', 'studio', 'md', 'affinity'].includes(tab)) {
       throw new Error(`Invalid tab: ${tab}`);
     }
+    ui.hideViewerContextMenu?.();
     if (tab !== 'md' && mdPlaying) {
       stopMdPlayback();
     }
@@ -6915,7 +8966,38 @@ async function bootstrap() {
     activeTab = tab;
     ui.setActiveTab(tab);
 
-    if (tab === 'docking' || tab === 'analyze' || tab === 'affinity') {
+    if (tab === 'docking' || tab === 'affinity') {
+      // KS-33: Docking & Affinity tabs operate on permanent docking targets, never transient MD preview frames.
+      mdActiveViewMode = false;
+      if (isEphemeralComplexId(activeComplex)) {
+        const restoreId =
+          mdPreViewPermanentComplexId &&
+          complexInventory.some((c) => c.id === mdPreViewPermanentComplexId)
+            ? mdPreViewPermanentComplexId
+            : complexInventory[0]?.id || null;
+        if (restoreId) {
+          molstarShowingMd = false;
+          await selectComplex(restoreId, { preserveMdSession: true });
+        }
+      }
+      if (!activeComplex) {
+        ui.setWelcomeVisible?.(true);
+      } else {
+        ui.setWelcomeVisible?.(false);
+        if (!molstarInitialized || molstarShowingMd) {
+          molstarShowingMd = false;
+          await loadComplexIntoMolstar(activeComplex);
+        } else {
+          await molstar.setGridBox({
+            center: activeGridBox.center,
+            size: activeGridBox.size,
+            visible: tab === 'docking' && activeGridBox.visible,
+          });
+        }
+        requestAnimationFrame(() => molstar.resize());
+        updateMolstarPill();
+      }
+    } else if (tab === 'analyze') {
       if (useActiveMdFrame) {
         ui.setWelcomeVisible?.(false);
         await syncActiveMdFrameToWorkspace({ targetTab: tab, preserveWorldCam: preSwitchWorldCam });
@@ -6923,7 +9005,7 @@ async function bootstrap() {
           await molstar.setGridBox({
             center: activeGridBox.center,
             size: activeGridBox.size,
-            visible: tab === 'docking' && activeGridBox.visible,
+            visible: false,
           });
           requestAnimationFrame(() => molstar.resize());
           updateMolstarPill();
@@ -6939,7 +9021,7 @@ async function bootstrap() {
           await molstar.setGridBox({
             center: activeGridBox.center,
             size: activeGridBox.size,
-            visible: tab === 'docking' && activeGridBox.visible,
+            visible: false,
           });
         }
         requestAnimationFrame(() => molstar.resize());
@@ -7067,25 +9149,46 @@ async function bootstrap() {
 
   async function selectComplex(id, options = {}) {
     if (!id) return;
-    if (!options?.fromMdSync) {
+    const isEph = Boolean(options?.ephemeralPreview || isEphemeralComplexId(id));
+    if (!options?.fromMdSync && !options?.preserveMdSession) {
       mdActiveViewMode = false;
     }
+    if (!isEph) {
+      mdPreViewPermanentComplexId = id;
+    }
     ui.setWelcomeVisible?.(false);
+    const selectRev = selectComplexGuard.next();
     try {
       stopPoseStream();
       ui.clearError();
+      ui.clearStereoConfirmPrompt?.();
       activeComplex = id;
-      ui.setSelectedComplex(id);
+      if (!isEph) {
+        ui.setSelectedComplex(id);
+      }
 
       activeDockingResult = null;
-      rescoreGuard.invalidate();
-      poseCompareGuard.invalidate();
+      if (
+        !isEph &&
+        activeBatchReport &&
+        String(activeBatchReport.complex_id || '').toUpperCase() !== String(id).toUpperCase()
+      ) {
+        activeBatchReport = null;
+        activeBatchId = null;
+        ui.setBatchReport?.(null);
+      }
+      invalidateWorkContext('complex', {
+        reason: `Switched target to ${id}`,
+        clearTab5: !isEph,
+      });
       activePoseComparisonReport = null;
       ui.setPoseComparisonReport?.(null);
       activePose = null;
       showCrystalOverlay = true;
       activeBatchLigandId = null;
       activeBatchLigandTopology = null;
+      activeBatchRowFailed = null;
+      syncAnalyzeLigandTargetGuard();
       studioLoadedPoseKey = null;
       hasSyncedCamera = false;
       activeMeasurements = [];
@@ -7143,6 +9246,7 @@ async function bootstrap() {
       ui.setStudioSyncStatus('Default View', '');
 
       activeLoadedPayload = await bridge.loadComplexPdb(id);
+      if (!selectComplexGuard.isCurrent(selectRev)) return;
       if (Array.isArray(activeLoadedPayload?.parsedComplex?.centroid)) {
         activeLigandCentroid = activeLoadedPayload.parsedComplex.centroid;
       }
@@ -7176,7 +9280,7 @@ async function bootstrap() {
       // Fetch deterministic Rust prep, auto grid box, interactions, sequence, and 2D diagram in parallel
       const [prep, autoBox, interactions, seqReport, diagramReport] = await Promise.all([
         bridge.getReceptorPrep(id, ui.getPrepConfig()).catch((err) => {
-          reportError(err);
+          if (selectComplexGuard.isCurrent(selectRev)) reportError(err);
           return null;
         }),
         bridge.autoGridBox(id, 4.0).catch(() => null),
@@ -7188,23 +9292,32 @@ async function bootstrap() {
           ? bridge.getInteractionDiagram2d(id, { ligandId: null, centeredCoords: null }).catch(() => null)
           : Promise.resolve(null),
       ]);
+      if (!selectComplexGuard.isCurrent(selectRev)) return;
 
       if (prep) {
         activeReceptorPrep = prep;
         ui.setReceptorPrep(prep);
       }
-      const savedBox = receptorGridBoxes.get(id);
+      const savedBox = !isEph
+        ? receptorGridBoxes.get(id) || receptorGridBoxes.get(String(id).toUpperCase())
+        : null;
       if (savedBox) {
         await applyGridBox(
           { ...savedBox, visible: true },
-          { boxMode: savedBox.box_mode || 'custom', syncMode: false }
+          { boxMode: savedBox.box_mode || 'custom', syncMode: false, ephemeralPreview: isEph }
         );
       } else if (autoBox) {
-        await applyGridBox({ ...autoBox, visible: true }, { boxMode: 'auto', syncMode: false });
+        await applyGridBox(
+          { ...autoBox, visible: true },
+          { boxMode: 'auto', syncMode: false, skipBackendSync: true, ephemeralPreview: isEph }
+        );
       } else if (prep && Number(prep.ligand_atoms || 0) === 0) {
         const blindBox = await bridge.wholeReceptorGridBox(id, 4.0).catch(() => null);
-        if (blindBox) {
-          await applyGridBox({ ...blindBox, visible: true }, { boxMode: 'blind', syncMode: false });
+        if (blindBox && selectComplexGuard.isCurrent(selectRev)) {
+          await applyGridBox(
+            { ...blindBox, visible: true },
+            { boxMode: 'blind', syncMode: false, skipBackendSync: true, ephemeralPreview: isEph }
+          );
         }
       }
       activeInteractions = Array.isArray(interactions) ? interactions : [];
@@ -7218,19 +9331,25 @@ async function bootstrap() {
 
       if (activeTab === 'studio' || studioInitialized) {
         await ensureStudioEngine();
-        const metalAtoms =
-          activeSequenceReport?.selectable_atoms?.filter((a) => a.source === 'metal') || null;
+        const seqMetals =
+          activeSequenceReport?.selectable_atoms?.filter((a) => a.source === 'metal') || [];
+        const hasCanonicalMetals =
+          Array.isArray(activeLoadedPayload?.parsedComplex?.metal_atoms) &&
+          activeLoadedPayload.parsedComplex.metal_atoms.length > 0;
+        const metalAtoms = !hasCanonicalMetals && seqMetals.length > 0 ? seqMetals : null;
         const syncedStudioCam = options?.preserveMolstarWorldCam
           ? crystalToStudioCamera(options.preserveMolstarWorldCam, activeLigandCentroid)
           : null;
-        await engine.setComplexFromPdb(id, activeLoadedPayload, {
+        const studioKey = isEph ? '__md_preview__' : id;
+        await engine.setComplexFromPdb(studioKey, activeLoadedPayload, {
           sceneAppearance: activeSceneAppearance,
           resetCamera: !syncedStudioCam,
           cameraSnapshot: syncedStudioCam,
           metalAtoms,
           forceRebuild: true,
         });
-        studioComplexId = id;
+        studioComplexId = studioKey;
+        studioLoadedEntityId = id;
         studioAppliedAppearanceJson = JSON.stringify(activeSceneAppearance);
         const c = engine.getLigandCentroid?.();
         if (Array.isArray(c) && c.length === 3) {
@@ -7457,6 +9576,27 @@ async function bootstrap() {
                 ui.onAgentApprovalResolved?.(resolved);
               }
             });
+            // KS-39: Keep UI MD analysis cache & export buttons strictly synchronized with direct Tauri IPC calls.
+            await listen('md-report-invalidated', (evt) => {
+              const p = evt?.payload;
+              if (!p?.session_id || !mdSession || mdSession.session_id !== p.session_id) return;
+              mdReport = null;
+              ui.setMdAnalysisReport?.(null);
+              ui.setMdAnalyzeError?.(
+                p.reason || 'MD analysis report was invalidated by a failed/rejected analysis request.'
+              );
+            });
+            await listen('md-report-updated', (evt) => {
+              const p = evt?.payload;
+              if (!p?.session_id || !mdSession || mdSession.session_id !== p.session_id) return;
+              const evRev = p.report_revision != null ? Number(p.report_revision) : null;
+              const uiRev = mdReport?.report_revision != null ? Number(mdReport.report_revision) : null;
+              if (mdReport && evRev !== null && uiRev !== evRev) {
+                ui.markMdReportOutdatedExternally?.(
+                  `Backend MD analysis updated externally (Rev ${evRev}, Ref ${p.reference_frame ?? '?'}, ${p.analyzed_frames ?? '?'} frames)`
+                );
+              }
+            });
           })
           .catch(() => {});
       }
@@ -7578,6 +9718,11 @@ async function bootstrap() {
       runBatchRescoreTop: (opts = {}) => runBatchRescoreTop(opts),
       cancelBatchDocking: (batchId = activeBatchId) => cancelBatchDocking(batchId),
       exportBatchResults: (format = BatchExportFormat.Csv) => exportBatchResults(format),
+      exportTab5AffinityResults: (format = BatchExportFormat.AffinityCsv, target = null) =>
+        exportTab5AffinityResults(format, target),
+      exportRunAffinityBytes: (runId, format = BatchExportFormat.AffinityCsv) =>
+        bridge.exportRunAffinityResults(runId, format),
+      cancelRescoreState: (reason = 'Cancelled by user') => invalidateRescoreGuard({ reason }),
       runAutoBox: (padding = 4.0) => runAutoBox(padding),
       runBlindBox: (padding = 4.0) => runBlindBox(padding),
       setGridBox: (box) => applyGridBox(box),
@@ -7593,6 +9738,9 @@ async function bootstrap() {
       runApexCalibrate: (req = {}) => runApexCalibrate(req),
       runApexScore: (req = {}) => runApexScore(req),
       runApexRescore: (opts = {}) => runApexRescore(opts),
+      runTab5UniversalScoreBatch: (opts = {}) => runTab5UniversalScoreBatch(opts),
+      evaluateTab5Benchmark: (opts = {}) => evaluateTab5Benchmark(opts),
+      getTab5State: () => ui.getTab5State?.() || null,
       runApexTypeRaw: (req = {}) => runApexTypeRaw(req),
       runApexVerifyScores: (req = {}) => runApexVerifyScores(req),
       getApexCitations: (req = {}) => getApexCitations(req),
@@ -7658,6 +9806,7 @@ async function bootstrap() {
       getSurfaceMetrics: () => latestSurfaceMetrics,
       focusResidue: (chain, resSeq) => focusResidue(chain, resSeq),
       focusLigand: () => focusLigand(),
+      resetCamera: () => (molstarInitialized ? molstar.resetCamera?.() : false),
       sendToStudio: () => sendToStudio(),
       syncFromMolstar: () => syncFromMolstar(),
       levelStudioCamera: () => levelStudioCamera(),
@@ -7694,6 +9843,8 @@ async function bootstrap() {
       setMdChartTab: (tab) => ui.setMdChartTab?.(tab),
       exportMdCsv: (kind = MdExportKind.TimeSeries) => exportMdCsv(kind),
       sendMdFrameToStudio: (frameIndex = mdFrameIndex) => snapshotMdFrameToComplex(frameIndex, 'studio'),
+      promoteMdFrameToTarget: (frameIndex = mdFrameIndex, targetTab = 'docking') =>
+        snapshotMdFrameToComplex(frameIndex, targetTab, { promoteToLibrary: true }),
       renderMdMovie: (cfg = null, opts = {}) => renderMdMovie(cfg, opts),
       cancelMdMovie: () => cancelMdMovie(),
       getMdStoryboard: () => mdStoryboard,
@@ -7750,6 +9901,23 @@ async function bootstrap() {
       setPreset: (presetId, opts = {}) => selectPreset(presetId, opts),
       setComplex: (complexId) => selectComplex(complexId),
       exportStudioPngDataUrl: () => engine.exportPngDataUrl(),
+      renderHighResStudioPng: (opts = {}, hooks = {}) => renderHighResStudioPng(opts, hooks),
+      cancelHighResStudioPng: () => cancelHighResStudioPng(),
+      recoverStudioDevice: async (reason = 'manual') => {
+        await ensureStudioReady();
+        return await engine.recoverDevice({ reason });
+      },
+      simulateStudioDeviceLostForTest: (reason = 'Simulated WebGPU device lost (KS-43 test)') => {
+        if (!studioInitialized) return false;
+        engine.simulateDeviceLostForTesting(reason);
+        return true;
+      },
+      getStudioPngExportCapabilities: () => getStudioPngExportCapabilities(),
+      fitStudioFullView: (opts = {}) => fitStudioFullView(opts),
+      focusStudioPocketView: (opts = {}) => focusStudioPocketView(opts),
+      getStudioProjectedBounds: () => engine.projectBoundsToNdc?.() || null,
+      sendPocketToGridBox: (pocket) => sendPocketToGridBoxHandler(pocket),
+      getWorkContext: () => snapshotWorkContext(),
       toggleAiBridge: (next) => toggleAiBridge(next),
       getAiBridgeState: () => ({
         enabled: aiBridgeClient.enabled,
@@ -7765,6 +9933,77 @@ async function bootstrap() {
             })
           : Promise.reject(new Error('Tauri IPC required for trusted UI approval resolution')),
     };
+
+    window.addEventListener('keydown', (ev) => {
+      if (!ev || ev.defaultPrevented) return;
+      const target = ev.target;
+      const tag = target && target.tagName ? String(target.tagName).toLowerCase() : '';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) {
+        return;
+      }
+      const key = String(ev.key || '').toLowerCase();
+      if (key === 'escape') {
+        if (ui.isViewerContextMenuOpen?.()) {
+          ui.hideViewerContextMenu?.();
+          ev.preventDefault();
+          return;
+        }
+        if (activeMeasurementMode !== 'off') {
+          setMeasurementMode('off');
+          ev.preventDefault();
+          return;
+        }
+        if (activeSelectedResidues.length > 0 && (activeTab === 'docking' || activeTab === 'analyze')) {
+          ui.triggerQuickSelect?.('clear');
+          ev.preventDefault();
+        }
+        return;
+      }
+      if (activeTab !== 'docking' && activeTab !== 'analyze') {
+        return;
+      }
+      if (!molstarInitialized || ui.isWelcomeVisible?.()) {
+        return;
+      }
+      if (key === 'f') {
+        if (activeSelectedResidues.length > 0) {
+          molstar.focusResidues?.(activeSelectedResidues);
+        } else if (!focusLigand()) {
+          molstar.resetCamera?.();
+        }
+        ev.preventDefault();
+      } else if (key === 'l') {
+        focusLigand();
+        ev.preventDefault();
+      } else if (key === 'r') {
+        molstar.resetCamera?.();
+        ev.preventDefault();
+      } else if (key === 's' && activeSelectedResidues.length > 0) {
+        const ro = normalizeResidueOverrides(activeSceneAppearance?.residueOverrides);
+        const sticksSet = new Set(ro.sticks);
+        const allSticks = activeSelectedResidues.every((k) => sticksSet.has(k));
+        ui.applyResidueOverrideAction?.({
+          type: allSticks ? 'sticks-off' : 'sticks-on',
+          keys: [...activeSelectedResidues],
+        });
+        ev.preventDefault();
+      } else if (key === 'h' && activeSelectedResidues.length > 0) {
+        const ro = normalizeResidueOverrides(activeSceneAppearance?.residueOverrides);
+        const hiddenSet = new Set(ro.hidden);
+        const allHidden = activeSelectedResidues.every((k) => hiddenSet.has(k));
+        ui.applyResidueOverrideAction?.({
+          type: allHidden ? 'show' : 'hide',
+          keys: [...activeSelectedResidues],
+        });
+        ev.preventDefault();
+      } else if (key === 'p' && activeSelectedResidues.length > 0) {
+        ui.togglePinResidueLabels?.([...activeSelectedResidues]);
+        ev.preventDefault();
+      }
+    });
 
     if (tauriInvoke) {
       const initAiSt = await tauriInvoke('get_ai_bridge_status').catch(() => null);

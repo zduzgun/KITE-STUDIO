@@ -13,7 +13,7 @@ use kite_proto::{
     RGroupMutateRequest, UploadLigandsRequest,
 };
 
-use crate::analysis::resolve_active_ligand;
+use crate::analysis::resolve_active_ligand_with_mode;
 use crate::mutation::{estimate_ligand_rotatable_bonds, nerf_place, score_vina_empirical, vina_xs_radius};
 use crate::{
     analyze_interactions_on_parsed, formats, CanonicalAtomId, CoreError, ParsedAtom, StudioCore,
@@ -1871,11 +1871,12 @@ pub fn analyze_medchem(
     let bundle = core.load_receptor_bundle(&req.complex_id)?;
     let complex = bundle.complex;
     let metals = formats::aux_metals_to_parsed_atoms(&bundle.aux);
-    let active_lig = resolve_active_ligand(
+    let active_lig = resolve_active_ligand_with_mode(
         core,
         &complex,
         req.ligand_id.as_deref(),
         req.centered_ligand_coords.as_deref(),
+        req.ligand_target_mode,
     )?;
     if active_lig.is_empty() {
         return Err(CoreError::NoLigandAtoms(complex.summary.id));
@@ -1918,11 +1919,12 @@ pub fn mutate_ligand_rgroup(
     let bundle = core.load_receptor_bundle(&req.complex_id)?;
     let complex = bundle.complex;
     let metals = formats::aux_metals_to_parsed_atoms(&bundle.aux);
-    let active_lig = resolve_active_ligand(
+    let active_lig = resolve_active_ligand_with_mode(
         core,
         &complex,
         req.ligand_id.as_deref(),
         req.centered_ligand_coords.as_deref(),
+        req.ligand_target_mode,
     )?;
     if active_lig.is_empty() {
         return Err(CoreError::NoLigandAtoms(complex.summary.id));
@@ -2047,6 +2049,7 @@ pub fn mutate_ligand_rgroup(
                     z: xyz[2] as f32,
                     elem: el.to_string(),
                     is_hetatm: true,
+                    b_factor: None,
                 });
             }
             let n_rot = parent_nrot + usize::from(sub.rotatable);
@@ -2080,6 +2083,7 @@ pub fn mutate_ligand_rgroup(
                 z: xyz[2] as f32,
                 elem: el.to_string(),
                 is_hetatm: true,
+                b_factor: None,
             });
             added_crystal.push(MutatedSidechainAtom {
                 atom_name: aname,

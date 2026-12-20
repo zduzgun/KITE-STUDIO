@@ -279,6 +279,7 @@ fn resolve_explicit_candidates(
                 if ov.len() != expected_floats || !ov.iter().all(|v| v.is_finite()) {
                     return Err(CoreError::InvalidLigandCoords {
                         id: complex_id.to_string(),
+                        field: "centered_coords",
                         atoms: expected_atoms,
                         expected: expected_floats,
                         actual: ov.len(),
@@ -327,6 +328,7 @@ fn resolve_explicit_candidates(
             if pose.coords_centered.len() != expected_floats {
                 return Err(CoreError::InvalidLigandCoords {
                     id: complex_id.to_string(),
+                    field: "coords_centered",
                     atoms: expected_atoms,
                     expected: expected_floats,
                     actual: pose.coords_centered.len(),
@@ -347,6 +349,7 @@ fn resolve_explicit_candidates(
             if coords.len() != expected_floats || !coords.iter().all(|v| v.is_finite()) {
                 return Err(CoreError::InvalidLigandCoords {
                     id: complex_id.to_string(),
+                    field: "centered_coords",
                     atoms: expected_atoms,
                     expected: expected_floats,
                     actual: coords.len(),
@@ -548,6 +551,7 @@ pub(crate) fn compare_poses_impl(
             if pose.coords_centered.len() != expected_floats {
                 return Err(CoreError::InvalidLigandCoords {
                     id: complex.summary.id.clone(),
+                    field: "coords_centered",
                     atoms: expected_atoms,
                     expected: expected_floats,
                     actual: pose.coords_centered.len(),

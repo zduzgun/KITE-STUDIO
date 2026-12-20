@@ -237,6 +237,7 @@ body,
   flex-wrap: nowrap;
   flex-shrink: 1;
   min-width: 0;
+  padding: 4px 3px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -1198,6 +1199,39 @@ body.kite-resizing-inspector * {
   color: var(--kite-text-muted);
   opacity: 0.7;
   cursor: not-allowed;
+}
+
+.kite-text-input.is-invalid,
+.kite-text-input[aria-invalid='true'],
+.kite-select-sm.is-invalid {
+  border-color: #dc2626 !important;
+  background: #fef2f2;
+  color: #991b1b;
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.16);
+}
+
+.kite-md-param-feedback {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: pre-line;
+  border: 1px solid var(--kite-border);
+  background: var(--kite-surface-alt);
+  color: var(--kite-text);
+}
+
+.kite-md-param-feedback.is-error {
+  border-color: #fca5a5;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.kite-md-param-feedback.is-warn {
+  border-color: #fcd34d;
+  background: #fffbeb;
+  color: #92400e;
 }
 
 .kite-check-row {
@@ -4708,6 +4742,88 @@ body.kite-resizing-inspector * {
 .kite-res-swatch-btn:disabled {
   opacity: 0.35;
   cursor: not-allowed;
+}
+
+.kite-ctx-menu {
+  position: fixed;
+  z-index: 1200;
+  min-width: 220px;
+  max-width: 276px;
+  padding: 5px;
+  border-radius: 9px;
+  background: #ffffff;
+  border: 1px solid var(--kite-border);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+  color: var(--kite-ink);
+  font-size: 12px;
+  user-select: none;
+}
+
+.kite-ctx-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--kite-border);
+}
+
+.kite-ctx-title {
+  font-family: var(--kite-font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--kite-accent);
+}
+
+.kite-ctx-sub {
+  font-size: 10.5px;
+  color: var(--kite-muted);
+}
+
+.kite-ctx-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--kite-ink);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kite-ctx-item:hover:not(:disabled) {
+  background: #eff6ff;
+  color: var(--kite-accent);
+}
+
+.kite-ctx-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.kite-ctx-check {
+  display: inline-block;
+  width: 13px;
+  color: var(--kite-accent);
+  font-weight: 700;
+}
+
+.kite-ctx-kbd {
+  font-family: var(--kite-font-mono);
+  font-size: 10px;
+  color: var(--kite-muted);
+}
+
+.kite-ctx-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--kite-border);
 }
 
 /* Integrated AI Co-Pilot (Ctrl+K bottom chat bar, transcript drawer, setup modal & approval cards) */

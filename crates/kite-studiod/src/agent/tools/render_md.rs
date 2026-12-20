@@ -111,42 +111,41 @@ pub(crate) async fn tool_md(
                 .and_then(|v| v.as_u64())
                 .unwrap_or(15)
                 .min(25);
+            let parse_opt_usize = |key: &str, default_val: Option<usize>| -> Result<Option<usize>, _> {
+                match args.get(key) {
+                    None | Some(serde_json::Value::Null) => Ok(default_val),
+                    Some(v) => v
+                        .as_u64()
+                        .map(|n| Some(n as usize))
+                        .ok_or_else(|| bad_req(key, format!("{key} must be a non-negative integer (got {v})"))),
+                }
+            };
+            let parse_opt_f32 = |key: &str, default_val: f32| -> Result<f32, _> {
+                match args.get(key) {
+                    None | Some(serde_json::Value::Null) => Ok(default_val),
+                    Some(v) => v
+                        .as_f64()
+                        .filter(|x| x.is_finite())
+                        .map(|x| x as f32)
+                        .ok_or_else(|| bad_req(key, format!("{key} must be a finite number (got {v})"))),
+                }
+            };
             let req = MdAnalyzeRequest {
                 session_id: session_id.clone(),
                 align_mode,
-                reference_frame: args
-                    .get("reference_frame")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as usize,
-                stride: args
-                    .get("stride")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(1)
-                    .max(1) as usize,
-                start_frame: args
-                    .get("start_frame")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as usize,
-                end_frame: args
-                    .get("end_frame")
-                    .and_then(|v| v.as_u64())
-                    .map(|n| n as usize),
+                reference_frame: parse_opt_usize("reference_frame", Some(0))?.unwrap_or(0),
+                stride: parse_opt_usize("stride", Some(1))?.unwrap_or(1),
+                start_frame: parse_opt_usize("start_frame", Some(0))?.unwrap_or(0),
+                end_frame: parse_opt_usize("end_frame", None)?,
                 compute_sasa: args
                     .get("compute_sasa")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(true),
-                sasa_max_samples: args
-                    .get("sasa_max_samples")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(40) as usize,
-                hbond_cutoff_angstrom: args
-                    .get("hbond_cutoff_angstrom")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(3.5) as f32,
-                metal_cutoff_angstrom: args
-                    .get("metal_cutoff_angstrom")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(2.8) as f32,
+                sasa_max_samples: parse_opt_usize("sasa_max_samples", Some(40))?.unwrap_or(40),
+                hbond_cutoff_angstrom: parse_opt_f32("hbond_cutoff_angstrom", 3.5)?,
+                metal_cutoff_angstrom: parse_opt_f32("metal_cutoff_angstrom", 2.8)?,
+                cluster_cutoff_angstrom: parse_opt_f32("cluster_cutoff_angstrom", 1.5)?,
+                fel_temperature_k: parse_opt_f32("fel_temperature_k", 300.0)?,
                 ..Default::default()
             };
 

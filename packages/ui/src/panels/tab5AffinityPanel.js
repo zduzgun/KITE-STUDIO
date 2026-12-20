@@ -8,6 +8,25 @@ import {
   renderAffinityScatterSvg,
   renderDualHeadBasinSvg,
 } from '../affinityCharts.js';
+import { PROFILE_GENERATOR_NAMES } from '@kite-studio/bridge';
+
+/**
+ * Single source of truth for Tab 5 Assay Endpoint Policy selector options (KS-40 / KS-46).
+ * Kept in lockstep with Rust `AssayEndpointFamily` via automated table-driven parity tests.
+ */
+export const SUPPORTED_ENDPOINT_POLICY_OPTIONS = Object.freeze([
+  { value: '', label: 'Auto (Single Endpoint)', selected: true },
+  { value: 'ki', label: 'Ki / pKi only' },
+  { value: 'kd', label: 'Kd / pKd only' },
+  { value: 'ic50', label: 'IC50 / pIC50 only' },
+  { value: 'ec50', label: 'EC50 / pEC50 only' },
+  { value: 'ac50', label: 'AC50 / pAC50 only' },
+  { value: 'xc50', label: 'XC50 / pXC50 only' },
+  { value: 'gi50', label: 'GI50 / pGI50 only' },
+  { value: 'deltag', label: 'ΔG (kcal/mol) only' },
+  { value: 'pchembl', label: 'pChEMBL only' },
+  { value: 'mixed_explicit', label: 'Merge Mixed Endpoints (Explicit)' },
+]);
 
 export function renderTab5InspectorHtml({ isWebEdition = false, desktopOnly = '' } = {}) {
   return `
@@ -283,11 +302,14 @@ export function renderTab5InspectorHtml({ isWebEdition = false, desktopOnly = ''
           <label for="aff5-exp-unit">Activity Unit</label>
           <select id="aff5-exp-unit" class="kite-select-sm">
             <option value="pk" selected>pK / pKi / pKd / pIC50</option>
+            <option value="pm">Ki / IC50 (pM)</option>
             <option value="ki_nm">Ki (nM)</option>
             <option value="kd_nm">Kd (nM)</option>
             <option value="ic50_nm">IC50 (nM)</option>
             <option value="ki_um">Ki (µM)</option>
             <option value="ic50_um">IC50 (µM)</option>
+            <option value="mm">Ki / IC50 (mM)</option>
+            <option value="molar">Ki / IC50 (M)</option>
             <option value="delta_g_kcal_mol">ΔG (kcal/mol)</option>
           </select>
         </div>
@@ -296,18 +318,33 @@ export function renderTab5InspectorHtml({ isWebEdition = false, desktopOnly = ''
           <input id="aff5-cutoff-pk" class="kite-text-input mono" type="number" step="0.1" value="7.0" />
         </div>
       </div>
+      <div class="kite-field" style="margin-bottom:6px;">
+        <label for="aff5-endpoint-family">Assay Endpoint Policy</label>
+        <select id="aff5-endpoint-family" class="kite-select-sm" title="Strict single-endpoint mode rejects mixed SDF/CSV endpoints (e.g. pKi + IC50) unless a single family or explicit merge is chosen">
+          ${SUPPORTED_ENDPOINT_POLICY_OPTIONS.map(
+            (opt) =>
+              `<option value="${opt.value}"${opt.selected ? ' selected' : ''}>${opt.label}</option>`
+          ).join('\n          ')}
+        </select>
+      </div>
       <div class="kite-action-row" style="margin-bottom:6px;">
         <button id="btn-aff5-load-exp" class="kite-btn soft sm" type="button">Load CSV / SDF Tags</button>
         <input id="input-aff5-exp-file" type="file" accept=".csv,.tsv,.txt,.sdf" style="display:none" />
         <button id="btn-aff5-validate" class="kite-btn primary sm" type="button" style="flex:1;">Evaluate Benchmark</button>
       </div>
+      <div class="kite-mono-meta" id="aff5-exp-source-bar" style="display:none;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;padding:3px 6px;border:1px solid #d6dde8;border-radius:4px;background:#f8fafc;">
+        <span id="aff5-exp-source-label">Source: Pasted / edited text</span>
+        <button id="btn-aff5-clear-exp-file" class="kite-btn sm" type="button" style="padding:1px 6px;font-size:11px;display:none;">Detach File</button>
+      </div>
       <textarea id="aff5-exp-textarea" class="kite-textarea mono" rows="4" placeholder="Paste CSV/TSV or SDF experimental affinities, e.g.&#10;compound_id,pKi&#10;CHEMBL1,9.52&#10;CHEMBL2,8.15"></textarea>
+      <div class="kite-mono-meta" id="aff5-val-diagnostics" style="margin-top:6px;display:none;white-space:pre-line;"></div>
       <div class="kite-aff-export-grid" style="margin-top:8px;">
-        <button id="btn-aff5-export-csv" class="kite-btn sm" type="button" disabled>33-Col Affinity CSV</button>
-        <button id="btn-aff5-export-xlsx" class="kite-btn sm" type="button" disabled>Excel .xlsx</button>
+        <button id="btn-aff5-export-csv" class="kite-btn sm" type="button" disabled title="Run docking rescore or batch screening to enable Affinity CSV export">Affinity CSV</button>
+        <button id="btn-aff5-export-xlsx" class="kite-btn sm" type="button" disabled title="Run docking rescore or batch screening to enable Excel export">Excel .xlsx</button>
         <button id="btn-aff5-export-svg" class="kite-btn sm" type="button">Charts .svg</button>
         <button id="btn-aff5-save-project" class="kite-btn sm" type="button">Save .kiteproj</button>
       </div>
+      <div class="kite-mono-meta" id="aff5-export-hint" style="margin-top:4px;">Run docking rescore or batch screening to enable CSV / Excel export.</div>
     </section>
   `;
 }
@@ -340,7 +377,7 @@ export function renderTab5WorkbenchDockHtml() {
               <option value="boltz2_top1_pk">Boltz-2 Top-1 pK</option>
               <option value="binder_probability">Binder Prob P_bind</option>
               <option value="cnn_affinity_pk">GNINA 3-CNN pK</option>
-              <option value="native_score_kcal">Physical Native</option>
+              <option value="native_score_kcal">Native Docking Score</option>
             </select>
           </label>
           <button id="btn-aff5-dock-toggle" class="kite-btn sm" type="button">Collapse</button>
@@ -348,6 +385,7 @@ export function renderTab5WorkbenchDockHtml() {
       </div>
 
       <div class="kite-aff-kpi-strip" id="aff5-kpi-strip">
+        <div class="kite-kpi"><span class="k">Candidates</span><span class="v" id="aff5-kpi-candidates">—</span></div>
         <div class="kite-kpi"><span class="k">Matched</span><span class="v" id="aff5-kpi-n">—</span></div>
         <div class="kite-kpi"><span class="k">Spearman ρ</span><span class="v" id="aff5-kpi-rho">—</span></div>
         <div class="kite-kpi"><span class="k">Pearson r</span><span class="v" id="aff5-kpi-r">—</span></div>
@@ -406,6 +444,7 @@ export function bindTab5AffinityPanel({
   onRunKite2Diffusion,
   onRunExternalDocker,
   onEvaluateBenchmark,
+  onInvalidateBenchmark,
   onExportAffinityCsv,
   onExportXlsx,
   onSaveProject,
@@ -485,10 +524,15 @@ export function bindTab5AffinityPanel({
   const valBadge = mount.querySelector('#aff5-val-badge');
   const expUnitEl = mount.querySelector('#aff5-exp-unit');
   const cutoffPkEl = mount.querySelector('#aff5-cutoff-pk');
+  const endpointFamilyEl = mount.querySelector('#aff5-endpoint-family');
   const btnLoadExp = mount.querySelector('#btn-aff5-load-exp');
   const inputExpFile = mount.querySelector('#input-aff5-exp-file');
   const btnValidate = mount.querySelector('#btn-aff5-validate');
+  const expSourceBarEl = mount.querySelector('#aff5-exp-source-bar');
+  const expSourceLabelEl = mount.querySelector('#aff5-exp-source-label');
+  const btnClearExpFile = mount.querySelector('#btn-aff5-clear-exp-file');
   const expTextarea = mount.querySelector('#aff5-exp-textarea');
+  const valDiagEl = mount.querySelector('#aff5-val-diagnostics');
 
   const btnExportCsv = mount.querySelector('#btn-aff5-export-csv');
   const btnExportXlsx = mount.querySelector('#btn-aff5-export-xlsx');
@@ -502,6 +546,7 @@ export function bindTab5AffinityPanel({
   const btnDockToggle = mount.querySelector('#btn-aff5-dock-toggle');
   const primaryMethodEl = mount.querySelector('#aff5-primary-method');
 
+  const kpiCandidates = mount.querySelector('#aff5-kpi-candidates');
   const kpiN = mount.querySelector('#aff5-kpi-n');
   const kpiRho = mount.querySelector('#aff5-kpi-rho');
   const kpiR = mount.querySelector('#aff5-kpi-r');
@@ -515,24 +560,23 @@ export function bindTab5AffinityPanel({
   const chartCompEl = mount.querySelector('#aff5-chart-comparison');
   const chartDualEl = mount.querySelector('#aff5-chart-dualhead');
   const telemetryTbody = mount.querySelector('#aff5-telemetry-tbody');
+  const exportHintEl = mount.querySelector('#aff5-export-hint');
 
   let activeWorkflowMode = 'apex_plus';
   let stagedPoseFiles = [];
-  let loadedSdfExpText = null;
+  // KS-49: Explicit loaded-file metadata & monotonic async revision guard instead of prefix-matching `# Loaded SDF`.
+  let expLoadedFile = null;
+  let expFileLoadRev = 0;
+  let detachedFromFileName = null;
+  let lastEvaluatedExpSource = null;
   let lastBatchReport = null;
   let lastDockingResult = null;
   let lastUniversalReport = null;
   let lastValidationReport = null;
+  let activeTelemetrySource = null;
   let lastCapabilities = null;
   let selectedCompoundId = null;
 
-  const TAB5_PROFILE_GENERATORS = {
-    apex_plus: ['kite3', 'qvina2', 'gnina', 'kite_ga', 'kite2'],
-    apex: ['kite3', 'qvina2', 'gnina', 'kite_ga'],
-    soar: ['qvina2', 'gnina', 'kite_ga'],
-    cruise: ['qvina2', 'kite_ga'],
-    hop: ['kite_ga'],
-  };
   const TAB5_PROFILE_LABELS = {
     apex_plus: 'Apex+',
     apex: 'Apex',
@@ -560,6 +604,77 @@ export function bindTab5AffinityPanel({
     return Number.isFinite(n) && n >= 1 ? Math.trunc(n) : null;
   }
 
+  function parseNonNegativeIntOrNull(raw) {
+    const s = String(raw ?? '').trim().toLowerCase();
+    if (!s || s === 'all') return null;
+    const n = Number(s);
+    return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : null;
+  }
+
+  function resolveExportTarget() {
+    if (activeTelemetrySource === 'batch' && lastBatchReport?.batch_id) {
+      return {
+        kind: 'batch',
+        batchId: lastBatchReport.batch_id,
+        csvLabel: '33-Col Affinity CSV',
+        xlsxLabel: 'Excel .xlsx',
+        hint: `Active export target: Batch ${lastBatchReport.batch_id} (${lastBatchReport.total_ligands ?? lastBatchReport.results?.length ?? 0} ligands).`,
+      };
+    }
+    if (
+      activeTelemetrySource === 'docking' &&
+      lastDockingResult?.run_id != null &&
+      Array.isArray(lastDockingResult.poses) &&
+      lastDockingResult.poses.length > 0
+    ) {
+      const scored = lastDockingResult.poses.filter((p) => p.boltz2_affinity).length;
+      return {
+        kind: 'run',
+        runId: Number(lastDockingResult.run_id),
+        csvLabel: 'Run Affinity CSV',
+        xlsxLabel: 'Run Excel .xlsx',
+        hint: `Active export target: Run #${lastDockingResult.run_id} (${lastDockingResult.poses.length} poses, ${scored} Boltz-2 scored).`,
+      };
+    }
+    if (activeTelemetrySource === 'universal' && lastUniversalReport?.items?.length) {
+      return {
+        kind: 'unsupported_universal',
+        csvLabel: 'Affinity CSV',
+        xlsxLabel: 'Excel .xlsx',
+        hint: 'CSV/Excel export is enabled for stored Batch Screening or Single-Run Rescore runs. For external Score-Batch files, use Charts .svg or Save .kiteproj.',
+      };
+    }
+    if (lastBatchReport?.batch_id) {
+      return {
+        kind: 'batch',
+        batchId: lastBatchReport.batch_id,
+        csvLabel: '33-Col Affinity CSV',
+        xlsxLabel: 'Excel .xlsx',
+        hint: `Active export target: Batch ${lastBatchReport.batch_id}.`,
+      };
+    }
+    if (
+      lastDockingResult?.run_id != null &&
+      Array.isArray(lastDockingResult.poses) &&
+      lastDockingResult.poses.length > 0
+    ) {
+      const scored = lastDockingResult.poses.filter((p) => p.boltz2_affinity).length;
+      return {
+        kind: 'run',
+        runId: Number(lastDockingResult.run_id),
+        csvLabel: 'Run Affinity CSV',
+        xlsxLabel: 'Run Excel .xlsx',
+        hint: `Active export target: Run #${lastDockingResult.run_id} (${lastDockingResult.poses.length} poses, ${scored} Boltz-2 scored).`,
+      };
+    }
+    return {
+      kind: 'none',
+      csvLabel: 'Affinity CSV',
+      xlsxLabel: 'Excel .xlsx',
+      hint: 'Run docking rescore or batch screening to enable CSV / Excel export.',
+    };
+  }
+
   function getAffinityConfig() {
     const useCustomWeights = weightsPresetEl?.value === 'custom';
     const weightsPath =
@@ -577,7 +692,7 @@ export function bindTab5AffinityPanel({
       msa_files: [],
       msa_paths: msaPaths,
       weights_path: weightsPath,
-      affinity_seed: parsePositiveIntOrNull(seedInput?.value ?? '20261201') ?? 20261201,
+      affinity_seed: parseNonNegativeIntOrNull(seedInput?.value ?? '20261201') ?? 20261201,
       msa_cache_dir: msaCacheEl?.value.trim() || null,
       max_msa_seqs: parsePositiveIntOrNull(maxMsaSeqsEl?.value),
       ligand_resname: ligResnameEl?.value.trim().toUpperCase() || null,
@@ -622,7 +737,7 @@ export function bindTab5AffinityPanel({
       const gens =
         capMatch?.engines?.length > 0
           ? capMatch.engines
-          : TAB5_PROFILE_GENERATORS[selProf] || TAB5_PROFILE_GENERATORS.apex_plus;
+          : PROFILE_GENERATOR_NAMES[selProf] || PROFILE_GENERATOR_NAMES.apex_plus;
       if (activeGenEl) activeGenEl.textContent = gens.join(' + ');
       if (btnRunApex && !busy) {
         const lbl = TAB5_PROFILE_LABELS[selProf] || 'Apex+';
@@ -635,88 +750,178 @@ export function bindTab5AffinityPanel({
           ? `${stagedPoseFiles.length} pose file(s): ${stagedPoseFiles.map((f) => f.filename).join(', ')}`
           : '0 pose file(s) staged';
     }
-    if (btnExportCsv) btnExportCsv.disabled = !lastBatchReport;
-    if (btnExportXlsx) btnExportXlsx.disabled = !lastBatchReport;
+    const expTarget = resolveExportTarget();
+    const canExport = expTarget.kind === 'batch' || expTarget.kind === 'run';
+    if (btnExportCsv) {
+      btnExportCsv.disabled = !canExport;
+      btnExportCsv.textContent = expTarget.csvLabel;
+      btnExportCsv.title = expTarget.hint;
+    }
+    if (btnExportXlsx) {
+      btnExportXlsx.disabled = !canExport;
+      btnExportXlsx.textContent = expTarget.xlsxLabel;
+      btnExportXlsx.title = expTarget.hint;
+    }
+    if (exportHintEl) {
+      exportHintEl.textContent = expTarget.hint;
+    }
+  }
+
+  function rowsFromUniversal() {
+    if (!lastUniversalReport?.items?.length) return [];
+    return lastUniversalReport.items.map((it) => ({
+      compound_id: it.case_id,
+      ligand_id: it.case_id,
+      run_id: it.run_id ?? null,
+      pose_id: it.best_pose_input_rank ?? 1,
+      experimental_pk: null,
+      hybrid_pk: it.hybrid_pk ?? it.predicted_pk ?? null,
+      hybrid_s_rank: it.hybrid_s_rank ?? it.ranking_score ?? null,
+      binder_probability: it.binder_probability ?? null,
+      head1: it.head1 ?? null,
+      head2: it.head2 ?? null,
+      prob1: it.prob1 ?? null,
+      prob2: it.prob2 ?? null,
+      rmsd_to_anchor_a: it.rmsd_to_anchor_a ?? null,
+      pose_format: it.pose_format || null,
+      msa_source: it.msa_source || null,
+      n_msa: it.n_msa ?? null,
+    }));
+  }
+
+  function rowsFromBatch() {
+    if (!lastBatchReport?.results?.length) return [];
+    return lastBatchReport.results.map((r) => {
+      const bestAff =
+        (r.poses || [])
+          .map((p) => p.boltz2_affinity)
+          .filter(Boolean)
+          .sort((a, b) => (a.affinity_rank ?? 999) - (b.affinity_rank ?? 999))[0] || null;
+      const bestPose = (r.poses || [])[0] || null;
+      return {
+        compound_id: r.ligand_name || r.ligand_id,
+        ligand_id: r.ligand_id,
+        run_id: null,
+        pose_id: bestPose?.pose_id ?? 1,
+        experimental_pk: null,
+        hybrid_pk: r.boltz2_hybrid_pk ?? bestAff?.est_pk ?? null,
+        hybrid_s_rank: r.boltz2_hybrid_s_rank ?? r.boltz2_best_s_rank ?? bestAff?.s_rank ?? null,
+        binder_probability: r.boltz2_best_p_bind ?? bestAff?.p_bind ?? null,
+        head1: bestAff?.head1 ?? null,
+        head2: bestAff?.head2 ?? null,
+        prob1: bestAff?.prob1 ?? null,
+        prob2: bestAff?.prob2 ?? null,
+        rmsd_to_anchor_a: bestAff?.rmsd_to_anchor_a ?? null,
+        pose_format: bestAff?.pose_format || null,
+        msa_source: r.boltz2_msa_source || bestAff?.msa_source || null,
+        n_msa: bestAff?.n_msa ?? null,
+      };
+    });
+  }
+
+  function rowsFromDocking() {
+    if (!lastDockingResult?.poses?.length) return [];
+    return lastDockingResult.poses
+      .filter((p) => p.boltz2_affinity)
+      .map((p) => ({
+        compound_id: p.source_pose_tag || `Pose #${p.pose_id}`,
+        ligand_id: lastDockingResult.ligand_id ?? null,
+        run_id: lastDockingResult.run_id ?? null,
+        pose_id: p.pose_id,
+        experimental_pk: null,
+        hybrid_pk: p.boltz2_affinity.est_pk,
+        hybrid_s_rank: p.boltz2_affinity.s_rank,
+        binder_probability: p.boltz2_affinity.p_bind,
+        head1: p.boltz2_affinity.head1,
+        head2: p.boltz2_affinity.head2,
+        prob1: p.boltz2_affinity.prob1,
+        prob2: p.boltz2_affinity.prob2,
+        rmsd_to_anchor_a: p.boltz2_affinity.rmsd_to_anchor_a,
+        pose_format: p.boltz2_affinity.pose_format || null,
+        msa_source: p.boltz2_affinity.msa_source || lastDockingResult.boltz2_affinity?.msa_source || null,
+        n_msa: p.boltz2_affinity.n_msa ?? lastDockingResult.boltz2_affinity?.n_msa ?? null,
+      }));
+  }
+
+  function currentPredictedRows() {
+    if (activeTelemetrySource === 'docking') {
+      const dockRows = rowsFromDocking();
+      if (dockRows.length) return dockRows;
+    } else if (activeTelemetrySource === 'batch') {
+      const batchRows = rowsFromBatch();
+      if (batchRows.length) return batchRows;
+    } else if (activeTelemetrySource === 'universal') {
+      const uniRows = rowsFromUniversal();
+      if (uniRows.length) return uniRows;
+    }
+    return rowsFromUniversal().length
+      ? rowsFromUniversal()
+      : rowsFromBatch().length
+        ? rowsFromBatch()
+        : rowsFromDocking();
+  }
+
+  function buildStableFormatResolver(predictedRows) {
+    // KS-61: Resolve pose_format stably by (run_id, pose_id), unique run_id, or unique (ligand_id, pose_id).
+    // Never fall back to array index, colliding compound names, or hardcoded 'sdf'.
+    const byRunPose = new Map();
+    const byRun = new Map();
+    const byLigPose = new Map();
+    const AMBIGUOUS = Symbol('ambiguous');
+    const putUnique = (map, key, val) => {
+      if (!val) return;
+      if (!map.has(key)) map.set(key, val);
+      else if (map.get(key) !== val) map.set(key, AMBIGUOUS);
+    };
+    for (const pr of predictedRows || []) {
+      const fmt = pr?.pose_format ? String(pr.pose_format).trim() : '';
+      if (!fmt) continue;
+      if (pr.run_id != null && pr.pose_id != null) {
+        putUnique(byRunPose, `${pr.run_id}:${pr.pose_id}`, fmt);
+      }
+      if (pr.run_id != null) {
+        putUnique(byRun, String(pr.run_id), fmt);
+      }
+      if (pr.ligand_id != null && pr.pose_id != null) {
+        putUnique(byLigPose, `${String(pr.ligand_id).toLowerCase()}:${pr.pose_id}`, fmt);
+      }
+    }
+    const readUnique = (map, key) => {
+      const v = map.get(key);
+      return typeof v === 'string' ? v : null;
+    };
+    return (row) => {
+      const direct = row?.pose_format ? String(row.pose_format).trim() : '';
+      if (direct) return direct;
+      if (row?.run_id != null && row?.pose_id != null) {
+        const m = readUnique(byRunPose, `${row.run_id}:${row.pose_id}`);
+        if (m) return m;
+      }
+      if (row?.run_id != null) {
+        const m = readUnique(byRun, String(row.run_id));
+        if (m) return m;
+      }
+      if (row?.ligand_id != null && row?.pose_id != null) {
+        const m = readUnique(byLigPose, `${String(row.ligand_id).toLowerCase()}:${row.pose_id}`);
+        if (m) return m;
+      }
+      return null;
+    };
   }
 
   function currentTelemetryRows() {
     if (lastValidationReport?.points?.length) {
-      return lastValidationReport.points;
-    }
-    if (lastUniversalReport?.items?.length) {
-      return lastUniversalReport.items.map((it) => ({
-        compound_id: it.case_id,
-        ligand_id: it.case_id,
-        run_id: it.run_id ?? null,
-        pose_id: it.best_pose_input_rank ?? 1,
-        experimental_pk: null,
-        hybrid_pk: it.hybrid_pk ?? it.predicted_pk ?? null,
-        hybrid_s_rank: it.hybrid_s_rank ?? it.ranking_score ?? null,
-        binder_probability: it.binder_probability ?? null,
-        head1: it.head1 ?? null,
-        head2: it.head2 ?? null,
-        prob1: it.prob1 ?? null,
-        prob2: it.prob2 ?? null,
-        rmsd_to_anchor_a: it.rmsd_to_anchor_a ?? null,
-        pose_format: it.pose_format || 'sdf',
-        msa_source: it.msa_source || null,
-        n_msa: it.n_msa ?? null,
-      }));
-    }
-    if (lastBatchReport?.results?.length) {
-      return lastBatchReport.results.map((r) => {
-        const bestAff =
-          (r.poses || [])
-            .map((p) => p.boltz2_affinity)
-            .filter(Boolean)
-            .sort((a, b) => (a.affinity_rank ?? 999) - (b.affinity_rank ?? 999))[0] || null;
-        const bestPose = (r.poses || [])[0] || null;
-        return {
-          compound_id: r.ligand_name || r.ligand_id,
-          ligand_id: r.ligand_id,
-          run_id: null,
-          pose_id: bestPose?.pose_id ?? 1,
-          experimental_pk: null,
-          hybrid_pk: r.boltz2_hybrid_pk ?? bestAff?.est_pk ?? null,
-          hybrid_s_rank: r.boltz2_hybrid_s_rank ?? r.boltz2_best_s_rank ?? bestAff?.s_rank ?? null,
-          binder_probability: r.boltz2_best_p_bind ?? bestAff?.p_bind ?? null,
-          head1: bestAff?.head1 ?? null,
-          head2: bestAff?.head2 ?? null,
-          prob1: bestAff?.prob1 ?? null,
-          prob2: bestAff?.prob2 ?? null,
-          rmsd_to_anchor_a: bestAff?.rmsd_to_anchor_a ?? null,
-          pose_format: bestAff?.pose_format || 'sdf',
-          msa_source: r.boltz2_msa_source || bestAff?.msa_source || null,
-          n_msa: bestAff?.n_msa ?? null,
-        };
+      const resolveFmt = buildStableFormatResolver(currentPredictedRows());
+      return lastValidationReport.points.map((pt) => {
+        const fmt = resolveFmt(pt);
+        return fmt && !pt.pose_format ? { ...pt, pose_format: fmt } : pt;
       });
     }
-    if (lastDockingResult?.poses?.length) {
-      return lastDockingResult.poses
-        .filter((p) => p.boltz2_affinity)
-        .map((p) => ({
-          compound_id: p.source_pose_tag || `Pose #${p.pose_id}`,
-          ligand_id: lastDockingResult.ligand_id ?? null,
-          run_id: lastDockingResult.run_id ?? null,
-          pose_id: p.pose_id,
-          experimental_pk: null,
-          hybrid_pk: p.boltz2_affinity.est_pk,
-          hybrid_s_rank: p.boltz2_affinity.s_rank,
-          binder_probability: p.boltz2_affinity.p_bind,
-          head1: p.boltz2_affinity.head1,
-          head2: p.boltz2_affinity.head2,
-          prob1: p.boltz2_affinity.prob1,
-          prob2: p.boltz2_affinity.prob2,
-          rmsd_to_anchor_a: p.boltz2_affinity.rmsd_to_anchor_a,
-          pose_format: p.boltz2_affinity.pose_format || p.source_engine || 'sdf',
-          msa_source: p.boltz2_affinity.msa_source || lastDockingResult.boltz2_affinity?.msa_source || null,
-          n_msa: p.boltz2_affinity.n_msa ?? lastDockingResult.boltz2_affinity?.n_msa ?? null,
-        }));
-    }
-    return [];
+    return currentPredictedRows();
   }
 
   function renderDockTelemetry() {
+    const predictedRows = currentPredictedRows();
     const rows = currentTelemetryRows();
     const chosenMethodId = primaryMethodEl?.value || lastValidationReport?.primary_method_id || 'hybrid_pk';
     const methodStats =
@@ -724,7 +929,14 @@ export function bindTab5AffinityPanel({
       lastValidationReport?.methods?.[0] ||
       null;
 
-    if (kpiN) kpiN.textContent = lastValidationReport ? `${lastValidationReport.matched_count}` : `${rows.length}`;
+    const candidateCount = predictedRows.length > 0 ? predictedRows.length : rows.length;
+    if (kpiCandidates) kpiCandidates.textContent = candidateCount > 0 ? `${candidateCount}` : '—';
+    if (kpiN) {
+      kpiN.textContent =
+        lastValidationReport != null && Number.isFinite(Number(lastValidationReport.matched_count))
+          ? `${lastValidationReport.matched_count}`
+          : '—';
+    }
     if (kpiRho) kpiRho.textContent = fmtOpt(methodStats?.spearman_rho, 3);
     if (kpiR) kpiR.textContent = fmtOpt(methodStats?.pearson_r, 3);
     if (kpiTau) kpiTau.textContent = fmtOpt(methodStats?.kendall_tau_b, 3);
@@ -913,7 +1125,7 @@ export function bindTab5AffinityPanel({
   btnRunKite2?.addEventListener('click', () => {
     const cfg = getAffinityConfig();
     onRunKite2Diffusion?.({
-      seed: parsePositiveIntOrNull(kite2SeedEl?.value) ?? cfg.affinity_seed ?? 20261201,
+      seed: parseNonNegativeIntOrNull(kite2SeedEl?.value) ?? cfg.affinity_seed ?? 20261201,
       weights_path: cfg.weights_path,
       rescore_with_affinity: Boolean(kite2RescoreChk?.checked),
       affinity: cfg,
@@ -933,37 +1145,411 @@ export function bindTab5AffinityPanel({
     });
   });
 
+  function looksLikeSdfText(raw) {
+    const cleaned = String(raw || '').replace(/^\uFEFF/, '').trim();
+    if (!cleaned) return false;
+    const lines = cleaned.split(/\r?\n/);
+    let hasSdTag = false;
+    const firstLine = (lines[0] || '').trim();
+    const hasDelimitedHeader =
+      firstLine.includes(',') || firstLine.includes('\t') || firstLine.includes(';');
+    for (const line of lines) {
+      const t = line.trim();
+      if (
+        t === '$$$$' ||
+        t.startsWith('M  END') ||
+        t.startsWith('M  V30 ') ||
+        line.trimEnd().endsWith('V2000') ||
+        line.trimEnd().endsWith('V3000')
+      ) {
+        return true;
+      }
+      if (t.startsWith('>') && t.includes('<') && t.includes('>')) {
+        hasSdTag = true;
+      }
+    }
+    return hasSdTag && !hasDelimitedHeader;
+  }
+
+  function countSdfRecordsHint(raw) {
+    const cleaned = String(raw || '').replace(/^\uFEFF/, '');
+    if (!cleaned.trim()) return 0;
+    const matches = cleaned.match(/^\$\$\$\$\s*$/gm);
+    return matches && matches.length > 0 ? matches.length : 1;
+  }
+
+  function countDelimitedDataRowsHint(raw) {
+    const lines = String(raw || '')
+      .replace(/^\uFEFF/, '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !l.startsWith('#'));
+    if (lines.length === 0) return 0;
+    return lines.length > 1 ? lines.length - 1 : lines.length;
+  }
+
+  function isOnlyDetachedSdfPlaceholder(raw) {
+    const nonEmpty = String(raw || '')
+      .replace(/^\uFEFF/, '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (nonEmpty.length === 0) return false;
+    return (
+      nonEmpty.every((l) => l.startsWith('#')) &&
+      nonEmpty.some((l) => /^#\s*Loaded SDF\b/i.test(l))
+    );
+  }
+
+  function parseActiveCutoffInput(el) {
+    if (!el) return { ok: true, value: 7.0 };
+    if (el.validity?.badInput) {
+      return {
+        ok: false,
+        reason:
+          'Active Cutoff (pK ≥) contains an invalid number. Enter a finite numeric cutoff (e.g. 7.0 or 0).',
+      };
+    }
+    const raw = String(el.value ?? '').trim();
+    if (raw === '') {
+      return {
+        ok: false,
+        reason:
+          'Active Cutoff (pK ≥) is empty. Enter a finite numeric cutoff (e.g. 7.0 or 0) before evaluating.',
+      };
+    }
+    const num = Number(raw);
+    if (!Number.isFinite(num)) {
+      return {
+        ok: false,
+        reason: `Active Cutoff (pK ≥) "${raw}" is not a finite number.`,
+      };
+    }
+    return { ok: true, value: num };
+  }
+
+  function syncCutoffValidityVisual(parsed) {
+    if (!cutoffPkEl) return;
+    if (parsed.ok) {
+      cutoffPkEl.removeAttribute('aria-invalid');
+      cutoffPkEl.style.borderColor = '';
+    } else {
+      cutoffPkEl.setAttribute('aria-invalid', 'true');
+      cutoffPkEl.style.borderColor = '#dc2626';
+    }
+  }
+
+  function updateExpSourceBar() {
+    if (!expSourceBarEl || !expSourceLabelEl) return;
+    const txt = expTextarea?.value || '';
+    if (expLoadedFile) {
+      const unitLabel =
+        expLoadedFile.format === 'sdf'
+          ? `${expLoadedFile.recordCount} record${expLoadedFile.recordCount === 1 ? '' : 's'}`
+          : `${expLoadedFile.recordCount} row${expLoadedFile.recordCount === 1 ? '' : 's'}`;
+      expSourceBarEl.style.display = 'flex';
+      expSourceLabelEl.textContent = `Source: ${expLoadedFile.format.toUpperCase()} file "${expLoadedFile.name}" (${unitLabel} · ${expLoadedFile.byteLength} B)`;
+      if (btnClearExpFile) btnClearExpFile.style.display = 'inline-flex';
+    } else if (txt.trim()) {
+      expSourceBarEl.style.display = 'flex';
+      const fmtHint = looksLikeSdfText(txt) ? 'SDF' : 'CSV/TSV';
+      expSourceLabelEl.textContent = detachedFromFileName
+        ? `Source: Edited ${fmtHint} text (detached from ${detachedFromFileName})`
+        : `Source: Pasted / edited ${fmtHint} text`;
+      if (btnClearExpFile) btnClearExpFile.style.display = 'none';
+    } else {
+      expSourceBarEl.style.display = 'none';
+      expSourceLabelEl.textContent = 'Source: None';
+      if (btnClearExpFile) btnClearExpFile.style.display = 'none';
+    }
+  }
+
+  function getExperimentalSourceState() {
+    const txt = expTextarea?.value || '';
+    return {
+      mode: expLoadedFile
+        ? `${expLoadedFile.format}_file`
+        : txt.trim()
+          ? looksLikeSdfText(txt)
+            ? 'pasted_sdf'
+            : 'pasted_csv'
+          : 'none',
+      fileName: expLoadedFile?.name ?? null,
+      format: expLoadedFile?.format ?? (txt.trim() ? (looksLikeSdfText(txt) ? 'sdf' : 'csv') : null),
+      recordCount: expLoadedFile?.recordCount ?? null,
+      byteLength: expLoadedFile?.byteLength ?? txt.length,
+      detachedFrom: detachedFromFileName,
+      lastEvaluated: lastEvaluatedExpSource ? { ...lastEvaluatedExpSource } : null,
+    };
+  }
+
+  function invalidateValidationDisplay(
+    badgeText = 'No Data',
+    badgeCls = '',
+    diagText = '',
+    diagTone = '',
+    { preserveEvalSource = false } = {}
+  ) {
+    lastValidationReport = null;
+    if (!preserveEvalSource) {
+      lastEvaluatedExpSource = null;
+    }
+    if (valBadge) {
+      valBadge.textContent = badgeText;
+      valBadge.className = `kite-badge ${badgeCls}`.trim();
+    }
+    if (valDiagEl) {
+      if (diagText) {
+        valDiagEl.style.display = 'block';
+        valDiagEl.textContent = diagText;
+        valDiagEl.style.color =
+          diagTone === 'err' ? '#b91c1c' : diagTone === 'warn' ? '#92400e' : '';
+      } else {
+        valDiagEl.style.display = 'none';
+        valDiagEl.textContent = '';
+        valDiagEl.style.color = '';
+      }
+    }
+    if (dockSourceBadge) {
+      if (activeTelemetrySource === 'docking' && lastDockingResult) {
+        dockSourceBadge.textContent = `Run #${lastDockingResult.run_id ?? '—'} · ${lastDockingResult.complex_id || ''}`;
+        dockSourceBadge.className = 'kite-badge ok';
+      } else if (activeTelemetrySource === 'batch' && lastBatchReport) {
+        dockSourceBadge.textContent = `Batch ${lastBatchReport.batch_id} (${lastBatchReport.boltz2_rescored_count || lastBatchReport.completed_ligands}/${lastBatchReport.total_ligands})`;
+        dockSourceBadge.className = `kite-badge ${lastBatchReport.boltz2_affinity_enabled ? 'ok' : 'accent'}`;
+      } else if (activeTelemetrySource === 'universal' && lastUniversalReport) {
+        dockSourceBadge.textContent = `Score-Batch (${lastUniversalReport.completed_items}/${lastUniversalReport.total_items})`;
+        dockSourceBadge.className = 'kite-badge ok';
+      } else {
+        dockSourceBadge.textContent = 'Standby';
+        dockSourceBadge.className = 'kite-badge';
+      }
+    }
+    renderDockTelemetry();
+  }
+
+  btnClearExpFile?.addEventListener('click', () => {
+    expFileLoadRev += 1;
+    const prev = expLoadedFile;
+    expLoadedFile = null;
+    detachedFromFileName = null;
+    if (prev && expTextarea && prev.format === 'sdf' && expTextarea.value === prev.markerLine) {
+      expTextarea.value = '';
+    }
+    if (endpointFamilyEl && endpointFamilyEl.value) {
+      endpointFamilyEl.value = '';
+    }
+    updateExpSourceBar();
+    onInvalidateBenchmark?.();
+    invalidateValidationDisplay(expTextarea?.value?.trim() ? 'Pending' : 'No Data');
+  });
+
+  expTextarea?.addEventListener('input', () => {
+    // KS-49: Any user edit supersedes pending slow file loads and detaches an attached file if text diverges.
+    expFileLoadRev += 1;
+    const val = expTextarea.value || '';
+    if (expLoadedFile) {
+      const expectedText =
+        expLoadedFile.format === 'sdf' ? expLoadedFile.markerLine : expLoadedFile.rawText;
+      if (val !== expectedText) {
+        detachedFromFileName = expLoadedFile.name;
+        expLoadedFile = null;
+      }
+    } else if (!val.trim()) {
+      detachedFromFileName = null;
+    }
+    if (endpointFamilyEl && endpointFamilyEl.value) {
+      endpointFamilyEl.value = '';
+    }
+    updateExpSourceBar();
+    onInvalidateBenchmark?.();
+    if (lastValidationReport || valBadge?.classList?.contains('err') || (valDiagEl && valDiagEl.textContent)) {
+      invalidateValidationDisplay(val.trim() ? 'Pending' : 'No Data');
+    }
+  });
+  expUnitEl?.addEventListener('change', () => {
+    onInvalidateBenchmark?.();
+    if (lastValidationReport || valBadge?.classList?.contains('err')) {
+      invalidateValidationDisplay(expTextarea?.value?.trim() ? 'Pending' : 'No Data');
+    }
+  });
+  const handleCutoffEdit = () => {
+    const parsed = parseActiveCutoffInput(cutoffPkEl);
+    syncCutoffValidityVisual(parsed);
+    onInvalidateBenchmark?.();
+    if (!parsed.ok) {
+      invalidateValidationDisplay('Invalid Cutoff', 'err', parsed.reason, 'err');
+    } else if (lastValidationReport || valBadge?.classList?.contains('err') || (valDiagEl && valDiagEl.textContent)) {
+      invalidateValidationDisplay(expTextarea?.value?.trim() ? 'Pending' : 'No Data');
+    }
+  };
+  cutoffPkEl?.addEventListener('input', handleCutoffEdit);
+  cutoffPkEl?.addEventListener('change', handleCutoffEdit);
+  endpointFamilyEl?.addEventListener('change', () => {
+    onInvalidateBenchmark?.();
+    if (lastValidationReport || valBadge?.classList?.contains('err') || (valDiagEl && valDiagEl.textContent)) {
+      invalidateValidationDisplay(expTextarea?.value?.trim() ? 'Pending' : 'No Data');
+    }
+  });
+
   btnLoadExp?.addEventListener('click', () => inputExpFile?.click());
   inputExpFile?.addEventListener('change', async () => {
     const file = inputExpFile.files?.[0];
+    // Reset file input immediately so selecting another file with the same filename always triggers `change` (KS-49).
+    inputExpFile.value = '';
     if (!file) return;
-    const text = await file.text();
-    if (/\.sdf$/i.test(file.name)) {
-      loadedSdfExpText = text;
-      if (expTextarea) expTextarea.value = `# Loaded SDF tags from ${file.name} (${text.length} bytes)`;
+    const loadRev = ++expFileLoadRev;
+    let text = '';
+    try {
+      text = await file.text();
+    } catch (err) {
+      if (loadRev !== expFileLoadRev) return;
+      onInvalidateBenchmark?.();
+      invalidateValidationDisplay(
+        'Load Error',
+        'err',
+        `Failed to read "${file.name}": ${err?.message || String(err)}`,
+        'err'
+      );
+      return;
+    }
+    // KS-49: Drop stale async file reads if user edited text, loaded another file, or switched complex/project.
+    if (loadRev !== expFileLoadRev) return;
+    detachedFromFileName = null;
+    if (/\.sdf$/i.test(file.name) || looksLikeSdfText(text)) {
+      const recordCount = countSdfRecordsHint(text);
+      const markerLine = `# Loaded SDF tags from ${file.name} (${text.length} bytes, ${recordCount} record${recordCount === 1 ? '' : 's'})`;
+      expLoadedFile = {
+        name: file.name,
+        format: 'sdf',
+        rawText: text,
+        byteLength: text.length,
+        recordCount,
+        markerLine,
+      };
+      if (expTextarea) expTextarea.value = markerLine;
     } else {
-      loadedSdfExpText = null;
+      const recordCount = countDelimitedDataRowsHint(text);
+      expLoadedFile = {
+        name: file.name,
+        format: 'csv',
+        rawText: text,
+        byteLength: text.length,
+        recordCount,
+        markerLine: null,
+      };
       if (expTextarea) expTextarea.value = text;
     }
-    inputExpFile.value = '';
+    if (endpointFamilyEl) {
+      endpointFamilyEl.value = '';
+    }
+    updateExpSourceBar();
+    onInvalidateBenchmark?.();
+    invalidateValidationDisplay('Loaded');
   });
 
   btnValidate?.addEventListener('click', () => {
+    // KS-48: Never silently coerce blank/invalid Active Cutoff to 0; stop and flag invalid input.
+    const cutoffParsed = parseActiveCutoffInput(cutoffPkEl);
+    syncCutoffValidityVisual(cutoffParsed);
+    if (!cutoffParsed.ok) {
+      onInvalidateBenchmark?.();
+      invalidateValidationDisplay('Invalid Cutoff', 'err', cutoffParsed.reason, 'err');
+      cutoffPkEl?.focus?.();
+      return;
+    }
+
     const txt = expTextarea?.value || '';
-    const isSdfMarker = Boolean(loadedSdfExpText && txt.startsWith('# Loaded SDF'));
-    const cutoff = Number(cutoffPkEl?.value ?? 7.0);
+    // KS-49: Only use the loaded SDF payload if the file is still explicitly attached and textarea matches its exact marker line.
+    const isExactLoadedSdf = Boolean(
+      expLoadedFile && expLoadedFile.format === 'sdf' && txt === expLoadedFile.markerLine
+    );
+    const isExactLoadedCsv = Boolean(
+      expLoadedFile && expLoadedFile.format === 'csv' && txt === expLoadedFile.rawText
+    );
+    if (!isExactLoadedSdf && isOnlyDetachedSdfPlaceholder(txt)) {
+      onInvalidateBenchmark?.();
+      invalidateValidationDisplay(
+        'Source Detached',
+        'err',
+        'The previously loaded SDF file was detached after editing. Reload the SDF file via "Load CSV / SDF Tags" or paste valid CSV/TSV/SDF data.',
+        'err'
+      );
+      return;
+    }
+
+    const isPastedSdf = !isExactLoadedSdf && !isExactLoadedCsv && looksLikeSdfText(txt);
+    if (isExactLoadedSdf) {
+      lastEvaluatedExpSource = {
+        mode: 'sdf_file',
+        fileName: expLoadedFile.name,
+        format: 'sdf',
+        recordCount: expLoadedFile.recordCount,
+        byteLength: expLoadedFile.byteLength,
+        label: `SDF file "${expLoadedFile.name}" (${expLoadedFile.recordCount} record${expLoadedFile.recordCount === 1 ? '' : 's'})`,
+      };
+    } else if (isExactLoadedCsv) {
+      lastEvaluatedExpSource = {
+        mode: 'csv_file',
+        fileName: expLoadedFile.name,
+        format: 'csv',
+        recordCount: expLoadedFile.recordCount,
+        byteLength: expLoadedFile.byteLength,
+        label: `File "${expLoadedFile.name}" (${expLoadedFile.recordCount} row${expLoadedFile.recordCount === 1 ? '' : 's'})`,
+      };
+    } else if (isPastedSdf) {
+      const recHint = countSdfRecordsHint(txt);
+      lastEvaluatedExpSource = {
+        mode: 'pasted_sdf',
+        fileName: null,
+        format: 'sdf',
+        recordCount: recHint,
+        byteLength: txt.length,
+        label: `Pasted / edited SDF (${recHint} record${recHint === 1 ? '' : 's'})`,
+      };
+    } else {
+      const rowHint = countDelimitedDataRowsHint(txt);
+      lastEvaluatedExpSource = {
+        mode: 'pasted_csv',
+        fileName: null,
+        format: 'csv',
+        recordCount: rowHint,
+        byteLength: txt.length,
+        label: detachedFromFileName
+          ? `Edited CSV/TSV text (detached from ${detachedFromFileName})`
+          : 'Pasted / edited CSV/TSV text',
+      };
+    }
+
+    const epChoice = String(endpointFamilyEl?.value || '').trim();
+    const allowMixed = epChoice === 'mixed_explicit';
+    const endpointFamily = epChoice && !allowMixed ? epChoice : null;
+    // Clear stale benchmark stats immediately before evaluating new input (KS-21).
+    invalidateValidationDisplay('Evaluating...', 'accent', '', '', { preserveEvalSource: true });
     onEvaluateBenchmark?.({
       batch_id: lastBatchReport?.batch_id || null,
       run_ids: lastUniversalReport?.items?.map((i) => i.run_id).filter((r) => r != null) || [],
-      experimental_csv: isSdfMarker ? null : txt,
-      experimental_sdf: isSdfMarker ? loadedSdfExpText : null,
+      experimental_csv: isExactLoadedSdf || isPastedSdf ? null : txt,
+      experimental_sdf: isExactLoadedSdf ? expLoadedFile.rawText : isPastedSdf ? txt : null,
       default_unit: expUnitEl?.value || 'pk',
-      active_cutoff_pk: Number.isFinite(cutoff) ? cutoff : 7.0,
+      active_cutoff_pk: cutoffParsed.value,
+      endpoint_family: endpointFamily,
+      allow_mixed_endpoints: allowMixed,
     });
   });
 
-  btnExportCsv?.addEventListener('click', () => onExportAffinityCsv?.());
-  btnExportXlsx?.addEventListener('click', () => onExportXlsx?.());
+  btnExportCsv?.addEventListener('click', () => {
+    const target = resolveExportTarget();
+    if (target.kind === 'batch' || target.kind === 'run') {
+      onExportAffinityCsv?.(target);
+    }
+  });
+  btnExportXlsx?.addEventListener('click', () => {
+    const target = resolveExportTarget();
+    if (target.kind === 'batch' || target.kind === 'run') {
+      onExportXlsx?.(target);
+    }
+  });
   btnSaveProj?.addEventListener('click', () => onSaveProject?.());
   btnExportSvg?.addEventListener('click', () => {
     const svg = buildCombinedAffinitySvgSheet(lastValidationReport, currentTelemetryRows(), {
@@ -1238,6 +1824,19 @@ export function bindTab5AffinityPanel({
             progressNoteEl.style.display = 'block';
             progressNoteEl.textContent = String(opts.errorMessage);
           }
+        } else if (opts?.cancelled) {
+          if (progressElapsedEl && progressStartWallMs > 0) {
+            progressElapsedEl.textContent = elapsedText;
+          }
+          if (progressStageEl) progressStageEl.textContent = 'Cancelled';
+          if (runBadge) {
+            runBadge.textContent = 'Cancelled';
+            runBadge.className = 'kite-badge warn';
+          }
+          if (opts.note && progressNoteEl) {
+            progressNoteEl.style.display = 'block';
+            progressNoteEl.textContent = String(opts.note);
+          }
         } else if (progressStartWallMs > 0) {
           progressCurrentPct = 100;
           if (progressPctEl) progressPctEl.textContent = '100%';
@@ -1301,29 +1900,124 @@ export function bindTab5AffinityPanel({
       }
       syncUiVis();
     },
+    resetEndpointPolicy() {
+      if (endpointFamilyEl) endpointFamilyEl.value = '';
+    },
+    getExperimentalSourceState() {
+      return getExperimentalSourceState();
+    },
+    resetSessionState({ clearStaged = false, clearExperimental = false, resetEndpointPolicy = true } = {}) {
+      // KS-49: Invalidate any in-flight async `file.text()` across project/complex context transitions.
+      expFileLoadRev += 1;
+      if (progressTimer) {
+        clearInterval(progressTimer);
+        progressTimer = null;
+      }
+      busy = false;
+      activeBusyAction = null;
+      progressStartWallMs = 0;
+      progressCurrentPct = 0;
+      progressStageText = '';
+      progressStepsList = [];
+      if (progressPanelEl) progressPanelEl.style.display = 'none';
+      if (progressNoteEl) {
+        progressNoteEl.style.display = 'none';
+        progressNoteEl.textContent = '';
+      }
+      if (runBadge) {
+        runBadge.textContent = 'Ready';
+        runBadge.className = 'kite-badge accent';
+      }
+      for (const b of [btnDoctor, btnRunApex, btnRunUniversal, btnRescoreActive, btnRunKite2, btnRunDocker, btnValidate]) {
+        if (b) b.disabled = false;
+      }
+      lastDockingResult = null;
+      lastBatchReport = null;
+      lastUniversalReport = null;
+      lastValidationReport = null;
+      lastEvaluatedExpSource = null;
+      activeTelemetrySource = null;
+      selectedCompoundId = null;
+      if (clearStaged) {
+        stagedPoseFiles = [];
+        if (stagedFilesLabel) stagedFilesLabel.textContent = '0 pose file(s) staged';
+      }
+      // KS-45: Explicit mixed-endpoint opt-in consent has complex/session lifetime, independent of retaining pasted data.
+      if (resetEndpointPolicy && endpointFamilyEl) {
+        endpointFamilyEl.value = '';
+      }
+      if (clearExperimental) {
+        expLoadedFile = null;
+        detachedFromFileName = null;
+        if (expTextarea) expTextarea.value = '';
+        updateExpSourceBar();
+      }
+      if (kite2DiagEl) kite2DiagEl.textContent = '';
+      if (dockSourceBadge) {
+        dockSourceBadge.textContent = 'Standby';
+        dockSourceBadge.className = 'kite-badge';
+      }
+      if (valBadge) {
+        valBadge.textContent = 'No Data';
+        valBadge.className = 'kite-badge';
+      }
+      if (valDiagEl) {
+        valDiagEl.style.display = 'none';
+        valDiagEl.textContent = '';
+        valDiagEl.style.color = '';
+      }
+      restoreIdleButtonLabels();
+      renderDockTelemetry();
+    },
     setDockingResult(result) {
       lastDockingResult = result || null;
-      if (dockSourceBadge && result) {
-        dockSourceBadge.textContent = `Run #${result.run_id ?? '—'} · ${result.complex_id || ''}`;
-        dockSourceBadge.className = 'kite-badge ok';
+      if (result) {
+        activeTelemetrySource = 'docking';
+        lastValidationReport = null;
+        if (dockSourceBadge) {
+          dockSourceBadge.textContent = `Run #${result.run_id ?? '—'} · ${result.complex_id || ''}`;
+          dockSourceBadge.className = 'kite-badge ok';
+        }
+      } else if (activeTelemetrySource === 'docking') {
+        activeTelemetrySource = lastBatchReport ? 'batch' : lastUniversalReport ? 'universal' : null;
+        if (!activeTelemetrySource && dockSourceBadge) {
+          dockSourceBadge.textContent = 'Standby';
+          dockSourceBadge.className = 'kite-badge';
+        }
       }
       syncUiVis();
       renderDockTelemetry();
     },
     setBatchReport(report) {
       lastBatchReport = report || null;
-      if (dockSourceBadge && report) {
-        dockSourceBadge.textContent = `Batch ${report.batch_id} (${report.boltz2_rescored_count || report.completed_ligands}/${report.total_ligands})`;
-        dockSourceBadge.className = `kite-badge ${report.boltz2_affinity_enabled ? 'ok' : 'accent'}`;
+      if (report) {
+        activeTelemetrySource = 'batch';
+        lastValidationReport = null;
+        if (dockSourceBadge) {
+          dockSourceBadge.textContent = `Batch ${report.batch_id} (${report.boltz2_rescored_count || report.completed_ligands}/${report.total_ligands})`;
+          dockSourceBadge.className = `kite-badge ${report.boltz2_affinity_enabled ? 'ok' : 'accent'}`;
+        }
+      } else if (activeTelemetrySource === 'batch') {
+        activeTelemetrySource = lastDockingResult ? 'docking' : lastUniversalReport ? 'universal' : null;
+        if (!activeTelemetrySource && dockSourceBadge) {
+          dockSourceBadge.textContent = 'Standby';
+          dockSourceBadge.className = 'kite-badge';
+        }
       }
       syncUiVis();
       renderDockTelemetry();
     },
     setUniversalBatchReport(report) {
       lastUniversalReport = report || null;
-      if (dockSourceBadge && report) {
-        dockSourceBadge.textContent = `Score-Batch (${report.completed_items}/${report.total_items})`;
-        dockSourceBadge.className = 'kite-badge ok';
+      if (report) {
+        activeTelemetrySource = 'universal';
+        lastValidationReport = null;
+        if (dockSourceBadge) {
+          dockSourceBadge.textContent = `Score-Batch (${report.completed_items}/${report.total_items})`;
+          dockSourceBadge.className = 'kite-badge ok';
+        }
+      } else if (activeTelemetrySource === 'universal') {
+        activeTelemetrySource = lastBatchReport ? 'batch' : lastDockingResult ? 'docking' : null;
       }
       syncUiVis();
       renderDockTelemetry();
@@ -1346,22 +2040,78 @@ export function bindTab5AffinityPanel({
       syncUiVis();
       renderDockTelemetry();
     },
-    setValidationReport(report) {
-      lastValidationReport = report || null;
+    setValidationReport(report, opts = null) {
+      if (!report) {
+        invalidateValidationDisplay(
+          opts?.failed ? 'Error' : 'No Data',
+          opts?.failed ? 'err' : '',
+          opts?.failed && opts?.errorMessage ? String(opts.errorMessage) : '',
+          opts?.failed ? 'err' : ''
+        );
+        return;
+      }
+      lastValidationReport = report;
+      const skippedCount = Number(report.skipped_rows_count || 0);
+      const censoredCount = Number(report.censored_rows_count || 0);
+      const warnings = Array.isArray(report.warnings) ? report.warnings.filter(Boolean) : [];
+      const hasWarnings = skippedCount > 0 || warnings.length > 0;
       if (valBadge) {
-        if (report) {
-          valBadge.textContent = `${report.matched_count} matched`;
-          valBadge.className = `kite-badge ${report.matched_count > 0 ? 'ok' : 'warn'}`;
+        const skipSuffix = skippedCount > 0 ? ` · ${skippedCount} skipped` : '';
+        valBadge.textContent = `${report.matched_count} matched${skipSuffix}`;
+        valBadge.className = `kite-badge ${
+          report.matched_count > 0 && !hasWarnings ? 'ok' : 'warn'
+        }`;
+      }
+      if (valDiagEl) {
+        const lines = [];
+        const provParts = [];
+        if (lastEvaluatedExpSource?.label) provParts.push(`Source: ${lastEvaluatedExpSource.label}`);
+        if (report.used_value_column) provParts.push(`Col: ${report.used_value_column}`);
+        if (report.used_endpoint_family) provParts.push(`Endpoint: ${report.used_endpoint_family}`);
+        if (report.used_unit_summary) provParts.push(`Unit: ${report.used_unit_summary}`);
+        if (Number.isFinite(Number(report.active_cutoff_pk))) {
+          provParts.push(`Cutoff: pK ≥ ${Number(report.active_cutoff_pk)}`);
+        }
+        if (Number.isFinite(Number(report.total_experimental))) {
+          provParts.push(`Parsed: ${report.total_experimental} row(s)`);
+        }
+        if (provParts.length > 0) lines.push(provParts.join(' · '));
+        if (skippedCount > 0 && warnings.length === 0) {
+          const samples = Array.isArray(report.skipped_row_samples)
+            ? report.skipped_row_samples.join('; ')
+            : '';
+          const censorStr = censoredCount > 0 ? ` (${censoredCount} censored)` : '';
+          lines.push(`Skipped ${skippedCount} row(s)${censorStr}${samples ? `: ${samples}` : ''}`);
+        }
+        for (const w of warnings) {
+          lines.push(`Warning: ${w}`);
+        }
+        if (lines.length > 0) {
+          valDiagEl.style.display = 'block';
+          valDiagEl.textContent = lines.join('\n');
+          valDiagEl.style.color = hasWarnings ? '#92400e' : '';
         } else {
-          valBadge.textContent = 'No Data';
-          valBadge.className = 'kite-badge';
+          valDiagEl.style.display = 'none';
+          valDiagEl.textContent = '';
+          valDiagEl.style.color = '';
         }
       }
-      if (dockSourceBadge && report) {
+      if (dockSourceBadge) {
         dockSourceBadge.textContent = `${report.source_label || 'Benchmark'} (${report.matched_count} matched)`;
-        dockSourceBadge.className = 'kite-badge ok';
+        dockSourceBadge.className = `kite-badge ${report.matched_count > 0 ? 'ok' : 'warn'}`;
       }
       renderDockTelemetry();
+    },
+    getState() {
+      return {
+        activeTelemetrySource,
+        lastUniversalReport,
+        lastValidationReport,
+        lastBatchReport,
+        exportTarget: resolveExportTarget(),
+        endpointPolicy: String(endpointFamilyEl?.value || ''),
+        experimentalSource: getExperimentalSourceState(),
+      };
     },
   };
 }

@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::batch::BatchDockingReport;
 use crate::campaign::CampaignSpec;
-use crate::docking::{ApexPipeline, ComplexSummary, DockingJobResult, GridBox, KiteProfile};
+use crate::docking::{
+    ApexPipeline, ComplexSummary, DockingJobResult, GridBox, InputPrepAudit, KiteProfile,
+};
 use crate::frame::PROTOCOL_VERSION;
 use crate::md::{MdAnalysisReport, MdSessionSummary};
 
@@ -28,9 +30,12 @@ fn default_protocol_version() -> u16 {
 #[serde(rename_all = "snake_case")]
 pub enum ReproducibilityGrade {
     ExactDeterministic,
+    CpuSeeded,
+    MixedCpuGpuSeeded,
     #[default]
     GpuStochasticSeeded,
     ExternalUnpinned,
+    UnknownDeviceSeeded,
 }
 
 /// Cryptographic SHA-256 and host environment fingerprint for an external executable.
@@ -51,10 +56,12 @@ pub struct BinaryFingerprint {
     pub host_arch: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu_device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compute_device: Option<String>,
 }
 
 /// Immutable per-run provenance & SHA-256 manifest locking inputs, binaries, seeds, and poses.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunManifest {
     #[serde(default = "default_run_manifest_version")]
     pub manifest_version: String,
@@ -68,22 +75,36 @@ pub struct RunManifest {
     pub pipeline: ApexPipeline,
     #[serde(default)]
     pub profile: KiteProfile,
+    /// SHA-256 of the canonical prepared receptor bytes staged for docking.
     #[serde(default)]
     pub receptor_sha256: String,
+    /// SHA-256 of the canonical prepared ligand bytes staged for docking (when an external/staged ligand is used).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ligand_sha256: Option<String>,
     #[serde(default)]
     pub prep_sha256: String,
+    /// SHA-256 of the logical GridBox descriptor (`center`, `size`, `padding_angstrom`); intentionally distinct
+    /// from the raw staged `box.json` / `config.txt` file bytes passed to a worker.
     #[serde(default)]
     pub grid_box_sha256: String,
     #[serde(default)]
     pub output_poses_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_seed: Option<u64>,
     #[serde(default)]
     pub effective_seed: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docking_device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub affinity_device: Option<String>,
     #[serde(default)]
     pub reproducibility_grade: ReproducibilityGrade,
     #[serde(default)]
     pub binaries: Vec<BinaryFingerprint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_prep_audit: Option<InputPrepAudit>,
 }
 
 impl Default for RunManifest {
@@ -101,9 +122,14 @@ impl Default for RunManifest {
             prep_sha256: String::new(),
             grid_box_sha256: String::new(),
             output_poses_sha256: String::new(),
+            requested_seed: None,
             effective_seed: 0,
+            seed_source: None,
+            docking_device: None,
+            affinity_device: None,
             reproducibility_grade: ReproducibilityGrade::default(),
             binaries: Vec::new(),
+            input_prep_audit: None,
         }
     }
 }
@@ -163,6 +189,13 @@ pub struct ProjectViewBookmark {
     pub active_batch_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_md_session_id: Option<String>,
+    /// Explicit flag distinguishing an active MD frame view (`Some(true)`) from a passive background
+    /// MD session kept open while viewing a permanent receptor (`Some(false)`, `KS-79`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub md_view_active: Option<bool>,
+    /// Zero-based trajectory frame index active when the project was saved (`KS-79`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_md_frame_index: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub studio_preset: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -272,6 +305,8 @@ pub struct ProjectSaveRequest {
     pub bookmark: Option<ProjectViewBookmark>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub campaign: Option<CampaignSpec>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub grid_boxes: BTreeMap<String, GridBox>,
 }
 
 /// Summary metadata returned alongside raw `.kiteproj` archive bytes.
@@ -315,6 +350,8 @@ pub struct ProjectLoadResponse {
     pub restored_md_sessions: Vec<MdSessionSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_grid_box: Option<GridBox>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub restored_boxes: BTreeMap<String, GridBox>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_docking_result: Option<DockingJobResult>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -368,7 +405,11 @@ mod tests {
             prep_sha256: "c".repeat(64),
             grid_box_sha256: "d".repeat(64),
             output_poses_sha256: "e".repeat(64),
+            requested_seed: Some(42),
             effective_seed: 42,
+            seed_source: Some("user_cli".to_string()),
+            docking_device: Some("NVIDIA GeForce RTX 4070 Laptop GPU".to_string()),
+            affinity_device: None,
             reproducibility_grade: ReproducibilityGrade::GpuStochasticSeeded,
             binaries: vec![BinaryFingerprint {
                 role: "docking".to_string(),
@@ -379,7 +420,9 @@ mod tests {
                 host_os: "windows".to_string(),
                 host_arch: "x86_64".to_string(),
                 gpu_device: Some("NVIDIA GeForce RTX 4070 Laptop GPU".to_string()),
+                compute_device: Some("NVIDIA GeForce RTX 4070 Laptop GPU".to_string()),
             }],
+            input_prep_audit: None,
         };
         let rt_run: RunManifest =
             serde_json::from_str(&serde_json::to_string(&run_manifest).unwrap()).unwrap();
@@ -409,6 +452,7 @@ mod tests {
                 ..Default::default()
             }),
             campaign: None,
+            grid_boxes: BTreeMap::new(),
         };
         let rt_req: ProjectSaveRequest =
             serde_json::from_str(&serde_json::to_string(&save_req).unwrap()).unwrap();
@@ -470,5 +514,40 @@ mod tests {
         let rt_load: ProjectLoadResponse =
             serde_json::from_str(&serde_json::to_string(&load_resp).unwrap()).unwrap();
         assert_eq!(rt_load, load_resp);
+
+        // Legacy v0.3.1 RunManifest without KS-03b/KS-04 optional fields must deserialize cleanly
+        let legacy_rm: RunManifest = serde_json::from_value(serde_json::json!({
+            "manifest_version": "kite-run-v1",
+            "run_id": 1,
+            "captured_at_ms": 1797512667501u64,
+            "complex_id": "2HYY",
+            "pipeline": "dock",
+            "profile": "hop",
+            "receptor_sha256": "a".repeat(64),
+            "prep_sha256": "b".repeat(64),
+            "grid_box_sha256": "c".repeat(64),
+            "output_poses_sha256": "d".repeat(64),
+            "effective_seed": 20261201u64,
+            "reproducibility_grade": "gpu_stochastic_seeded",
+            "binaries": [{
+                "role": "docking",
+                "binary_path": "kite.exe",
+                "binary_version": "1.0.0",
+                "sha256": "e".repeat(64),
+                "file_bytes": 1024u64,
+                "host_os": "windows",
+                "host_arch": "x86_64"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(legacy_rm.effective_seed, 20261201);
+        assert_eq!(legacy_rm.requested_seed, None);
+        assert_eq!(legacy_rm.docking_device, None);
+        assert_eq!(legacy_rm.affinity_device, None);
+        assert_eq!(
+            legacy_rm.reproducibility_grade,
+            ReproducibilityGrade::GpuStochasticSeeded
+        );
+        assert_eq!(legacy_rm.binaries[0].compute_device, None);
     }
 }

@@ -62,6 +62,7 @@ pub(crate) fn run_apex_calibrate_impl(
         explicit_orders,
         explicit_h: _,
         mol_name,
+        ..
     } = resolve_single_dock_target(
         core,
         complex_id,
@@ -222,6 +223,7 @@ fn prepare_score_or_type_inputs(
         explicit_orders,
         explicit_h: _,
         mol_name,
+        ..
     } = resolve_single_dock_target(core, complex_id, ligand_id, prep, &default_box)?;
 
     let (rec_path, used_pdbqt) = if let Some(pdbqt) = receptor_pdbqt {
@@ -254,6 +256,7 @@ fn prepare_score_or_type_inputs(
             if coords.len() != expected || !coords.iter().all(|v| v.is_finite()) {
                 return Err(CoreError::InvalidLigandCoords {
                     id: complex.summary.id,
+                    field: "centered_ligand_coords",
                     atoms: complex.ligand_atoms.len(),
                     expected,
                     actual: coords.len(),

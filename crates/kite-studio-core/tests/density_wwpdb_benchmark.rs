@@ -172,9 +172,9 @@ fn benchmark_density_studio_vs_wwpdb_30_complexes() {
         lig_c[1] /= nf;
         lig_c[2] /= nf;
 
-        let mut shift_coords = Vec::with_capacity(lig_heavy.len() * 3);
-        let mut flip_coords = Vec::with_capacity(lig_heavy.len() * 3);
-        for a in &lig_heavy {
+        let mut shift_coords = Vec::with_capacity(complex.ligand_atoms.len() * 3);
+        let mut flip_coords = Vec::with_capacity(complex.ligand_atoms.len() * 3);
+        for a in &complex.ligand_atoms {
             shift_coords.push(a.x + 2.5);
             shift_coords.push(a.y);
             shift_coords.push(a.z);
@@ -191,7 +191,9 @@ fn benchmark_density_studio_vs_wwpdb_30_complexes() {
                 source_kind: "local_path".to_string(),
                 pdb_id: Some(e.pdb_id.clone()),
                 map_base64: None,
+                map_filename: None,
                 diff_map_base64: None,
+                diff_map_filename: None,
                 map_path: Some(e.map_path.clone()),
                 diff_map_path: e.diff_path.clone(),
                 sigma_2fofc: 1.0,
@@ -199,6 +201,7 @@ fn benchmark_density_studio_vs_wwpdb_30_complexes() {
                 pocket_radius_angstrom: 5.5,
                 ligand_id: None,
                 centered_ligand_coords: None,
+                target_label: None,
                 candidate_poses: vec![
                     DensityCandidatePose {
                         pose_rank: 1,
@@ -213,17 +216,18 @@ fn benchmark_density_studio_vs_wwpdb_30_complexes() {
                         centered_coords: flip_coords,
                     },
                 ],
+                ligand_target_mode: None,
             },
         )
         .unwrap_or_else(|err| panic!("density {}: {err}", e.pdb_id));
 
-        let kr = f64::from(report.ligand_rscc);
-        let krsr = f64::from(report.ligand_rsr);
+        let kr = f64::from(report.ligand_rscc.expect("scored benchmark ligand_rscc"));
+        let krsr = f64::from(report.ligand_rsr.expect("scored benchmark ligand_rsr"));
         let dr = kr - e.wwpdb_rscc;
         let drsr = krsr - e.wwpdb_rsr;
 
-        let shift_rscc = report.pose_scores.get(1).map(|p| f64::from(p.rscc)).unwrap_or(0.0);
-        let flip_rscc = report.pose_scores.get(2).map(|p| f64::from(p.rscc)).unwrap_or(0.0);
+        let shift_rscc = report.pose_scores.get(1).and_then(|p| p.rscc).map(f64::from).unwrap_or(0.0);
+        let flip_rscc = report.pose_scores.get(2).and_then(|p| p.rscc).map(f64::from).unwrap_or(0.0);
         let shift_win = kr > shift_rscc;
         let flip_win = kr > flip_rscc;
         if shift_win {
@@ -240,7 +244,7 @@ fn benchmark_density_studio_vs_wwpdb_30_complexes() {
             kr,
             e.wwpdb_rsr,
             krsr,
-            f64::from(report.mean_edia),
+            f64::from(report.mean_edia.unwrap_or(0.0)),
         ));
         total_evaluated += 1;
 
@@ -256,8 +260,8 @@ fn benchmark_density_studio_vs_wwpdb_30_complexes() {
             e.wwpdb_rsr,
             krsr,
             drsr,
-            report.mean_sigma_2fofc,
-            report.mean_edia,
+            report.mean_sigma_2fofc.unwrap_or(0.0),
+            report.mean_edia.unwrap_or(0.0),
             if shift_win { format!("+{:.2}", kr - shift_rscc) } else { "LOSS".to_string() },
             if flip_win { format!("+{:.2}", kr - flip_rscc) } else { "LOSS".to_string() },
         );

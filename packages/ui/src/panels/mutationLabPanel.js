@@ -115,7 +115,7 @@ export function renderMutationLabCardHtml() {
         <span class="kite-badge" id="mut-lab-badge">Ready</span>
       </div>
       <div class="kite-muted" style="font-size:10.5px;margin-bottom:6px;line-height:1.35">
-        Empirical rigid-backbone Vina-score ΔΔG triage (exploratory; pending Platinum benchmark calibration).
+        Rigid-backbone Vina-score <strong>ranking &amp; resistance pre-screening</strong> (not quantitative ΔΔG; steric <em>Strong Resistance</em> flags carry highest signal).
       </div>
       <div class="kite-field-row" style="gap:6px;margin-bottom:6px">
         <div style="flex:1;min-width:0">
@@ -151,6 +151,12 @@ export function renderMutationLabCardHtml() {
           <div class="kite-muted" style="font-size:11px">Run a 5 Å pocket Alanine scan to rank energetic binding hotspots.</div>
         </div>
       </div>
+      <details id="mutation-lab-validation-details" class="kite-details" style="margin-top:6px;">
+        <summary>Validation &amp; limits (prior audit)</summary>
+        <div class="kite-muted" style="font-size:10px;line-height:1.4;margin-top:4px;overflow-wrap:anywhere;">
+          Prior independent audit (19.12.2026; benchmark reference, not quantitative &Delta;&Delta;G): Against <strong>402</strong> Platinum binding-site mutations, predicted &Delta;&Delta;G showed weak rank correlation with experiment (<strong>Spearman &rho; = 0.14</strong>, 95% CI &minus;0.01 to 0.27; median predicted +0.18 vs experimental +0.65 kcal/mol). Intended for qualitative <strong>ranking and resistance pre-screening</strong> only; steric <em>Strong Resistance</em> flags carry the strongest signal (experimental median 1.52 kcal/mol, n = 22). Source: <code>docs/08_SCIENTIFIC_VALIDATION_REPORT.md</code> &amp; Claude beta audit (<code>beta_platinum</code>).
+        </div>
+      </details>
     </section>
   `;
 }
@@ -179,6 +185,8 @@ export function createMutationLabController({
   let lastMutationReport = null;
   let lastScanReport = null;
   let residueEntries = [];
+  let panelRev = 0;
+  let ligandTargetGuard = null;
 
   function setBadge(text, cls = '') {
     if (!badgeEl) return;
@@ -188,8 +196,9 @@ export function createMutationLabController({
 
   function setBusy(flag, label = 'Working...') {
     busy = Boolean(flag);
-    if (runBtn) runBtn.disabled = busy || residueEntries.length === 0;
-    if (scanBtn) scanBtn.disabled = busy;
+    const blocked = Boolean(ligandTargetGuard?.blocked);
+    if (runBtn) runBtn.disabled = busy || blocked || residueEntries.length === 0;
+    if (scanBtn) scanBtn.disabled = busy || blocked;
     if (busy) setBadge(label, 'accent');
   }
 
@@ -230,7 +239,7 @@ export function createMutationLabController({
     } else if (pocket.length > 0) {
       resSelect.value = pocket[0].key;
     }
-    if (runBtn) runBtn.disabled = busy || residueEntries.length === 0;
+    if (runBtn) runBtn.disabled = busy || Boolean(ligandTargetGuard?.blocked) || residueEntries.length === 0;
   }
 
   function selectResidue(chain, resSeq) {
@@ -349,20 +358,45 @@ export function createMutationLabController({
     });
   });
 
+  function renderGuardNotice(hostEl) {
+    if (!hostEl || !ligandTargetGuard?.blocked) return;
+    const cryBtn = ligandTargetGuard.canSelectCrystal
+      ? `<div style="margin-top:5px"><button type="button" class="kite-btn sm soft kite-switch-crystal-btn">Switch to ${esc(ligandTargetGuard.crystalLabel || 'Crystal Ligand')}</button></div>`
+      : '';
+    hostEl.innerHTML = `<div role="status" style="color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;padding:6px 8px;font-size:11px;line-height:1.45">${esc(ligandTargetGuard.reason || 'Select a valid pose or Crystal ligand before running Mutation Lab.')}${cryBtn}</div>`;
+    hostEl.querySelector('.kite-switch-crystal-btn')?.addEventListener('click', () => {
+      ligandTargetGuard?.onSelectCrystal?.();
+    });
+  }
+
   runBtn?.addEventListener('click', async () => {
+    if (ligandTargetGuard?.blocked) {
+      renderGuardNotice(resultHost);
+      return;
+    }
     const spec = parseSelectedSpec();
     if (!spec || busy) return;
+    const reqRev = ++panelRev;
     setBusy(true, 'Mutating...');
     try {
       const report = await onMutateResidue?.(spec, { register: false, includePdb: true });
+      if (reqRev !== panelRev) return;
       if (report) renderMutationReport(report);
+      else setBadge('Ready');
     } catch (err) {
+      if (reqRev !== panelRev) return;
       setBadge('Error', 'err');
       if (resultHost) {
         resultHost.innerHTML = `<div style="font-size:11px;color:#b91c1c">${esc(err?.message || String(err))}</div>`;
       }
     } finally {
-      setBusy(false);
+      if (reqRev === panelRev) {
+        setBusy(false);
+        if (ligandTargetGuard?.blocked) {
+          if (runBtn) runBtn.disabled = true;
+          if (scanBtn) scanBtn.disabled = true;
+        }
+      }
     }
   });
 
@@ -372,21 +406,36 @@ export function createMutationLabController({
   });
 
   scanBtn?.addEventListener('click', async () => {
+    if (ligandTargetGuard?.blocked) {
+      renderGuardNotice(scanHost);
+      return;
+    }
     if (busy) return;
+    const reqRev = ++panelRev;
     setBusy(true, 'Scanning...');
     try {
       const report = await onRunAlanineScan?.({ pocket_radius_angstrom: 5.0, target_res_name: 'ALA' });
+      if (reqRev !== panelRev) return;
       if (report) {
         renderAlanineScanReport(report);
         setBadge(`${report.hotspot_count} hotspots`, 'ok');
+      } else {
+        setBadge('Ready');
       }
     } catch (err) {
+      if (reqRev !== panelRev) return;
       setBadge('Error', 'err');
       if (scanHost) {
         scanHost.innerHTML = `<div style="font-size:11px;color:#b91c1c">${esc(err?.message || String(err))}</div>`;
       }
     } finally {
-      setBusy(false);
+      if (reqRev === panelRev) {
+        setBusy(false);
+        if (ligandTargetGuard?.blocked) {
+          if (runBtn) runBtn.disabled = true;
+          if (scanBtn) scanBtn.disabled = true;
+        }
+      }
     }
   });
 
@@ -422,9 +471,44 @@ export function createMutationLabController({
     selectResidue,
     renderMutationReport,
     renderAlanineScanReport,
-    reset() {
+    reset({ clearResidues = false } = {}) {
+      panelRev += 1;
+      busy = false;
+      if (clearResidues) {
+        residueEntries = [];
+        if (resSelect) resSelect.innerHTML = '<option value="">No residues</option>';
+      }
+      const blocked = Boolean(ligandTargetGuard?.blocked);
+      if (runBtn) runBtn.disabled = blocked || residueEntries.length === 0;
+      if (scanBtn) scanBtn.disabled = blocked;
       renderMutationReport(null);
       renderAlanineScanReport(null);
+      if (blocked) {
+        setBadge('No Pose');
+        renderGuardNotice(scanHost);
+      } else {
+        setBadge('Ready');
+      }
+      onClearOverlay?.();
+    },
+    setLigandTargetGuard(guard = null) {
+      ligandTargetGuard = guard?.blocked ? { ...guard } : null;
+      const blocked = Boolean(ligandTargetGuard);
+      if (runBtn) runBtn.disabled = blocked || residueEntries.length === 0;
+      if (scanBtn) scanBtn.disabled = blocked;
+      if (blocked) {
+        panelRev += 1;
+        busy = false;
+        renderMutationReport(null);
+        renderAlanineScanReport(null);
+        setBadge('No Pose');
+        renderGuardNotice(scanHost);
+        onClearOverlay?.();
+      } else {
+        setBadge('Ready');
+        if (scanHost && scanHost.querySelector('[role="status"]')) renderAlanineScanReport(null);
+        if (resultHost && resultHost.querySelector('[role="status"]')) renderMutationReport(null);
+      }
     },
     getLastMutationReport: () => lastMutationReport,
     getLastAlanineScanReport: () => lastScanReport,

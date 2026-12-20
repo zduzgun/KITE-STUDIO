@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use kite_md::{MdSession, TrajectorySource};
@@ -17,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::formats::{detect_receptor_format, fnv1a_hex_bytes, parse_receptor_text};
 use crate::project::manifest::{
-    build_batch_stage_fingerprints, build_run_manifest, fingerprint_binary,
+    build_batch_stage_fingerprints, build_run_manifest, fingerprint_binary, hash_json_sha256,
     receptor_sha256_for_complex,
 };
 use crate::registry::{StoredLigand, StoredReceptor};
@@ -60,6 +61,43 @@ fn is_unc_or_device_path(raw: &str) -> bool {
 }
 
 const DEFAULT_MD_AUTO_EMBED_MAX_BYTES: u64 = 64 * 1024 * 1024;
+static ATOMIC_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Writes `bytes` to `path` via a sibling temporary file + `sync_all()` + atomic replace
+/// so a mid-write I/O error never truncates or corrupts an existing `.kiteproj` archive.
+pub fn write_file_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    if !parent.exists() {
+        fs::create_dir_all(parent)?;
+    }
+    let leaf = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("project.kiteproj");
+    let seq = ATOMIC_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(
+        ".{leaf}.tmp-{}-{seq}",
+        std::process::id()
+    ));
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = File::create(&tmp_path)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ArchivedReceptorEntry {
@@ -587,6 +625,157 @@ fn resolve_matching_external_trajectory_with_policy(
     None
 }
 
+fn is_valid_grid_box(gbox: &GridBox) -> bool {
+    gbox.center.iter().all(|v| v.is_finite())
+        && gbox
+            .size
+            .iter()
+            .all(|v| v.is_finite() && *v > 0.0 && *v <= 300.0)
+        && gbox.padding_angstrom.is_finite()
+        && gbox.padding_angstrom >= 0.0
+}
+
+fn compute_crystal_auto_box_from_complex(
+    complex: &crate::ParsedComplex,
+    padding_angstrom: f32,
+) -> Option<GridBox> {
+    if complex.ligand_atoms.is_empty() {
+        return None;
+    }
+    let mut min_xyz = [f64::INFINITY; 3];
+    let mut max_xyz = [f64::NEG_INFINITY; 3];
+    for atom in &complex.ligand_atoms {
+        let cx = f64::from(atom.x) + complex.centroid[0];
+        let cy = f64::from(atom.y) + complex.centroid[1];
+        let cz = f64::from(atom.z) + complex.centroid[2];
+        min_xyz[0] = min_xyz[0].min(cx);
+        min_xyz[1] = min_xyz[1].min(cy);
+        min_xyz[2] = min_xyz[2].min(cz);
+        max_xyz[0] = max_xyz[0].max(cx);
+        max_xyz[1] = max_xyz[1].max(cy);
+        max_xyz[2] = max_xyz[2].max(cz);
+    }
+    let pad2 = 2.0 * f64::from(padding_angstrom);
+    Some(GridBox {
+        center: [
+            ((min_xyz[0] + max_xyz[0]) * 0.5) as f32,
+            ((min_xyz[1] + max_xyz[1]) * 0.5) as f32,
+            ((min_xyz[2] + max_xyz[2]) * 0.5) as f32,
+        ],
+        size: [
+            (max_xyz[0] - min_xyz[0] + pad2).max(12.0) as f32,
+            (max_xyz[1] - min_xyz[1] + pad2).max(12.0) as f32,
+            (max_xyz[2] - min_xyz[2] + pad2).max(12.0) as f32,
+        ],
+        padding_angstrom,
+    })
+}
+
+struct CandidateReceptorInfo {
+    sha256_variants: [String; 3],
+    crystal_ligand_atoms: usize,
+    crystal_auto_box: Option<GridBox>,
+}
+
+fn receptor_sha256_variants(raw_text: &str) -> [String; 3] {
+    let raw = sha256_hex(raw_text.as_bytes());
+    let lf_text = raw_text.replace("\r\n", "\n");
+    let lf = sha256_hex(lf_text.as_bytes());
+    let crlf_text = lf_text.replace('\n', "\r\n");
+    let crlf = sha256_hex(crlf_text.as_bytes());
+    [raw, lf, crlf]
+}
+
+fn resolve_candidate_receptor_info(
+    core: &StudioCore,
+    restored_receptors: &[StoredReceptor],
+    complex_id: &str,
+) -> Option<CandidateReceptorInfo> {
+    let key = complex_id.trim().to_ascii_uppercase();
+    if key.is_empty() {
+        return None;
+    }
+    if let Some(rec) = restored_receptors
+        .iter()
+        .find(|r| r.summary.id.eq_ignore_ascii_case(&key))
+    {
+        return Some(CandidateReceptorInfo {
+            sha256_variants: receptor_sha256_variants(&rec.raw_text),
+            crystal_ligand_atoms: rec.complex.ligand_atoms.len(),
+            crystal_auto_box: compute_crystal_auto_box_from_complex(&rec.complex, 4.0),
+        });
+    }
+    let path = core.resolve_pdb_path(&key).ok()?;
+    let raw_text = fs::read_to_string(&path).ok()?;
+    let sha256_variants = receptor_sha256_variants(&raw_text);
+    let fnv = fnv1a_hex_bytes(raw_text.as_bytes());
+    let (complex, _aux) = parse_receptor_text(&key, &raw_text, ReceptorFormat::Pdb, fnv).ok()?;
+    Some(CandidateReceptorInfo {
+        sha256_variants,
+        crystal_ligand_atoms: complex.ligand_atoms.len(),
+        crystal_auto_box: compute_crystal_auto_box_from_complex(&complex, 4.0),
+    })
+}
+
+fn is_run_compatible_with_candidate(
+    run: &StoredDockingRun,
+    target_complex: &str,
+    target_info: Option<&CandidateReceptorInfo>,
+    restored_ligands: &[StoredLigand],
+) -> bool {
+    if !run.result.complex_id.eq_ignore_ascii_case(target_complex) {
+        return false;
+    }
+    let Some(info) = target_info else {
+        return false;
+    };
+    // Verify receptor identity (blocks same-name / different-content receptors while tolerating LF/CRLF line endings)
+    let expected_rec_sha = run.run_manifest.receptor_sha256.trim();
+    if !expected_rec_sha.is_empty()
+        && !info
+            .sha256_variants
+            .iter()
+            .any(|v| !v.is_empty() && v == expected_rec_sha)
+    {
+        return false;
+    }
+    let eff_lig_id = run
+        .result
+        .ligand_id
+        .as_deref()
+        .or(run.spec.ligand_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let expected_floats = if let Some(lid) = eff_lig_id {
+        let Some(stored_lig) = restored_ligands.iter().find(|l| l.item.ligand_id == lid) else {
+            return false;
+        };
+        // Verify ligand cryptographic identity so same-atom-count different ligands are rejected (KS-17)
+        if let Some(ref exp_lig_sha) = run.run_manifest.ligand_sha256 {
+            let trimmed = exp_lig_sha.trim();
+            if !trimmed.is_empty() {
+                let actual_sha = hash_json_sha256(stored_lig);
+                if actual_sha != trimmed {
+                    return false;
+                }
+            }
+        }
+        stored_lig.parsed.atoms.len() * 3
+    } else {
+        info.crystal_ligand_atoms * 3
+    };
+
+    if expected_floats == 0 {
+        return false;
+    }
+
+    run.result.poses.iter().all(|pose| {
+        pose.coords_centered.len() == expected_floats
+            && pose.coords_centered.iter().all(|v| v.is_finite())
+    })
+}
+
 fn extract_trailing_md_seq(session_id: &str) -> u64 {
     session_id
         .rsplit('_')
@@ -609,13 +798,76 @@ impl StudioCore {
 
         let mut blob_map: BTreeMap<String, (BlobDescriptor, Vec<u8>)> = BTreeMap::new();
 
-        // 1. Capture uploaded receptors + ligand library snapshot
-        let (receptors_snap, ligands_snap) = self
-            .registry
-            .read()
-            .map_err(|_| CoreError::InvalidProjectArchive("session registry lock poisoned".into()))?
-            .export_snapshot();
+        // Point-in-time consistent snapshot under shared `project_session` read lock so
+        // `save_project` and `load_project` share one atomic consistency boundary without
+        // holding any lock across blob hashing, disk I/O, or ZIP serialization.
+        let (
+            save_epoch,
+            receptors_snap,
+            ligands_snap,
+            boxes,
+            mut runs,
+            batches_raw,
+            md_sessions,
+            prov_entries,
+        ) = {
+            let session_guard = self.project_session.read().map_err(|_| {
+                CoreError::InvalidProjectArchive("project session lock poisoned".into())
+            })?;
+            let save_epoch = session_guard.epoch;
+            let (receptors_snap, ligands_snap) = self
+                .registry
+                .read()
+                .map_err(|_| {
+                    CoreError::InvalidProjectArchive("session registry lock poisoned".into())
+                })?
+                .export_snapshot();
+            let mut boxes = self
+                .active_boxes
+                .read()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            if !req.grid_boxes.is_empty() {
+                let mut box_write = self.active_boxes.write().ok();
+                for (raw_cid, gbox) in req.grid_boxes {
+                    let cid = raw_cid.trim().to_ascii_uppercase();
+                    if !cid.is_empty()
+                        && validate_complex_id(&cid).is_ok()
+                        && is_valid_grid_box(&gbox)
+                    {
+                        boxes.insert(cid.clone(), gbox.clone());
+                        if let Some(ref mut guard) = box_write {
+                            guard.insert(cid, gbox);
+                        }
+                    }
+                }
+            }
+            let runs: Vec<StoredDockingRun> = self
+                .runs
+                .read()
+                .map(|g| g.values().cloned().collect())
+                .unwrap_or_default();
+            let batches_raw = self.batch_state.list_reports();
+            let md_sessions: Vec<Arc<MdSession>> = self
+                .md_sessions
+                .read()
+                .map(|g| g.values().cloned().collect())
+                .unwrap_or_default();
+            let prov_entries = self.list_provenance();
+            drop(session_guard);
+            (
+                save_epoch,
+                receptors_snap,
+                ligands_snap,
+                boxes,
+                runs,
+                batches_raw,
+                md_sessions,
+                prov_entries,
+            )
+        };
 
+        // 1. Serialize uploaded receptors + ligand library snapshot
         let uploaded_ids: BTreeSet<String> = receptors_snap
             .iter()
             .map(|r| r.summary.id.to_ascii_uppercase())
@@ -656,18 +908,7 @@ impl StudioCore {
             ligands: archived_ligands,
         };
 
-        // 2. Capture active GridBoxes & Runs
-        let boxes = self
-            .active_boxes
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default();
-
-        let mut runs: Vec<StoredDockingRun> = self
-            .runs
-            .read()
-            .map(|g| g.values().cloned().collect())
-            .unwrap_or_default();
+        // 2. Finalize RunManifests & batch fingerprints from the consistent snapshot
         for run in &mut runs {
             if run.run_manifest.manifest_version.is_empty()
                 || run.run_manifest.receptor_sha256.is_empty()
@@ -677,7 +918,6 @@ impl StudioCore {
             }
         }
 
-        let batches_raw = self.batch_state.list_reports();
         let mut archived_batches = Vec::with_capacity(batches_raw.len());
         for report in batches_raw {
             let binaries = build_batch_stage_fingerprints(self, &report);
@@ -710,13 +950,7 @@ impl StudioCore {
             }
         }
 
-        // 4. Capture active MD sessions (topology + EmbeddedBlob or ExternalFileRef + cached report)
-        let md_sessions: Vec<Arc<MdSession>> = self
-            .md_sessions
-            .read()
-            .map(|g| g.values().cloned().collect())
-            .unwrap_or_default();
-
+        // 4. Serialize active MD sessions from the consistent snapshot (topology + EmbeddedBlob or ExternalFileRef + cached report)
         let mut archived_md = Vec::with_capacity(md_sessions.len());
         for sess in md_sessions {
             let top_name = if sess.topology.source_filename.trim().is_empty() {
@@ -844,9 +1078,16 @@ impl StudioCore {
             });
         }
 
-        // 5. Capture Provenance Ledger
-        let prov_count = self.list_provenance().len();
-        let prov_bytes = self.export_provenance_jsonl().into_bytes();
+        // 5. Serialize Provenance Ledger from the consistent snapshot
+        let prov_count = prov_entries.len();
+        let mut prov_jsonl = String::new();
+        for entry in &prov_entries {
+            if let Ok(line) = serde_json::to_string(entry) {
+                prov_jsonl.push_str(&line);
+                prov_jsonl.push('\n');
+            }
+        }
+        let prov_bytes = prov_jsonl.into_bytes();
 
         // Build deterministic sorted ZIP entry table & digest map
         let mut entry_map: BTreeMap<String, Vec<u8>> = BTreeMap::new();
@@ -943,8 +1184,12 @@ impl StudioCore {
             verified_blob_count: manifest.blobs.len(),
             ..Default::default()
         };
-        if let Ok(mut guard) = self.last_project_state.write() {
-            *guard = Some((manifest.clone(), verified_integrity));
+        if let Ok(session_guard) = self.project_session.read() {
+            if session_guard.epoch == save_epoch {
+                if let Ok(mut guard) = self.last_project_state.write() {
+                    *guard = Some((manifest.clone(), verified_integrity));
+                }
+            }
         }
 
         let summary = ProjectSaveSummary {
@@ -1099,6 +1344,7 @@ impl StudioCore {
                 format: fmt,
                 raw_text,
                 is_user_uploaded: true,
+                owner_session_id: None,
             });
         }
 
@@ -1213,19 +1459,167 @@ impl StudioCore {
             restored_md_map.insert(md.session_id, Arc::new(sess));
         }
 
-        // Everything validated and constructed! Commit atomically to StudioCore.
+        // Validate relationships & resolve active context BEFORE committing any mutation to StudioCore (KS-17 / KS-02).
         let batch_reports: Vec<BatchDockingReport> =
             verified.batches.into_iter().map(|b| b.report).collect();
-        self.batch_state.replace_reports(batch_reports.clone())?;
 
-        let restored_ligands_count = restored_ligands.len();
-        {
-            let mut reg = self.registry.write().map_err(|_| {
-                CoreError::InvalidProjectArchive("session registry lock poisoned".to_string())
-            })?;
-            reg.replace_from_snapshot(restored_receptors, restored_ligands);
+        let mut normalized_boxes: BTreeMap<String, GridBox> = BTreeMap::new();
+        for (cid, gbox) in verified.boxes {
+            let key = cid.trim().to_ascii_uppercase();
+            if !key.is_empty() && is_valid_grid_box(&gbox) {
+                normalized_boxes.insert(key, gbox);
+            }
         }
 
+        let bookmark = verified.manifest.bookmark.as_ref();
+        let target_complex: Option<String> = bookmark
+            .and_then(|b| b.active_complex.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_ascii_uppercase())
+            .or_else(|| {
+                bookmark
+                    .and_then(|b| b.active_run_id)
+                    .and_then(|rid| verified.runs.iter().find(|r| r.run_id == rid))
+                    .map(|r| r.result.complex_id.to_ascii_uppercase())
+            })
+            .or_else(|| {
+                if bookmark.is_none() {
+                    verified
+                        .runs
+                        .last()
+                        .map(|r| r.result.complex_id.to_ascii_uppercase())
+                        .or_else(|| {
+                            batch_reports
+                                .last()
+                                .map(|b| b.complex_id.to_ascii_uppercase())
+                        })
+                } else {
+                    None
+                }
+            })
+            .or_else(|| normalized_boxes.keys().next().cloned())
+            .or_else(|| {
+                restored_receptors
+                    .first()
+                    .map(|r| r.summary.id.to_ascii_uppercase())
+            });
+
+        let target_info = target_complex
+            .as_deref()
+            .and_then(|cid| resolve_candidate_receptor_info(self, &restored_receptors, cid));
+
+        let mut integrity = verified.integrity;
+
+        // Active docking run:
+        // - If bookmark is present, strictly honor `active_run_id` (`None` means no active run for this target!).
+        // - Never apply a docking run belonging to a foreign protein or incompatible/mismatched ligand.
+        let active_docking_result = if let Some(bm) = bookmark {
+            if let Some(rid) = bm.active_run_id {
+                match verified.runs.iter().find(|r| r.run_id == rid) {
+                    Some(run) => {
+                        let compat = target_complex.as_deref().is_none_or(|tc| {
+                            is_run_compatible_with_candidate(
+                                run,
+                                tc,
+                                target_info.as_ref(),
+                                &restored_ligands,
+                            )
+                        });
+                        if compat {
+                            Some(run.result.clone())
+                        } else {
+                            integrity.fixture_drift_warnings.push(format!(
+                                "Skipped incompatible active_run_id #{rid} (run target {:?}) for active target {:?}.",
+                                run.result.complex_id,
+                                target_complex.as_deref().unwrap_or("")
+                            ));
+                            None
+                        }
+                    }
+                    None => {
+                        integrity.fixture_drift_warnings.push(format!(
+                            "Skipped missing active_run_id #{rid}: not present in project archive."
+                        ));
+                        None
+                    }
+                }
+            } else {
+                None
+            }
+        } else {
+            verified
+                .runs
+                .iter()
+                .rev()
+                .find(|r| {
+                    target_complex.as_deref().is_none_or(|tc| {
+                        is_run_compatible_with_candidate(
+                            r,
+                            tc,
+                            target_info.as_ref(),
+                            &restored_ligands,
+                        )
+                    })
+                })
+                .map(|r| r.result.clone())
+        };
+
+        // Active batch report:
+        // - If bookmark is present, strictly honor `active_batch_id` (`None` means none active) and verify target match.
+        let active_batch_report = if let Some(bm) = bookmark {
+            bm.active_batch_id.as_deref().and_then(|bid| {
+                batch_reports
+                    .iter()
+                    .find(|b| {
+                        b.batch_id == bid
+                            && target_complex
+                                .as_deref()
+                                .is_none_or(|tc| b.complex_id.eq_ignore_ascii_case(tc))
+                    })
+                    .cloned()
+            })
+        } else {
+            batch_reports
+                .iter()
+                .rev()
+                .find(|b| {
+                    target_complex
+                        .as_deref()
+                        .is_none_or(|tc| b.complex_id.eq_ignore_ascii_case(tc))
+                })
+                .cloned()
+        };
+
+        // Active GridBox:
+        // - ONLY from `target_complex`'s own saved box (NEVER another receptor's box!).
+        // - If missing for `target_complex`, compute crystal Auto-Box if holo; leave `None` if apo.
+        let active_grid_box = if let Some(ref tc) = target_complex {
+            if let Some(saved_box) = normalized_boxes.get(tc).cloned() {
+                Some(saved_box)
+            } else if let Some(auto_box) = target_info.as_ref().and_then(|i| i.crystal_auto_box.clone()) {
+                normalized_boxes.insert(tc.clone(), auto_box.clone());
+                Some(auto_box)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let active_md_report = if let Some(bm) = bookmark {
+            bm.active_md_session_id
+                .as_deref()
+                .and_then(|sid| restored_md_map.get(sid))
+                .and_then(|s| s.last_report())
+        } else {
+            restored_md_map.values().find_map(|s| s.last_report())
+        };
+
+        // Everything validated and constructed! Acquire the exclusive `project_session` write lock
+        // so project replacement, session epoch advancement, old-session cancellation, and store
+        // commits happen atomically with respect to all background writers and `save_project`.
+        let restored_ligands_count = restored_ligands.len();
         let mut run_map = BTreeMap::new();
         let mut max_run_id = 0u32;
         let mut restored_run_ids = Vec::with_capacity(verified.runs.len());
@@ -1236,76 +1630,81 @@ impl StudioCore {
             run_manifests.push(run.run_manifest.clone());
             run_map.insert(run.run_id, run);
         }
-        if let Ok(mut guard) = self.runs.write() {
-            *guard = run_map;
-        }
-        self.run_counter
-            .fetch_max(u64::from(max_run_id).saturating_add(1), Ordering::SeqCst);
-
-        if let Ok(mut guard) = self.active_boxes.write() {
-            *guard = verified.boxes.clone();
-        }
-
         let mut max_md_seq = 0u64;
         for sid in restored_md_map.keys() {
             max_md_seq = max_md_seq.max(extract_trailing_md_seq(sid));
         }
-        if let Ok(mut guard) = self.md_sessions.write() {
-            *guard = restored_md_map.clone();
-        }
-        if max_md_seq > 0 {
-            self.md_counter
-                .fetch_max(max_md_seq.saturating_add(1), Ordering::SeqCst);
-        }
-
         let mut max_prov_seq = 0u64;
         for entry in &verified.provenance {
             max_prov_seq = max_prov_seq.max(entry.seq);
         }
-        if let Ok(mut guard) = self.provenance.write() {
-            *guard = verified.provenance;
+
+        {
+            let mut session_guard = self.project_session.write().map_err(|_| {
+                CoreError::InvalidProjectArchive("project session lock poisoned".to_string())
+            })?;
+            // Ensure registry lock is healthy BEFORE mutating any component so failed loads preserve workspace atomically.
+            let mut reg = self.registry.write().map_err(|_| {
+                CoreError::InvalidProjectArchive("session registry lock poisoned".to_string())
+            })?;
+            self.batch_state.replace_reports(batch_reports.clone())?;
+
+            // Invalidate all in-flight jobs bound to the previous project session atomically:
+            // 1) flip the old session's cooperative cancel flag (best-effort GPU/CLI termination)
+            // 2) strictly advance the monotonic epoch (even reopening the exact same archive gets a new epoch)
+            session_guard.cancel_flag.store(true, Ordering::SeqCst);
+            session_guard.epoch = session_guard.epoch.wrapping_add(1).max(1);
+            session_guard.cancel_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+            reg.replace_from_snapshot(restored_receptors, restored_ligands);
+            drop(reg);
+
+            if let Ok(mut guard) = self.runs.write() {
+                *guard = run_map;
+            }
+            self.run_counter
+                .fetch_max(u64::from(max_run_id).saturating_add(1), Ordering::SeqCst);
+
+            if let Ok(mut guard) = self.active_boxes.write() {
+                *guard = normalized_boxes.clone();
+            }
+
+            if let Ok(mut guard) = self.md_sessions.write() {
+                *guard = restored_md_map.clone();
+            }
+            if max_md_seq > 0 {
+                self.md_counter
+                    .fetch_max(max_md_seq.saturating_add(1), Ordering::SeqCst);
+            }
+
+            if let Ok(mut guard) = self.provenance.write() {
+                *guard = verified.provenance;
+            }
+            self.prov_counter
+                .fetch_max(max_prov_seq.saturating_add(1), Ordering::SeqCst);
+
+            if let Ok(mut cache) = self.density_cache.write() {
+                cache.clear();
+            }
+
+            if let Ok(mut guard) = self.last_project_state.write() {
+                *guard = Some((verified.manifest.clone(), integrity.clone()));
+            }
+
+            self.append_provenance_unlocked(
+                kite_proto::ProvenanceActor::Human,
+                "kite_project_load",
+                serde_json::json!({
+                    "project_id": verified.manifest.project_id,
+                    "title": verified.manifest.title,
+                    "blobs": integrity.verified_blob_count,
+                    "runs": restored_run_ids.len(),
+                }),
+                Some(verified.manifest.manifest_sha256.clone()),
+                None,
+                Some(serde_json::json!({ "verified": integrity.verified })),
+            );
         }
-        self.prov_counter
-            .fetch_max(max_prov_seq.saturating_add(1), Ordering::SeqCst);
-
-        if let Ok(mut guard) = self.last_project_state.write() {
-            *guard = Some((verified.manifest.clone(), verified.integrity.clone()));
-        }
-
-        // Resolve active context projections for callers.
-        let bookmark = verified.manifest.bookmark.as_ref();
-        let active_docking_result = bookmark
-            .and_then(|b| b.active_run_id)
-            .and_then(|rid| self.get_docking_run(rid))
-            .map(|r| r.result)
-            .or_else(|| {
-                self.list_docking_runs()
-                    .into_iter()
-                    .next_back()
-                    .map(|r| r.result)
-            });
-
-        let active_batch_report = bookmark
-            .and_then(|b| b.active_batch_id.as_deref())
-            .and_then(|bid| self.batch_state.get_report(bid))
-            .or_else(|| batch_reports.last().cloned());
-
-        let target_complex = bookmark
-            .and_then(|b| b.active_complex.as_deref())
-            .map(|s| s.to_ascii_uppercase())
-            .or_else(|| active_docking_result.as_ref().map(|r| r.complex_id.to_ascii_uppercase()))
-            .or_else(|| verified.boxes.keys().next().cloned());
-
-        let active_grid_box = target_complex
-            .as_deref()
-            .and_then(|cid| verified.boxes.get(cid).cloned())
-            .or_else(|| verified.boxes.values().next().cloned());
-
-        let active_md_report = bookmark
-            .and_then(|b| b.active_md_session_id.as_deref())
-            .and_then(|sid| restored_md_map.get(sid))
-            .and_then(|s| s.last_report())
-            .or_else(|| restored_md_map.values().find_map(|s| s.last_report()));
 
         let restored_batch_ids: Vec<String> =
             batch_reports.iter().map(|b| b.batch_id.clone()).collect();
@@ -1318,23 +1717,9 @@ impl StudioCore {
             all_complexes
         };
 
-        self.append_provenance(
-            kite_proto::ProvenanceActor::Human,
-            "kite_project_load",
-            serde_json::json!({
-                "project_id": verified.manifest.project_id,
-                "title": verified.manifest.title,
-                "blobs": verified.integrity.verified_blob_count,
-                "runs": restored_run_ids.len(),
-            }),
-            Some(verified.manifest.manifest_sha256.clone()),
-            None,
-            Some(serde_json::json!({ "verified": verified.integrity.verified })),
-        );
-
         Ok(ProjectLoadResponse {
             manifest: verified.manifest,
-            integrity: verified.integrity,
+            integrity,
             run_manifests,
             restored_complexes: complexes_for_resp,
             restored_ligands_count,
@@ -1342,6 +1727,7 @@ impl StudioCore {
             restored_batch_ids,
             restored_md_sessions: restored_md_summaries,
             active_grid_box,
+            restored_boxes: normalized_boxes,
             active_docking_result,
             active_batch_report,
             active_md_report,
@@ -1453,6 +1839,7 @@ END
                 auto_embed_max_bytes: None,
                 bookmark: None,
                 campaign: None,
+                grid_boxes: BTreeMap::new(),
             })
             .expect("save external ref project");
         (tmp, top_path, xtc_path, md_summary.session_id, archive_bytes)
@@ -1530,5 +1917,363 @@ END
         assert!(loaded_allowed.integrity.verified);
         assert!(loaded_allowed.integrity.missing_external_trajectories.is_empty());
         assert!(allowed_load_core.read_md_frame(&sid, 2, MdAlignMode::Ca, 3).is_ok());
+    }
+
+    #[test]
+    fn ks02_atomic_project_write_overwrites_cleanly_and_preserves_intact_file_on_error() {
+        let tmp = TempDirGuard::new("ks02_atomic");
+        let target = tmp.0.join("session.kiteproj");
+        let original = b"ORIGINAL_INTACT_KITEPROJ_PAYLOAD";
+        write_file_atomically(&target, original).expect("initial atomic write");
+        assert_eq!(fs::read(&target).expect("read initial"), original);
+
+        // Overwriting an existing file must replace it atomically and leave zero stray .tmp files
+        let updated = b"UPDATED_KITEPROJ_PAYLOAD_V2";
+        write_file_atomically(&target, updated).expect("overwrite atomic write");
+        assert_eq!(fs::read(&target).expect("read updated"), updated);
+        let leftovers: Vec<_> = fs::read_dir(&tmp.0)
+            .expect("list dir")
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "stray temp files found: {leftovers:?}");
+
+        // Failing to replace a directory path must return Err and leave zero stray .tmp files
+        let dir_target = tmp.0.join("existing_dir_not_file");
+        fs::create_dir_all(&dir_target).expect("create dir");
+        assert!(write_file_atomically(&dir_target, b"should_fail").is_err());
+        assert!(dir_target.is_dir());
+        let leftovers_after_err: Vec<_> = fs::read_dir(&tmp.0)
+            .expect("list dir")
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(
+            leftovers_after_err.is_empty(),
+            "failed atomic write leaked temp files: {leftovers_after_err:?}"
+        );
+    }
+
+    #[test]
+    fn ks02_ks03a_ks04_save_and_reload_roundtrip_with_and_without_campaign() {
+        use kite_proto::{
+            AffinityMode, ApexPipeline, Boltz2AffinityRunSummary, CampaignSpec, DockingJobResult,
+            DockingJobSpec, DockingPoseRow, KiteProfile, PoseAffinityMetrics, ReproducibilityGrade,
+        };
+
+        let tmp = TempDirGuard::new("ks02_roundtrip");
+        let fixtures_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("assets")
+            .join("demo")
+            .join("fixtures");
+        if !fixtures_dir.join("2HYY.pdb").is_file() {
+            return;
+        }
+        let dummy_bin = tmp.0.join("kite-dummy.exe");
+        fs::write(&dummy_bin, b"dummy pinned binary bytes").expect("write dummy bin");
+
+        for with_campaign in [false, true] {
+            let core = StudioCore::new(fixtures_dir.clone());
+            let mut spec = DockingJobSpec {
+                complex_id: "2HYY".to_string(),
+                pipeline: ApexPipeline::Dock,
+                profile: KiteProfile::Hop,
+                seed: 42,
+                grid_box: GridBox {
+                    center: [14.8775, 16.836, 17.241],
+                    size: [23.9, 21.6, 16.8],
+                    padding_angstrom: 4.0,
+                },
+                ..Default::default()
+            };
+            // Intentionally feed stale kite3_grid_lbfgs=true to verify store_docking_run reconciles KS-03a
+            spec.search.kite3_grid_lbfgs = true;
+            spec.search.kite_ga_chemplp = false;
+
+            let result = DockingJobResult {
+                complex_id: "2HYY".to_string(),
+                pipeline: ApexPipeline::Dock,
+                profile: KiteProfile::Hop,
+                grid_box: spec.grid_box.clone(),
+                active_engines: vec!["kite_ga".to_string()],
+                seed: 20261201,
+                cnn_device: "cpu".to_string(),
+                compute_backend: "cpu (25 CPU workers)".to_string(),
+                binary_path: dummy_bin.display().to_string(),
+                binary_version: "kite-apex-plus-aff 1.0.0-alpha.4".to_string(),
+                poses: vec![DockingPoseRow {
+                    pose_id: 1,
+                    affinity_kcal: -11.50,
+                    source_engine: "kite_ga".to_string(),
+                    cnn_score: Some(0.855),
+                    cnn_affinity_pk: Some(8.4315),
+                    native_score: Some(-79.49),
+                    crystal_rmsd_angstrom: Some(0.88),
+                    boltz2_affinity: Some(PoseAffinityMetrics {
+                        affinity_rank: 1,
+                        est_pk: 7.42,
+                        s_rank: 0.81,
+                        p_bind: 0.94,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }],
+                boltz2_affinity: Some(Boltz2AffinityRunSummary {
+                    affinity_mode: AffinityMode::Hybrid,
+                    gpu_device: "NVIDIA GeForce RTX 4070 Laptop GPU".to_string(),
+                    binary_path: Some(dummy_bin.display().to_string()),
+                    binary_version: Some("kite-apex-plus-aff 1.0.0-alpha.4".to_string()),
+                    n_poses_scored: 1,
+                    hybrid_pk: Some(7.42),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+
+            let stored_res = core.store_docking_run(spec, result);
+            assert_eq!(stored_res.run_id, 1);
+
+            let campaign = with_campaign.then(|| CampaignSpec {
+                name: "Leukemia Selectivity Campaign".to_string(),
+                ..Default::default()
+            });
+
+            let (bytes, save_summary) = core
+                .save_project(ProjectSaveRequest {
+                    title: Some(if with_campaign { "With Campaign" } else { "Single Run" }.to_string()),
+                    notes: Some("KS-02 round-trip".to_string()),
+                    md_trajectory_policy: MdTrajectoryPolicy::AutoThreshold,
+                    auto_embed_max_bytes: None,
+                    bookmark: None,
+                    campaign: campaign.clone(),
+                    grid_boxes: BTreeMap::new(),
+                })
+                .expect("save_project");
+            assert_eq!(save_summary.run_manifests.len(), 1);
+            assert_eq!(
+                save_summary.run_manifests[0].reproducibility_grade,
+                ReproducibilityGrade::MixedCpuGpuSeeded
+            );
+            assert_eq!(save_summary.run_manifests[0].requested_seed, Some(42));
+            assert_eq!(save_summary.run_manifests[0].effective_seed, 20261201);
+
+            let proj_file = tmp.0.join(if with_campaign { "with_camp.kiteproj" } else { "no_camp.kiteproj" });
+            write_file_atomically(&proj_file, &bytes).expect("atomic save to disk");
+
+            // Reload into a completely fresh StudioCore (simulates app restart)
+            let fresh_core = StudioCore::new(fixtures_dir.clone());
+            let disk_bytes = fs::read(&proj_file).expect("read saved kiteproj");
+            let loaded = fresh_core
+                .load_project(&disk_bytes, Some(&tmp.0))
+                .expect("load_project");
+            assert!(loaded.integrity.verified);
+            assert_eq!(loaded.manifest.campaign.is_some(), with_campaign);
+            let restored_run = fresh_core.get_docking_run(1).expect("restored run #1");
+            assert!(restored_run.spec.search.kite_ga_chemplp);
+            assert!(!restored_run.spec.search.kite3_grid_lbfgs);
+            assert_eq!(restored_run.result.poses.len(), 1);
+            assert_eq!(
+                restored_run.result.poses[0]
+                    .boltz2_affinity
+                    .as_ref()
+                    .map(|a| a.est_pk),
+                Some(7.42)
+            );
+            assert_eq!(
+                restored_run.run_manifest.reproducibility_grade,
+                ReproducibilityGrade::MixedCpuGpuSeeded
+            );
+            assert_eq!(restored_run.run_manifest.requested_seed, Some(42));
+            assert_eq!(restored_run.run_manifest.effective_seed, 20261201);
+        }
+    }
+
+    #[test]
+    fn ks17_same_atom_count_different_ligand_rejected_even_on_signed_archive() {
+        let fixtures_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures");
+        let core = StudioCore::new(fixtures_dir.clone());
+        let sdf_n = "\
+lig_n
+  KITE    3D
+
+  4  3  0  0  0  0  0  0  0  0999 V2000
+   12.0000   22.0000    6.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   13.4500   22.1000    6.1500 C   0  0  0  0  0  0  0  0  0  0  0  0
+   14.2000   23.2500    5.7500 O   0  0  0  0  0  0  0  0  0  0  0  0
+   11.2000   23.1000    6.3500 N   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0  0  0  0
+  2  3  2  0  0  0  0
+  1  4  1  0  0  0  0
+M  END
+$$$$
+";
+        let sdf_s = sdf_n.replace("   N   ", "   S   ").replace("lig_n", "lig_s");
+        let lig_n = core
+            .register_ligands(kite_proto::UploadLigandsRequest {
+                filename: "lig_n.sdf".to_string(),
+                content: sdf_n.to_string(),
+                format: None,
+            })
+            .expect("lig_n")
+            .added[0]
+            .ligand_id
+            .clone();
+        let lig_s = core
+            .register_ligands(kite_proto::UploadLigandsRequest {
+                filename: "lig_s.sdf".to_string(),
+                content: sdf_s,
+                format: None,
+            })
+            .expect("lig_s")
+            .added[0]
+            .ligand_id
+            .clone();
+
+        let gbox = core.auto_grid_box("2HYY", 4.0).expect("2HYY box");
+        let mut spec = kite_proto::DockingJobSpec::with_defaults("2HYY", gbox.clone());
+        spec.ligand_id = Some(lig_n.clone());
+        let res = kite_proto::DockingJobResult {
+            run_id: 1,
+            complex_id: "2HYY".to_string(),
+            ligand_id: Some(lig_n.clone()),
+            grid_box: gbox,
+            poses: vec![kite_proto::DockingPoseRow {
+                pose_id: 1,
+                coords_centered: vec![0.0; 4 * 3],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let stored = core.store_docking_run(spec, res);
+        let (orig_zip, _) = core
+            .save_project(ProjectSaveRequest {
+                bookmark: Some(ProjectViewBookmark {
+                    active_complex: Some("2HYY".to_string()),
+                    active_run_id: Some(stored.run_id),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .expect("save archive");
+
+        // Re-sign archive after swapping run ligand_id -> lig_s (identical 4-atom count, DIFFERENT ligand_sha256!)
+        let mut entries = crate::zip_archive::read_zip_stored(&orig_zip, 4096, 64 * 1024 * 1024)
+            .expect("unpack");
+        let run_path = format!("runs/run_{:04}.json", stored.run_id);
+        let mut run_json: serde_json::Value =
+            serde_json::from_slice(entries.get(&run_path).expect("run entry")).expect("parse run");
+        run_json["spec"]["ligand_id"] = serde_json::Value::String(lig_s.clone());
+        run_json["result"]["ligand_id"] = serde_json::Value::String(lig_s);
+        let new_run_bytes = serde_json::to_vec_pretty(&run_json).expect("encode run");
+        let new_run_sha = sha256_hex(&new_run_bytes);
+        entries.insert(run_path.clone(), new_run_bytes);
+
+        let mut manifest: ProjectManifest =
+            serde_json::from_slice(entries.get("kiteproj.json").expect("manifest")).expect("parse manifest");
+        manifest.entry_digests.insert(run_path, new_run_sha);
+        manifest.manifest_sha256 = compute_manifest_sha256(&manifest);
+        entries.insert("kiteproj.json".to_string(), serde_json::to_vec_pretty(&manifest).expect("encode manifest"));
+
+        let resigned_pairs: Vec<(String, Vec<u8>)> = entries.into_iter().collect();
+        let resigned_zip = crate::zip_archive::write_zip_stored_owned(&resigned_pairs).expect("repack");
+
+        let loaded = StudioCore::new(fixtures_dir)
+            .load_project(&resigned_zip, None)
+            .expect("signed archive loads cleanly");
+        assert!(loaded.integrity.verified);
+        assert!(
+            loaded.active_docking_result.is_none(),
+            "KS-17: Even on a cryptographically signed archive, same-atom-count ligand_sha256 mismatch MUST reject run"
+        );
+        assert!(
+            loaded
+                .integrity
+                .fixture_drift_warnings
+                .iter()
+                .any(|w| w.contains("incompatible")),
+            "Expected incompatibility warning, got {:?}",
+            loaded.integrity.fixture_drift_warnings
+        );
+    }
+
+    #[test]
+    fn ks17_cross_platform_crlf_lf_receptor_sha256_restores_valid_run_while_rejecting_mutated_content() {
+        let fixtures_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures");
+        let core = StudioCore::new(fixtures_dir.clone());
+        let raw_2hyy = fs::read_to_string(fixtures_dir.join("2HYY.pdb")).expect("read 2HYY");
+        let crlf_sha = sha256_hex(raw_2hyy.replace("\r\n", "\n").replace('\n', "\r\n").as_bytes());
+
+        let gbox = core.auto_grid_box("2HYY", 4.0).expect("2HYY box");
+        let spec = kite_proto::DockingJobSpec::with_defaults("2HYY", gbox.clone());
+        let res = kite_proto::DockingJobResult {
+            run_id: 1,
+            complex_id: "2HYY".to_string(),
+            grid_box: gbox,
+            poses: vec![kite_proto::DockingPoseRow {
+                pose_id: 1,
+                coords_centered: vec![0.0; 37 * 3],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let stored = core.store_docking_run(spec, res);
+        let (orig_zip, _) = core
+            .save_project(ProjectSaveRequest {
+                bookmark: Some(ProjectViewBookmark {
+                    active_complex: Some("2HYY".to_string()),
+                    active_run_id: Some(stored.run_id),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .expect("save archive");
+
+        // Case 1: Run manifest carries CRLF digest of 2HYY.pdb (e.g. saved on Windows CRLF checkout) -> MUST restore!
+        let resign_with_rec_sha = |rec_sha: &str| -> Vec<u8> {
+            let mut entries = crate::zip_archive::read_zip_stored(&orig_zip, 4096, 64 * 1024 * 1024).expect("unpack");
+            let run_path = format!("runs/run_{:04}.json", stored.run_id);
+            let mut run_json: serde_json::Value =
+                serde_json::from_slice(entries.get(&run_path).expect("run")).expect("parse");
+            run_json["run_manifest"]["receptor_sha256"] = serde_json::Value::String(rec_sha.to_string());
+            let new_run_bytes = serde_json::to_vec_pretty(&run_json).expect("encode");
+            let new_run_sha = sha256_hex(&new_run_bytes);
+            entries.insert(run_path.clone(), new_run_bytes);
+            let mut manifest: ProjectManifest =
+                serde_json::from_slice(entries.get("kiteproj.json").expect("manifest")).expect("parse");
+            manifest.entry_digests.insert(run_path, new_run_sha);
+            manifest.manifest_sha256 = compute_manifest_sha256(&manifest);
+            entries.insert("kiteproj.json".to_string(), serde_json::to_vec_pretty(&manifest).expect("encode"));
+            let pairs: Vec<(String, Vec<u8>)> = entries.into_iter().collect();
+            crate::zip_archive::write_zip_stored_owned(&pairs).expect("repack")
+        };
+
+        let crlf_zip = resign_with_rec_sha(&crlf_sha);
+        let loaded_crlf = StudioCore::new(fixtures_dir.clone())
+            .load_project(&crlf_zip, None)
+            .expect("load CRLF archive");
+        assert!(
+            loaded_crlf.active_docking_result.is_some(),
+            "CRLF vs LF line-ending difference on identical 2HYY.pdb MUST restore valid docking run"
+        );
+
+        // Case 2: Different receptor content hash -> STILL rejected!
+        let bogus_zip = resign_with_rec_sha("0000000000000000000000000000000000000000000000000000000000000000");
+        let loaded_bogus = StudioCore::new(fixtures_dir)
+            .load_project(&bogus_zip, None)
+            .expect("load bogus hash archive");
+        assert!(
+            loaded_bogus.active_docking_result.is_none(),
+            "Genuine receptor content mismatch MUST still be rejected"
+        );
     }
 }

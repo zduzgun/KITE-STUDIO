@@ -20,6 +20,8 @@ pub struct StoredReceptor {
     pub format: ReceptorFormat,
     pub raw_text: String,
     pub is_user_uploaded: bool,
+    /// Optional owning MD session ID for transient preview structures (`KS-33`).
+    pub owner_session_id: Option<String>,
 }
 
 /// Stored small-molecule ligand in the session screening library.
@@ -38,11 +40,13 @@ pub struct LoadedReceptorBundle {
     pub format: ReceptorFormat,
 }
 
-/// Session-scoped storage for uploaded receptors and screening ligands.
+/// Session-scoped storage for uploaded receptors, transient preview structures, and screening ligands.
 #[derive(Debug, Default)]
 pub struct SessionRegistry {
     receptors: BTreeMap<String, StoredReceptor>,
     receptor_order: Vec<String>,
+    /// Transient preview structures (e.g. active MD frame viewed in Analyze/Studio) isolated from permanent docking targets & `.kiteproj` archives (`KS-33`).
+    transient_receptors: BTreeMap<String, StoredReceptor>,
     ligands: BTreeMap<String, StoredLigand>,
     ligand_order: Vec<String>,
 }
@@ -85,9 +89,40 @@ impl SessionRegistry {
         summary
     }
 
-    /// Looks up a user-uploaded receptor by ID (case-insensitive).
+    /// Inserts or replaces a transient preview receptor (NEVER listed in permanent complexes or archived in `.kiteproj`) (`KS-33`).
+    pub fn insert_transient_receptor(&mut self, stored: StoredReceptor) -> ComplexSummary {
+        let key = stored.summary.id.to_ascii_uppercase();
+        let summary = stored.summary.clone();
+        self.transient_receptors.insert(key, stored);
+        summary
+    }
+
+    /// Removes a single transient preview receptor by ID (case-insensitive).
+    pub fn remove_transient_receptor(&mut self, id: &str) -> bool {
+        self.transient_receptors
+            .remove(&id.to_ascii_uppercase())
+            .is_some()
+    }
+
+    /// Removes all transient preview receptors owned by `session_id` (case-sensitive session key) (`KS-33`/`KS-25`).
+    pub fn remove_transient_receptors_for_session(&mut self, session_id: &str) -> usize {
+        let before = self.transient_receptors.len();
+        self.transient_receptors
+            .retain(|_, rec| rec.owner_session_id.as_deref() != Some(session_id));
+        before.saturating_sub(self.transient_receptors.len())
+    }
+
+    /// Clears all transient preview receptors.
+    pub fn clear_transient_receptors(&mut self) {
+        self.transient_receptors.clear();
+    }
+
+    /// Looks up a permanent user-uploaded receptor or transient preview receptor by ID (case-insensitive).
     pub fn get_receptor(&self, id: &str) -> Option<&StoredReceptor> {
-        self.receptors.get(&id.to_ascii_uppercase())
+        let key = id.to_ascii_uppercase();
+        self.receptors
+            .get(&key)
+            .or_else(|| self.transient_receptors.get(&key))
     }
 
     /// Removes a user-uploaded receptor by ID (case-insensitive).
@@ -231,6 +266,7 @@ impl SessionRegistry {
     ) {
         self.receptors.clear();
         self.receptor_order.clear();
+        self.transient_receptors.clear();
         for rec in receptors {
             self.insert_receptor(rec);
         }

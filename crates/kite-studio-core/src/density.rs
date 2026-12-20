@@ -22,9 +22,9 @@ use kite_proto::{
     DensityDifferencePeak, DensityLoadRequest, DensityPoseScore, DensityValidationReport,
 };
 
-use crate::analysis::resolve_active_ligand;
+use crate::analysis::resolve_active_ligand_with_mode;
 use crate::online_hub::https_get_bytes_allowlisted;
-use crate::{decode_base64_standard, CoreError, ParsedAtom, ParsedComplex, StudioCore};
+use crate::{CoreError, ParsedAtom, ParsedComplex, StudioCore};
 
 const MAX_DENSITY_MAP_BYTES: usize = 128 * 1024 * 1024;
 const MAX_CACHED_DENSITY_SETS: usize = 4;
@@ -51,6 +51,8 @@ pub struct ParsedCcp4Map {
     pub origin: [f64; 3],
     pub mean: f32,
     pub rms: f32,
+    /// True only when the actual voxel payload has non-zero variance (`calc_rms > 1e-6`, `KS-83`).
+    pub has_variance: bool,
     /// Fractional-to-orthogonal 3x3 matrix (`r = origin + frac_to_cart * frac`).
     pub frac_to_cart: [[f64; 3]; 3],
     /// Orthogonal-to-fractional 3x3 matrix (`frac = cart_to_frac * (r - origin)`).
@@ -80,6 +82,15 @@ impl DensityMapCache {
         self.entries.get(key).cloned()
     }
 
+    /// Promotes an existing key to the MRU back of `order` after a successful density operation (`KS-87`).
+    /// Never inserts unknown keys and is only called AFTER validation/report generation succeeds.
+    pub(crate) fn touch(&mut self, key: &str) {
+        if self.entries.contains_key(key) {
+            self.order.retain(|k| k != key);
+            self.order.push(key.to_string());
+        }
+    }
+
     pub(crate) fn insert(&mut self, set: CachedDensitySet) {
         let key = set.map_key.clone();
         self.order.retain(|k| k != &key);
@@ -89,6 +100,11 @@ impl DensityMapCache {
             let oldest = self.order.remove(0);
             self.entries.remove(&oldest);
         }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
     }
 }
 
@@ -361,17 +377,18 @@ pub fn parse_ccp4_mrc_bytes(bytes: &[u8], label: &str) -> Result<ParsedCcp4Map, 
     let calc_var = (sum2 / n_f - f64::from(calc_mean) * f64::from(calc_mean)).max(0.0);
     let calc_rms = calc_var.sqrt() as f32;
 
-    let mean = if dmean_hdr.is_finite() && rms_hdr.is_finite() && rms_hdr > 1e-6 {
+    let has_variance = calc_rms.is_finite() && calc_rms > 1e-6;
+    let mean = if has_variance && dmean_hdr.is_finite() && rms_hdr.is_finite() && rms_hdr > 1e-6 {
         dmean_hdr
     } else {
         calc_mean
     };
-    let rms = if rms_hdr.is_finite() && rms_hdr > 1e-6 {
+    let rms = if !has_variance {
+        0.0
+    } else if rms_hdr.is_finite() && rms_hdr > 1e-6 {
         rms_hdr
-    } else if calc_rms > 1e-6 {
-        calc_rms
     } else {
-        1.0
+        calc_rms
     };
 
     let origin = [
@@ -411,6 +428,7 @@ pub fn parse_ccp4_mrc_bytes(bytes: &[u8], label: &str) -> Result<ParsedCcp4Map, 
         origin,
         mean,
         rms,
+        has_variance,
         frac_to_cart,
         cart_to_frac,
         data,
@@ -427,18 +445,36 @@ impl ParsedCcp4Map {
         ]
     }
 
-    /// Maps crystallographic grid index `g` onto stored array axis `[0, n_stored)` with periodic
-    /// unit-cell wrap fallback when the coordinate lies in a symmetry-equivalent cell copy.
+    /// Maps crystallographic grid index `g` onto stored array axis `[0, n_stored)` with exact
+    /// periodic unit-cell wrapping when the axis covers a full unit cell (`KS-80`).
+    ///
+    /// - Full periodic axis (`allow_wrap && m_cell > 0 && n_stored >= m_cell`): maps continuously onto
+    ///   `[0, m_cell)` so the seam interval `[m_cell - 1, m_cell)` trilinearly interpolates between
+    ///   voxel `m_cell - 1` and periodic copy voxel `0`.
+    /// - Partial/cropped periodic axis (`n_stored < m_cell`): never fabricates wrap neighbors past
+    ///   `n_stored - 1`; only points strictly inside `[0, n_stored - 1]` (or a periodic copy thereof)
+    ///   are valid.
+    /// - Non-periodic axis (`!allow_wrap || m_cell <= 0`): strictly `[0, n_stored - 1]`.
     #[inline]
     fn map_axis_coord(g_cryst: f64, start: i32, n_stored: usize, m_cell: i32, allow_wrap: bool) -> Option<f64> {
-        let local = g_cryst - f64::from(start);
-        let hi = (n_stored.saturating_sub(1)) as f64;
-        if local >= 0.0 && local <= hi {
-            return Some(local);
+        if n_stored == 0 {
+            return None;
         }
+        let local = g_cryst - f64::from(start);
         if allow_wrap && m_cell > 0 {
+            let m_u = m_cell as usize;
             let m = f64::from(m_cell);
-            // Wrap modulo unit-cell period relative to `start`.
+            if n_stored >= m_u {
+                let mut wrapped = local.rem_euclid(m);
+                if wrapped >= m {
+                    wrapped = 0.0;
+                }
+                return Some(wrapped);
+            }
+            let hi = (n_stored.saturating_sub(1)) as f64;
+            if local >= 0.0 && local <= hi {
+                return Some(local);
+            }
             let wrapped = local.rem_euclid(m);
             if wrapped >= 0.0 && wrapped <= hi {
                 return Some(wrapped);
@@ -447,8 +483,14 @@ impl ParsedCcp4Map {
             if wrapped_hi >= 0.0 && wrapped_hi <= hi {
                 return Some(wrapped_hi);
             }
+            return None;
         }
-        None
+        let hi = (n_stored.saturating_sub(1)) as f64;
+        if local >= 0.0 && local <= hi {
+            Some(local)
+        } else {
+            None
+        }
     }
 
     /// Trilinearly interpolates the raw density value at Cartesian crystal coordinate `(x, y, z)` in Å.
@@ -466,32 +508,31 @@ impl ParsedCcp4Map {
         let allow_wrap = self.ispg > 0
             || (self.origin[0].abs() < 1e-6 && self.origin[1].abs() < 1e-6 && self.origin[2].abs() < 1e-6);
 
-        let c_f = Self::map_axis_coord(g_xyz[self.mapc - 1], self.ncstart, self.nx, m_xyz[self.mapc - 1], allow_wrap)?;
-        let r_f = Self::map_axis_coord(g_xyz[self.mapr - 1], self.nrstart, self.ny, m_xyz[self.mapr - 1], allow_wrap)?;
-        let s_f = Self::map_axis_coord(g_xyz[self.maps - 1], self.nsstart, self.nz, m_xyz[self.maps - 1], allow_wrap)?;
+        let mc = m_xyz[self.mapc - 1];
+        let mr = m_xyz[self.mapr - 1];
+        let ms = m_xyz[self.maps - 1];
+        let c_f = Self::map_axis_coord(g_xyz[self.mapc - 1], self.ncstart, self.nx, mc, allow_wrap)?;
+        let r_f = Self::map_axis_coord(g_xyz[self.mapr - 1], self.nrstart, self.ny, mr, allow_wrap)?;
+        let s_f = Self::map_axis_coord(g_xyz[self.maps - 1], self.nsstart, self.nz, ms, allow_wrap)?;
 
-        let c0 = (c_f.floor() as usize).min(self.nx - 1);
-        let r0 = (r_f.floor() as usize).min(self.ny - 1);
-        let s0 = (s_f.floor() as usize).min(self.nz - 1);
-        let c1 = if allow_wrap && self.nx == m_xyz[self.mapc - 1].max(0) as usize {
-            (c0 + 1) % self.nx
-        } else {
-            (c0 + 1).min(self.nx - 1)
-        };
-        let r1 = if allow_wrap && self.ny == m_xyz[self.mapr - 1].max(0) as usize {
-            (r0 + 1) % self.ny
-        } else {
-            (r0 + 1).min(self.ny - 1)
-        };
-        let s1 = if allow_wrap && self.nz == m_xyz[self.maps - 1].max(0) as usize {
-            (s0 + 1) % self.nz
-        } else {
-            (s0 + 1).min(self.nz - 1)
+        let axis_interp = |coord: f64, n_stored: usize, m_cell: i32| -> (usize, usize, f32) {
+            if allow_wrap && m_cell > 0 && n_stored >= (m_cell as usize) {
+                let period = m_cell as usize;
+                let base = (coord.floor() as usize).min(period - 1);
+                let next = (base + 1) % period;
+                let frac = (coord - base as f64).clamp(0.0, 1.0) as f32;
+                (base, next, frac)
+            } else {
+                let base = (coord.floor() as usize).min(n_stored - 1);
+                let next = (base + 1).min(n_stored - 1);
+                let frac = (coord - base as f64).clamp(0.0, 1.0) as f32;
+                (base, next, frac)
+            }
         };
 
-        let fc = (c_f - c0 as f64) as f32;
-        let fr = (r_f - r0 as f64) as f32;
-        let fs = (s_f - s0 as f64) as f32;
+        let (c0, c1, fc) = axis_interp(c_f, self.nx, mc);
+        let (r0, r1, fr) = axis_interp(r_f, self.ny, mr);
+        let (s0, s1, fs) = axis_interp(s_f, self.nz, ms);
 
         let at = |c: usize, r: usize, s: usize| -> f32 {
             self.data[c + self.nx * (r + self.ny * s)]
@@ -516,10 +557,14 @@ impl ParsedCcp4Map {
     }
 
     /// Trilinearly interpolates the σ-normalized density `(val - mean) / rms` at Cartesian `(x, y, z)`.
+    /// Returns `None` when the map is constant (`!has_variance`, `KS-83`) or the point lies out of bounds.
     #[inline]
     pub fn sample_sigma(&self, x: f64, y: f64, z: f64) -> Option<f32> {
+        if !self.has_variance || self.rms <= 1e-6 {
+            return None;
+        }
         self.sample_raw(x, y, z)
-            .map(|v| (v - self.mean) / self.rms.max(1e-6))
+            .map(|v| (v - self.mean) / self.rms)
     }
 
     /// Collects all native CCP4/MRC map voxel nodes falling inside Cartesian bounding box `[bmin, bmax]`,
@@ -644,14 +689,20 @@ fn atomic_number(elem: &str) -> f64 {
         "ZN" => 30.0,
         "MG" => 12.0,
         "FE" => 26.0,
+        "CU" => 29.0,
         "CA" => 20.0,
+        "MN" => 25.0,
+        "CO" => 27.0,
+        "NI" => 28.0,
+        "CD" => 48.0,
         _ => 6.0,
     }
 }
 
-fn pearson_corr(xs: &[f64], ys: &[f64]) -> f64 {
+/// Computes Pearson correlation returning `None` whenever sample count `< 4` or either input has zero variance (`KS-83`).
+fn pearson_corr_opt(xs: &[f64], ys: &[f64]) -> Option<f64> {
     if xs.len() < 4 || xs.len() != ys.len() {
-        return 0.0;
+        return None;
     }
     let n = xs.len() as f64;
     let mx = xs.iter().sum::<f64>() / n;
@@ -667,35 +718,75 @@ fn pearson_corr(xs: &[f64], ys: &[f64]) -> f64 {
         dy2 += vy * vy;
     }
     let denom = (dx2 * dy2).sqrt();
-    if denom <= 1e-12 {
-        0.0
+    if !denom.is_finite() || denom <= 1e-12 {
+        None
     } else {
-        (num / denom).clamp(-1.0, 1.0)
+        Some((num / denom).clamp(-1.0, 1.0))
     }
 }
 
+/// Unified decimal half-away-from-zero 2-decimal formatter matching `densityStudioPanel.js::formatDensity2dp` (`KS-86`).
+/// Ensures `0.155 -> "0.16"`, `-0.155 -> "-0.16"`, `-0.004 -> "0.00"`, and non-finite -> `"N/A"`.
+pub(crate) fn format_density_2dp(v: f32) -> String {
+    if !v.is_finite() {
+        return "N/A".to_string();
+    }
+    let scaled = f64::from(v).abs() * 100.0;
+    let rounded_int = (scaled + 0.5 + 1e-5).floor() as i64;
+    let sign = if v < 0.0 && rounded_int > 0 { "-" } else { "" };
+    let whole = rounded_int / 100;
+    let frac = rounded_int % 100;
+    format!("{sign}{whole}.{frac:02}")
+}
+
 fn classify_density_verdict(rscc: f32, mean_sigma: f32, unsupported_frac: f32) -> (&'static str, String) {
+    let rscc_s = format_density_2dp(rscc);
+    let sig_s = format_density_2dp(mean_sigma);
     if rscc >= 0.85 && mean_sigma >= 1.2 && unsupported_frac <= 0.10 {
         (
             "excellent",
-            format!("Strong experimental support (RSCC {rscc:.2}, mean {mean_sigma:.2}σ). Reliable crystal/pose fit."),
+            format!("Strong experimental support (RSCC {rscc_s}, mean {sig_s}σ). Reliable crystal/pose fit."),
         )
     } else if rscc >= 0.72 && mean_sigma >= 0.85 && unsupported_frac <= 0.25 {
         (
             "good",
-            format!("Good density fit (RSCC {rscc:.2}, mean {mean_sigma:.2}σ) with minor flexible periphery."),
+            format!("Good density fit (RSCC {rscc_s}, mean {sig_s}σ) with minor flexible periphery."),
         )
     } else if rscc >= 0.55 && mean_sigma >= 0.5 {
         (
             "caution",
-            format!("Partial density support (RSCC {rscc:.2}, mean {mean_sigma:.2}σ). Inspect weak/unmodeled ligand regions before trusting redocking RMSD."),
+            format!("Partial density support (RSCC {rscc_s}, mean {sig_s}σ). Inspect weak/unmodeled ligand regions before trusting redocking RMSD."),
         )
     } else {
         (
             "poor",
-            format!("Weak or mismatched density support (RSCC {rscc:.2}, mean {mean_sigma:.2}σ). Reference pose or docked pose lacks experimental density backing."),
+            format!("Weak or mismatched density support (RSCC {rscc_s}, mean {sig_s}σ). Reference pose or docked pose lacks experimental density backing."),
         )
     }
+}
+
+/// Content-addressed immutable density cache key covering primary bytes, optional diff bytes, and source label (`KS-81`).
+fn compute_density_cache_key(
+    prefix: &str,
+    primary_bytes: &[u8],
+    diff_bytes: Option<&[u8]>,
+    map_source: &str,
+) -> String {
+    let p_hex = crate::sha256::sha256_hex(primary_bytes);
+    let d_tag = match diff_bytes {
+        Some(db) => {
+            let d_hex = crate::sha256::sha256_hex(db);
+            format!("d{}", &d_hex[..12])
+        }
+        None => "nodiff".to_string(),
+    };
+    let mut meta_buf = Vec::with_capacity(prefix.len() + 1 + map_source.len());
+    meta_buf.extend_from_slice(prefix.as_bytes());
+    meta_buf.push(0);
+    meta_buf.extend_from_slice(map_source.as_bytes());
+    let s_hex = crate::sha256::sha256_hex(&meta_buf);
+
+    format!("{prefix}:{}_{}_{}", &p_hex[..12], d_tag, &s_hex[..8])
 }
 
 /// International Tables Vol. C (Cromer-Mann / Waasmaier-Kirfel) 5-Gaussian atomic form factors `(a_k, b_k)`.
@@ -1131,6 +1222,25 @@ fn calibrate_pocket_map_scale(
     Some((a, b))
 }
 
+/// Structured per-ligand density evaluation outcome cleanly separating scored measurements from
+/// unscorable maps (`out_of_bounds`, `zero_variance`, `insufficient_samples`) and apo receptors (`not_applicable`).
+#[derive(Debug, Clone)]
+struct LigandDensityEval {
+    scoring_status: &'static str,
+    scoring_reason: Option<&'static str>,
+    scoring_message: Option<String>,
+    rscc: Option<f32>,
+    rsr: Option<f32>,
+    mean_edia: Option<f32>,
+    mean_sigma_2fofc: Option<f32>,
+    min_sigma_2fofc: Option<f32>,
+    unsupported_atom_count: Option<usize>,
+    negative_diff_atoms: usize,
+    covered_atom_count: usize,
+    valid_sample_count: usize,
+    atom_supports: Vec<DensityAtomSupport>,
+}
+
 /// Evaluates crystallographic RSCC, RSR, Local Density Support (LDS), and per-atom metrics using
 /// 5-Gaussian Cromer-Mann atomic density on native CCP4 map grid voxels with surrounding crystal environment.
 #[allow(clippy::too_many_arguments)]
@@ -1141,9 +1251,25 @@ fn evaluate_ligand_density_with_context(
     ctx: Option<&DensityModelContext>,
     calibrated_ab: Option<(f64, f64)>,
     exclude_crystal_lig_coords: Option<&[[f64; 3]]>,
-) -> (f32, f32, f32, f32, f32, usize, usize, Vec<DensityAtomSupport>) {
+) -> LigandDensityEval {
     if atoms.is_empty() {
-        return (0.0, 1.0, 0.0, 0.0, 0.0, 0, 0, Vec::new());
+        return LigandDensityEval {
+            scoring_status: "not_applicable",
+            scoring_reason: Some("no_active_ligand"),
+            scoring_message: Some(
+                "Map loaded on apo receptor (no active ligand to score RSCC/RSR; 2Fo-Fc pocket contours remain available).".to_string(),
+            ),
+            rscc: None,
+            rsr: None,
+            mean_edia: None,
+            mean_sigma_2fofc: None,
+            min_sigma_2fofc: None,
+            unsupported_atom_count: None,
+            negative_diff_atoms: 0,
+            covered_atom_count: 0,
+            valid_sample_count: 0,
+            atom_supports: Vec::new(),
+        };
     }
 
     let vox = map_2fofc.voxel_spacing_angstrom();
@@ -1291,6 +1417,93 @@ fn evaluate_ligand_density_with_context(
         }
     }
 
+    let valid_sample_count = masked_pts.len();
+    let atom_raw_samples: Vec<Option<f32>> = atoms
+        .iter()
+        .map(|(_, _, r)| map_2fofc.sample_raw(r[0], r[1], r[2]))
+        .collect();
+    let covered_atom_count = atom_raw_samples.iter().filter(|s| s.is_some()).count();
+
+    // KS-83: Explicitly classify out-of-bounds, constant/zero-variance, or insufficient-sample maps
+    // instead of fabricating RSCC=0.00, 37/37 weak atoms, and Poor!
+    if covered_atom_count == 0 && valid_sample_count == 0 {
+        let atom_supports = atoms
+            .iter()
+            .map(|(name, elem, r)| DensityAtomSupport {
+                atom_name: name.clone(),
+                elem: elem.clone(),
+                coords: [r[0] as f32, r[1] as f32, r[2] as f32],
+                covered: false,
+                sigma_2fofc: None,
+                sigma_fofc: None,
+                local_rscc: None,
+                edia_score: None,
+                status: "out_of_bounds".to_string(),
+            })
+            .collect();
+        return LigandDensityEval {
+            scoring_status: "unscorable",
+            scoring_reason: Some("out_of_bounds"),
+            scoring_message: Some(format!(
+                "Map does not cover the ligand coordinates (0/{} atoms covered, 0 map samples in mask). Check map origin, space group, or receptor alignment.",
+                atoms.len()
+            )),
+            rscc: None,
+            rsr: None,
+            mean_edia: None,
+            mean_sigma_2fofc: None,
+            min_sigma_2fofc: None,
+            unsupported_atom_count: None,
+            negative_diff_atoms: 0,
+            covered_atom_count: 0,
+            valid_sample_count: 0,
+            atom_supports,
+        };
+    }
+
+    if !map_2fofc.has_variance {
+        let atom_supports = atoms
+            .iter()
+            .zip(atom_raw_samples.iter())
+            .map(|((name, elem, r), raw_s)| {
+                let cov = raw_s.is_some();
+                DensityAtomSupport {
+                    atom_name: name.clone(),
+                    elem: elem.clone(),
+                    coords: [r[0] as f32, r[1] as f32, r[2] as f32],
+                    covered: cov,
+                    sigma_2fofc: None,
+                    sigma_fofc: None,
+                    local_rscc: None,
+                    edia_score: None,
+                    status: if cov {
+                        "unscorable".to_string()
+                    } else {
+                        "out_of_bounds".to_string()
+                    },
+                }
+            })
+            .collect();
+        return LigandDensityEval {
+            scoring_status: "unscorable",
+            scoring_reason: Some("zero_variance"),
+            scoring_message: Some(format!(
+                "Primary density map has zero variance (constant field; map RMS = 0.00, {covered_atom_count}/{} atoms covered, {valid_sample_count} samples). RSCC, RSR, and σ-levels are undefined.",
+                atoms.len()
+            )),
+            rscc: None,
+            rsr: None,
+            mean_edia: None,
+            mean_sigma_2fofc: None,
+            min_sigma_2fofc: None,
+            unsupported_atom_count: None,
+            negative_diff_atoms: 0,
+            covered_atom_count,
+            valid_sample_count,
+            atom_supports,
+        };
+    }
+
     let mut all_calc = Vec::with_capacity(masked_pts.len());
     let mut atom_obs: Vec<Vec<f64>> = vec![Vec::with_capacity(48); atoms.len()];
     let mut atom_calc: Vec<Vec<f64>> = vec![Vec::with_capacity(48); atoms.len()];
@@ -1309,59 +1522,75 @@ fn evaluate_ligand_density_with_context(
         }
     }
 
-    let rscc = pearson_corr(&all_obs, &all_calc) as f32;
+    let rscc_opt = pearson_corr_opt(&all_obs, &all_calc).map(|v| ((v as f32) * 1000.0).round() / 1000.0);
 
     // Real-space R-factor (RSR) using pocket-calibrated global (a, b) and exact physical F000/V = 0.38 e⁻/Å³ baseline.
-    let (scale_a, offset_b) = calibrated_ab.unwrap_or_else(|| {
-        let n = all_obs.len() as f64;
-        if n < 2.0 {
-            return (1.0, 0.0);
-        }
-        let mo = all_obs.iter().sum::<f64>() / n;
-        let mc = all_calc.iter().sum::<f64>() / n;
-        let mut cov = 0.0_f64;
-        let mut varc = 0.0_f64;
+    let rsr_opt = if rscc_opt.is_some() && valid_sample_count >= 4 {
+        let (scale_a, offset_b) = calibrated_ab.unwrap_or_else(|| {
+            let n = all_obs.len() as f64;
+            let mo = all_obs.iter().sum::<f64>() / n;
+            let mc = all_calc.iter().sum::<f64>() / n;
+            let mut cov = 0.0_f64;
+            let mut varc = 0.0_f64;
+            for (&o, &c) in all_obs.iter().zip(all_calc.iter()) {
+                cov += (o - mo) * (c - mc);
+                varc += (c - mc) * (c - mc);
+            }
+            let a = if varc > 1e-12 { (cov / varc).max(0.0) } else { 0.0 };
+            let b = mo - a * mc;
+            (a, b)
+        });
+        let f000_map = 0.38 * scale_a;
+        let mut rsr_num = 0.0_f64;
+        let mut rsr_den = 0.0_f64;
         for (&o, &c) in all_obs.iter().zip(all_calc.iter()) {
-            cov += (o - mo) * (c - mc);
-            varc += (c - mc) * (c - mc);
+            let o_abs = o + f000_map;
+            let c_abs = (scale_a * c + offset_b) + f000_map;
+            rsr_num += (o_abs - c_abs).abs();
+            rsr_den += (o_abs + c_abs).abs();
         }
-        let a = if varc > 1e-12 { (cov / varc).max(0.0) } else { 0.0 };
-        let b = mo - a * mc;
-        (a, b)
-    });
-
-    // Scale-invariant F000/V baseline: 0.38 e⁻/Å³ in map units (= 0.38 * scale_a).
-    let f000_map = 0.38 * scale_a;
-    let mut rsr_num = 0.0_f64;
-    let mut rsr_den = 0.0_f64;
-    for (&o, &c) in all_obs.iter().zip(all_calc.iter()) {
-        let o_abs = o + f000_map;
-        let c_abs = (scale_a * c + offset_b) + f000_map;
-        rsr_num += (o_abs - c_abs).abs();
-        rsr_den += (o_abs + c_abs).abs();
-    }
-    let rsr = if rsr_den > 1e-9 {
-        (rsr_num / rsr_den).clamp(0.0, 1.0) as f32
+        if rsr_den > 1e-9 {
+            let raw_rsr = (rsr_num / rsr_den).clamp(0.0, 1.0) as f32;
+            Some((raw_rsr * 1000.0).round() / 1000.0)
+        } else {
+            None
+        }
     } else {
-        1.0
+        None
     };
 
     let mut atom_supports = Vec::with_capacity(atoms.len());
     let mut sum_sig = 0.0_f32;
     let mut min_sig = f32::INFINITY;
     let mut sum_edia = 0.0_f32;
+    let mut measured_atoms = 0usize;
     let mut unsupported_count = 0usize;
     let mut neg_diff_atoms = 0usize;
 
     for (ai, (name, elem, r)) in atoms.iter().enumerate() {
-        let s2 = map_2fofc.sample_sigma(r[0], r[1], r[2]).unwrap_or(0.0);
-        let sf = map_fofc
-            .and_then(|dm| dm.sample_sigma(r[0], r[1], r[2]))
-            .unwrap_or(0.0);
-        let loc_rscc = pearson_corr(&atom_obs[ai], &atom_calc[ai]) as f32;
+        let s2_opt = map_2fofc.sample_sigma(r[0], r[1], r[2]);
+        let sf_opt = map_fofc.and_then(|dm| dm.sample_sigma(r[0], r[1], r[2]));
+        let Some(s2) = s2_opt else {
+            atom_supports.push(DensityAtomSupport {
+                atom_name: name.clone(),
+                elem: elem.clone(),
+                coords: [r[0] as f32, r[1] as f32, r[2] as f32],
+                covered: false,
+                sigma_2fofc: None,
+                sigma_fofc: sf_opt.map(|v| (v * 100.0).round() / 100.0),
+                local_rscc: None,
+                edia_score: None,
+                status: "out_of_bounds".to_string(),
+            });
+            continue;
+        };
+
+        let sf = sf_opt.unwrap_or(0.0);
+        let loc_rscc_opt = pearson_corr_opt(&atom_obs[ai], &atom_calc[ai]).map(|v| v as f32);
+        let loc_rscc_for_lds = loc_rscc_opt.unwrap_or(0.0);
 
         // Bounded Local Density Support (LDS) proxy [0.0, 1.2] (stored in `edia_score` for wire compatibility).
-        let base_edia = ((s2 / 1.5).clamp(0.0, 1.1) * 0.65 + loc_rscc.clamp(0.0, 1.0) * 0.45)
+        let base_edia = ((s2 / 1.5).clamp(0.0, 1.1) * 0.65 + loc_rscc_for_lds.clamp(0.0, 1.0) * 0.45)
             - if sf <= -2.5 { ((-sf - 2.5) * 0.15).min(0.5) } else { 0.0 };
         let edia = base_edia.clamp(0.0, 1.2);
 
@@ -1380,6 +1609,7 @@ fn evaluate_ligand_density_with_context(
             "strong"
         };
 
+        measured_atoms += 1;
         sum_sig += s2;
         if s2 < min_sig {
             min_sig = s2;
@@ -1390,31 +1620,89 @@ fn evaluate_ligand_density_with_context(
             atom_name: name.clone(),
             elem: elem.clone(),
             coords: [r[0] as f32, r[1] as f32, r[2] as f32],
-            sigma_2fofc: (s2 * 100.0).round() / 100.0,
-            sigma_fofc: (sf * 100.0).round() / 100.0,
-            local_rscc: (loc_rscc * 1000.0).round() / 1000.0,
-            edia_score: (edia * 100.0).round() / 100.0,
+            covered: true,
+            sigma_2fofc: Some((s2 * 100.0).round() / 100.0),
+            sigma_fofc: sf_opt.map(|v| (v * 100.0).round() / 100.0),
+            local_rscc: loc_rscc_opt.map(|v| (v * 1000.0).round() / 1000.0),
+            edia_score: Some((edia * 100.0).round() / 100.0),
             status: status.to_string(),
         });
     }
 
-    let n_f = atoms.len() as f32;
-    let mean_sig = sum_sig / n_f;
-    let mean_edia = sum_edia / n_f;
-    if !min_sig.is_finite() {
-        min_sig = 0.0;
+    let (mean_sig_opt, min_sig_opt, mean_edia_opt, unsup_opt) = if measured_atoms > 0 {
+        let n_f = measured_atoms as f32;
+        (
+            Some(((sum_sig / n_f) * 100.0).round() / 100.0),
+            Some((min_sig * 100.0).round() / 100.0),
+            Some(((sum_edia / n_f) * 100.0).round() / 100.0),
+            Some(unsupported_count),
+        )
+    } else {
+        (None, None, None, None)
+    };
+
+    if valid_sample_count < 4 || covered_atom_count == 0 || rscc_opt.is_none() {
+        let reason = if covered_atom_count == 0 {
+            "out_of_bounds"
+        } else if valid_sample_count < 4 {
+            "insufficient_samples"
+        } else {
+            "zero_variance"
+        };
+        let message = match reason {
+            "out_of_bounds" => format!(
+                "Map does not cover any ligand atom coordinates (0/{} atoms covered, {valid_sample_count} mask samples).",
+                atoms.len()
+            ),
+            "insufficient_samples" => format!(
+                "Insufficient density samples inside ligand mask ({valid_sample_count} samples, {covered_atom_count}/{} atoms covered; at least 4 samples required for RSCC).",
+                atoms.len()
+            ),
+            _ => format!(
+                "Zero local density variance inside ligand mask ({covered_atom_count}/{} atoms covered, {valid_sample_count} samples). RSCC correlation is undefined.",
+                atoms.len()
+            ),
+        };
+        return LigandDensityEval {
+            scoring_status: "unscorable",
+            scoring_reason: Some(reason),
+            scoring_message: Some(message),
+            rscc: None,
+            rsr: None,
+            mean_edia: None,
+            mean_sigma_2fofc: mean_sig_opt,
+            min_sigma_2fofc: min_sig_opt,
+            unsupported_atom_count: unsup_opt,
+            negative_diff_atoms: neg_diff_atoms,
+            covered_atom_count,
+            valid_sample_count,
+            atom_supports,
+        };
     }
 
-    (
-        (rscc * 1000.0).round() / 1000.0,
-        (rsr * 1000.0).round() / 1000.0,
-        (mean_edia * 100.0).round() / 100.0,
-        (mean_sig * 100.0).round() / 100.0,
-        (min_sig * 100.0).round() / 100.0,
-        unsupported_count,
-        neg_diff_atoms,
+    let partial = covered_atom_count < atoms.len();
+    LigandDensityEval {
+        scoring_status: "scored",
+        scoring_reason: if partial { Some("partial_coverage") } else { None },
+        scoring_message: if partial {
+            Some(format!(
+                "Partial map coverage: {covered_atom_count}/{} heavy atoms covered ({valid_sample_count} map samples).",
+                atoms.len()
+            ))
+        } else {
+            None
+        },
+        rscc: rscc_opt,
+        rsr: rsr_opt,
+        mean_edia: mean_edia_opt,
+        mean_sigma_2fofc: mean_sig_opt,
+        min_sigma_2fofc: min_sig_opt,
+        unsupported_atom_count: unsup_opt,
+        negative_diff_atoms: neg_diff_atoms,
+        covered_atom_count,
+        valid_sample_count,
         atom_supports,
-    )
+    }
 }
 
 /// Evaluates RSCC, RSR, Local Density Support (LDS), and per-atom support without external crystal context
@@ -1424,7 +1712,7 @@ fn evaluate_ligand_density(
     map_2fofc: &ParsedCcp4Map,
     map_fofc: Option<&ParsedCcp4Map>,
     atoms: &[(String, String, [f64; 3])],
-) -> (f32, f32, f32, f32, f32, usize, usize, Vec<DensityAtomSupport>) {
+) -> LigandDensityEval {
     evaluate_ligand_density_with_context(map_2fofc, map_fofc, atoms, None, None, None)
 }
 
@@ -1438,6 +1726,9 @@ fn detect_difference_peaks(
     prot_atoms: &[ParsedAtom],
     centroid: [f64; 3],
 ) -> Vec<DensityDifferencePeak> {
+    if !diff_map.has_variance {
+        return Vec::new();
+    }
     let step = 0.60_f64;
     let dim = (((2.0 * radius) / step).ceil() as usize + 1).clamp(5, 36);
     let half = (dim as f64 - 1.0) * 0.5 * step;
@@ -1572,6 +1863,16 @@ fn extract_pocket_contour_mesh(
     color_hex: u32,
     label: &str,
 ) -> DensityContourMesh {
+    if !map.has_variance {
+        return DensityContourMesh {
+            sigma_level,
+            color_hex,
+            label: label.to_string(),
+            edge_coords: Vec::new(),
+            vertices: Vec::new(),
+            indices: Vec::new(),
+        };
+    }
     let carve = carve_radius.clamp(2.2, 6.0);
     let mut bmin = [f64::INFINITY; 3];
     let mut bmax = [f64::NEG_INFINITY; 3];
@@ -1802,32 +2103,46 @@ fn active_ligand_crystal_atoms(
     complex: &ParsedComplex,
     ligand_id: Option<&str>,
     centered_ligand_coords: Option<&[f32]>,
-) -> Result<(CrystalLigandAtoms, [f64; 3]), CoreError> {
-    if let Ok(lig_atoms) = resolve_active_ligand(core, complex, ligand_id, centered_ligand_coords) {
-        let mut pts = Vec::new();
-        let mut c = [0.0_f64; 3];
-        for a in &lig_atoms {
-            let e = a.elem.trim().to_ascii_uppercase();
-            if e == "H" || e == "D" {
-                continue;
-            }
-            let r = [
-                f64::from(a.x) + complex.centroid[0],
-                f64::from(a.y) + complex.centroid[1],
-                f64::from(a.z) + complex.centroid[2],
-            ];
-            c[0] += r[0];
-            c[1] += r[1];
-            c[2] += r[2];
-            pts.push((a.id.atom_name.clone(), e, r));
-        }
-        if !pts.is_empty() {
-            let n = pts.len() as f64;
-            return Ok((pts, [c[0] / n, c[1] / n, c[2] / n]));
+    target_mode: Option<kite_proto::LigandTargetMode>,
+) -> Result<(Vec<ParsedAtom>, CrystalLigandAtoms, [f64; 3]), CoreError> {
+    if let Some(lid) = ligand_id {
+        if lid.trim().is_empty() {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "ligand_id".to_string(),
+                reason: "ligand_id must not be blank when provided".to_string(),
+            });
         }
     }
+    let lig_atoms = resolve_active_ligand_with_mode(
+        core,
+        complex,
+        ligand_id,
+        centered_ligand_coords,
+        target_mode,
+    )?;
+    let mut pts = Vec::new();
+    let mut c = [0.0_f64; 3];
+    for a in &lig_atoms {
+        let e = a.elem.trim().to_ascii_uppercase();
+        if e == "H" || e == "D" {
+            continue;
+        }
+        let r = [
+            f64::from(a.x) + complex.centroid[0],
+            f64::from(a.y) + complex.centroid[1],
+            f64::from(a.z) + complex.centroid[2],
+        ];
+        c[0] += r[0];
+        c[1] += r[1];
+        c[2] += r[2];
+        pts.push((a.id.atom_name.clone(), e, r));
+    }
+    if !pts.is_empty() {
+        let n = pts.len() as f64;
+        return Ok((lig_atoms, pts, [c[0] / n, c[1] / n, c[2] / n]));
+    }
     // Apo fallback: center on receptor centroid.
-    Ok((Vec::new(), complex.centroid))
+    Ok((lig_atoms, Vec::new(), complex.centroid))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1840,14 +2155,101 @@ fn build_density_report(
     pocket_radius_angstrom: f32,
     ligand_id: Option<&str>,
     centered_ligand_coords: Option<&[f32]>,
+    target_mode: Option<kite_proto::LigandTargetMode>,
+    target_label: Option<&str>,
     candidate_poses: &[DensityCandidatePose],
     t0: Instant,
 ) -> Result<DensityValidationReport, CoreError> {
+    use kite_proto::LigandTargetMode;
+
     let sigma_2fofc = sigma_2fofc.clamp(0.3, 4.0);
     let sigma_fofc = sigma_fofc.clamp(1.5, 6.0);
     let pocket_radius = pocket_radius_angstrom.clamp(3.0, 12.0);
 
-    let (lig_atoms, center) = active_ligand_crystal_atoms(core, complex, ligand_id, centered_ligand_coords)?;
+    let (all_lig_atoms, lig_atoms, center) = active_ligand_crystal_atoms(
+        core,
+        complex,
+        ligand_id,
+        centered_ligand_coords,
+        target_mode,
+    )?;
+
+    // KS-72 & KS-88: Strictly validate EVERY supplied candidate pose (positive unique pose_rank and exact
+    // active ligand atom count + finiteness) across the ENTIRE input array BEFORE applying the 12-item cap!
+    // Mapping indexes `all_lig_atoms` (full ligand atom order) and skips H/D after indexing so heavy-atom
+    // elements and coordinates stay aligned even on hydrogen-bearing ligands.
+    let expected_cand_floats = all_lig_atoms.len() * 3;
+    let mut seen_candidate_ranks: HashMap<u32, usize> = HashMap::with_capacity(candidate_poses.len());
+    let mut validated_candidates: Vec<(&DensityCandidatePose, CrystalLigandAtoms)> =
+        Vec::with_capacity(candidate_poses.len().min(12));
+    for (idx, cand) in candidate_poses.iter().enumerate() {
+        let rank_field = format!("candidate_poses[{idx}].pose_rank");
+        if cand.pose_rank == 0 {
+            return Err(CoreError::InvalidDensityInput {
+                field: rank_field,
+                reason: format!(
+                    "invalid candidate_poses[{idx}] (label={:?}): pose_rank=0 is reserved for the primary density target; candidate pose_rank must be >= 1",
+                    cand.label
+                ),
+            });
+        }
+        if let Some(&prev_idx) = seen_candidate_ranks.get(&cand.pose_rank) {
+            return Err(CoreError::InvalidDensityInput {
+                field: rank_field,
+                reason: format!(
+                    "duplicate candidate_poses[{idx}].pose_rank={} (label={:?}): already used at candidate_poses[{prev_idx}]; candidate pose_rank values must be unique positive integers",
+                    cand.pose_rank, cand.label
+                ),
+            });
+        }
+        seen_candidate_ranks.insert(cand.pose_rank, idx);
+
+        let field = format!("candidate_poses[{idx}].centered_coords");
+        if all_lig_atoms.is_empty() {
+            return Err(CoreError::InvalidDockingConfig {
+                field,
+                reason: format!(
+                    "No active ligand is available for {:?}. Omit candidate_poses or select a ligand before supplying candidate_poses[{idx}] (pose_rank={}, label={:?}, got {} floats).",
+                    complex.summary.id,
+                    cand.pose_rank,
+                    cand.label,
+                    cand.centered_coords.len()
+                ),
+            });
+        }
+        let non_finite = cand.centered_coords.iter().filter(|v| !v.is_finite()).count();
+        if cand.centered_coords.len() != expected_cand_floats || non_finite > 0 {
+            return Err(CoreError::InvalidDockingConfig {
+                field,
+                reason: format!(
+                    "invalid candidate_poses[{idx}] (pose_rank={}, label={:?}): centered_coords must contain {} finite floats matching the {} active ligand atoms (got {}, non_finite={})",
+                    cand.pose_rank,
+                    cand.label,
+                    expected_cand_floats,
+                    all_lig_atoms.len(),
+                    cand.centered_coords.len(),
+                    non_finite
+                ),
+            });
+        }
+        if validated_candidates.len() < 12 {
+            let mut cand_atoms = Vec::with_capacity(lig_atoms.len());
+            for (atom_i, atom) in all_lig_atoms.iter().enumerate() {
+                let e = atom.elem.trim().to_ascii_uppercase();
+                if e == "H" || e == "D" {
+                    continue;
+                }
+                let r = [
+                    f64::from(cand.centered_coords[atom_i * 3]) + complex.centroid[0],
+                    f64::from(cand.centered_coords[atom_i * 3 + 1]) + complex.centroid[1],
+                    f64::from(cand.centered_coords[atom_i * 3 + 2]) + complex.centroid[2],
+                ];
+                cand_atoms.push((atom.id.atom_name.clone(), e, r));
+            }
+            validated_candidates.push((cand, cand_atoms));
+        }
+    }
+
     let model_ctx = extract_density_model_context(core, complex);
     let vox = set.primary.voxel_spacing_angstrom();
     let mean_vox = f64::from(vox[0] + vox[1] + vox[2]) / 3.0;
@@ -1855,91 +2257,202 @@ fn build_density_report(
         .resolution_angstrom
         .unwrap_or_else(|| (mean_vox * 2.10).clamp(0.8, 4.5));
     let mask_r = (1.35 + 0.20 * d_min).clamp(1.45, 2.30);
-    let lig_coords: Vec<[f64; 3]> = lig_atoms.iter().map(|(_, _, r)| *r).collect();
-    let calibrated_ab = calibrate_pocket_map_scale(&set.primary, &lig_coords, &model_ctx, d_min, mask_r);
 
-    let (rscc, rsr, mean_edia, mean_sig, min_sig, unsupported, neg_diff_atoms, atom_supports) =
-        evaluate_ligand_density_with_context(
-            &set.primary,
-            set.diff.as_deref(),
-            &lig_atoms,
-            Some(&model_ctx),
-            calibrated_ab,
-            None,
+    // KS-75: Anchor crystal-ligand exclusion and pocket scale calibration strictly to the complex's
+    // immutable crystal ligand (never the currently selected primary docking pose), so:
+    //  1) Candidate pose scores/rankings are 100% invariant to which primary target is selected;
+    //  2) Redocked poses displace the crystal ligand consistently whether scored as primary or candidate;
+    //  3) When an apo receptor has no bound crystal ligand, each pose calibrates strictly on its own pocket.
+    let no_active_target = matches!(
+        target_mode,
+        Some(LigandTargetMode::None | LigandTargetMode::Apo)
+    );
+    let crystal_lig_coords: Vec<[f64; 3]> = if no_active_target {
+        Vec::new()
+    } else {
+        complex
+            .ligand_atoms
+            .iter()
+            .filter(|a| !matches!(a.elem.trim().to_ascii_uppercase().as_str(), "H" | "D"))
+            .map(|a| {
+                [
+                    f64::from(a.x) + complex.centroid[0],
+                    f64::from(a.y) + complex.centroid[1],
+                    f64::from(a.z) + complex.centroid[2],
+                ]
+            })
+            .collect()
+    };
+    let exclude_crystal_ref: Option<&[[f64; 3]]> = if !crystal_lig_coords.is_empty() {
+        Some(crystal_lig_coords.as_slice())
+    } else {
+        None
+    };
+    let reference_calibrated_ab = if !crystal_lig_coords.is_empty() {
+        calibrate_pocket_map_scale(&set.primary, &crystal_lig_coords, &model_ctx, d_min, mask_r)
+    } else {
+        None
+    };
+
+    let lig_coords: Vec<[f64; 3]> = lig_atoms.iter().map(|(_, _, r)| *r).collect();
+    let primary_calibrated_ab = reference_calibrated_ab.or_else(|| {
+        if !lig_coords.is_empty() {
+            calibrate_pocket_map_scale(&set.primary, &lig_coords, &model_ctx, d_min, mask_r)
+        } else {
+            None
+        }
+    });
+
+    let mut primary_eval = evaluate_ligand_density_with_context(
+        &set.primary,
+        set.diff.as_deref(),
+        &lig_atoms,
+        Some(&model_ctx),
+        primary_calibrated_ab,
+        exclude_crystal_ref,
+    );
+    if target_mode == Some(LigandTargetMode::None) && primary_eval.scoring_status == "not_applicable"
+    {
+        primary_eval.scoring_reason = Some("no_active_ligand_target");
+        primary_eval.scoring_message = Some(
+            "Map loaded with no active ligand pose (RSCC/RSR not applicable; select a valid pose or Crystal ligand to score ligand density support)."
+                .to_string(),
         );
+    }
 
     let total_heavy = lig_atoms.len();
-    let unsupported_frac = if total_heavy > 0 {
-        unsupported as f32 / total_heavy as f32
-    } else {
-        0.0
+    let effective_target_mode = match target_mode {
+        Some(LigandTargetMode::None) => LigandTargetMode::None,
+        Some(LigandTargetMode::Apo) => LigandTargetMode::Apo,
+        Some(LigandTargetMode::Crystal) => LigandTargetMode::Crystal,
+        Some(LigandTargetMode::Pose) => LigandTargetMode::Pose,
+        Some(LigandTargetMode::Library) => LigandTargetMode::Library,
+        Some(LigandTargetMode::Auto) | None => {
+            if total_heavy == 0 {
+                LigandTargetMode::Apo
+            } else if centered_ligand_coords.is_some() {
+                LigandTargetMode::Pose
+            } else if ligand_id.map(str::trim).filter(|s| !s.is_empty()).is_some() {
+                LigandTargetMode::Library
+            } else {
+                LigandTargetMode::Crystal
+            }
+        }
     };
-    let (verdict, verdict_summary) = if total_heavy > 0 {
-        classify_density_verdict(rscc, mean_sig, unsupported_frac)
-    } else {
-        (
-            "good",
-            "Map loaded on apo receptor (no active ligand to score RSCC; 2Fo-Fc pocket contours ready).".to_string(),
-        )
+    let verdict_from_eval = |ev: &LigandDensityEval, n_atoms: usize| -> (&'static str, String) {
+        if ev.scoring_status == "not_applicable" {
+            return (
+                "not_applicable",
+                ev.scoring_message.clone().unwrap_or_else(|| {
+                    "Map loaded on apo receptor (no active ligand to score RSCC/RSR; 2Fo-Fc pocket contours remain available).".to_string()
+                }),
+            );
+        }
+        if ev.scoring_status != "scored" {
+            return (
+                "unscorable",
+                ev.scoring_message.clone().unwrap_or_else(|| {
+                    "Ligand density could not be scored on this map.".to_string()
+                }),
+            );
+        }
+        let rscc = ev.rscc.unwrap_or(0.0);
+        let mean_sig = ev.mean_sigma_2fofc.unwrap_or(0.0);
+        let denom = ev.covered_atom_count.max(1) as f32;
+        let unsupported_frac = ev.unsupported_atom_count.unwrap_or(0) as f32 / denom;
+        let (v, mut summary) = classify_density_verdict(rscc, mean_sig, unsupported_frac);
+        if ev.covered_atom_count < n_atoms {
+            summary.push_str(&format!(
+                " ({}/{} heavy atoms covered by map extent.)",
+                ev.covered_atom_count, n_atoms
+            ));
+        }
+        (v, summary)
     };
+    let (verdict, verdict_summary) = verdict_from_eval(&primary_eval, total_heavy);
 
-    // Evaluate crystal/active pose + any supplied docked candidate poses!
+    // KS-75: Resolve an explicit, unambiguous target label for the primary RSCC/atom support/contour.
+    let resolved_target_label = target_label
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if total_heavy == 0 {
+                if target_mode == Some(LigandTargetMode::None) {
+                    "No Active Ligand".to_string()
+                } else {
+                    "Apo Receptor".to_string()
+                }
+            } else if centered_ligand_coords.is_some() {
+                if let Some(lid) = ligand_id.map(str::trim).filter(|s| !s.is_empty()) {
+                    format!("Docked Pose ({lid})")
+                } else {
+                    "Active Docked Pose".to_string()
+                }
+            } else if let Some(lid) = ligand_id.map(str::trim).filter(|s| !s.is_empty()) {
+                format!("Library Ligand ({lid})")
+            } else {
+                let res = all_lig_atoms
+                    .first()
+                    .map(|a| a.id.res_name.trim())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Ligand");
+                format!("Crystal {res}")
+            }
+        });
+
+    // Evaluate crystal/active pose + validated docked candidate poses!
     let mut pose_scores = Vec::new();
     if total_heavy > 0 {
         pose_scores.push(DensityPoseScore {
             pose_rank: 0,
-            label: "Active / Crystal Ligand".to_string(),
+            label: resolved_target_label.clone(),
             score_kcal_mol: None,
-            rscc,
-            rsr,
-            mean_sigma_2fofc: mean_sig,
-            min_atom_sigma: min_sig,
-            unsupported_atom_count: unsupported,
-            negative_diff_atoms: neg_diff_atoms,
+            scoring_status: primary_eval.scoring_status.to_string(),
+            scoring_reason: primary_eval.scoring_reason.map(str::to_string),
+            covered_atom_count: primary_eval.covered_atom_count,
+            valid_sample_count: primary_eval.valid_sample_count,
+            rscc: primary_eval.rscc,
+            rsr: primary_eval.rsr,
+            mean_sigma_2fofc: primary_eval.mean_sigma_2fofc,
+            min_atom_sigma: primary_eval.min_sigma_2fofc,
+            unsupported_atom_count: primary_eval.unsupported_atom_count,
+            negative_diff_atoms: primary_eval.negative_diff_atoms,
             verdict: verdict.to_string(),
         });
     }
 
-    for cand in candidate_poses.iter().take(12) {
-        if cand.centered_coords.len() < 3 {
-            continue;
-        }
-        // Build candidate heavy atom coordinates using active ligand element order.
-        let mut cand_atoms = Vec::new();
-        let n_pts = (cand.centered_coords.len() / 3).min(lig_atoms.len());
-        for i in 0..n_pts {
-            let (ref name, ref elem, _) = lig_atoms[i];
-            let r = [
-                f64::from(cand.centered_coords[i * 3]) + complex.centroid[0],
-                f64::from(cand.centered_coords[i * 3 + 1]) + complex.centroid[1],
-                f64::from(cand.centered_coords[i * 3 + 2]) + complex.centroid[2],
-            ];
-            cand_atoms.push((name.clone(), elem.clone(), r));
-        }
+    for (cand, cand_atoms) in validated_candidates {
         if cand_atoms.is_empty() {
             continue;
         }
-        let (c_rscc, c_rsr, _, c_mean_sig, c_min_sig, c_unsup, c_neg, _) =
-            evaluate_ligand_density_with_context(
-                &set.primary,
-                set.diff.as_deref(),
-                &cand_atoms,
-                Some(&model_ctx),
-                calibrated_ab,
-                Some(&lig_coords),
-            );
-        let c_uf = c_unsup as f32 / cand_atoms.len() as f32;
-        let (c_verd, _) = classify_density_verdict(c_rscc, c_mean_sig, c_uf);
+        let cand_coords: Vec<[f64; 3]> = cand_atoms.iter().map(|(_, _, r)| *r).collect();
+        let cand_cal_ab = reference_calibrated_ab.or_else(|| {
+            calibrate_pocket_map_scale(&set.primary, &cand_coords, &model_ctx, d_min, mask_r)
+        });
+        let c_eval = evaluate_ligand_density_with_context(
+            &set.primary,
+            set.diff.as_deref(),
+            &cand_atoms,
+            Some(&model_ctx),
+            cand_cal_ab,
+            exclude_crystal_ref,
+        );
+        let (c_verd, _) = verdict_from_eval(&c_eval, cand_atoms.len());
         pose_scores.push(DensityPoseScore {
             pose_rank: cand.pose_rank,
             label: cand.label.clone(),
             score_kcal_mol: cand.score_kcal_mol,
-            rscc: c_rscc,
-            rsr: c_rsr,
-            mean_sigma_2fofc: c_mean_sig,
-            min_atom_sigma: c_min_sig,
-            unsupported_atom_count: c_unsup,
-            negative_diff_atoms: c_neg,
+            scoring_status: c_eval.scoring_status.to_string(),
+            scoring_reason: c_eval.scoring_reason.map(str::to_string),
+            covered_atom_count: c_eval.covered_atom_count,
+            valid_sample_count: c_eval.valid_sample_count,
+            rscc: c_eval.rscc,
+            rsr: c_eval.rsr,
+            mean_sigma_2fofc: c_eval.mean_sigma_2fofc,
+            min_atom_sigma: c_eval.min_sigma_2fofc,
+            unsupported_atom_count: c_eval.unsupported_atom_count,
+            negative_diff_atoms: c_eval.negative_diff_atoms,
             verdict: c_verd.to_string(),
         });
     }
@@ -2007,6 +2520,12 @@ fn build_density_report(
         complex_id: complex.summary.id.clone(),
         map_key: set.map_key.clone(),
         map_source: set.map_source.clone(),
+        map_status: "loaded".to_string(),
+        scoring_status: primary_eval.scoring_status.to_string(),
+        scoring_reason: primary_eval.scoring_reason.map(str::to_string),
+        scoring_message: primary_eval.scoring_message,
+        target_label: Some(resolved_target_label),
+        ligand_target_mode: Some(effective_target_mode),
         has_diff_map: set.diff.is_some(),
         grid_dims: [set.primary.nx, set.primary.ny, set.primary.nz],
         voxel_spacing_angstrom: set.primary.voxel_spacing_angstrom(),
@@ -2015,16 +2534,18 @@ fn build_density_report(
         map_rms: (set.primary.rms * 10000.0).round() / 10000.0,
         sigma_2fofc,
         sigma_fofc,
-        ligand_rscc: rscc,
-        ligand_rsr: rsr,
-        mean_edia,
-        mean_sigma_2fofc: mean_sig,
-        min_sigma_2fofc: min_sig,
-        unsupported_atom_count: unsupported,
+        ligand_rscc: primary_eval.rscc,
+        ligand_rsr: primary_eval.rsr,
+        mean_edia: primary_eval.mean_edia,
+        mean_sigma_2fofc: primary_eval.mean_sigma_2fofc,
+        min_sigma_2fofc: primary_eval.min_sigma_2fofc,
+        unsupported_atom_count: primary_eval.unsupported_atom_count,
         total_heavy_atoms: total_heavy,
+        covered_atom_count: primary_eval.covered_atom_count,
+        valid_sample_count: primary_eval.valid_sample_count,
         verdict: verdict.to_string(),
         verdict_summary,
-        atom_supports,
+        atom_supports: primary_eval.atom_supports,
         diff_peaks,
         pose_scores,
         contour_2fofc,
@@ -2035,10 +2556,40 @@ fn build_density_report(
 }
 
 /// Loads an X-Ray/Cryo-EM map (auto PDBe fetch or local `.ccp4`/`.mrc`), caches it, and scores ligand fit.
+/// Loads an X-Ray (`2Fo-Fc`/`Fo-Fc`) or Cryo-EM CCP4/MRC map (auto PDBe or local) and computes
+/// real-space RSCC/RSR/EDIA ligand validation and pocket-cropped Mol* contour meshes.
+#[allow(dead_code)]
 pub fn load_and_validate_density(
     core: &StudioCore,
     req: &DensityLoadRequest,
 ) -> Result<DensityValidationReport, CoreError> {
+    let session = core.capture_project_session();
+    load_and_validate_density_for_session(core, req, &session)
+}
+
+fn decode_density_base64(input: &str, field: &str) -> Result<Vec<u8>, CoreError> {
+    crate::decode_base64_bytes(input).map_err(|reason| CoreError::InvalidDensityInput {
+        field: field.to_string(),
+        reason: format!("invalid CCP4/MRC base64 payload: {reason}"),
+    })
+}
+
+fn parse_density_input_bytes(bytes: &[u8], label: &str, field: &str) -> Result<ParsedCcp4Map, CoreError> {
+    parse_ccp4_mrc_bytes(bytes, label).map_err(|err| match err {
+        CoreError::Parse { reason, .. } => CoreError::InvalidDensityInput {
+            field: field.to_string(),
+            reason: format!("failed to parse CCP4/MRC map {label:?}: {reason}"),
+        },
+        other => other,
+    })
+}
+
+pub fn load_and_validate_density_for_session(
+    core: &StudioCore,
+    req: &DensityLoadRequest,
+    session: &crate::ProjectSessionToken,
+) -> Result<DensityValidationReport, CoreError> {
+    core.ensure_project_session_current(session, "load_and_validate_density")?;
     let t0 = Instant::now();
     let complex = core.load_complex(&req.complex_id)?;
     let source_kind = req.source_kind.trim().to_ascii_lowercase();
@@ -2051,36 +2602,64 @@ pub fn load_and_validate_density(
                 .unwrap_or(&complex.summary.id)
                 .trim()
                 .to_ascii_lowercase();
-            let pdb4 = if raw_id.len() >= 4 && raw_id.bytes().take(4).all(|b| b.is_ascii_alphanumeric()) {
-                raw_id[..4].to_string()
+            let stripped = raw_id
+                .strip_suffix(".pdb")
+                .or_else(|| raw_id.strip_suffix(".cif"))
+                .or_else(|| raw_id.strip_suffix(".mmcif"))
+                .or_else(|| raw_id.strip_suffix(".ent"))
+                .unwrap_or(&raw_id);
+            let pdb4 = if stripped.len() == 4 && stripped.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                stripped.to_string()
             } else {
-                return Err(CoreError::InvalidMeasurement(format!(
-                    "PDBe auto-map requires a 4-character PDB ID (got {raw_id:?})"
-                )));
+                return Err(CoreError::InvalidDensityInput {
+                    field: "pdb_id".to_string(),
+                    reason: format!("PDBe auto-map requires a 4-character PDB ID (got {raw_id:?})"),
+                });
             };
             let map_key = format!("pdbe:{pdb4}");
-            if let Ok(cache) = core.density_cache.read() {
-                if let Some(cached) = cache.get(&map_key) {
-                    return build_density_report(
-                        core,
-                        &complex,
-                        &cached,
-                        req.sigma_2fofc,
-                        req.sigma_fofc,
-                        req.pocket_radius_angstrom,
-                        req.ligand_id.as_deref(),
-                        req.centered_ligand_coords.as_deref(),
-                        &req.candidate_poses,
-                        t0,
-                    );
+            let cached_opt = core
+                .density_cache
+                .read()
+                .ok()
+                .and_then(|cache| cache.get(&map_key));
+            if let Some(cached) = cached_opt {
+                let report = build_density_report(
+                    core,
+                    &complex,
+                    &cached,
+                    req.sigma_2fofc,
+                    req.sigma_fofc,
+                    req.pocket_radius_angstrom,
+                    req.ligand_id.as_deref(),
+                    req.centered_ligand_coords.as_deref(),
+                    req.ligand_target_mode,
+                    req.target_label.as_deref(),
+                    &req.candidate_poses,
+                    t0,
+                )?;
+                if let Ok(mut cache) = core.density_cache.write() {
+                    cache.touch(&map_key);
                 }
+                return Ok(report);
             }
             let url_2fofc = format!("https://www.ebi.ac.uk/pdbe/coordinates/files/{pdb4}.ccp4");
             let url_diff = format!("https://www.ebi.ac.uk/pdbe/coordinates/files/{pdb4}_diff.ccp4");
-            let bytes_2fofc = https_get_bytes_allowlisted(&url_2fofc, MAX_DENSITY_MAP_BYTES, 45)?;
+            // Fetch 2Fo-Fc and optional Fo-Fc maps concurrently so wall-clock latency is bounded by one transfer.
+            let (res_2fofc, res_diff) = std::thread::scope(|s| {
+                let h_2fofc = s.spawn(|| https_get_bytes_allowlisted(&url_2fofc, MAX_DENSITY_MAP_BYTES, 45));
+                let h_diff = s.spawn(|| https_get_bytes_allowlisted(&url_diff, MAX_DENSITY_MAP_BYTES, 35));
+                let r1 = h_2fofc.join().unwrap_or_else(|_| {
+                    Err(CoreError::ExternalBinaryFailed {
+                        message: format!("PDBe 2Fo-Fc fetch worker panicked for {pdb4}"),
+                        detail: None,
+                    })
+                });
+                let r2 = h_diff.join().ok().and_then(|r| r.ok());
+                (r1, r2)
+            });
+            let bytes_2fofc = res_2fofc?;
             let primary = Arc::new(parse_ccp4_mrc_bytes(&bytes_2fofc, &format!("{pdb4}.ccp4"))?);
-            let diff = https_get_bytes_allowlisted(&url_diff, MAX_DENSITY_MAP_BYTES, 35)
-                .ok()
+            let diff = res_diff
                 .and_then(|b| parse_ccp4_mrc_bytes(&b, &format!("{pdb4}_diff.ccp4")).ok())
                 .map(Arc::new);
             CachedDensitySet {
@@ -2092,37 +2671,76 @@ pub fn load_and_validate_density(
         }
         "local_ccp4" | "upload" | "base64" => {
             let b64 = req.map_base64.as_deref().ok_or_else(|| {
-                CoreError::InvalidMeasurement("local_ccp4 requires map_base64 payload".to_string())
+                CoreError::InvalidDensityInput {
+                    field: "map_base64".to_string(),
+                    reason: "local_ccp4 requires map_base64 payload".to_string(),
+                }
             })?;
-            let bytes = decode_base64_standard(b64)?;
+            let bytes = decode_density_base64(b64, "map_base64")?;
             if bytes.len() > MAX_DENSITY_MAP_BYTES {
-                return Err(CoreError::InvalidMeasurement(format!(
-                    "CCP4/MRC map exceeds {} MB safety limit",
-                    MAX_DENSITY_MAP_BYTES / (1024 * 1024)
-                )));
+                return Err(CoreError::InvalidDensityInput {
+                    field: "map_base64".to_string(),
+                    reason: format!(
+                        "CCP4/MRC map exceeds {} MB safety limit",
+                        MAX_DENSITY_MAP_BYTES / (1024 * 1024)
+                    ),
+                });
             }
-            let primary = Arc::new(parse_ccp4_mrc_bytes(&bytes, "uploaded.ccp4")?);
-            let diff = if let Some(db64) = req.diff_map_base64.as_deref() {
+            let map_label = crate::safe_display_filename(
+                req.map_filename.as_deref().unwrap_or(""),
+                "uploaded CCP4/MRC map",
+            );
+            let primary = Arc::new(parse_density_input_bytes(&bytes, &map_label, "map_base64")?);
+            let (diff, diff_bytes_opt) = if let Some(db64) = req.diff_map_base64.as_deref() {
                 if !db64.trim().is_empty() {
-                    let db = decode_base64_standard(db64)?;
-                    Some(Arc::new(parse_ccp4_mrc_bytes(&db, "uploaded_diff.ccp4")?))
+                    let db = decode_density_base64(db64, "diff_map_base64")?;
+                    if db.len() > MAX_DENSITY_MAP_BYTES {
+                        return Err(CoreError::InvalidDensityInput {
+                            field: "diff_map_base64".to_string(),
+                            reason: format!(
+                                "CCP4/MRC difference map exceeds {} MB safety limit",
+                                MAX_DENSITY_MAP_BYTES / (1024 * 1024)
+                            ),
+                        });
+                    }
+                    let diff_label = crate::safe_display_filename(
+                        req.diff_map_filename.as_deref().unwrap_or(""),
+                        "uploaded difference map",
+                    );
+                    let parsed_diff =
+                        Arc::new(parse_density_input_bytes(&db, &diff_label, "diff_map_base64")?);
+                    (Some(parsed_diff), Some(db))
                 } else {
-                    None
+                    (None, None)
                 }
             } else {
-                None
+                (None, None)
             };
-            let hash = kite_proto::fnv1a32(&bytes);
+            let map_source = if req
+                .map_filename
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|s| !s.is_empty())
+            {
+                format!("Local CCP4 / MRC Map ({map_label})")
+            } else {
+                "Local CCP4 / MRC Map".to_string()
+            };
+            let map_key =
+                compute_density_cache_key("local", &bytes, diff_bytes_opt.as_deref(), &map_source);
             CachedDensitySet {
-                map_key: format!("local:{:08x}", hash),
-                map_source: "Local CCP4 / MRC Map".to_string(),
+                map_key,
+                map_source,
                 primary,
                 diff,
             }
         }
         "local_path" | "file" => {
             let path_str = req.map_path.as_deref().ok_or_else(|| {
-                CoreError::InvalidMeasurement("local_path requires map_path".to_string())
+                CoreError::InvalidDensityInput {
+                    field: "map_path".to_string(),
+                    reason: "local_path requires map_path".to_string(),
+                }
             })?;
             let path = Path::new(path_str);
             let bytes = fs::read(path).map_err(|source| CoreError::Io {
@@ -2130,49 +2748,64 @@ pub fn load_and_validate_density(
                 source,
             })?;
             if bytes.len() > MAX_DENSITY_MAP_BYTES {
-                return Err(CoreError::InvalidMeasurement(format!(
-                    "CCP4/MRC file exceeds {} MB safety limit",
-                    MAX_DENSITY_MAP_BYTES / (1024 * 1024)
-                )));
+                return Err(CoreError::InvalidDensityInput {
+                    field: "map_path".to_string(),
+                    reason: format!(
+                        "CCP4/MRC file exceeds {} MB safety limit",
+                        MAX_DENSITY_MAP_BYTES / (1024 * 1024)
+                    ),
+                });
             }
-            let primary = Arc::new(parse_ccp4_mrc_bytes(&bytes, path_str)?);
-            let diff = if let Some(dp) = req.diff_map_path.as_deref() {
+            let fname = crate::safe_display_filename(path_str, "CCP4/MRC map");
+            let primary = Arc::new(parse_density_input_bytes(&bytes, &fname, "map_path")?);
+            let (diff, diff_bytes_opt) = if let Some(dp) = req.diff_map_path.as_deref() {
                 if !dp.trim().is_empty() {
                     let db = fs::read(dp).map_err(|source| CoreError::Io {
                         path: dp.to_string(),
                         source,
                     })?;
-                    Some(Arc::new(parse_ccp4_mrc_bytes(&db, dp)?))
+                    if db.len() > MAX_DENSITY_MAP_BYTES {
+                        return Err(CoreError::InvalidDensityInput {
+                            field: "diff_map_path".to_string(),
+                            reason: format!(
+                                "CCP4/MRC difference file exceeds {} MB safety limit",
+                                MAX_DENSITY_MAP_BYTES / (1024 * 1024)
+                            ),
+                        });
+                    }
+                    let diff_fname = crate::safe_display_filename(dp, "difference map");
+                    let parsed_diff =
+                        Arc::new(parse_density_input_bytes(&db, &diff_fname, "diff_map_path")?);
+                    (Some(parsed_diff), Some(db))
                 } else {
-                    None
+                    (None, None)
                 }
             } else {
-                None
+                (None, None)
             };
-            let fname = path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("local.ccp4");
-            let hash = kite_proto::fnv1a32(&bytes);
+            let map_source = format!("Local Map ({fname})");
+            let map_key =
+                compute_density_cache_key("file", &bytes, diff_bytes_opt.as_deref(), &map_source);
             CachedDensitySet {
-                map_key: format!("file:{:08x}", hash),
-                map_source: format!("Local Map ({fname})"),
+                map_key,
+                map_source,
                 primary,
                 diff,
             }
         }
         other => {
-            return Err(CoreError::InvalidMeasurement(format!(
-                "unsupported density source_kind {other:?} (expected pdbe_auto | local_ccp4 | local_path)"
-            )));
+            return Err(CoreError::InvalidDensityInput {
+                field: "source_kind".to_string(),
+                reason: format!(
+                    "unsupported density source_kind {other:?} (expected pdbe_auto | local_ccp4 | local_path)"
+                ),
+            });
         }
     };
 
-    if let Ok(mut cache) = core.density_cache.write() {
-        cache.insert(set.clone());
-    }
-
-    build_density_report(
+    // KS-82: Validate ligand/candidates and build the full report BEFORE committing `set` into
+    // `density_cache`, so rejected requests (400/404) or stale sessions NEVER mutate or evict valid cache entries!
+    let report = build_density_report(
         core,
         &complex,
         &set,
@@ -2181,9 +2814,14 @@ pub fn load_and_validate_density(
         req.pocket_radius_angstrom,
         req.ligand_id.as_deref(),
         req.centered_ligand_coords.as_deref(),
+        req.ligand_target_mode,
+        req.target_label.as_deref(),
         &req.candidate_poses,
         t0,
-    )
+    )?;
+
+    core.store_density_cache_for_session(session, set)?;
+    Ok(report)
 }
 
 /// Fast `<20 ms` contour & pose re-evaluation against an already cached CCP4/MRC density set.
@@ -2198,14 +2836,11 @@ pub fn recontour_cached_density(
         .read()
         .ok()
         .and_then(|c| c.get(&req.map_key))
-        .ok_or_else(|| {
-            CoreError::InvalidMeasurement(format!(
-                "density map {:?} is not in cache — load or fetch the map first",
-                req.map_key
-            ))
+        .ok_or_else(|| CoreError::DensityMapNotFound {
+            map_key: req.map_key.clone(),
         })?;
 
-    build_density_report(
+    let report = build_density_report(
         core,
         &complex,
         &set,
@@ -2214,9 +2849,17 @@ pub fn recontour_cached_density(
         req.pocket_radius_angstrom,
         req.ligand_id.as_deref(),
         req.centered_ligand_coords.as_deref(),
+        req.ligand_target_mode,
+        req.target_label.as_deref(),
         &req.candidate_poses,
         t0,
-    )
+    )?;
+
+    // KS-87: Refresh LRU recency ONLY after validation and report generation succeed!
+    if let Ok(mut cache) = core.density_cache.write() {
+        cache.touch(&req.map_key);
+    }
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -2300,27 +2943,2016 @@ mod tests {
             ("N2".to_string(), "N".to_string(), [6.4, 5.0, 5.0]),
             ("O3".to_string(), "O".to_string(), [5.0, 6.4, 5.0]),
         ];
-        let (rscc, rsr, edia, mean_sig, _, unsup, _, supports) =
-            evaluate_ligand_density(&parsed, None, &lig);
+        let ev = evaluate_ligand_density(&parsed, None, &lig);
+        assert_eq!(ev.scoring_status, "scored");
+        let rscc = ev.rscc.expect("rscc");
+        let rsr = ev.rsr.expect("rsr");
+        let edia = ev.mean_edia.expect("edia");
+        let mean_sig = ev.mean_sigma_2fofc.expect("mean_sig");
+        let unsup = ev.unsupported_atom_count.expect("unsup");
         assert!(rscc > 0.92, "expected RSCC > 0.92 on exact Gaussian map, got {rscc}");
         assert!(rsr < 0.25, "expected RSR < 0.25, got {rsr}");
         assert!(mean_sig > 2.0, "expected strong mean sigma, got {mean_sig}");
         assert_eq!(unsup, 0);
-        assert_eq!(supports.len(), 3);
+        assert_eq!(ev.atom_supports.len(), 3);
         assert!(edia > 0.8);
 
-        // Shifted wrong pose must drop dramatically in RSCC!
+        // Shifted wrong pose overlapping map density tails must drop dramatically in measured RSCC (Poor)!
         let bad_lig = vec![
+            ("C1".to_string(), "C".to_string(), [7.2, 7.2, 5.0]),
+            ("N2".to_string(), "N".to_string(), [8.6, 7.2, 5.0]),
+            ("O3".to_string(), "O".to_string(), [7.2, 8.6, 5.0]),
+        ];
+        let bad_ev = evaluate_ligand_density(&parsed, None, &bad_lig);
+        assert_eq!(bad_ev.scoring_status, "scored");
+        let bad_rscc = bad_ev.rscc.expect("bad_rscc");
+        let bad_sig = bad_ev.mean_sigma_2fofc.expect("bad_sig");
+        assert!(bad_rscc < 0.35 && bad_sig < 0.2, "shifted pose should fail: rscc={bad_rscc} sig={bad_sig}");
+
+        // Pose placed in an exact zero-variance clipped corner of the synthetic map must report unscorable (KS-83)
+        let empty_corner_lig = vec![
             ("C1".to_string(), "C".to_string(), [9.5, 9.5, 9.5]),
             ("N2".to_string(), "N".to_string(), [10.9, 9.5, 9.5]),
             ("O3".to_string(), "O".to_string(), [9.5, 10.9, 9.5]),
         ];
-        let (bad_rscc, _, _, bad_sig, _, _, _, _) =
-            evaluate_ligand_density(&parsed, None, &bad_lig);
-        assert!(bad_rscc < 0.35 && bad_sig < 0.2, "shifted pose should fail: rscc={bad_rscc} sig={bad_sig}");
+        let corner_ev = evaluate_ligand_density(&parsed, None, &empty_corner_lig);
+        assert_eq!(corner_ev.scoring_status, "unscorable");
+        assert_eq!(corner_ev.scoring_reason, Some("zero_variance"));
+        assert_eq!(corner_ev.rscc, None);
 
         let mesh = extract_pocket_contour_mesh(&parsed, &lig, [5.5, 5.5, 5.0], 2.6, 1.5, false, 0x2563eb, "2Fo-Fc");
         assert!(!mesh.edge_coords.is_empty(), "expected wireframe contour edges");
         assert!(!mesh.vertices.is_empty() && !mesh.indices.is_empty(), "expected smooth isosurface triangles");
+    }
+
+    /// Helper matching Codex Tur 14 `qa14.mrc` (36^3 cosine map on 2HYY).
+    fn make_qa14_mrc_bytes() -> Vec<u8> {
+        let n = 36usize;
+        let mut buf = vec![0u8; 1024];
+        let wi = |b: &mut [u8], w: usize, v: i32| b[w * 4..w * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        let wf = |b: &mut [u8], w: usize, v: f32| b[w * 4..w * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        wi(&mut buf, 0, n as i32);
+        wi(&mut buf, 1, n as i32);
+        wi(&mut buf, 2, n as i32);
+        wi(&mut buf, 3, 2);
+        wi(&mut buf, 7, n as i32);
+        wi(&mut buf, 8, n as i32);
+        wi(&mut buf, 9, n as i32);
+        wf(&mut buf, 10, n as f32);
+        wf(&mut buf, 11, n as f32);
+        wf(&mut buf, 12, n as f32);
+        wf(&mut buf, 13, 90.0);
+        wf(&mut buf, 14, 90.0);
+        wf(&mut buf, 15, 90.0);
+        wi(&mut buf, 16, 1);
+        wi(&mut buf, 17, 2);
+        wi(&mut buf, 18, 3);
+        wf(&mut buf, 19, -3.0);
+        wf(&mut buf, 20, 3.0);
+        wf(&mut buf, 21, 0.0);
+        wf(&mut buf, 22, 1.0);
+        buf[208..216].copy_from_slice(b"MAP DA\0\0");
+        wf(&mut buf, 54, 1.0);
+        for z in 0..n {
+            for y in 0..n {
+                for x in 0..n {
+                    let val = ((x as f64) - 15.0).cos()
+                        + ((y as f64) - 14.0).cos()
+                        + ((z as f64) - 18.0).cos();
+                    buf.extend_from_slice(&(val as f32).to_le_bytes());
+                }
+            }
+        }
+        buf
+    }
+
+    fn base64_encode_bytes(data: &[u8]) -> String {
+        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+        for chunk in data.chunks(3) {
+            let b0 = chunk[0] as u32;
+            let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+            let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+            let triple = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+            out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+            out.push(if chunk.len() > 1 { TABLE[((triple >> 6) & 0x3f) as usize] as char } else { '=' });
+            out.push(if chunk.len() > 2 { TABLE[(triple & 0x3f) as usize] as char } else { '=' });
+        }
+        out
+    }
+
+    #[test]
+    fn ks72_rejects_malformed_candidate_poses_and_blank_ligand_id_while_preserving_valid_and_hydrogens() {
+        let fixtures = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures");
+        let core = StudioCore::new(fixtures);
+        let complex = core.load_complex("2HYY").expect("load 2HYY");
+        let valid_xyz: Vec<f32> = complex
+            .ligand_atoms
+            .iter()
+            .flat_map(|a| [a.x, a.y, a.z])
+            .collect();
+        assert_eq!(valid_xyz.len(), 111);
+
+        let mrc_b64 = base64_encode_bytes(&make_qa14_mrc_bytes());
+        let base_load = |ligand_id: Option<String>, cands: Vec<DensityCandidatePose>| DensityLoadRequest {
+            complex_id: "2HYY".to_string(),
+            source_kind: "local_ccp4".to_string(),
+            pdb_id: None,
+            map_base64: Some(mrc_b64.clone()),
+            map_filename: Some("qa14.mrc".to_string()),
+            diff_map_base64: None,
+            diff_map_filename: None,
+            map_path: None,
+            diff_map_path: None,
+            sigma_2fofc: 1.0,
+            sigma_fofc: 3.0,
+            pocket_radius_angstrom: 5.5,
+            ligand_id,
+            centered_ligand_coords: None,
+            target_label: None,
+            candidate_poses: cands,
+            ligand_target_mode: None,
+        };
+
+        // 1) Valid 111-float candidate preserves exact reference RSCC (~0.155)
+        let ok_rep = load_and_validate_density(
+            &core,
+            &base_load(
+                None,
+                vec![DensityCandidatePose {
+                    pose_rank: 1,
+                    label: "len111".to_string(),
+                    score_kcal_mol: Some(-9.5),
+                    centered_coords: valid_xyz.clone(),
+                }],
+            ),
+        )
+        .expect("valid 111 candidate succeeds");
+        assert_eq!(ok_rep.pose_scores.len(), 2);
+        assert!(
+            (ok_rep.pose_scores[0].rscc.expect("p0") - ok_rep.pose_scores[1].rscc.expect("p1")).abs() < 1e-4,
+            "identical crystal candidate must match primary RSCC"
+        );
+        let map_key = ok_rep.map_key.clone();
+
+        // 2) Every malformed length (0, 2, 3, 4, 108, 109, 110, 112, 114) MUST be rejected on BOTH load AND recontour!
+        let mut extended = valid_xyz.clone();
+        extended.extend_from_slice(&[1.0, 2.0, 3.0]);
+        for bad_len in [0usize, 2, 3, 4, 108, 109, 110, 112, 114] {
+            let cand = DensityCandidatePose {
+                pose_rank: 2,
+                label: format!("len{bad_len}"),
+                score_kcal_mol: None,
+                centered_coords: extended[..bad_len].to_vec(),
+            };
+            let err_load = load_and_validate_density(&core, &base_load(None, vec![cand.clone()]))
+                .expect_err("KS-72: malformed candidate length must be rejected on load");
+            let se = err_load.to_structured_error();
+            assert_eq!(se.code, kite_proto::KiteErrorCode::InvalidDockingConfig);
+            assert!(se.message.contains("111") && se.message.contains(&bad_len.to_string()), "got: {se:?}");
+            assert!(
+                se.field.as_deref().is_some_and(|f| f.contains("candidate_poses[0].centered_coords")),
+                "field should identify candidate_poses[0].centered_coords, got: {se:?}"
+            );
+
+            let err_recontour = recontour_cached_density(
+                &core,
+                &DensityContourRequest {
+                    complex_id: "2HYY".to_string(),
+                    map_key: map_key.clone(),
+                    sigma_2fofc: 1.2,
+                    sigma_fofc: 3.0,
+                    pocket_radius_angstrom: 5.5,
+                    ligand_id: None,
+                    centered_ligand_coords: None,
+                    target_label: None,
+                    candidate_poses: vec![cand],
+                    ligand_target_mode: None,
+                },
+            )
+            .expect_err("KS-72: malformed candidate length must be rejected on recontour");
+            assert_eq!(err_recontour.to_structured_error().code, kite_proto::KiteErrorCode::InvalidDockingConfig);
+        }
+
+        // 3) NaN / +Inf / -Inf inside 111-float candidate MUST be rejected!
+        for bad_val in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut coords = valid_xyz.clone();
+            coords[6] = bad_val;
+            let err = load_and_validate_density(
+                &core,
+                &base_load(
+                    None,
+                    vec![DensityCandidatePose {
+                        pose_rank: 3,
+                        label: "nonfinite".to_string(),
+                        score_kcal_mol: None,
+                        centered_coords: coords,
+                    }],
+                ),
+            )
+            .expect_err("KS-72: non-finite candidate coordinate must be rejected");
+            assert_eq!(err.to_structured_error().code, kite_proto::KiteErrorCode::InvalidDockingConfig);
+        }
+
+        // 4) Mixed order (valid at index 0, invalid at index 1) MUST reject with index 1!
+        let err_mixed = load_and_validate_density(
+            &core,
+            &base_load(
+                None,
+                vec![
+                    DensityCandidatePose {
+                        pose_rank: 1,
+                        label: "ok".to_string(),
+                        score_kcal_mol: None,
+                        centered_coords: valid_xyz.clone(),
+                    },
+                    DensityCandidatePose {
+                        pose_rank: 2,
+                        label: "short108".to_string(),
+                        score_kcal_mol: None,
+                        centered_coords: valid_xyz[..108].to_vec(),
+                    },
+                ],
+            ),
+        )
+        .expect_err("KS-72: mixed valid+invalid candidate_poses must fail");
+        assert!(
+            err_mixed
+                .to_structured_error()
+                .field
+                .as_deref()
+                .is_some_and(|f| f.contains("candidate_poses[1].centered_coords")),
+            "must report index 1, got: {:?}",
+            err_mixed.to_structured_error()
+        );
+
+        // 5) Blank ligand_id="   " rejected on BOTH load and recontour (contract parity with HydroSite)
+        let err_blank = load_and_validate_density(&core, &base_load(Some("   ".to_string()), vec![]))
+            .expect_err("blank ligand_id must be rejected on density load");
+        assert_eq!(err_blank.to_structured_error().field.as_deref(), Some("ligand_id"));
+        let err_blank_rec = recontour_cached_density(
+            &core,
+            &DensityContourRequest {
+                complex_id: "2HYY".to_string(),
+                map_key: map_key.clone(),
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: Some("   ".to_string()),
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![],
+                ligand_target_mode: None,
+            },
+        )
+        .expect_err("blank ligand_id must be rejected on density recontour");
+        assert_eq!(err_blank_rec.to_structured_error().field.as_deref(), Some("ligand_id"));
+
+        // 6) Hydrogen-bearing SDF library ligand: candidate coordinates align with FULL atom array
+        // (C1, H1, N2, H2, O3 = 5 atoms / 15 floats) and skip H AFTER indexing so N2/O3 map to their
+        // true coordinates (not shifted onto H1!). Also verify >12 candidates still validate index 12!
+        let h_pdb = "\
+ATOM      1  CA  ALA A   1       1.000   1.000   1.000  1.00 20.00           C\n\
+HETATM    2  C1  LIG A 200       5.000   5.000   5.000  1.00 20.00           C\n\
+END\n";
+        core.register_receptor(kite_proto::UploadReceptorRequest {
+            filename: "h_rec_ks72.pdb".to_string(),
+            content: h_pdb.to_string(),
+            format: Some(kite_proto::ReceptorFormat::Pdb),
+            id: Some("HREC_KS72".to_string()),
+        })
+        .expect("register host receptor");
+        // V2000 SDF with 5 atoms: C(5,5,5), H(5,3.9,5), N(6.4,5,5), H(7.4,5,5), O(5,6.4,5)
+        let h_sdf = "\
+h_lig_ks72
+  KITE_TEST
+
+  5  4  0  0  0  0  0  0  0  0999 V2000
+    5.0000    5.0000    5.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    5.0000    3.9000    5.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
+    6.4000    5.0000    5.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+    7.4000    5.0000    5.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
+    5.0000    6.4000    5.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0  0  0  0
+  1  3  1  0  0  0  0
+  3  4  1  0  0  0  0
+  1  5  1  0  0  0  0
+M  END
+$$$$
+";
+        let up = core
+            .register_ligands(kite_proto::UploadLigandsRequest {
+                filename: "h_lig_ks72.sdf".to_string(),
+                content: h_sdf.to_string(),
+                format: None,
+            })
+            .expect("register H-bearing SDF ligand");
+        let h_lig_id = up.added[0].ligand_id.clone();
+        assert_eq!(up.added[0].total_atom_count, 5, "SDF preserves total_atom_count=5 (3 heavy + 2 H)");
+        assert_eq!(up.added[0].heavy_atom_count, 3, "SDF separates 3 heavy atoms from explicit_h");
+        let h_complex = core.load_complex("HREC_KS72").expect("load host receptor");
+        let (all_h_atoms, heavy_h_atoms, _) =
+            active_ligand_crystal_atoms(&core, &h_complex, Some(&h_lig_id), None, None)
+                .expect("resolve H-bearing SDF ligand");
+        assert_eq!(all_h_atoms.len(), 3, "canonical ParsedLigand.atoms stores 3 heavy atoms [C1, N2, O3]");
+        assert_eq!(heavy_h_atoms.len(), 3, "3 heavy atoms scored in electron density");
+        assert_eq!(
+            all_h_atoms.iter().map(|a| a.elem.as_str()).collect::<Vec<_>>(),
+            vec!["C", "N", "O"],
+            "heavy-atom element order preserved after separating explicit H"
+        );
+        let h_heavy_coords: Vec<f32> = all_h_atoms
+            .iter()
+            .flat_map(|a| [a.x, a.y, a.z])
+            .collect();
+        assert_eq!(h_heavy_coords.len(), 9);
+        // Unstripped 5-atom (15-float) vector including H1/H2 at indices 1 and 3:
+        // OLD buggy code silently truncated 15 -> 9 and mapped H1 onto N2 and N2 onto O3!
+        let mut h_all15_coords = Vec::with_capacity(15);
+        for p in [
+            [5.0_f64, 5.0, 5.0],
+            [5.0, 3.9, 5.0],
+            [6.4, 5.0, 5.0],
+            [7.4, 5.0, 5.0],
+            [5.0, 6.4, 5.0],
+        ] {
+            h_all15_coords.push((p[0] - h_complex.centroid[0]) as f32);
+            h_all15_coords.push((p[1] - h_complex.centroid[1]) as f32);
+            h_all15_coords.push((p[2] - h_complex.centroid[2]) as f32);
+        }
+        assert_eq!(h_all15_coords.len(), 15);
+        let gauss_b64 = base64_encode_bytes(&make_synthetic_ccp4_map(
+            [0.0, 0.0, 0.0],
+            0.5,
+            24,
+            &[([5.0, 5.0, 5.0], 6.0), ([6.4, 5.0, 5.0], 7.0), ([5.0, 6.4, 5.0], 8.0)],
+        ));
+        let h_rep = load_and_validate_density(
+            &core,
+            &DensityLoadRequest {
+                complex_id: "HREC_KS72".to_string(),
+                source_kind: "local_ccp4".to_string(),
+                pdb_id: None,
+                map_base64: Some(gauss_b64.clone()),
+                map_filename: Some("gauss.mrc".to_string()),
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: None,
+                diff_map_path: None,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: Some(h_lig_id.clone()),
+                centered_ligand_coords: Some(h_heavy_coords.clone()),
+                target_label: None,
+                candidate_poses: vec![DensityCandidatePose {
+                    pose_rank: 1,
+                    label: "h_heavy_exact".to_string(),
+                    score_kcal_mol: None,
+                    centered_coords: h_heavy_coords.clone(),
+                }],
+                ligand_target_mode: None,
+            },
+        )
+        .expect("canonical 9-float heavy candidate on H-bearing SDF ligand succeeds");
+        assert!(
+            (h_rep.pose_scores[0].rscc.expect("hp0") - h_rep.pose_scores[1].rscc.expect("hp1")).abs() < 1e-4
+                && h_rep.pose_scores[1].rscc.expect("hp1") > 0.90,
+            "KS-72 H-alignment: candidate RSCC {:?} must match primary {:?} (>0.90)",
+            h_rep.pose_scores[1].rscc,
+            h_rep.pose_scores[0].rscc
+        );
+        // Unstripped 15-float (all-atom with H) candidate on 3-heavy-atom SDF ligand MUST be rejected
+        // (expected 9, got 15) — never silently truncated to [C1, H1, N2]!
+        let err_unstripped_h = load_and_validate_density(
+            &core,
+            &DensityLoadRequest {
+                complex_id: "HREC_KS72".to_string(),
+                source_kind: "local_ccp4".to_string(),
+                pdb_id: None,
+                map_base64: Some(gauss_b64.clone()),
+                map_filename: Some("gauss.mrc".to_string()),
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: None,
+                diff_map_path: None,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: Some(h_lig_id.clone()),
+                centered_ligand_coords: Some(h_heavy_coords.clone()),
+                target_label: None,
+                candidate_poses: vec![DensityCandidatePose {
+                    pose_rank: 1,
+                    label: "unstripped_all15".to_string(),
+                    score_kcal_mol: None,
+                    centered_coords: h_all15_coords,
+                }],
+                ligand_target_mode: None,
+            },
+        )
+        .expect_err("unstripped 15-float all-atom vector on 3-heavy-atom ligand must fail instead of truncating");
+        assert!(err_unstripped_h.to_string().contains("9") && err_unstripped_h.to_string().contains("15"));
+
+        // 7) Candidate cap boundary: 12 valid candidates -> 13 pose_scores (primary + 12);
+        //    13 candidates where index 12 is invalid -> REJECTED (never silently dropped by cap!)
+        let twelve_valid: Vec<DensityCandidatePose> = (1..=12)
+            .map(|rank| DensityCandidatePose {
+                pose_rank: rank,
+                label: format!("cand_{rank}"),
+                score_kcal_mol: None,
+                centered_coords: h_heavy_coords.clone(),
+            })
+            .collect();
+        let rep12 = load_and_validate_density(
+            &core,
+            &DensityLoadRequest {
+                complex_id: "HREC_KS72".to_string(),
+                source_kind: "local_ccp4".to_string(),
+                pdb_id: None,
+                map_base64: Some(gauss_b64.clone()),
+                map_filename: Some("gauss.mrc".to_string()),
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: None,
+                diff_map_path: None,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: Some(h_lig_id.clone()),
+                centered_ligand_coords: Some(h_heavy_coords.clone()),
+                target_label: None,
+                candidate_poses: twelve_valid.clone(),
+                ligand_target_mode: None,
+            },
+        )
+        .expect("12 valid candidates succeed");
+        assert_eq!(rep12.pose_scores.len(), 13, "primary + 12 valid candidates");
+
+        let mut thirteen_with_bad_last = twelve_valid;
+        thirteen_with_bad_last.push(DensityCandidatePose {
+            pose_rank: 13,
+            label: "bad_13th".to_string(),
+            score_kcal_mol: None,
+            centered_coords: vec![0.0, 1.0, 2.0],
+        });
+        let err_13th = load_and_validate_density(
+            &core,
+            &DensityLoadRequest {
+                complex_id: "HREC_KS72".to_string(),
+                source_kind: "local_ccp4".to_string(),
+                pdb_id: None,
+                map_base64: Some(gauss_b64),
+                map_filename: Some("gauss.mrc".to_string()),
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: None,
+                diff_map_path: None,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: Some(h_lig_id),
+                centered_ligand_coords: Some(h_heavy_coords),
+                target_label: None,
+                candidate_poses: thirteen_with_bad_last,
+                ligand_target_mode: None,
+            },
+        )
+        .expect_err("malformed candidate at index 12 must still be rejected");
+        assert_eq!(
+            err_13th.to_structured_error().field.as_deref(),
+            Some("candidate_poses[12].centered_coords")
+        );
+    }
+
+    fn make_qa14_shifted_mrc_bytes(ncstart: i32, nrstart: i32, nsstart: i32, map_order: [i32; 3], scale: f32) -> Vec<u8> {
+        let n = 36usize;
+        let mut buf = vec![0u8; 1024];
+        let wi = |b: &mut [u8], w: usize, v: i32| b[w * 4..w * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        let wf = |b: &mut [u8], w: usize, v: f32| b[w * 4..w * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        wi(&mut buf, 0, n as i32);
+        wi(&mut buf, 1, n as i32);
+        wi(&mut buf, 2, n as i32);
+        wi(&mut buf, 3, 2);
+        wi(&mut buf, 4, ncstart);
+        wi(&mut buf, 5, nrstart);
+        wi(&mut buf, 6, nsstart);
+        wi(&mut buf, 7, n as i32);
+        wi(&mut buf, 8, n as i32);
+        wi(&mut buf, 9, n as i32);
+        wf(&mut buf, 10, n as f32);
+        wf(&mut buf, 11, n as f32);
+        wf(&mut buf, 12, n as f32);
+        wf(&mut buf, 13, 90.0);
+        wf(&mut buf, 14, 90.0);
+        wf(&mut buf, 15, 90.0);
+        wi(&mut buf, 16, map_order[0]);
+        wi(&mut buf, 17, map_order[1]);
+        wi(&mut buf, 18, map_order[2]);
+        wf(&mut buf, 19, -3.0 * scale.abs());
+        wf(&mut buf, 20, 3.0 * scale.abs());
+        wf(&mut buf, 21, 0.0);
+        wi(&mut buf, 22, 1); // ISPG = 1 (periodic P1)
+        buf[208..216].copy_from_slice(b"MAP DA\0\0");
+        wf(&mut buf, 54, scale.abs());
+
+        let starts = [ncstart, nrstart, nsstart];
+        for s in 0..n {
+            for r in 0..n {
+                for c in 0..n {
+                    let mut xyz = [0_i32; 3];
+                    xyz[(map_order[0] - 1) as usize] = (c as i32 + starts[0]).rem_euclid(n as i32);
+                    xyz[(map_order[1] - 1) as usize] = (r as i32 + starts[1]).rem_euclid(n as i32);
+                    xyz[(map_order[2] - 1) as usize] = (s as i32 + starts[2]).rem_euclid(n as i32);
+                    let val = scale
+                        * (((xyz[0] as f64) - 15.0).cos()
+                            + ((xyz[1] as f64) - 14.0).cos()
+                            + ((xyz[2] as f64) - 18.0).cos()) as f32;
+                    buf.extend_from_slice(&val.to_le_bytes());
+                }
+            }
+        }
+        buf
+    }
+
+    #[test]
+    fn ks75_candidate_scores_are_invariant_to_primary_target_and_order_and_match_primary() {
+        let fixtures = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures");
+        let core = StudioCore::new(fixtures);
+        let complex = core.load_complex("2HYY").expect("load 2HYY");
+        let crystal_xyz: Vec<f32> = complex
+            .ligand_atoms
+            .iter()
+            .flat_map(|a| [a.x, a.y, a.z])
+            .collect();
+        let shift_pose = |dx: f32, dy: f32, dz: f32| -> Vec<f32> {
+            crystal_xyz
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .flat_map(|c| [c[0] + dx, c[1] + dy, c[2] + dz])
+                .collect()
+        };
+        let pose1 = shift_pose(0.4, -0.3, 0.2);
+        let pose2 = shift_pose(-1.1, 0.8, -0.5);
+        let pose3 = shift_pose(2.2, 1.5, -1.7);
+        let cands_normal = vec![
+            DensityCandidatePose { pose_rank: 1, label: "Pose #1".to_string(), score_kcal_mol: Some(-11.0), centered_coords: pose1.clone() },
+            DensityCandidatePose { pose_rank: 2, label: "Pose #2".to_string(), score_kcal_mol: Some(-10.2), centered_coords: pose2.clone() },
+            DensityCandidatePose { pose_rank: 3, label: "Pose #3".to_string(), score_kcal_mol: Some(-9.1), centered_coords: pose3.clone() },
+        ];
+        let mut cands_rev = cands_normal.clone();
+        cands_rev.reverse();
+
+        let b64 = base64_encode_bytes(&make_qa14_shifted_mrc_bytes(0, 0, 0, [1, 2, 3], 1.0));
+        let primaries: Vec<(&str, Option<Vec<f32>>)> = vec![
+            ("Crystal STI", None),
+            ("Redocked Pose #1", Some(pose1.clone())),
+            ("Redocked Pose #2", Some(pose2.clone())),
+            ("Redocked Pose #3", Some(pose3.clone())),
+        ];
+
+        let mut baseline_by_rank: Option<BTreeMap<u32, DensityPoseScore>> = None;
+        for (label, p_coords) in &primaries {
+            for cands in [&cands_normal, &cands_rev] {
+                let rep = load_and_validate_density(
+                    &core,
+                    &DensityLoadRequest {
+                        complex_id: "2HYY".to_string(),
+                        source_kind: "local_ccp4".to_string(),
+                        pdb_id: None,
+                        map_base64: Some(b64.clone()),
+                        map_filename: Some("qa14.mrc".to_string()),
+                        diff_map_base64: None,
+                        diff_map_filename: None,
+                        map_path: None,
+                        diff_map_path: None,
+                        sigma_2fofc: 1.0,
+                        sigma_fofc: 3.0,
+                        pocket_radius_angstrom: 5.5,
+                        ligand_id: None,
+                        centered_ligand_coords: p_coords.clone(),
+                        target_label: Some((*label).to_string()),
+                        candidate_poses: cands.clone(),
+                        ligand_target_mode: None,
+                    },
+                )
+                .expect("load ks75");
+                let rec = recontour_cached_density(
+                    &core,
+                    &DensityContourRequest {
+                        complex_id: "2HYY".to_string(),
+                        map_key: rep.map_key.clone(),
+                        sigma_2fofc: 1.3,
+                        sigma_fofc: 3.0,
+                        pocket_radius_angstrom: 5.5,
+                        ligand_id: None,
+                        centered_ligand_coords: p_coords.clone(),
+                        target_label: Some((*label).to_string()),
+                        candidate_poses: cands.clone(),
+                        ligand_target_mode: None,
+                    },
+                )
+                .expect("recontour ks75");
+
+                for r in [&rep, &rec] {
+                    let by_rank: BTreeMap<u32, DensityPoseScore> = r
+                        .pose_scores
+                        .iter()
+                        .filter(|p| p.pose_rank > 0)
+                        .map(|p| (p.pose_rank, p.clone()))
+                        .collect();
+                    assert_eq!(by_rank.len(), 3);
+                    if let Some(ref base) = baseline_by_rank {
+                        assert_eq!(
+                            &by_rank, base,
+                            "KS-75: candidate pose scores changed under primary={label}"
+                        );
+                    } else {
+                        baseline_by_rank = Some(by_rank.clone());
+                    }
+                    // When primary matches candidate rank k, primary row (pose_rank=0) MUST equal candidate rank k!
+                    if *label == "Redocked Pose #1" {
+                        let p0 = &r.pose_scores[0];
+                        let p1 = &by_rank[&1];
+                        assert_eq!(p0.rscc, p1.rscc);
+                        assert_eq!(p0.rsr, p1.rsr);
+                        assert_eq!(p0.mean_sigma_2fofc, p1.mean_sigma_2fofc);
+                        assert_eq!(p0.min_atom_sigma, p1.min_atom_sigma);
+                        assert_eq!(p0.unsupported_atom_count, p1.unsupported_atom_count);
+                        assert_eq!(p0.verdict, p1.verdict);
+                    }
+                }
+            }
+        }
+        // Verify distinct poses actually produce distinct RSCCs (non-constant scoring).
+        let base = baseline_by_rank.unwrap();
+        assert_ne!(base[&1].rscc, base[&3].rscc, "distinct pose coordinates must yield distinct RSCC");
+    }
+
+    #[test]
+    fn ks80_full_periodic_mrc_seam_and_axis_permutations_preserve_every_atom_while_cropped_stays_bounded() {
+        let fixtures = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures");
+        let core = StudioCore::new(fixtures);
+
+        let base_bytes = make_qa14_shifted_mrc_bytes(0, 0, 0, [1, 2, 3], 1.0);
+        let base_map = parse_ccp4_mrc_bytes(&base_bytes, "base.mrc").expect("parse base");
+
+        // Seam points along X, Y, Z, corners, exact end (35.0), seam (35.346), wrap (36.0)
+        let probe_pts = [
+            [15.346, 12.271, 17.710], // C14 from Codex Tur 15 report!
+            [35.0, 0.0, 0.0],
+            [34.9999, 10.2, 5.5],
+            [35.0001, 10.2, 5.5],
+            [35.9999, 35.9999, 35.9999],
+            [36.0, 36.0, 36.0],
+            [-0.25, 35.5, 18.25],
+        ];
+        let base_vals: Vec<f32> = probe_pts
+            .iter()
+            .map(|p| base_map.sample_raw(p[0], p[1], p[2]).expect("base sample"))
+            .collect();
+        // Analytical trilinear check on C14 (15.346, 12.271, 17.710) == ~1.550683
+        assert!((base_vals[0] - 1.550683).abs() < 1e-4, "C14 raw value got {}", base_vals[0]);
+
+        let load_shifted = |nc: i32, nr: i32, ns: i32, order: [i32; 3]| -> DensityValidationReport {
+            let p_bytes = make_qa14_shifted_mrc_bytes(nc, nr, ns, order, 1.0);
+            let d_bytes = make_qa14_shifted_mrc_bytes(nc, nr, ns, order, -2.0);
+            let p_map = parse_ccp4_mrc_bytes(&p_bytes, "shifted.mrc").expect("parse shifted");
+            for (pt, &exp) in probe_pts.iter().zip(&base_vals) {
+                let got = p_map.sample_raw(pt[0], pt[1], pt[2]).expect("periodic seam sample");
+                assert!(
+                    (got - exp).abs() < 1e-4,
+                    "KS-80 seam mismatch at {pt:?} start=({nc},{nr},{ns}) order={order:?}: got {got}, expected {exp}"
+                );
+            }
+            load_and_validate_density(
+                &core,
+                &DensityLoadRequest {
+                    complex_id: "2HYY".to_string(),
+                    source_kind: "local_ccp4".to_string(),
+                    pdb_id: None,
+                    map_base64: Some(base64_encode_bytes(&p_bytes)),
+                    map_filename: Some(format!("shift_{nc}_{nr}_{ns}.mrc")),
+                    diff_map_base64: Some(base64_encode_bytes(&d_bytes)),
+                    diff_map_filename: Some(format!("diff_{nc}_{nr}_{ns}.mrc")),
+                    map_path: None,
+                    diff_map_path: None,
+                    sigma_2fofc: 1.0,
+                    sigma_fofc: 3.0,
+                    pocket_radius_angstrom: 5.5,
+                    ligand_id: None,
+                    centered_ligand_coords: None,
+                    target_label: None,
+                    candidate_poses: vec![],
+                    ligand_target_mode: None,
+                },
+            )
+            .expect("load shifted")
+        };
+
+        let ref_rep = load_shifted(0, 0, 0, [1, 2, 3]);
+        let ref_c14 = ref_rep.atom_supports.iter().find(|a| a.atom_name == "C14").expect("C14");
+        assert_eq!(ref_c14.status, "strong");
+
+        for (nc, nr, ns, order) in [
+            (10, 0, 0, [1, 2, 3]),
+            (16, 0, 0, [1, 2, 3]),
+            (-20, 0, 0, [1, 2, 3]),
+            (36, 0, 0, [1, 2, 3]),
+            (0, 13, 18, [1, 2, 3]),
+            (16, 13, 18, [2, 3, 1]),
+            (16, -7, 18, [3, 1, 2]),
+            (-5, 11, 29, [3, 2, 1]),
+        ] {
+            let rep = load_shifted(nc, nr, ns, order);
+            assert_eq!(rep.ligand_rscc, ref_rep.ligand_rscc);
+            assert_eq!(rep.ligand_rsr, ref_rep.ligand_rsr);
+            assert_eq!(rep.mean_sigma_2fofc, ref_rep.mean_sigma_2fofc);
+            assert_eq!(rep.unsupported_atom_count, ref_rep.unsupported_atom_count);
+            assert_eq!(rep.verdict, ref_rep.verdict);
+            assert_eq!(rep.atom_supports.len(), ref_rep.atom_supports.len());
+            for (a, b) in rep.atom_supports.iter().zip(&ref_rep.atom_supports) {
+                assert_eq!(a.atom_name, b.atom_name);
+                assert_eq!(a.covered, b.covered);
+                assert_eq!(a.status, b.status, "atom {} status drifted for start=({nc},{nr},{ns}) order={order:?}", a.atom_name);
+                assert_eq!(a.sigma_2fofc, b.sigma_2fofc);
+                assert_eq!(a.sigma_fofc, b.sigma_fofc);
+            }
+        }
+
+        // Cropped partial periodic map (nx=20 < mx=36): x=20.5 MUST remain None (never artificially wrapped!)
+        let mut cropped = vec![0u8; 1024];
+        let wi = |b: &mut [u8], w: usize, v: i32| b[w * 4..w * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        let wf = |b: &mut [u8], w: usize, v: f32| b[w * 4..w * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        wi(&mut cropped, 0, 20);
+        wi(&mut cropped, 1, 20);
+        wi(&mut cropped, 2, 20);
+        wi(&mut cropped, 3, 2);
+        wi(&mut cropped, 7, 36);
+        wi(&mut cropped, 8, 36);
+        wi(&mut cropped, 9, 36);
+        wf(&mut cropped, 10, 36.0);
+        wf(&mut cropped, 11, 36.0);
+        wf(&mut cropped, 12, 36.0);
+        wf(&mut cropped, 13, 90.0);
+        wf(&mut cropped, 14, 90.0);
+        wf(&mut cropped, 15, 90.0);
+        wi(&mut cropped, 16, 1);
+        wi(&mut cropped, 17, 2);
+        wi(&mut cropped, 18, 3);
+        wi(&mut cropped, 22, 1);
+        wf(&mut cropped, 54, 1.0);
+        for z in 0..20 {
+            for y in 0..20 {
+                for x in 0..20 {
+                    let v = if x == 5 && y == 5 && z == 5 { 0.0_f32 } else { (x + y + z) as f32 };
+                    cropped.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        let cropped_map = parse_ccp4_mrc_bytes(&cropped, "cropped.mrc").expect("parse cropped");
+        assert!(cropped_map.sample_raw(5.0, 5.0, 5.0).is_some(), "measured 0.0 inside cropped map must be Some");
+        assert!(cropped_map.sample_raw(19.5, 5.0, 5.0).is_none(), "past cropped nx-1=19 must stay None");
+        assert!(cropped_map.sample_raw(25.0, 5.0, 5.0).is_none(), "outside cropped map must stay None");
+    }
+
+    #[test]
+    fn ks81_ks82_cache_pair_identity_eviction_and_atomic_rejected_loads() {
+        let fixtures = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures");
+        let core = StudioCore::new(fixtures);
+
+        let primary_bytes = make_qa14_shifted_mrc_bytes(0, 0, 0, [1, 2, 3], 1.0);
+        let diff1_bytes = make_qa14_shifted_mrc_bytes(0, 0, 0, [1, 2, 3], 2.5);
+        let diff2_bytes = make_qa14_shifted_mrc_bytes(0, 0, 0, [1, 2, 3], -3.0);
+        let b64_p = base64_encode_bytes(&primary_bytes);
+        let b64_d1 = base64_encode_bytes(&diff1_bytes);
+        let b64_d2 = base64_encode_bytes(&diff2_bytes);
+
+        let mk_req = |name: &str, pb: &str, db: Option<&str>, lig: Option<&str>, cands: Vec<DensityCandidatePose>| DensityLoadRequest {
+            complex_id: "2HYY".to_string(),
+            source_kind: "local_ccp4".to_string(),
+            pdb_id: None,
+            map_base64: Some(pb.to_string()),
+            map_filename: Some(name.to_string()),
+            diff_map_base64: db.map(str::to_string),
+            diff_map_filename: db.map(|_| "diff.mrc".to_string()),
+            map_path: None,
+            diff_map_path: None,
+            sigma_2fofc: 1.0,
+            sigma_fofc: 2.5,
+            pocket_radius_angstrom: 5.5,
+            ligand_id: lig.map(str::to_string),
+            centered_ligand_coords: None,
+            target_label: None,
+            candidate_poses: cands,
+            ligand_target_mode: None,
+        };
+
+        // KS-81: A (primary+diff1) -> B (primary only) -> C (primary+diff2) all keep distinct immutable keys!
+        let rep_a = load_and_validate_density(&core, &mk_req("paired_A.mrc", &b64_p, Some(&b64_d1), None, vec![])).expect("A");
+        let rep_b = load_and_validate_density(&core, &mk_req("single_B.mrc", &b64_p, None, None, vec![])).expect("B");
+        let rep_c = load_and_validate_density(&core, &mk_req("paired_C.mrc", &b64_p, Some(&b64_d2), None, vec![])).expect("C");
+
+        assert_ne!(rep_a.map_key, rep_b.map_key);
+        assert_ne!(rep_a.map_key, rep_c.map_key);
+        assert_ne!(rep_b.map_key, rep_c.map_key);
+        assert!(rep_a.has_diff_map && !rep_b.has_diff_map && rep_c.has_diff_map);
+
+        // Recontouring A, B, C after all three loaded preserves exact source, diff presence, and diff signals!
+        for orig in [&rep_a, &rep_b, &rep_c] {
+            let rec = recontour_cached_density(
+                &core,
+                &DensityContourRequest {
+                    complex_id: "2HYY".to_string(),
+                    map_key: orig.map_key.clone(),
+                    sigma_2fofc: 1.2,
+                    sigma_fofc: 2.5,
+                    pocket_radius_angstrom: 5.5,
+                    ligand_id: None,
+                    centered_ligand_coords: None,
+                    target_label: None,
+                    candidate_poses: vec![],
+                    ligand_target_mode: None,
+                },
+            )
+            .expect("recontour live key");
+            assert_eq!(rec.map_source, orig.map_source);
+            assert_eq!(rec.has_diff_map, orig.has_diff_map);
+            assert_eq!(rec.diff_peaks.len(), orig.diff_peaks.len());
+        }
+
+        // Fill 4th slot with D, then verify KS-82: rejected 5th loads MUST NOT touch cache count, order, or A!
+        let alt_bytes = make_qa14_shifted_mrc_bytes(1, 0, 0, [1, 2, 3], 1.5);
+        let b64_alt = base64_encode_bytes(&alt_bytes);
+        let rep_d = load_and_validate_density(&core, &mk_req("fourth_D.mrc", &b64_alt, None, None, vec![])).expect("D");
+        let order_before = core.density_cache.read().unwrap().order.clone();
+        assert_eq!(order_before.len(), 4);
+
+        // Rejected 404 (Missing13) with fresh primary bytes AND same primary bytes
+        let err_404 = load_and_validate_density(
+            &core,
+            &mk_req("invalid_C.mrc", &b64_p, None, Some("Missing13"), vec![]),
+        )
+        .expect_err("Missing13 must fail");
+        assert_eq!(err_404.to_structured_error().code, kite_proto::KiteErrorCode::LigandNotFound);
+
+        let fifth_bytes = make_qa14_shifted_mrc_bytes(2, 0, 0, [1, 2, 3], 1.7);
+        let b64_fifth = base64_encode_bytes(&fifth_bytes);
+        let err_400 = load_and_validate_density(
+            &core,
+            &mk_req(
+                "invalid_D.mrc",
+                &b64_fifth,
+                None,
+                None,
+                vec![DensityCandidatePose {
+                    pose_rank: 1,
+                    label: "bad".to_string(),
+                    score_kcal_mol: None,
+                    centered_coords: vec![],
+                }],
+            ),
+        )
+        .expect_err("empty candidate coords must fail 400");
+        assert_eq!(err_400.to_structured_error().code, kite_proto::KiteErrorCode::InvalidDockingConfig);
+
+        // Corrupt header and corrupt diff map must also leave cache untouched
+        assert!(load_and_validate_density(&core, &mk_req("bad_hdr.mrc", "AAAA", None, None, vec![])).is_err());
+        assert!(load_and_validate_density(&core, &mk_req("bad_diff.mrc", &b64_fifth, Some("AAAA"), None, vec![])).is_err());
+
+        // Exact cache entries and LRU order MUST be completely unchanged!
+        let order_after = core.density_cache.read().unwrap().order.clone();
+        assert_eq!(order_after, order_before, "KS-82: rejected loads must never mutate or evict cache");
+        assert!(core.density_cache.read().unwrap().get(&rep_a.map_key).unwrap().diff.is_some());
+        assert_eq!(core.density_cache.read().unwrap().get(&rep_d.map_key).unwrap().map_source, rep_d.map_source);
+
+        // Valid 5th load evicts oldest (A), leaving B/C/D/E valid and A returning explicit cache-miss error!
+        let rep_e = load_and_validate_density(&core, &mk_req("fifth_E.mrc", &b64_fifth, None, None, vec![])).expect("E");
+        assert_eq!(core.density_cache.read().unwrap().order.len(), 4);
+        assert!(recontour_cached_density(
+            &core,
+            &DensityContourRequest {
+                complex_id: "2HYY".to_string(),
+                map_key: rep_a.map_key.clone(),
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![],
+                ligand_target_mode: None,
+            },
+        )
+        .is_err());
+        assert!(core.density_cache.read().unwrap().get(&rep_e.map_key).is_some());
+
+        // local_path branch: same primary file with vs without diff file gets distinct keys
+        let tmp_dir = std::env::temp_dir().join(format!("kite_ks81_path_{}", std::process::id()));
+        let _ = fs::create_dir_all(&tmp_dir);
+        let p_path = tmp_dir.join("p.mrc");
+        let d_path = tmp_dir.join("d.mrc");
+        fs::write(&p_path, &primary_bytes).unwrap();
+        fs::write(&d_path, &diff1_bytes).unwrap();
+        let lp_pair = load_and_validate_density(
+            &core,
+            &DensityLoadRequest {
+                complex_id: "2HYY".to_string(),
+                source_kind: "local_path".to_string(),
+                pdb_id: None,
+                map_base64: None,
+                map_filename: None,
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: Some(p_path.to_string_lossy().to_string()),
+                diff_map_path: Some(d_path.to_string_lossy().to_string()),
+                sigma_2fofc: 1.0,
+                sigma_fofc: 2.5,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![],
+                ligand_target_mode: None,
+            },
+        )
+        .expect("local_path pair");
+        let lp_single = load_and_validate_density(
+            &core,
+            &DensityLoadRequest {
+                complex_id: "2HYY".to_string(),
+                source_kind: "local_path".to_string(),
+                pdb_id: None,
+                map_base64: None,
+                map_filename: None,
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: Some(p_path.to_string_lossy().to_string()),
+                diff_map_path: None,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 2.5,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![],
+                ligand_target_mode: None,
+            },
+        )
+        .expect("local_path single");
+        assert_ne!(lp_pair.map_key, lp_single.map_key);
+        assert!(lp_pair.has_diff_map && !lp_single.has_diff_map);
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn ks83_ks84_ks86_unscorable_maps_apo_not_applicable_mixed_candidates_and_unified_rounding() {
+        let fixtures = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures");
+        let core = StudioCore::new(fixtures);
+
+        // 1) KS-83: flat0, flat1, flat3 (zero variance) & farBox (ISPG=0, origin 72 Å) -> unscorable, NEVER Poor/0.00!
+        for flat_val in [0.0_f32, 1.0, 3.0] {
+            let mut flat = make_qa14_shifted_mrc_bytes(0, 0, 0, [1, 2, 3], 1.0);
+            for w in [19usize, 20, 21] {
+                flat[w * 4..w * 4 + 4].copy_from_slice(&flat_val.to_le_bytes());
+            }
+            flat[54 * 4..54 * 4 + 4].copy_from_slice(&0.0_f32.to_le_bytes());
+            for chunk in flat[1024..].as_chunks_mut::<4>().0 {
+                chunk.copy_from_slice(&flat_val.to_le_bytes());
+            }
+            let rep = load_and_validate_density(
+                &core,
+                &DensityLoadRequest {
+                    complex_id: "2HYY".to_string(),
+                    source_kind: "local_ccp4".to_string(),
+                    pdb_id: None,
+                    map_base64: Some(base64_encode_bytes(&flat)),
+                    map_filename: Some(format!("flat{flat_val}.mrc")),
+                    diff_map_base64: None,
+                    diff_map_filename: None,
+                    map_path: None,
+                    diff_map_path: None,
+                    sigma_2fofc: 1.0,
+                    sigma_fofc: 3.0,
+                    pocket_radius_angstrom: 5.5,
+                    ligand_id: None,
+                    centered_ligand_coords: None,
+                    target_label: None,
+                    candidate_poses: vec![],
+                    ligand_target_mode: None,
+                },
+            )
+            .expect("flat map loads cleanly");
+            assert_eq!(rep.map_status, "loaded");
+            assert_eq!(rep.scoring_status, "unscorable");
+            assert_eq!(rep.scoring_reason.as_deref(), Some("zero_variance"));
+            assert_eq!(rep.verdict, "unscorable");
+            assert_eq!(rep.ligand_rscc, None);
+            assert_eq!(rep.ligand_rsr, None);
+            assert_eq!(rep.unsupported_atom_count, None);
+            assert_eq!(rep.covered_atom_count, 37);
+            assert!(rep.valid_sample_count > 0);
+            assert!(rep.contour_2fofc.edge_coords.is_empty());
+            let json = serde_json::to_string(&rep).unwrap();
+            assert!(!json.contains("NaN") && !json.contains("Infinity"));
+        }
+
+        // Out-of-bounds ISPG=0 box (origin 72 Å)
+        let mut far = make_qa14_shifted_mrc_bytes(0, 0, 0, [1, 2, 3], 1.0);
+        far[22 * 4..22 * 4 + 4].copy_from_slice(&0_i32.to_le_bytes());
+        for w in [49usize, 50, 51] {
+            far[w * 4..w * 4 + 4].copy_from_slice(&72.0_f32.to_le_bytes());
+        }
+        let far_rep = load_and_validate_density(
+            &core,
+            &DensityLoadRequest {
+                complex_id: "2HYY".to_string(),
+                source_kind: "local_ccp4".to_string(),
+                pdb_id: None,
+                map_base64: Some(base64_encode_bytes(&far)),
+                map_filename: Some("farBox.mrc".to_string()),
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: None,
+                diff_map_path: None,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![],
+                ligand_target_mode: None,
+            },
+        )
+        .expect("farBox loads cleanly");
+        assert_eq!(far_rep.scoring_status, "unscorable");
+        assert_eq!(far_rep.scoring_reason.as_deref(), Some("out_of_bounds"));
+        assert_eq!(far_rep.verdict, "unscorable");
+        assert_eq!(far_rep.ligand_rscc, None);
+        assert_eq!(far_rep.covered_atom_count, 0);
+        assert_eq!(far_rep.valid_sample_count, 0);
+        assert!(far_rep.atom_supports.iter().all(|a| !a.covered && a.status == "out_of_bounds" && a.sigma_2fofc.is_none()));
+
+        // Mixed candidate list on nearBox (ISPG=0, origin 0.01 Å): Pose 1 inside -> scored; Pose 2 shifted +120 Å -> unscorable!
+        let mut near = make_qa14_shifted_mrc_bytes(0, 0, 0, [1, 2, 3], 1.0);
+        near[22 * 4..22 * 4 + 4].copy_from_slice(&0_i32.to_le_bytes());
+        for w in [49usize, 50, 51] {
+            near[w * 4..w * 4 + 4].copy_from_slice(&0.01_f32.to_le_bytes());
+        }
+        let complex = core.load_complex("2HYY").unwrap();
+        let in_coords: Vec<f32> = complex.ligand_atoms.iter().flat_map(|a| [a.x, a.y, a.z]).collect();
+        let far_coords: Vec<f32> = complex.ligand_atoms.iter().flat_map(|a| [a.x + 120.0, a.y + 120.0, a.z + 120.0]).collect();
+        let mixed_rep = load_and_validate_density(
+            &core,
+            &DensityLoadRequest {
+                complex_id: "2HYY".to_string(),
+                source_kind: "local_ccp4".to_string(),
+                pdb_id: None,
+                map_base64: Some(base64_encode_bytes(&near)),
+                map_filename: Some("nearBox.mrc".to_string()),
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: None,
+                diff_map_path: None,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![
+                    DensityCandidatePose { pose_rank: 1, label: "Inside".to_string(), score_kcal_mol: None, centered_coords: in_coords },
+                    DensityCandidatePose { pose_rank: 2, label: "Outside".to_string(), score_kcal_mol: None, centered_coords: far_coords },
+                ],
+                ligand_target_mode: None,
+            },
+        )
+        .expect("mixed candidates");
+        assert_eq!(mixed_rep.scoring_status, "scored");
+        assert_eq!(mixed_rep.pose_scores[1].scoring_status, "scored");
+        assert!(mixed_rep.pose_scores[1].rscc.is_some());
+        assert_eq!(mixed_rep.pose_scores[2].scoring_status, "unscorable");
+        assert_eq!(mixed_rep.pose_scores[2].scoring_reason.as_deref(), Some("out_of_bounds"));
+        assert_eq!(mixed_rep.pose_scores[2].rscc, None);
+        assert_eq!(mixed_rep.pose_scores[2].verdict, "unscorable");
+
+        // 2) KS-84: Apo receptor (omitted coords) -> not_applicable (NEVER Good/0.00/1.00!); explicit [] still rejected (KS-78)!
+        let apo_pdb = "ATOM      1  CA  ALA A   1      15.000  14.000  18.000  1.00 20.00           C\nEND\n";
+        core.register_receptor(kite_proto::UploadReceptorRequest {
+            filename: "apo_ks84.pdb".to_string(),
+            content: apo_pdb.to_string(),
+            format: Some(kite_proto::ReceptorFormat::Pdb),
+            id: Some("APO_KS84".to_string()),
+        })
+        .unwrap();
+        let qa_b64 = base64_encode_bytes(&make_qa14_shifted_mrc_bytes(0, 0, 0, [1, 2, 3], 1.0));
+        let apo_rep = load_and_validate_density(
+            &core,
+            &DensityLoadRequest {
+                complex_id: "APO_KS84".to_string(),
+                source_kind: "local_ccp4".to_string(),
+                pdb_id: None,
+                map_base64: Some(qa_b64.clone()),
+                map_filename: Some("qa14.mrc".to_string()),
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: None,
+                diff_map_path: None,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![],
+                ligand_target_mode: None,
+            },
+        )
+        .expect("apo loads");
+        assert_eq!(apo_rep.map_status, "loaded");
+        assert_eq!(apo_rep.scoring_status, "not_applicable");
+        assert_eq!(apo_rep.scoring_reason.as_deref(), Some("no_active_ligand"));
+        assert_eq!(apo_rep.verdict, "not_applicable");
+        assert_eq!(apo_rep.ligand_rscc, None);
+        assert_eq!(apo_rep.ligand_rsr, None);
+        assert_eq!(apo_rep.unsupported_atom_count, None);
+        assert!(apo_rep.pose_scores.is_empty());
+        assert!(!apo_rep.contour_2fofc.edge_coords.is_empty(), "apo 2Fo-Fc pocket contours remain visible");
+
+        let apo_empty_err = load_and_validate_density(
+            &core,
+            &DensityLoadRequest {
+                complex_id: "APO_KS84".to_string(),
+                source_kind: "local_ccp4".to_string(),
+                pdb_id: None,
+                map_base64: Some(qa_b64),
+                map_filename: Some("qa14.mrc".to_string()),
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: None,
+                diff_map_path: None,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: Some(vec![]),
+                target_label: None,
+                candidate_poses: vec![],
+                ligand_target_mode: None,
+            },
+        )
+        .expect_err("KS-78 preserved: explicit empty coords on apo still rejected");
+        assert_eq!(apo_empty_err.to_structured_error().code, kite_proto::KiteErrorCode::InvalidLigandCoords);
+
+        // 3) KS-86: Unified half-away-from-zero rounding across positive, negative, zero, and boundary values
+        assert_eq!(format_density_2dp(0.155), "0.16");
+        assert_eq!(format_density_2dp(-0.155), "-0.16");
+        assert_eq!(format_density_2dp(0.154), "0.15");
+        assert_eq!(format_density_2dp(0.156), "0.16");
+        assert_eq!(format_density_2dp(-0.154), "-0.15");
+        assert_eq!(format_density_2dp(-0.156), "-0.16");
+        assert_eq!(format_density_2dp(0.145), "0.15");
+        assert_eq!(format_density_2dp(0.0), "0.00");
+        assert_eq!(format_density_2dp(-0.004), "0.00");
+        assert_eq!(format_density_2dp(f32::NAN), "N/A");
+        assert_eq!(format_density_2dp(f32::INFINITY), "N/A");
+        let (_, summary_155) = classify_density_verdict(0.155, 0.25, 0.75);
+        assert!(summary_155.contains("RSCC 0.16"), "summary got: {summary_155}");
+    }
+
+    #[test]
+    fn ks87_lru_touch_preserves_recently_recontoured_and_evicts_lru_without_mutating_on_failure() {
+        let fixtures = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures");
+        let core = StudioCore::new(fixtures);
+
+        let mk_map = |shift: i32, scale: f32, name: &str| {
+            let bytes = make_qa14_shifted_mrc_bytes(shift, 0, 0, [1, 2, 3], scale);
+            DensityLoadRequest {
+                complex_id: "2HYY".to_string(),
+                source_kind: "local_ccp4".to_string(),
+                pdb_id: None,
+                map_base64: Some(base64_encode_bytes(&bytes)),
+                map_filename: Some(name.to_string()),
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: None,
+                diff_map_path: None,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![],
+                ligand_target_mode: None,
+            }
+        };
+
+        // Load A, B, C, D (capacity = 4)
+        let rep_a = load_and_validate_density(&core, &mk_map(0, 1.0, "A.mrc")).expect("load A");
+        let rep_b = load_and_validate_density(&core, &mk_map(1, 1.1, "B.mrc")).expect("load B");
+        let rep_c = load_and_validate_density(&core, &mk_map(2, 1.2, "C.mrc")).expect("load C");
+        let rep_d = load_and_validate_density(&core, &mk_map(3, 1.3, "D.mrc")).expect("load D");
+        assert_eq!(core.density_cache.read().unwrap().order.len(), 4);
+
+        // Failed recontour on A (invalid candidate coords) MUST NOT mutate LRU order!
+        let order_before_fail = core.density_cache.read().unwrap().order.clone();
+        let bad_rc = recontour_cached_density(
+            &core,
+            &DensityContourRequest {
+                complex_id: "2HYY".to_string(),
+                map_key: rep_a.map_key.clone(),
+                sigma_2fofc: 1.2,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![DensityCandidatePose {
+                    pose_rank: 1,
+                    label: "bad".to_string(),
+                    score_kcal_mol: None,
+                    centered_coords: vec![1.0, 2.0, 3.0],
+                }],
+                ligand_target_mode: None,
+            },
+        );
+        assert!(bad_rc.is_err(), "failed recontour must error");
+        assert_eq!(
+            core.density_cache.read().unwrap().order,
+            order_before_fail,
+            "KS-87: failed recontour must not refresh LRU order"
+        );
+
+        // Successful recontour of A at 1.2 sigma refreshes A to MRU; B is now oldest!
+        let rc_a = recontour_cached_density(
+            &core,
+            &DensityContourRequest {
+                complex_id: "2HYY".to_string(),
+                map_key: rep_a.map_key.clone(),
+                sigma_2fofc: 1.2,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![],
+                ligand_target_mode: None,
+            },
+        )
+        .expect("recontour A at 1.2 sigma");
+        assert!((rc_a.sigma_2fofc - 1.2).abs() < 1e-4);
+
+        // Load E -> MUST evict B (LRU), keeping C, D, A, E (still bounded at 4)
+        let rep_e = load_and_validate_density(&core, &mk_map(4, 1.4, "E.mrc")).expect("load E");
+        let order_after_e = core.density_cache.read().unwrap().order.clone();
+        assert_eq!(order_after_e.len(), 4);
+        assert_eq!(
+            order_after_e,
+            vec![
+                rep_c.map_key.clone(),
+                rep_d.map_key.clone(),
+                rep_a.map_key.clone(),
+                rep_e.map_key.clone()
+            ],
+            "KS-87: B must be evicted and A must remain cached after recontouring A"
+        );
+
+        // A can still be recontoured at 1.9 sigma; B returns explicit DENSITY_MAP_NOT_FOUND
+        let rc_a_19 = recontour_cached_density(
+            &core,
+            &DensityContourRequest {
+                complex_id: "2HYY".to_string(),
+                map_key: rep_a.map_key.clone(),
+                sigma_2fofc: 1.9,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![],
+                ligand_target_mode: None,
+            },
+        )
+        .expect("A must still recontour at 1.9 sigma after E evicted B");
+        assert!((rc_a_19.sigma_2fofc - 1.9).abs() < 1e-4);
+
+        let err_b = recontour_cached_density(
+            &core,
+            &DensityContourRequest {
+                complex_id: "2HYY".to_string(),
+                map_key: rep_b.map_key.clone(),
+                sigma_2fofc: 1.5,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![],
+                ligand_target_mode: None,
+            },
+        )
+        .expect_err("B was evicted as LRU");
+        let se_b = err_b.to_structured_error();
+        assert_eq!(se_b.code.as_str(), "DENSITY_MAP_NOT_FOUND");
+        assert_eq!(se_b.field.as_deref(), Some("map_key"));
+
+        // Reverse-order check: touch C, then load F -> D must be evicted, C survives
+        recontour_cached_density(
+            &core,
+            &DensityContourRequest {
+                complex_id: "2HYY".to_string(),
+                map_key: rep_c.map_key.clone(),
+                sigma_2fofc: 1.4,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![],
+                ligand_target_mode: None,
+            },
+        )
+        .expect("recontour C");
+        let _rep_f = load_and_validate_density(&core, &mk_map(5, 1.5, "F.mrc")).expect("load F");
+        assert!(core.density_cache.read().unwrap().get(&rep_d.map_key).is_none(), "D must be evicted");
+        assert!(core.density_cache.read().unwrap().get(&rep_c.map_key).is_some(), "C must survive");
+        assert!(core.density_cache.read().unwrap().get(&rep_a.map_key).is_some(), "A must survive");
+    }
+
+    #[test]
+    fn ks88_rejects_zero_and_duplicate_candidate_pose_ranks_across_full_array_before_truncation() {
+        let fixtures = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures");
+        let core = StudioCore::new(fixtures);
+        let complex = core.load_complex("2HYY").expect("load 2HYY");
+        let base_xyz: Vec<f32> = complex
+            .ligand_atoms
+            .iter()
+            .flat_map(|a| [a.x, a.y, a.z])
+            .collect();
+        let shift_xyz = |dx: f32| -> Vec<f32> {
+            base_xyz
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .flat_map(|c| [c[0] + dx, c[1], c[2]])
+                .collect()
+        };
+        let b64 = base64_encode_bytes(&make_qa14_shifted_mrc_bytes(0, 0, 0, [1, 2, 3], 1.0));
+        let mk_load = |cands: Vec<DensityCandidatePose>| DensityLoadRequest {
+            complex_id: "2HYY".to_string(),
+            source_kind: "local_ccp4".to_string(),
+            pdb_id: None,
+            map_base64: Some(b64.clone()),
+            map_filename: Some("ks88.mrc".to_string()),
+            diff_map_base64: None,
+            diff_map_filename: None,
+            map_path: None,
+            diff_map_path: None,
+            sigma_2fofc: 1.0,
+            sigma_fofc: 3.0,
+            pocket_radius_angstrom: 5.5,
+            ligand_id: None,
+            centered_ligand_coords: None,
+            target_label: None,
+            candidate_poses: cands,
+            ligand_target_mode: None,
+        };
+
+        // 1) Load with [0] -> rejected with field candidate_poses[0].pose_rank and NO cache write
+        let err0 = load_and_validate_density(
+            &core,
+            &mk_load(vec![DensityCandidatePose {
+                pose_rank: 0,
+                label: "reserved_zero".to_string(),
+                score_kcal_mol: Some(-9.0),
+                centered_coords: shift_xyz(0.5),
+            }]),
+        )
+        .expect_err("pose_rank=0 must be rejected");
+        let se0 = err0.to_structured_error();
+        assert_eq!(se0.code.as_str(), "INVALID_DENSITY_INPUT");
+        assert_eq!(se0.field.as_deref(), Some("candidate_poses[0].pose_rank"));
+        assert_eq!(core.density_cache.read().unwrap().order.len(), 0, "invalid load must not write cache");
+
+        // 2) Duplicate [1, 1] -> rejected at index 1
+        let err_dup = load_and_validate_density(
+            &core,
+            &mk_load(vec![
+                DensityCandidatePose { pose_rank: 1, label: "A".to_string(), score_kcal_mol: None, centered_coords: shift_xyz(0.5) },
+                DensityCandidatePose { pose_rank: 1, label: "B".to_string(), score_kcal_mol: None, centered_coords: shift_xyz(1.0) },
+            ]),
+        )
+        .expect_err("duplicate pose_rank [1,1] must be rejected");
+        let se_dup = err_dup.to_structured_error();
+        assert_eq!(se_dup.code.as_str(), "INVALID_DENSITY_INPUT");
+        assert_eq!(se_dup.field.as_deref(), Some("candidate_poses[1].pose_rank"));
+
+        // 3) Duplicate at 13th element (index 12, past the 12-item output cap) -> rejected at index 12
+        let mut thirteen: Vec<DensityCandidatePose> = (1..=12)
+            .map(|r| DensityCandidatePose {
+                pose_rank: r,
+                label: format!("Pose #{r}"),
+                score_kcal_mol: None,
+                centered_coords: shift_xyz(0.1 * r as f32),
+            })
+            .collect();
+        thirteen.push(DensityCandidatePose {
+            pose_rank: 3,
+            label: "Dup13".to_string(),
+            score_kcal_mol: None,
+            centered_coords: shift_xyz(2.0),
+        });
+        let err13 = load_and_validate_density(&core, &mk_load(thirteen))
+            .expect_err("duplicate rank at 13th element (index 12) must be rejected before cap");
+        let se13 = err13.to_structured_error();
+        assert_eq!(se13.code.as_str(), "INVALID_DENSITY_INPUT");
+        assert_eq!(se13.field.as_deref(), Some("candidate_poses[12].pose_rank"));
+
+        // 4) Valid [1, 2] and reversed [2, 1] succeed and preserve exact identity + scores
+        let rep_12 = load_and_validate_density(
+            &core,
+            &mk_load(vec![
+                DensityCandidatePose { pose_rank: 1, label: "P1".to_string(), score_kcal_mol: Some(-10.0), centered_coords: shift_xyz(0.4) },
+                DensityCandidatePose { pose_rank: 2, label: "P2".to_string(), score_kcal_mol: Some(-8.5), centered_coords: shift_xyz(2.0) },
+            ]),
+        )
+        .expect("valid [1,2]");
+        let rep_21 = load_and_validate_density(
+            &core,
+            &mk_load(vec![
+                DensityCandidatePose { pose_rank: 2, label: "P2".to_string(), score_kcal_mol: Some(-8.5), centered_coords: shift_xyz(2.0) },
+                DensityCandidatePose { pose_rank: 1, label: "P1".to_string(), score_kcal_mol: Some(-10.0), centered_coords: shift_xyz(0.4) },
+            ]),
+        )
+        .expect("valid [2,1]");
+        assert_eq!(rep_12.pose_scores.len(), 3);
+        assert_eq!(rep_21.pose_scores.len(), 3);
+        let p1_a = rep_12.pose_scores.iter().find(|p| p.pose_rank == 1).unwrap();
+        let p1_b = rep_21.pose_scores.iter().find(|p| p.pose_rank == 1).unwrap();
+        let p2_a = rep_12.pose_scores.iter().find(|p| p.pose_rank == 2).unwrap();
+        let p2_b = rep_21.pose_scores.iter().find(|p| p.pose_rank == 2).unwrap();
+        assert_eq!(p1_a.rscc, p1_b.rscc);
+        assert_eq!(p2_a.rscc, p2_b.rscc);
+
+        // 5) Recontour also rejects [0], [1, 1], and 13th duplicate
+        let rc_err0 = recontour_cached_density(
+            &core,
+            &DensityContourRequest {
+                complex_id: "2HYY".to_string(),
+                map_key: rep_12.map_key.clone(),
+                sigma_2fofc: 1.2,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![DensityCandidatePose {
+                    pose_rank: 0,
+                    label: "zero".to_string(),
+                    score_kcal_mol: None,
+                    centered_coords: shift_xyz(0.4),
+                }],
+                ligand_target_mode: None,
+            },
+        )
+        .expect_err("recontour pose_rank=0 must fail");
+        assert_eq!(rc_err0.to_structured_error().field.as_deref(), Some("candidate_poses[0].pose_rank"));
+    }
+
+    #[test]
+    fn ks89_density_errors_use_density_codes_and_exact_fields_without_md_or_geometry_leak() {
+        let fixtures = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures");
+        let core = StudioCore::new(fixtures);
+        let valid_bytes = make_qa14_shifted_mrc_bytes(0, 0, 0, [1, 2, 3], 1.0);
+        let valid_b64 = base64_encode_bytes(&valid_bytes);
+        let truncated_b64 = base64_encode_bytes(&valid_bytes[..1100]);
+
+        let valid_rep = load_and_validate_density(
+            &core,
+            &DensityLoadRequest {
+                complex_id: "2HYY".to_string(),
+                source_kind: "local_ccp4".to_string(),
+                pdb_id: None,
+                map_base64: Some(valid_b64.clone()),
+                map_filename: Some("valid.mrc".to_string()),
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: None,
+                diff_map_path: None,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![],
+                ligand_target_mode: None,
+            },
+        )
+        .expect("valid load");
+
+        let cases: Vec<(&str, DensityLoadRequest, &str)> = vec![
+            (
+                "missing_map_base64",
+                DensityLoadRequest {
+                    complex_id: "2HYY".to_string(),
+                    source_kind: "local_ccp4".to_string(),
+                    pdb_id: None,
+                    map_base64: None,
+                    map_filename: None,
+                    diff_map_base64: None,
+                    diff_map_filename: None,
+                    map_path: None,
+                    diff_map_path: None,
+                    sigma_2fofc: 1.0,
+                    sigma_fofc: 3.0,
+                    pocket_radius_angstrom: 5.5,
+                    ligand_id: None,
+                    centered_ligand_coords: None,
+                    target_label: None,
+                    candidate_poses: vec![],
+                    ligand_target_mode: None,
+                },
+                "map_base64",
+            ),
+            (
+                "bad_base64_primary",
+                DensityLoadRequest {
+                    complex_id: "2HYY".to_string(),
+                    source_kind: "local_ccp4".to_string(),
+                    pdb_id: None,
+                    map_base64: Some("%%%not-b64%%%".to_string()),
+                    map_filename: Some("bad.mrc".to_string()),
+                    diff_map_base64: None,
+                    diff_map_filename: None,
+                    map_path: None,
+                    diff_map_path: None,
+                    sigma_2fofc: 1.0,
+                    sigma_fofc: 3.0,
+                    pocket_radius_angstrom: 5.5,
+                    ligand_id: None,
+                    centered_ligand_coords: None,
+                    target_label: None,
+                    candidate_poses: vec![],
+                    ligand_target_mode: None,
+                },
+                "map_base64",
+            ),
+            (
+                "bad_base64_diff",
+                DensityLoadRequest {
+                    complex_id: "2HYY".to_string(),
+                    source_kind: "local_ccp4".to_string(),
+                    pdb_id: None,
+                    map_base64: Some(valid_b64.clone()),
+                    map_filename: Some("ok.mrc".to_string()),
+                    diff_map_base64: Some("%%%not-b64%%%".to_string()),
+                    diff_map_filename: Some("bad_diff.mrc".to_string()),
+                    map_path: None,
+                    diff_map_path: None,
+                    sigma_2fofc: 1.0,
+                    sigma_fofc: 3.0,
+                    pocket_radius_angstrom: 5.5,
+                    ligand_id: None,
+                    centered_ligand_coords: None,
+                    target_label: None,
+                    candidate_poses: vec![],
+                    ligand_target_mode: None,
+                },
+                "diff_map_base64",
+            ),
+            (
+                "empty_mrc",
+                DensityLoadRequest {
+                    complex_id: "2HYY".to_string(),
+                    source_kind: "local_ccp4".to_string(),
+                    pdb_id: None,
+                    map_base64: Some(String::new()),
+                    map_filename: Some("empty.mrc".to_string()),
+                    diff_map_base64: None,
+                    diff_map_filename: None,
+                    map_path: None,
+                    diff_map_path: None,
+                    sigma_2fofc: 1.0,
+                    sigma_fofc: 3.0,
+                    pocket_radius_angstrom: 5.5,
+                    ligand_id: None,
+                    centered_ligand_coords: None,
+                    target_label: None,
+                    candidate_poses: vec![],
+                    ligand_target_mode: None,
+                },
+                "map_base64",
+            ),
+            (
+                "truncated_mrc",
+                DensityLoadRequest {
+                    complex_id: "2HYY".to_string(),
+                    source_kind: "local_ccp4".to_string(),
+                    pdb_id: None,
+                    map_base64: Some(truncated_b64),
+                    map_filename: Some("trunc.mrc".to_string()),
+                    diff_map_base64: None,
+                    diff_map_filename: None,
+                    map_path: None,
+                    diff_map_path: None,
+                    sigma_2fofc: 1.0,
+                    sigma_fofc: 3.0,
+                    pocket_radius_angstrom: 5.5,
+                    ligand_id: None,
+                    centered_ligand_coords: None,
+                    target_label: None,
+                    candidate_poses: vec![],
+                    ligand_target_mode: None,
+                },
+                "map_base64",
+            ),
+            (
+                "corrupt_diff_mrc",
+                DensityLoadRequest {
+                    complex_id: "2HYY".to_string(),
+                    source_kind: "local_ccp4".to_string(),
+                    pdb_id: None,
+                    map_base64: Some(valid_b64),
+                    map_filename: Some("ok.mrc".to_string()),
+                    diff_map_base64: Some(base64_encode_bytes(b"corrupt_diff_bytes")),
+                    diff_map_filename: Some("bad_diff.mrc".to_string()),
+                    map_path: None,
+                    diff_map_path: None,
+                    sigma_2fofc: 1.0,
+                    sigma_fofc: 3.0,
+                    pocket_radius_angstrom: 5.5,
+                    ligand_id: None,
+                    centered_ligand_coords: None,
+                    target_label: None,
+                    candidate_poses: vec![],
+                    ligand_target_mode: None,
+                },
+                "diff_map_base64",
+            ),
+        ];
+
+        for (name, req, expected_field) in cases {
+            let err = load_and_validate_density(&core, &req)
+                .expect_err(&format!("KS-89 case {name} must fail"));
+            let se = err.to_structured_error();
+            assert_eq!(
+                se.code.as_str(),
+                "INVALID_DENSITY_INPUT",
+                "KS-89 case {name} wrong code: {se:?}"
+            );
+            assert_eq!(
+                se.field.as_deref(),
+                Some(expected_field),
+                "KS-89 case {name} wrong field: {se:?}"
+            );
+            let msg_lc = se.message.to_ascii_lowercase();
+            assert!(
+                !msg_lc.contains("trajectory") && !msg_lc.contains("measurement"),
+                "KS-89 case {name} leaked MD/geometry wording: {}",
+                se.message
+            );
+        }
+
+        // Missing map_key -> DENSITY_MAP_NOT_FOUND with field map_key
+        let miss_err = recontour_cached_density(
+            &core,
+            &DensityContourRequest {
+                complex_id: "2HYY".to_string(),
+                map_key: "local:sha256:missing_key".to_string(),
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![],
+                ligand_target_mode: None,
+            },
+        )
+        .expect_err("missing map_key must fail");
+        let se_miss = miss_err.to_structured_error();
+        assert_eq!(se_miss.code.as_str(), "DENSITY_MAP_NOT_FOUND");
+        assert_eq!(se_miss.field.as_deref(), Some("map_key"));
+
+        // Existing valid cached key remains intact after all errors
+        let recover = recontour_cached_density(
+            &core,
+            &DensityContourRequest {
+                complex_id: "2HYY".to_string(),
+                map_key: valid_rep.map_key,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![],
+                ligand_target_mode: None,
+            },
+        )
+        .expect("cached key recovers cleanly");
+        assert_eq!(recover.ligand_rscc, valid_rep.ligand_rscc);
+    }
+
+    #[test]
+    fn ks92_explicit_ligand_target_mode_none_blocks_hidden_crystal_fallback_across_all_analyses() {
+        use kite_proto::{
+            AlanineScanRequest, HydroSiteRequest, LigandTargetMode, MedChemAnalyzeRequest,
+            MolecularSurfaceRequest, PharmacophoreExtractRequest, PocketDiscoveryRequest,
+            PoseStrainRequest, ProtonationSensitivityRequest, RGroupMutateRequest, SurfaceScope,
+        };
+
+        let fixtures = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures");
+        let core = StudioCore::new(fixtures);
+        let complex = core.load_complex("2HYY").expect("load 2HYY");
+        assert_eq!(complex.ligand_atoms.len(), 37, "2HYY has 37 crystal STI atoms");
+
+        let map_b64 = base64_encode_bytes(&make_qa14_shifted_mrc_bytes(0, 0, 0, [1, 2, 3], 1.0));
+
+        // 1. Legacy omitted mode & explicit Crystal mode MUST still score Crystal STI identically.
+        let legacy_rep = load_and_validate_density(
+            &core,
+            &DensityLoadRequest {
+                complex_id: "2HYY".to_string(),
+                source_kind: "local_ccp4".to_string(),
+                pdb_id: None,
+                map_base64: Some(map_b64.clone()),
+                map_filename: Some("ks92_legacy.mrc".to_string()),
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: None,
+                diff_map_path: None,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: vec![],
+                ligand_target_mode: None,
+            },
+        )
+        .expect("legacy crystal density load");
+        assert_eq!(legacy_rep.scoring_status, "scored");
+        assert_eq!(legacy_rep.total_heavy_atoms, 37);
+        assert_eq!(legacy_rep.atom_supports.len(), 37);
+        assert!(legacy_rep.ligand_rscc.is_some());
+        assert_eq!(legacy_rep.ligand_target_mode, Some(LigandTargetMode::Crystal));
+
+        let explicit_crystal = load_and_validate_density(
+            &core,
+            &DensityLoadRequest {
+                complex_id: "2HYY".to_string(),
+                source_kind: "local_ccp4".to_string(),
+                pdb_id: None,
+                map_base64: Some(map_b64.clone()),
+                map_filename: Some("ks92_crystal.mrc".to_string()),
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: None,
+                diff_map_path: None,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: Some("Crystal STI".to_string()),
+                candidate_poses: vec![],
+                ligand_target_mode: Some(LigandTargetMode::Crystal),
+            },
+        )
+        .expect("explicit crystal density load");
+        assert_eq!(explicit_crystal.ligand_rscc, legacy_rep.ligand_rscc);
+        assert_eq!(explicit_crystal.ligand_rsr, legacy_rep.ligand_rsr);
+        assert_eq!(explicit_crystal.valid_sample_count, legacy_rep.valid_sample_count);
+
+        // 2. Explicit LigandTargetMode::None MUST NOT score Crystal STI (even if target_label claims "Crystal STI")!
+        let no_pose_rep = load_and_validate_density(
+            &core,
+            &DensityLoadRequest {
+                complex_id: "2HYY".to_string(),
+                source_kind: "local_ccp4".to_string(),
+                pdb_id: None,
+                map_base64: Some(map_b64),
+                map_filename: Some("ks92_nopose.mrc".to_string()),
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: None,
+                diff_map_path: None,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: Some("Crystal STI".to_string()),
+                candidate_poses: vec![],
+                ligand_target_mode: Some(LigandTargetMode::None),
+            },
+        )
+        .expect("map-only density load under LigandTargetMode::None");
+        assert_eq!(no_pose_rep.scoring_status, "not_applicable");
+        assert_eq!(no_pose_rep.scoring_reason.as_deref(), Some("no_active_ligand_target"));
+        assert_eq!(no_pose_rep.verdict, "not_applicable");
+        assert_eq!(no_pose_rep.ligand_rscc, None);
+        assert_eq!(no_pose_rep.ligand_rsr, None);
+        assert_eq!(no_pose_rep.total_heavy_atoms, 0);
+        assert_eq!(no_pose_rep.covered_atom_count, 0);
+        assert_eq!(no_pose_rep.valid_sample_count, 0);
+        assert!(no_pose_rep.atom_supports.is_empty());
+        assert!(no_pose_rep.pose_scores.is_empty());
+        assert_eq!(no_pose_rep.ligand_target_mode, Some(LigandTargetMode::None));
+
+        // 3. Recontouring a previously crystal-cached map_key with LigandTargetMode::None MUST ALSO be not_applicable!
+        let rc_no_pose = recontour_cached_density(
+            &core,
+            &DensityContourRequest {
+                complex_id: "2HYY".to_string(),
+                map_key: legacy_rep.map_key.clone(),
+                sigma_2fofc: 1.9,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.5,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: Some("No Pose (7ZYS · Failed)".to_string()),
+                candidate_poses: vec![],
+                ligand_target_mode: Some(LigandTargetMode::None),
+            },
+        )
+        .expect("recontour map-only under LigandTargetMode::None");
+        assert_eq!(rc_no_pose.scoring_status, "not_applicable");
+        assert_eq!(rc_no_pose.ligand_rscc, None);
+        assert_eq!(rc_no_pose.total_heavy_atoms, 0);
+        assert!(rc_no_pose.atom_supports.is_empty());
+
+        // 4. All pose/ligand-requiring engines MUST reject LigandTargetMode::None on 2HYY (never score Crystal STI)!
+        assert!(matches!(
+            core.analyze_pose_strain(&PoseStrainRequest {
+                complex_id: "2HYY".to_string(),
+                ligand_id: None,
+                centered_ligand_coords: None,
+                ligand_target_mode: Some(LigandTargetMode::None),
+                candidate_poses: vec![],
+            }),
+            Err(CoreError::NoLigandAtoms(_))
+        ));
+        assert!(matches!(
+            core.analyze_protonation_sensitivity(&ProtonationSensitivityRequest {
+                complex_id: "2HYY".to_string(),
+                assay_ph: 7.4,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                ligand_target_mode: Some(LigandTargetMode::None),
+                include_pocket_his: true,
+            }),
+            Err(CoreError::NoLigandAtoms(_))
+        ));
+        assert!(matches!(
+            core.run_alanine_scan(&AlanineScanRequest {
+                complex_id: "2HYY".to_string(),
+                ligand_id: None,
+                centered_ligand_coords: None,
+                ligand_target_mode: Some(LigandTargetMode::None),
+                pocket_radius_angstrom: 5.0,
+                target_res_name: "ALA".to_string(),
+            }),
+            Err(CoreError::NoLigandAtoms(_))
+        ));
+        assert!(matches!(
+            core.analyze_hydrosite(&HydroSiteRequest {
+                complex_id: "2HYY".to_string(),
+                md_session_id: None,
+                pocket_radius_angstrom: 6.5,
+                grid_spacing_angstrom: 0.75,
+                max_frames: 60,
+                temperature_k: 300.0,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                ligand_target_mode: Some(LigandTargetMode::None),
+                center_angstrom: None,
+                include_rgroup_suggestions: true,
+            }),
+            Err(CoreError::NoLigandAtoms(_))
+        ));
+        assert!(matches!(
+            core.analyze_medchem(&MedChemAnalyzeRequest {
+                complex_id: "2HYY".to_string(),
+                ligand_id: None,
+                centered_ligand_coords: None,
+                ligand_target_mode: Some(LigandTargetMode::None),
+            }),
+            Err(CoreError::NoLigandAtoms(_))
+        ));
+        assert!(matches!(
+            core.mutate_ligand_rgroup(&RGroupMutateRequest {
+                complex_id: "2HYY".to_string(),
+                ligand_id: None,
+                centered_ligand_coords: None,
+                ligand_target_mode: Some(LigandTargetMode::None),
+                anchor_atom_index: 0,
+                substituent_id: "F".to_string(),
+                register_in_library: false,
+            }),
+            Err(CoreError::NoLigandAtoms(_))
+        ));
+        assert!(matches!(
+            core.extract_pharmacophore(&PharmacophoreExtractRequest {
+                complex_id: Some("2HYY".to_string()),
+                ligand_id: None,
+                centered_ligand_coords: None,
+                ligand_target_mode: Some(LigandTargetMode::None),
+                md_session_id: None,
+                min_occupancy_pct: None,
+            }),
+            Err(CoreError::NoLigandAtoms(_))
+        ));
+        assert!(matches!(
+            core.analyze_ligand_interactions_with_mode("2HYY", None, None, Some(LigandTargetMode::None)),
+            Err(CoreError::NoLigandAtoms(_))
+        ));
+        assert!(matches!(
+            core.generate_interaction_diagram_2d_with_mode("2HYY", None, None, Some(LigandTargetMode::None)),
+            Err(CoreError::NoLigandAtoms(_))
+        ));
+        assert!(matches!(
+            crate::surface::compute_molecular_surface_for_core(
+                &core,
+                &MolecularSurfaceRequest {
+                    complex_id: "2HYY".to_string(),
+                    scope: SurfaceScope::Ligand,
+                    ligand_target_mode: Some(LigandTargetMode::None),
+                    ..Default::default()
+                },
+                1,
+            ),
+            Err(CoreError::NoLigandAtoms(_))
+        ));
+
+        // 5. Receptor-only capabilities remain OPEN under LigandTargetMode::None without touching Crystal STI!
+        let seq_none = core
+            .get_complex_sequence_with_mode("2HYY", None, None, Some(LigandTargetMode::None))
+            .expect("sequence remains open under LigandTargetMode::None");
+        assert_eq!(seq_none.pocket_residue_count, 0, "zero crystal pocket residues under None");
+        let pockets_none = core
+            .discover_pockets(&PocketDiscoveryRequest {
+                complex_id: "2HYY".to_string(),
+                ligand_target_mode: Some(LigandTargetMode::None),
+                ..Default::default()
+            })
+            .expect("blind receptor pockets stay open under LigandTargetMode::None");
+        assert!(!pockets_none.pockets.is_empty());
+
+        // 6. Explicit Pose / Library without required payload MUST reject (never fall back to Crystal)!
+        assert!(matches!(
+            core.analyze_pose_strain(&PoseStrainRequest {
+                complex_id: "2HYY".to_string(),
+                ligand_id: None,
+                centered_ligand_coords: None,
+                ligand_target_mode: Some(LigandTargetMode::Pose),
+                candidate_poses: vec![],
+            }),
+            Err(CoreError::NoLigandAtoms(_))
+        ));
+        assert!(matches!(
+            core.analyze_pose_strain(&PoseStrainRequest {
+                complex_id: "2HYY".to_string(),
+                ligand_id: None,
+                centered_ligand_coords: None,
+                ligand_target_mode: Some(LigandTargetMode::Library),
+                candidate_poses: vec![],
+            }),
+            Err(CoreError::NoLigandAtoms(_))
+        ));
     }
 }

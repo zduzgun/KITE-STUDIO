@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import {
   applyCoordsToPdbText,
   buildStoredZip,
+  compositeMdMovieFrame,
   computeMovieCameraSnapshot,
   createMdVideoSink,
   normalizeMdMovieConfig,
@@ -307,4 +308,81 @@ test('MD Movie Storyboard: 6 curated auto-framed scenarios, zero-seam shot chain
   assert.equal(restored.autoFramed, true);
   assert.equal(restored.shots.length, flySb.shots.length);
   assert.equal(restored.shots[2].caption, flySb.shots[2].caption);
+});
+
+test('KS-28: compositeMdMovieFrame HUD never fabricates 0.00 Å for null/undefined metrics while preserving genuine 0.00 Å', () => {
+  const texts = [];
+  const mockCtx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'top',
+    globalAlpha: 1,
+    imageSmoothingEnabled: true,
+    imageSmoothingQuality: 'high',
+    save() {},
+    restore() {},
+    fillRect() {},
+    drawImage() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    closePath() {},
+    arc() {},
+    arcTo() {},
+    fill() {},
+    stroke() {},
+    setLineDash() {},
+    measureText(s) {
+      return { width: String(s).length * 8 };
+    },
+    fillText(s) {
+      texts.push(String(s));
+    },
+  };
+
+  const mockSource = { width: 1280, height: 720 };
+  // Missing ligandRmsdAngstrom (null) and missing rgAngstrom (undefined) MUST NOT print "0.00 Å"
+  compositeMdMovieFrame(
+    mockCtx,
+    mockSource,
+    {
+      frameIndex: 241,
+      totalFrames: 1001,
+      timePs: 24100,
+      totalDurationPs: 100000,
+      rmsdAngstrom: 0.73,
+      ligandRmsdAngstrom: null,
+      rgAngstrom: undefined,
+    },
+    { width: 1280, height: 720, showHud: true, showRmsdPlot: false, title: 'CA1' }
+  );
+  const hud1 = texts.join(' | ');
+  assert.ok(hud1.includes('Backbone RMSD 0.73 Å'), `expected Backbone RMSD 0.73 Å, got ${hud1}`);
+  assert.ok(!hud1.includes('Ligand 0.00'), `KS-28: must not fabricate Ligand 0.00 Å for null, got ${hud1}`);
+  assert.ok(!hud1.includes('Rg 0.00'), `KS-28: must not fabricate Rg 0.00 Å for undefined, got ${hud1}`);
+
+  // Genuine numeric 0.0 on reference frame MUST still print 0.00 Å
+  texts.length = 0;
+  compositeMdMovieFrame(
+    mockCtx,
+    mockSource,
+    {
+      frameIndex: 242,
+      totalFrames: 1001,
+      timePs: 24200,
+      totalDurationPs: 100000,
+      rmsdAngstrom: 0,
+      ligandRmsdAngstrom: 0,
+      rgAngstrom: 17.51,
+    },
+    { width: 1280, height: 720, showHud: true, showRmsdPlot: false, title: 'CA1' }
+  );
+  const hud2 = texts.join(' | ');
+  assert.ok(hud2.includes('Backbone RMSD 0.00 Å'), `reference frame must show 0.00 Å, got ${hud2}`);
+  assert.ok(hud2.includes('Ligand 0.00 Å'), `reference frame must show Ligand 0.00 Å, got ${hud2}`);
+  assert.ok(hud2.includes('Rg 17.51 Å'), `reference frame must show Rg 17.51 Å, got ${hud2}`);
 });

@@ -2399,6 +2399,51 @@ export function resolveResidueLabels(sequenceReport, interactions = [], config =
     }
   }
 
+  // Also include pinned non-polymer entities (ligands, docked poses, metals/ions, cofactors) when supplied.
+  const extraEntities = Array.isArray(extra?.extraEntities)
+    ? extra.extraEntities
+    : (Array.isArray(config?.extraEntities) ? config.extraEntities : []);
+  if (extraEntities.length > 0 && pinnedSet.size > 0) {
+    for (const ent of extraEntities) {
+      if (!ent || typeof ent !== 'object') continue;
+      const chain = String(ent.chain ?? 'A').trim() || 'A';
+      const resSeq = Number(ent.res_seq ?? ent.resSeq);
+      if (!Number.isFinite(resSeq)) continue;
+      const key = `${chain}:${resSeq}`;
+      const normKey = normalizeResidueKey(key) || key;
+      if (seenKeys.has(key) || seenKeys.has(normKey)) continue;
+      if (hiddenSet.has(key) || hiddenSet.has(normKey)) continue;
+      if (!pinnedSet.has(key) && !pinnedSet.has(normKey)) continue;
+      const pt = ent.coords;
+      if (!pt || (!Array.isArray(pt) && !ArrayBuffer.isView(pt)) || pt.length < 3) continue;
+      const x = Number(pt[0]);
+      const y = Number(pt[1]);
+      const z = Number(pt[2]);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+      const resName = String(ent.res_name ?? ent.resName ?? 'LIG').trim().toUpperCase() || 'LIG';
+      const labelText =
+        cfg.format === 'chain_title3_num'
+          ? `${chain}:${resName}${resSeq}`
+          : cfg.format === 'title3_num_chain'
+            ? `${resName}${resSeq} (${chain})`
+            : cfg.format === 'title3_space_num'
+              ? `${resName} ${resSeq}`
+              : `${resName}${resSeq}`;
+      seenKeys.add(key);
+      labels.push({
+        key: normKey,
+        text: labelText,
+        chain,
+        res_seq: resSeq,
+        res_name: resName,
+        code1: resName.slice(0, 1),
+        coords: [x, y, z],
+        is_pocket: false,
+        is_interacting: true,
+      });
+    }
+  }
+
   return labels;
 }
 

@@ -1,15 +1,17 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use kite_proto::{
-    encode_trajectory_frame, MdAlignMode, MdAnalysisReport, MdAnalyzeRequest,
+    encode_trajectory_frame_with_metrics, MdAlignMode, MdAnalysisReport, MdAnalyzeRequest,
     MdBindingEnergyReport, MdBindingEnergyRequest, MdGeometrySeriesReport, MdGeometrySeriesRequest,
     MdSessionSummary,
 };
 
 use crate::analysis::{
-    align_indices_for_mode, analyze_trajectory, compute_rg_subset, compute_rmsd_subset,
-    kabsch_transform_in_place, unwrap_pbc_solute_coords,
+    align_indices_for_mode, analyze_trajectory, compute_mass_weighted_rg_subset_opt,
+    compute_rmsd_subset, compute_solute_masses, kabsch_transform_in_place, rg_selection_indices,
+    unwrap_pbc_solute_coords,
 };
 use crate::error::MdError;
 use crate::interactions::{compute_geometry_series, suggest_geometry_presets};
@@ -17,13 +19,15 @@ use crate::scoring::compute_binding_energy_builtin;
 use crate::topology::MdTopology;
 use crate::trajectory::{TrajectoryIndex, TrajectorySource};
 
-/// Prepared single-frame coordinates & metrics aligned to reference.
+/// Prepared single-frame coordinates & metrics aligned to the active reference frame.
 #[derive(Debug, Clone)]
 pub struct PreparedFrame {
     pub step: i32,
     pub time_ps: f32,
     pub aligned: bool,
+    pub reference_frame: usize,
     pub rmsd_angstrom: Option<f32>,
+    pub ligand_rmsd_angstrom: Option<f32>,
     pub rg_angstrom: Option<f32>,
     pub box_angstrom: Option<[f32; 9]>,
     pub coords_angstrom: Vec<f32>,
@@ -43,8 +47,8 @@ fn md_align_key(mode: MdAlignMode) -> u8 {
 #[derive(Debug, Default)]
 struct PreparedFrameCache {
     cap: usize,
-    entries: std::collections::HashMap<(u8, usize), std::sync::Arc<PreparedFrame>>,
-    order: std::collections::VecDeque<(u8, usize)>,
+    entries: std::collections::HashMap<(u8, usize, usize), std::sync::Arc<PreparedFrame>>,
+    order: std::collections::VecDeque<(u8, usize, usize)>,
 }
 
 impl PreparedFrameCache {
@@ -57,11 +61,11 @@ impl PreparedFrameCache {
         }
     }
 
-    fn get(&self, key: (u8, usize)) -> Option<std::sync::Arc<PreparedFrame>> {
+    fn get(&self, key: (u8, usize, usize)) -> Option<std::sync::Arc<PreparedFrame>> {
         self.entries.get(&key).cloned()
     }
 
-    fn insert(&mut self, key: (u8, usize), frame: std::sync::Arc<PreparedFrame>) {
+    fn insert(&mut self, key: (u8, usize, usize), frame: std::sync::Arc<PreparedFrame>) {
         if let std::collections::hash_map::Entry::Occupied(mut existing) = self.entries.entry(key) {
             existing.insert(frame);
             return;
@@ -76,6 +80,11 @@ impl PreparedFrameCache {
         self.order.push_back(key);
         self.entries.insert(key, frame);
     }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+    }
 }
 
 /// Streaming MD session holding parsed topology, O(1) trajectory byte index, and latest analytics cache.
@@ -84,10 +93,17 @@ pub struct MdSession {
     pub session_id: String,
     pub topology: MdTopology,
     pub trajectory: TrajectoryIndex,
+    /// Unwrapped Frame 0 solute coordinates used for canonical topology emission & geometry presets.
     pub ref_solute_coords: Vec<f32>,
+    /// Active reference frame `(frame_index, unwrapped_solute_coords)` shared by player, movie & analytics (`KS-27`).
+    active_reference: RwLock<(usize, Arc<Vec<f32>>)>,
+    /// Precomputed per-solute-atom IUPAC atomic weights (amu) shared with `analyze_trajectory` (`KS-26`).
+    solute_masses: Vec<f64>,
     pub strip_solvent: bool,
     pub ligand_res_override: Option<String>,
     last_report: RwLock<Option<MdAnalysisReport>>,
+    /// Monotonic revision counter stamped on every cached `MdAnalysisReport` and advanced on invalidation (`KS-39`).
+    report_revision_counter: AtomicU64,
     frame_cache: RwLock<PreparedFrameCache>,
 }
 
@@ -283,15 +299,20 @@ impl MdSession {
         let raw0 = trajectory.read_raw_frame(0)?;
         let mut ref_solute_coords = topology.slice_solute_coords(&raw0.coords_angstrom)?;
         unwrap_pbc_solute_coords(&topology, &mut ref_solute_coords, raw0.box_angstrom);
+        let solute_masses = compute_solute_masses(&topology);
 
+        let active_ref_arc = Arc::new(ref_solute_coords.clone());
         Ok(Self {
             session_id,
             topology,
             trajectory,
             ref_solute_coords,
+            active_reference: RwLock::new((0usize, active_ref_arc)),
+            solute_masses,
             strip_solvent,
             ligand_res_override,
             last_report: RwLock::new(None),
+            report_revision_counter: AtomicU64::new(0),
             frame_cache: RwLock::new(PreparedFrameCache::new(MD_PREPARED_FRAME_CACHE_CAP)),
         })
     }
@@ -342,19 +363,82 @@ impl MdSession {
         self.topology.emit_solute_pdb(&self.ref_solute_coords)
     }
 
-    /// Reads, unwraps, optionally Kabsch-aligns one trajectory frame, and computes live RMSD/Rg.
+    /// Returns the currently active 0-based reference frame index for alignment and live RMSD (`KS-27`).
+    pub fn active_reference_frame(&self) -> usize {
+        self.active_reference
+            .read()
+            .map(|g| g.0)
+            .unwrap_or(0)
+    }
+
+    /// Resolves unwrapped solute reference coordinates for `ref_frame`, validating bounds.
+    fn resolve_reference_coords(&self, ref_frame: usize) -> Result<Arc<Vec<f32>>, MdError> {
+        let total = self.trajectory.frame_count;
+        if ref_frame >= total {
+            return Err(MdError::InvalidInput(format!(
+                "reference_frame {ref_frame} is out of bounds for {total} frames (valid 0-based range: 0..={})",
+                total.saturating_sub(1)
+            )));
+        }
+        if let Ok(guard) = self.active_reference.read() {
+            if guard.0 == ref_frame {
+                return Ok(Arc::clone(&guard.1));
+            }
+        }
+        if ref_frame == 0 {
+            return Ok(Arc::new(self.ref_solute_coords.clone()));
+        }
+        let raw_ref = self.trajectory.read_raw_frame(ref_frame)?;
+        let mut ref_solute = self.topology.slice_solute_coords(&raw_ref.coords_angstrom)?;
+        unwrap_pbc_solute_coords(&self.topology, &mut ref_solute, raw_ref.box_angstrom);
+        Ok(Arc::new(ref_solute))
+    }
+
+    /// Updates the session's active reference frame and clears stale cached frames when it changes (`KS-27`).
+    pub fn set_active_reference_frame(&self, ref_frame: usize) -> Result<(), MdError> {
+        let coords = self.resolve_reference_coords(ref_frame)?;
+        let mut changed = false;
+        if let Ok(mut guard) = self.active_reference.write() {
+            if guard.0 != ref_frame {
+                changed = true;
+            }
+            *guard = (ref_frame, coords);
+        }
+        if changed {
+            if let Ok(mut cache) = self.frame_cache.write() {
+                cache.clear();
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads, unwraps, optionally Kabsch-aligns one trajectory frame to the session's active reference,
+    /// and computes live backbone RMSD, ligand RMSD, and mass-weighted Rg.
     pub fn read_prepared_frame(
         &self,
         frame_index: usize,
         align_mode: MdAlignMode,
     ) -> Result<PreparedFrame, MdError> {
+        self.read_prepared_frame_for_ref(frame_index, align_mode, None)
+    }
+
+    /// Reads, unwraps, optionally Kabsch-aligns one trajectory frame to `reference_frame` (or the
+    /// session's active reference when `None`), computing consistent backbone RMSD, ligand RMSD, and Rg (`KS-27`/`KS-28`).
+    pub fn read_prepared_frame_for_ref(
+        &self,
+        frame_index: usize,
+        align_mode: MdAlignMode,
+        reference_frame: Option<usize>,
+    ) -> Result<PreparedFrame, MdError> {
+        let eff_ref = reference_frame.unwrap_or_else(|| self.active_reference_frame());
+        let ref_coords = self.resolve_reference_coords(eff_ref)?;
         let raw = self.trajectory.read_raw_frame(frame_index)?;
         let mut solute = self.topology.slice_solute_coords(&raw.coords_angstrom)?;
         unwrap_pbc_solute_coords(&self.topology, &mut solute, raw.box_angstrom);
 
         let fit_idx = align_indices_for_mode(&self.topology, align_mode);
         let aligned = if !fit_idx.is_empty() {
-            kabsch_transform_in_place(&self.ref_solute_coords, &mut solute, fit_idx)
+            kabsch_transform_in_place(&ref_coords, &mut solute, fit_idx)
         } else {
             false
         };
@@ -366,38 +450,56 @@ impl MdSession {
         } else {
             &self.topology.protein_indices
         };
-        let rmsd_angstrom = compute_rmsd_subset(&self.ref_solute_coords, &solute, bb_idx);
-        let rg_angstrom = if !self.topology.protein_indices.is_empty() {
-            Some(compute_rg_subset(&solute, &self.topology.protein_indices))
-        } else {
+        let rmsd_angstrom = compute_rmsd_subset(&ref_coords, &solute, bb_idx);
+        let ligand_rmsd_angstrom = if self.topology.ligand_indices.is_empty() {
             None
+        } else {
+            compute_rmsd_subset(&ref_coords, &solute, &self.topology.ligand_indices)
         };
+        let rg_idx = rg_selection_indices(&self.topology);
+        let rg_angstrom = compute_mass_weighted_rg_subset_opt(&solute, rg_idx, &self.solute_masses);
 
         Ok(PreparedFrame {
             step: raw.step,
             time_ps: raw.time_ps,
             aligned,
+            reference_frame: eff_ref,
             rmsd_angstrom,
+            ligand_rmsd_angstrom,
             rg_angstrom,
             box_angstrom: raw.box_angstrom,
             coords_angstrom: solute,
         })
     }
 
-    /// Reads and frames one trajectory snapshot as a binary [`kite_proto::FrameKind::TrajectoryFrame`].
-    /// Reads an aligned single frame using the bounded in-memory LRU/FIFO cache.
+    /// Reads an aligned single frame using the bounded in-memory LRU/FIFO cache against the active reference.
     pub fn read_prepared_frame_cached(
         &self,
         frame_index: usize,
         align_mode: MdAlignMode,
     ) -> Result<std::sync::Arc<PreparedFrame>, MdError> {
-        let key = (md_align_key(align_mode), frame_index);
+        self.read_prepared_frame_cached_for_ref(frame_index, align_mode, None)
+    }
+
+    /// Reads an aligned single frame for an explicit or active reference frame using the bounded cache.
+    pub fn read_prepared_frame_cached_for_ref(
+        &self,
+        frame_index: usize,
+        align_mode: MdAlignMode,
+        reference_frame: Option<usize>,
+    ) -> Result<std::sync::Arc<PreparedFrame>, MdError> {
+        let eff_ref = reference_frame.unwrap_or_else(|| self.active_reference_frame());
+        let key = (md_align_key(align_mode), eff_ref, frame_index);
         if let Ok(guard) = self.frame_cache.read() {
             if let Some(hit) = guard.get(key) {
                 return Ok(hit);
             }
         }
-        let prepared = std::sync::Arc::new(self.read_prepared_frame(frame_index, align_mode)?);
+        let prepared = std::sync::Arc::new(self.read_prepared_frame_for_ref(
+            frame_index,
+            align_mode,
+            Some(eff_ref),
+        )?);
         if let Ok(mut guard) = self.frame_cache.write() {
             guard.insert(key, std::sync::Arc::clone(&prepared));
         }
@@ -411,14 +513,26 @@ impl MdSession {
         align_mode: MdAlignMode,
         smooth_window: usize,
     ) -> Result<std::sync::Arc<PreparedFrame>, MdError> {
+        self.read_smoothed_frame_for_ref(frame_index, align_mode, smooth_window, None)
+    }
+
+    /// Reads an aligned & optionally smoothed frame relative to `reference_frame` (or active reference).
+    pub fn read_smoothed_frame_for_ref(
+        &self,
+        frame_index: usize,
+        align_mode: MdAlignMode,
+        smooth_window: usize,
+        reference_frame: Option<usize>,
+    ) -> Result<std::sync::Arc<PreparedFrame>, MdError> {
         let total = self.trajectory.frame_count;
         if frame_index >= total {
             return Err(MdError::InvalidInput(format!(
                 "frame_index {frame_index} out of bounds (frame_count={total})"
             )));
         }
+        let eff_ref = reference_frame.unwrap_or_else(|| self.active_reference_frame());
         let w = smooth_window.min(MD_SMOOTH_WINDOW_MAX);
-        let center = self.read_prepared_frame_cached(frame_index, align_mode)?;
+        let center = self.read_prepared_frame_cached_for_ref(frame_index, align_mode, Some(eff_ref))?;
         if w == 0 || total <= 1 {
             return Ok(center);
         }
@@ -432,7 +546,7 @@ impl MdSession {
             let f = if idx == frame_index {
                 std::sync::Arc::clone(&center)
             } else {
-                self.read_prepared_frame_cached(idx, align_mode)?
+                self.read_prepared_frame_cached_for_ref(idx, align_mode, Some(eff_ref))?
             };
             if f.coords_angstrom.len() == coord_len {
                 for (acc, &val) in accum.iter_mut().zip(f.coords_angstrom.iter()) {
@@ -447,7 +561,9 @@ impl MdSession {
             step: center.step,
             time_ps: center.time_ps,
             aligned: center.aligned,
+            reference_frame: center.reference_frame,
             rmsd_angstrom: center.rmsd_angstrom,
+            ligand_rmsd_angstrom: center.ligand_rmsd_angstrom,
             rg_angstrom: center.rg_angstrom,
             box_angstrom: center.box_angstrom,
             coords_angstrom: accum.into_iter().map(|v| (v * inv) as f32).collect(),
@@ -462,8 +578,25 @@ impl MdSession {
         smooth_window: usize,
         request_id: u64,
     ) -> Result<Vec<u8>, MdError> {
-        let f = self.read_smoothed_frame(frame_index, align_mode, smooth_window)?;
-        Ok(encode_trajectory_frame(
+        self.read_frame_packet_smoothed_for_ref(frame_index, align_mode, smooth_window, None, request_id)
+    }
+
+    /// Encodes a smoothed MD frame for an explicit or active `reference_frame`, including ligand RMSD metadata.
+    pub fn read_frame_packet_smoothed_for_ref(
+        &self,
+        frame_index: usize,
+        align_mode: MdAlignMode,
+        smooth_window: usize,
+        reference_frame: Option<usize>,
+        request_id: u64,
+    ) -> Result<Vec<u8>, MdError> {
+        let f = self.read_smoothed_frame_for_ref(
+            frame_index,
+            align_mode,
+            smooth_window,
+            reference_frame,
+        )?;
+        Ok(encode_trajectory_frame_with_metrics(
             request_id,
             frame_index as u32,
             self.trajectory.frame_count as u32,
@@ -471,7 +604,9 @@ impl MdSession {
             f.time_ps,
             f.aligned,
             f.rmsd_angstrom,
+            f.ligand_rmsd_angstrom,
             f.rg_angstrom,
+            f.reference_frame as u32,
             f.box_angstrom,
             &f.coords_angstrom,
         )?)
@@ -483,20 +618,7 @@ impl MdSession {
         align_mode: MdAlignMode,
         request_id: u64,
     ) -> Result<Vec<u8>, MdError> {
-        let f = self.read_prepared_frame_cached(frame_index, align_mode)?;
-        encode_trajectory_frame(
-            request_id,
-            frame_index as u32,
-            self.trajectory.frame_count as u32,
-            f.step,
-            f.time_ps,
-            f.aligned,
-            f.rmsd_angstrom,
-            f.rg_angstrom,
-            f.box_angstrom,
-            &f.coords_angstrom,
-        )
-        .map_err(MdError::from)
+        self.read_frame_packet_smoothed_for_ref(frame_index, align_mode, 0, None, request_id)
     }
 
     /// Computes an empirical Vina binding energy curve across sampled MD frames or cluster medoids.
@@ -521,10 +643,21 @@ impl MdSession {
         align_mode: MdAlignMode,
         max_clusters: usize,
     ) -> Result<(String, String, Vec<u8>), MdError> {
-        use std::fmt::Write as _;
         let report = self.last_report().ok_or_else(|| {
             MdError::InvalidInput("run trajectory analytics before exporting cluster medoids".to_string())
         })?;
+        self.export_cluster_medoids_pdb_for_report(&report, Some(align_mode), max_clusters)
+    }
+
+    /// Exports cluster medoids directly from a verified `MdAnalysisReport` snapshot (zero TOCTOU race, `KS-39`).
+    pub fn export_cluster_medoids_pdb_for_report(
+        &self,
+        report: &MdAnalysisReport,
+        align_mode_override: Option<MdAlignMode>,
+        max_clusters: usize,
+    ) -> Result<(String, String, Vec<u8>), MdError> {
+        use std::fmt::Write as _;
+        let align_mode = align_mode_override.unwrap_or(report.align_mode);
         let clustering = report.clustering.as_ref().ok_or_else(|| {
             MdError::InvalidInput("no GROMOS clustering results available in latest MD report".to_string())
         })?;
@@ -551,7 +684,12 @@ impl MdSession {
                 c.mean_intra_rmsd_angstrom
             );
             let _ = writeln!(out, "MODEL     {:>4}", c.cluster_id);
-            let snap = self.snapshot_pdb(c.medoid_frame_index, align_mode)?;
+            let f = self.read_prepared_frame_for_ref(
+                c.medoid_frame_index,
+                align_mode,
+                Some(report.reference_frame),
+            )?;
+            let snap = self.topology.emit_solute_pdb(&f.coords_angstrom)?;
             for line in snap.lines() {
                 if line.starts_with("ATOM") || line.starts_with("HETATM") || line.starts_with("TER") {
                     out.push_str(line);
@@ -575,7 +713,7 @@ impl MdSession {
         self.topology.emit_solute_pdb(&f.coords_angstrom)
     }
 
-    /// Runs streaming RMSD/RMSF/Rg/SASA/H-bond/metal analytics and caches the latest report.
+    /// Runs streaming RMSD/RMSF/Rg/SASA/H-bond/metal analytics, updates active reference frame (`KS-27`), and caches the latest report.
     pub fn analyze(&self, req: &MdAnalyzeRequest) -> Result<MdAnalysisReport, MdError> {
         if self.trajectory.is_detached() {
             return self.last_report().ok_or_else(|| {
@@ -585,18 +723,59 @@ impl MdSession {
                 )
             });
         }
-        let report = analyze_trajectory(&self.session_id, &self.topology, &self.trajectory, req)?;
-        if let Ok(mut guard) = self.last_report.write() {
-            *guard = Some(report.clone());
+        match analyze_trajectory(&self.session_id, &self.topology, &self.trajectory, req) {
+            Ok(mut report) => {
+                let rev = self.report_revision_counter.fetch_add(1, Ordering::SeqCst) + 1;
+                report.report_revision = Some(rev);
+                // Keep player, frame cache, and movie HUD synchronized with the active analysis reference frame (KS-27).
+                let _ = self.set_active_reference_frame(report.reference_frame);
+                if let Ok(mut guard) = self.last_report.write() {
+                    *guard = Some(report.clone());
+                }
+                Ok(report)
+            }
+            Err(err) => {
+                // KS-29 / KS-39: Advance revision and clear stale cached report on failed/invalid analysis
+                // without resetting the active player reference frame. Export MUST fail until valid re-analysis.
+                let _ = self.report_revision_counter.fetch_add(1, Ordering::SeqCst);
+                if let Ok(mut guard) = self.last_report.write() {
+                    *guard = None;
+                }
+                Err(err)
+            }
         }
-        Ok(report)
     }
 
     /// Replaces the cached MD analysis report on this session (e.g. when restoring `.kiteproj`).
-    pub fn set_last_report(&self, report: Option<MdAnalysisReport>) {
+    pub fn set_last_report(&self, mut report: Option<MdAnalysisReport>) {
+        if let Some(ref mut rep) = report {
+            let rev = match rep.report_revision {
+                Some(existing) if existing > 0 => {
+                    let _ = self
+                        .report_revision_counter
+                        .fetch_max(existing, Ordering::SeqCst);
+                    existing
+                }
+                _ => self.report_revision_counter.fetch_add(1, Ordering::SeqCst) + 1,
+            };
+            rep.report_revision = Some(rev);
+            if !self.trajectory.is_detached() && rep.reference_frame < self.trajectory.frame_count {
+                let _ = self.set_active_reference_frame(rep.reference_frame);
+            }
+        } else {
+            let _ = self.report_revision_counter.fetch_add(1, Ordering::SeqCst);
+        }
         if let Ok(mut guard) = self.last_report.write() {
             *guard = report;
         }
+    }
+
+    /// Returns the revision of the currently cached report, if any.
+    pub fn last_report_revision(&self) -> Option<u64> {
+        self.last_report
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().and_then(|r| r.report_revision))
     }
 
     /// Returns the most recently computed analysis report for this session, if available.
@@ -650,6 +829,15 @@ END
             clustering: None,
             dccm: None,
             dssp_timeline: None,
+            start_frame: None,
+            end_frame: None,
+            compute_sasa: None,
+            sasa_max_samples: None,
+            hbond_cutoff_angstrom: None,
+            metal_cutoff_angstrom: None,
+            cluster_cutoff_angstrom: None,
+            fel_temperature_k: None,
+            report_revision: Some(1),
         };
 
         let sess = MdSession::open_detached(

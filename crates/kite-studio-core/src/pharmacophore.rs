@@ -13,7 +13,7 @@ use kite_proto::{
     ReceptorFormat, UploadReceptorRequest,
 };
 
-use crate::analysis::resolve_active_ligand;
+use crate::analysis::resolve_active_ligand_with_mode;
 use crate::{analyze_interactions_on_parsed, formats, CoreError, ParsedAtom, StudioCore};
 
 /// Exports top-K GROMOS cluster medoids (or uniform MD frames) into `SessionRegistry` as aligned
@@ -325,11 +325,12 @@ pub fn extract_pharmacophore(
     let bundle = core.load_receptor_bundle(cid)?;
     let complex = bundle.complex;
     let metals = formats::aux_metals_to_parsed_atoms(&bundle.aux);
-    let active_lig = resolve_active_ligand(
+    let active_lig = resolve_active_ligand_with_mode(
         core,
         &complex,
         req.ligand_id.as_deref(),
         req.centered_ligand_coords.as_deref(),
+        req.ligand_target_mode,
     )?;
     if active_lig.is_empty() {
         return Err(CoreError::NoLigandAtoms(complex.summary.id));

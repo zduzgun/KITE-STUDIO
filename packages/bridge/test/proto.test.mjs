@@ -202,9 +202,48 @@ test('TrajectoryFrame zero-copy round-trip preserves box, metrics, and coords', 
   const decodedNoBox = decodeTrajectoryFrame(noBoxFrame.buffer);
   assert.equal(decodedNoBox.boxAngstrom, null);
   assert.equal(decodedNoBox.rmsdAngstrom, null);
+  assert.equal(decodedNoBox.ligandRmsdAngstrom, null);
+  assert.equal(decodedNoBox.referenceFrame, 0);
   assert.equal(decodedNoBox.rgAngstrom, null);
   assert.equal(decodedNoBox.alignedToRef, false);
   assert.equal(decodedNoBox.coords.buffer, noBoxFrame.buffer);
+
+  // KS-27/KS-28: extended metrics packet preserves referenceFrame and ligandRmsdAngstrom (finite or null)
+  const extFrame = encodeTrajectoryFrame({
+    requestId: 90n,
+    frameIndex: 241,
+    totalFrames: 1001,
+    step: 12050000,
+    timePs: 24100.0,
+    alignedToRef: true,
+    rmsdAngstrom: 0.73,
+    ligandRmsdAngstrom: 1.77,
+    rgAngstrom: 17.59,
+    referenceFrame: 242,
+    boxAngstrom,
+    coords,
+  });
+  const decExt = decodeTrajectoryFrame(extFrame.buffer);
+  assert.equal(decExt.referenceFrame, 242);
+  assert.ok(Math.abs(decExt.rmsdAngstrom - 0.73) < 1e-5);
+  assert.ok(Math.abs(decExt.ligandRmsdAngstrom - 1.77) < 1e-5);
+  assert.equal(decExt.coords.buffer, extFrame.buffer);
+
+  const extApoFrame = encodeTrajectoryFrame({
+    requestId: 91n,
+    frameIndex: 242,
+    totalFrames: 1001,
+    alignedToRef: true,
+    rmsdAngstrom: 0.0,
+    ligandRmsdAngstrom: null,
+    rgAngstrom: 17.51,
+    referenceFrame: 242,
+    coords,
+  });
+  const decApo = decodeTrajectoryFrame(extApoFrame.buffer);
+  assert.equal(decApo.referenceFrame, 242);
+  assert.equal(decApo.rmsdAngstrom, 0.0);
+  assert.equal(decApo.ligandRmsdAngstrom, null);
 });
 
 test('4 MiB BenchBlob round-trip verifies fast FNV-1a', () => {

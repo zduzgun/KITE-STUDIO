@@ -151,29 +151,47 @@ fn find_real_bundled_vina() -> Option<(PathBuf, PathBuf)> {
 fn get_or_compile_mock_vina() -> PathBuf {
     MOCK_VINA_BIN
         .get_or_init(|| {
-            let dir =
-                std::env::temp_dir().join(format!("kite_studio_mock_vina_{}", std::process::id()));
-            let _ = fs::create_dir_all(&dir);
-            let src = dir.join("mock_vina.rs");
-            let exe = if cfg!(windows) {
-                dir.join("vina.exe")
-            } else {
-                dir.join("vina")
-            };
-            fs::write(&src, MOCK_VINA_SOURCE).expect("write mock vina source");
+            let cache_dir = std::env::temp_dir().join("kite_studio_test_mock_cache");
+            let _ = fs::create_dir_all(&cache_dir);
+            let mut h: u64 = 0xcbf29ce484222325;
+            for &b in MOCK_VINA_SOURCE.as_bytes() {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x100000001b3);
+            }
+            let ext = if cfg!(windows) { ".exe" } else { "" };
+            let exe = cache_dir.join(format!("vina_{h:016x}{ext}"));
+            if exe.is_file() {
+                return exe;
+            }
+            let pid = std::process::id();
+            let tmp_src = cache_dir.join(format!("tmp_vina_{h:016x}_{pid}.rs"));
+            let tmp_exe = cache_dir.join(format!("tmp_vina_{h:016x}_{pid}{ext}"));
+            let tmp_pdb = cache_dir.join(format!("tmp_vina_{h:016x}_{pid}.pdb"));
+            fs::write(&tmp_src, MOCK_VINA_SOURCE).expect("write mock vina source");
             let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
             let out = Command::new(rustc)
                 .arg("--edition=2021")
-                .arg(&src)
+                .arg("--crate-name")
+                .arg("kite_mock_vina")
+                .arg(&tmp_src)
                 .arg("-o")
-                .arg(&exe)
+                .arg(&tmp_exe)
                 .output()
                 .expect("compile mock vina");
+            let _ = fs::remove_file(&tmp_src);
+            let _ = fs::remove_file(&tmp_pdb);
             assert!(
                 out.status.success(),
                 "rustc failed compiling mock vina: {}",
                 String::from_utf8_lossy(&out.stderr)
             );
+            if fs::rename(&tmp_exe, &exe).is_err() {
+                if exe.is_file() {
+                    let _ = fs::remove_file(&tmp_exe);
+                } else {
+                    return tmp_exe;
+                }
+            }
             exe
         })
         .clone()
@@ -480,5 +498,76 @@ fn live_vina_v127_batch_mini_library_and_exports() {
         .export_batch_results(&report.batch_id, BatchExportFormat::Xlsx)
         .expect("live XLSX export");
     assert!(xlsx_bytes.starts_with(b"PK\x03\x04"));
+    // KS-07: Verify actual XLSX sheet XML cells (not just ZIP magic bytes)
+    let xlsx_entries = kite_studio_core::zip_archive::read_zip_stored(&xlsx_bytes, 64, 16 * 1024 * 1024)
+        .expect("parse live batch XLSX ZIP");
+    let sheet1 = std::str::from_utf8(xlsx_entries.get("xl/worksheets/sheet1.xml").unwrap()).unwrap();
+    assert!(sheet1.contains("Acetaminophen_3D"));
+    assert!(sheet1.contains(">vina<"));
     let _ = Path::new("ok");
+}
+
+#[test]
+fn ks03b_live_vina_v127_honors_two_distinct_seeds_and_repeats_same_seed_deterministically() {
+    let Some((bin_dir, _)) = find_real_bundled_vina() else {
+        eprintln!("[SKIP] Bundled AutoDock Vina v1.2.7 binary not found locally");
+        return;
+    };
+    let core = StudioCore::new(fixtures_dir()).with_bundled_bin_dir(bin_dir);
+    let grid_box = core
+        .auto_grid_box("2HYY", 4.0)
+        .expect("auto_grid_box for 2HYY");
+
+    let run_with_seed = |seed: u64| {
+        let mut spec = DockingJobSpec {
+            complex_id: "2HYY".to_string(),
+            pipeline: ApexPipeline::AutoDockVina,
+            grid_box: grid_box.clone(),
+            num_modes: 3,
+            exhaustiveness: 4,
+            seed,
+            ..Default::default()
+        };
+        spec.runtime.threads = 4;
+        let res = core.run_docking_job(spec).expect("live Vina run");
+        let stored = core.get_docking_run(res.run_id).expect("stored run");
+        (res, stored)
+    };
+
+    let (r42a, s42a) = run_with_seed(42);
+    let (r42b, s42b) = run_with_seed(42);
+    let (r1337, s1337) = run_with_seed(1337);
+
+    assert_eq!(r42a.seed, 42);
+    assert_eq!(s42a.run_manifest.requested_seed, Some(42));
+    assert_eq!(s42a.run_manifest.effective_seed, 42);
+    assert_eq!(s42a.run_manifest.seed_source.as_deref(), Some("user_cli"));
+    assert_eq!(
+        s42a.run_manifest.reproducibility_grade,
+        kite_proto::ReproducibilityGrade::ExactDeterministic
+    );
+    assert_eq!(r1337.seed, 1337);
+    assert_eq!(s1337.run_manifest.requested_seed, Some(1337));
+    assert_eq!(s1337.run_manifest.effective_seed, 1337);
+    assert_eq!(s1337.run_manifest.seed_source.as_deref(), Some("user_cli"));
+
+    // Repeat with same seed=42 must yield deterministic top-1 affinity & pose count
+    assert_eq!(r42a.poses.len(), r42b.poses.len());
+    assert!(
+        (r42a.poses[0].affinity_kcal - r42b.poses[0].affinity_kcal).abs() < 1e-3,
+        "repeated seed=42 top-1 affinity drifted: {} vs {}",
+        r42a.poses[0].affinity_kcal,
+        r42b.poses[0].affinity_kcal
+    );
+    assert_eq!(
+        s42a.run_manifest.output_poses_sha256, s42b.run_manifest.output_poses_sha256,
+        "repeated seed=42 on fixed threads=4 should produce identical pose SHA-256"
+    );
+    println!(
+        "[KS-03b LIVE VINA SEEDS] seed42_a={:.3} seed42_b={:.3} (sha_eq={}) seed1337={:.3}",
+        r42a.poses[0].affinity_kcal,
+        r42b.poses[0].affinity_kcal,
+        s42a.run_manifest.output_poses_sha256 == s42b.run_manifest.output_poses_sha256,
+        r1337.poses[0].affinity_kcal
+    );
 }

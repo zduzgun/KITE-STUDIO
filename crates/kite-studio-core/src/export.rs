@@ -3,12 +3,12 @@
 use std::fmt::Write as _;
 
 use kite_proto::{
-    BatchDockingReport, BatchExportFormat, BatchItemStatus, BatchLigandResult, LigandFormat,
-    MultiProteinBatchReport,
+    ApexPipeline, BatchDockingReport, BatchExportFormat, BatchItemStatus, BatchLigandResult,
+    DockingPoseRow, LigandFormat, MultiProteinBatchReport,
 };
 
 use crate::zip_archive::write_zip_stored;
-use crate::CoreError;
+use crate::{CoreError, StoredDockingRun};
 
 const CSV_HEADERS: [&str; 25] = [
     "rank",
@@ -937,6 +937,325 @@ pub fn export_batch_report(
     }
 }
 
+const RUN_AFFINITY_CSV_HEADERS: [&str; 25] = [
+    "run_id",
+    "complex_id",
+    "ligand_id",
+    "pose_id",
+    "source_engine",
+    "cnn_score",
+    "cnn_affinity_pk",
+    "native_score",
+    "native_score_unit",
+    "affinity_kcal",
+    "affinity_source",
+    "ligand_efficiency",
+    "crystal_rmsd_angstrom",
+    "hbond_count",
+    "boltz2_rescored",
+    "boltz2_affinity_rank",
+    "boltz2_est_pk",
+    "boltz2_s_rank",
+    "boltz2_p_bind",
+    "boltz2_y_hat_log10_um",
+    "boltz2_head1",
+    "boltz2_head2",
+    "boltz2_prob1",
+    "boltz2_prob2",
+    "boltz2_msa_source",
+];
+
+fn native_score_unit_for_engine(source_engine: &str, pipeline: ApexPipeline) -> &'static str {
+    let eng = source_engine.trim().to_ascii_lowercase();
+    if eng.is_empty() {
+        return match pipeline {
+            ApexPipeline::AutoDockVina => "kcal/mol (Vina)",
+            ApexPipeline::DockNative => "KITE3 score",
+            ApexPipeline::GninaOriginal => "kcal/mol (GNINA/Vina)",
+            ApexPipeline::Dock => "engine score",
+        };
+    }
+    if eng == "kite_ga" || eng == "kite-ga" {
+        "ChemPLP score (dimensionless)"
+    } else if eng == "vina"
+        || eng == "vinardo"
+        || eng == "qvina2"
+        || eng == "qvina"
+        || eng == "gnina"
+        || eng == "smina"
+    {
+        "kcal/mol"
+    } else if eng == "kite3" {
+        "KITE3 score"
+    } else {
+        "engine score"
+    }
+}
+
+fn affinity_source_for_pose(pose: &DockingPoseRow, pipeline: ApexPipeline) -> &'static str {
+    if pipeline == ApexPipeline::AutoDockVina {
+        "vina_kcal_mol"
+    } else if pipeline == ApexPipeline::DockNative {
+        "kite3_native_score"
+    } else if pose.cnn_affinity_pk.is_some_and(|v| v.is_finite() && v > 0.0) {
+        "cnn_pk_converted (-1.364 * pK)"
+    } else {
+        "native_score_fallback"
+    }
+}
+
+fn build_run_pose_cells(run: &StoredDockingRun, pose: &DockingPoseRow) -> [CellValue; 25] {
+    let opt_num = |v: Option<f32>, dec: usize| -> CellValue {
+        v.and_then(|f| format_finite(f, dec))
+            .map(CellValue::Number)
+            .unwrap_or(CellValue::Empty)
+    };
+    let opt_num_f64 = |v: Option<f64>, dec: usize| -> CellValue {
+        v.filter(|f| f.is_finite())
+            .map(|f| {
+                let norm = if f.abs() < 1e-9 { 0.0 } else { f };
+                CellValue::Number(format!("{norm:.dec$}"))
+            })
+            .unwrap_or(CellValue::Empty)
+    };
+    let aff = pose.boltz2_affinity.as_ref();
+    let msa = aff
+        .and_then(|a| a.msa_source.as_deref())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            run.result
+                .boltz2_affinity
+                .as_ref()
+                .map(|s| s.msa_source.as_str())
+                .filter(|s| !s.is_empty())
+        });
+
+    [
+        CellValue::Number(run.run_id.to_string()),
+        CellValue::Text(run.result.complex_id.clone()),
+        CellValue::Text(
+            run.result
+                .ligand_id
+                .clone()
+                .or_else(|| run.result.crystal_ligand_res.clone())
+                .unwrap_or_else(|| "bound_ligand".to_string()),
+        ),
+        CellValue::Number(pose.pose_id.to_string()),
+        CellValue::Text(pose.source_engine.clone()),
+        opt_num(pose.cnn_score, 4),
+        opt_num(pose.cnn_affinity_pk, 3),
+        opt_num(pose.native_score, 3),
+        CellValue::Text(
+            native_score_unit_for_engine(&pose.source_engine, run.result.pipeline).to_string(),
+        ),
+        opt_num(Some(pose.affinity_kcal), 3),
+        CellValue::Text(affinity_source_for_pose(pose, run.result.pipeline).to_string()),
+        opt_num(Some(pose.ligand_efficiency), 3),
+        opt_num(pose.crystal_rmsd_angstrom, 3),
+        CellValue::Number(pose.hbond_count.to_string()),
+        CellValue::Text(if aff.is_some() { "true" } else { "false" }.to_string()),
+        aff.map(|a| CellValue::Number(a.affinity_rank.to_string()))
+            .unwrap_or(CellValue::Empty),
+        opt_num(aff.map(|a| a.est_pk), 4),
+        opt_num(aff.map(|a| a.s_rank), 4),
+        opt_num(aff.map(|a| a.p_bind), 4),
+        opt_num(aff.map(|a| a.y_hat_log10_um), 4),
+        opt_num_f64(aff.and_then(|a| a.head1.map(f64::from)), 4),
+        opt_num_f64(aff.and_then(|a| a.head2.map(f64::from)), 4),
+        opt_num_f64(aff.and_then(|a| a.prob1.map(f64::from)), 4),
+        opt_num_f64(aff.and_then(|a| a.prob2.map(f64::from)), 4),
+        msa.map(|s| CellValue::Text(s.to_string()))
+            .unwrap_or(CellValue::Empty),
+    ]
+}
+
+/// Exports a single stored docking / Boltz-2 rescored run as RFC-4180 CSV bytes.
+pub fn export_run_affinity_csv(run: &StoredDockingRun) -> Vec<u8> {
+    let mut out = String::with_capacity(512 + run.result.poses.len() * 240);
+    for (idx, header) in RUN_AFFINITY_CSV_HEADERS.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        push_csv_field(&mut out, header);
+    }
+    out.push_str("\r\n");
+
+    for pose in &run.result.poses {
+        let cells = build_run_pose_cells(run, pose);
+        append_csv_cells(&mut out, &cells, false);
+        out.push_str("\r\n");
+    }
+    out.into_bytes()
+}
+
+fn build_run_poses_sheet_xml(run: &StoredDockingRun) -> Vec<u8> {
+    let mut xml = String::with_capacity(1024 + run.result.poses.len() * 512);
+    xml.push_str(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+         <sheetViews><sheetView workbookViewId=\"0\"/></sheetViews>\
+         <sheetFormatPr defaultRowHeight=\"15\"/>\
+         <sheetData>",
+    );
+    xml.push_str("<row r=\"1\">");
+    for (col_idx, header) in RUN_AFFINITY_CSV_HEADERS.iter().enumerate() {
+        push_inline_str_cell(&mut xml, col_idx, 1, Some(1), header);
+    }
+    xml.push_str("</row>");
+
+    for (idx, pose) in run.result.poses.iter().enumerate() {
+        let row_num = idx + 2;
+        let _ = write!(xml, "<row r=\"{row_num}\">");
+        let cells = build_run_pose_cells(run, pose);
+        for (col_idx, cell) in cells.iter().enumerate() {
+            match cell {
+                CellValue::Text(s) => push_inline_str_cell(&mut xml, col_idx, row_num, None, s),
+                CellValue::Number(n) => push_num_cell(&mut xml, col_idx, row_num, n),
+                CellValue::Empty => {}
+            }
+        }
+        xml.push_str("</row>");
+    }
+    xml.push_str("</sheetData></worksheet>");
+    xml.into_bytes()
+}
+
+fn build_run_metadata_sheet_xml(run: &StoredDockingRun) -> Vec<u8> {
+    let mut xml = String::with_capacity(2048);
+    xml.push_str(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+         <sheetViews><sheetView workbookViewId=\"0\"/></sheetViews>\
+         <sheetFormatPr defaultRowHeight=\"15\"/>\
+         <sheetData>",
+    );
+    xml.push_str("<row r=\"1\">");
+    push_inline_str_cell(&mut xml, 0, 1, Some(1), "Property");
+    push_inline_str_cell(&mut xml, 1, 1, Some(1), "Value");
+    xml.push_str("</row>");
+
+    let rm = &run.run_manifest;
+    let aff = run.result.boltz2_affinity.as_ref();
+    let rows: Vec<(&str, String)> = vec![
+        ("run_id", run.run_id.to_string()),
+        ("complex_id", run.result.complex_id.clone()),
+        (
+            "ligand_id",
+            run.result
+                .ligand_id
+                .clone()
+                .or_else(|| run.result.crystal_ligand_res.clone())
+                .unwrap_or_else(|| "bound_ligand".to_string()),
+        ),
+        ("pipeline", serde_enum_slug(&run.result.pipeline)),
+        ("profile", serde_enum_slug(&run.result.profile)),
+        ("active_engines", run.result.active_engines.join(", ")),
+        (
+            "requested_seed",
+            rm.requested_seed
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| run.spec.seed.to_string()),
+        ),
+        ("effective_seed", rm.effective_seed.to_string()),
+        (
+            "seed_source",
+            rm.seed_source
+                .clone()
+                .unwrap_or_else(|| "unknown".to_string()),
+        ),
+        (
+            "docking_device",
+            rm.docking_device
+                .clone()
+                .unwrap_or_else(|| run.result.compute_backend.clone()),
+        ),
+        (
+            "affinity_device",
+            rm.affinity_device
+                .clone()
+                .or_else(|| aff.map(|a| a.gpu_device.clone()))
+                .unwrap_or_else(|| "none".to_string()),
+        ),
+        (
+            "reproducibility_grade",
+            serde_enum_slug(&rm.reproducibility_grade),
+        ),
+        ("poses_total", run.result.poses.len().to_string()),
+        (
+            "boltz2_poses_scored",
+            aff.map(|a| a.n_poses_scored.to_string())
+                .unwrap_or_else(|| "0".to_string()),
+        ),
+        (
+            "boltz2_hybrid_pk",
+            aff.and_then(|a| a.hybrid_pk)
+                .map(|v| format!("{v:.4}"))
+                .unwrap_or_default(),
+        ),
+        (
+            "boltz2_hybrid_s_rank",
+            aff.and_then(|a| a.hybrid_s_rank)
+                .map(|v| format!("{v:.4}"))
+                .unwrap_or_default(),
+        ),
+        ("binary_version", run.result.binary_version.clone()),
+    ];
+
+    for (idx, (k, v)) in rows.iter().enumerate() {
+        let row_num = idx + 2;
+        let _ = write!(xml, "<row r=\"{row_num}\">");
+        push_inline_str_cell(&mut xml, 0, row_num, None, k);
+        push_inline_str_cell(&mut xml, 1, row_num, None, v);
+        xml.push_str("</row>");
+    }
+    xml.push_str("</sheetData></worksheet>");
+    xml.into_bytes()
+}
+
+const WORKBOOK_RUN_2_SHEETS_XML: &[u8] = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Run Poses &amp; Affinity" sheetId="1" r:id="rId1"/>
+    <sheet name="Run Metadata" sheetId="2" r:id="rId2"/>
+  </sheets>
+</workbook>"#;
+
+/// Exports a single stored docking / Boltz-2 rescored run as valid OOXML `.xlsx` bytes.
+pub fn export_run_affinity_xlsx(run: &StoredDockingRun) -> Vec<u8> {
+    let sheet1 = build_run_poses_sheet_xml(run);
+    let sheet2 = build_run_metadata_sheet_xml(run);
+    let entries: [(&str, &[u8]); 7] = [
+        ("[Content_Types].xml", CONTENT_TYPES_XML),
+        ("_rels/.rels", ROOT_RELS_XML),
+        ("xl/workbook.xml", WORKBOOK_RUN_2_SHEETS_XML),
+        ("xl/_rels/workbook.xml.rels", WORKBOOK_RELS_XML),
+        ("xl/styles.xml", STYLES_XML),
+        ("xl/worksheets/sheet1.xml", &sheet1),
+        ("xl/worksheets/sheet2.xml", &sheet2),
+    ];
+    write_zip_stored(&entries)
+}
+
+/// Exports a single stored docking / Boltz-2 rescored run as `(filename, mime_type, bytes)`.
+pub fn export_run_affinity_report(
+    run: &StoredDockingRun,
+    format: BatchExportFormat,
+) -> Result<(String, String, Vec<u8>), CoreError> {
+    let cid = run.result.complex_id.to_ascii_lowercase();
+    match format {
+        BatchExportFormat::Csv | BatchExportFormat::AffinityCsv => Ok((
+            format!("run_{:04}_{cid}_affinity.csv", run.run_id),
+            "text/csv; charset=utf-8".to_string(),
+            export_run_affinity_csv(run),
+        )),
+        BatchExportFormat::Xlsx => Ok((
+            format!("run_{:04}_{cid}_affinity.xlsx", run.run_id),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_string(),
+            export_run_affinity_xlsx(run),
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1361,5 +1680,125 @@ mod tests {
         assert!(sheet2.contains("3HTB"));
         assert!(sheet3.contains("auto_ligand"));
         assert!(sheet3.contains("custom"));
+    }
+
+    #[test]
+    fn ks05_ks07_single_run_affinity_csv_and_xlsx_verify_cells_and_units() {
+        use kite_proto::{
+            AffinityMode, Boltz2AffinityRunSummary, DockingJobResult, DockingJobSpec,
+            PoseAffinityMetrics, ReproducibilityGrade, RunManifest,
+        };
+
+        let mut pose1 = DockingPoseRow {
+            pose_id: 1,
+            affinity_kcal: -11.50,
+            ligand_efficiency: 0.311,
+            hbond_count: 3,
+            source_engine: "kite_ga".to_string(),
+            cnn_score: Some(0.855),
+            cnn_affinity_pk: Some(8.432),
+            native_score: Some(-79.49),
+            crystal_rmsd_angstrom: Some(0.88),
+            boltz2_affinity: Some(PoseAffinityMetrics {
+                affinity_rank: 1,
+                est_pk: 7.421,
+                s_rank: 0.8123,
+                p_bind: 0.9412,
+                y_hat_log10_um: -1.421,
+                head1: Some(-1.40),
+                head2: Some(-1.44),
+                prob1: Some(0.95),
+                prob2: Some(0.93),
+                msa_source: Some("query_only".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut pose2 = pose1.clone();
+        pose2.pose_id = 5;
+        pose2.cnn_score = Some(0.712);
+        pose2.native_score = Some(-68.20);
+        pose2.boltz2_affinity = None;
+        pose1.crystal_rmsd_angstrom = Some(0.88);
+
+        let spec = DockingJobSpec {
+            complex_id: "2HYY".to_string(),
+            pipeline: ApexPipeline::Dock,
+            profile: KiteProfile::Hop,
+            seed: 42,
+            ..Default::default()
+        };
+
+        let result = DockingJobResult {
+            run_id: 7,
+            complex_id: "2HYY".to_string(),
+            pipeline: ApexPipeline::Dock,
+            profile: KiteProfile::Hop,
+            active_engines: vec!["kite_ga".to_string()],
+            seed: 20261201,
+            cnn_device: "cpu".to_string(),
+            compute_backend: "cpu (25 CPU workers)".to_string(),
+            binary_version: "kite-apex-plus-aff 1.0.0-alpha.4".to_string(),
+            poses: vec![pose1, pose2],
+            boltz2_affinity: Some(Boltz2AffinityRunSummary {
+                affinity_mode: AffinityMode::Hybrid,
+                gpu_device: "NVIDIA GeForce RTX 4070 Laptop GPU".to_string(),
+                n_poses_scored: 1,
+                hybrid_pk: Some(7.421),
+                hybrid_s_rank: Some(0.8123),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let run = StoredDockingRun {
+            run_id: 7,
+            spec,
+            result,
+            created_at_ms: 1797512667501,
+            run_manifest: RunManifest {
+                run_id: 7,
+                complex_id: "2HYY".to_string(),
+                pipeline: ApexPipeline::Dock,
+                profile: KiteProfile::Hop,
+                requested_seed: Some(42),
+                effective_seed: 20261201,
+                seed_source: Some("engine_default".to_string()),
+                docking_device: Some("cpu (25 CPU workers)".to_string()),
+                affinity_device: Some("NVIDIA GeForce RTX 4070 Laptop GPU".to_string()),
+                reproducibility_grade: ReproducibilityGrade::MixedCpuGpuSeeded,
+                ..Default::default()
+            },
+        };
+
+        let (csv_name, csv_mime, csv_bytes) =
+            export_run_affinity_report(&run, BatchExportFormat::AffinityCsv).expect("run CSV");
+        assert_eq!(csv_name, "run_0007_2hyy_affinity.csv");
+        assert_eq!(csv_mime, "text/csv; charset=utf-8");
+        let csv_str = std::str::from_utf8(&csv_bytes).expect("utf8 csv");
+        let lines: Vec<&str> = csv_str.split("\r\n").filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines.len(), 3); // header + 2 poses
+        assert_eq!(lines[0].split(',').count(), RUN_AFFINITY_CSV_HEADERS.len());
+        assert!(lines[1].contains("ChemPLP score (dimensionless)"));
+        assert!(lines[1].contains("cnn_pk_converted (-1.364 * pK)"));
+        assert!(lines[1].contains(",7.4210,0.8123,0.9412,"));
+        assert!(lines[2].contains(",5,kite_ga,"));
+        assert!(lines[2].contains(",false,"));
+
+        let (xlsx_name, xlsx_mime, xlsx_bytes) =
+            export_run_affinity_report(&run, BatchExportFormat::Xlsx).expect("run XLSX");
+        assert_eq!(xlsx_name, "run_0007_2hyy_affinity.xlsx");
+        assert!(xlsx_mime.contains("spreadsheetml"));
+        let entries = crate::zip_archive::read_zip_stored(&xlsx_bytes, 64, 16 * 1024 * 1024)
+            .expect("valid xlsx zip");
+        let sheet1 = std::str::from_utf8(entries.get("xl/worksheets/sheet1.xml").unwrap()).unwrap();
+        let sheet2 = std::str::from_utf8(entries.get("xl/worksheets/sheet2.xml").unwrap()).unwrap();
+        assert!(sheet1.contains("ChemPLP score (dimensionless)"));
+        assert!(sheet1.contains("cnn_pk_converted (-1.364 * pK)"));
+        assert!(sheet1.contains("<v>7.4210</v>"));
+        assert!(sheet1.contains("<v>-79.490</v>"));
+        assert!(sheet2.contains("mixed_cpu_gpu_seeded"));
+        assert!(sheet2.contains("NVIDIA GeForce RTX 4070 Laptop GPU"));
+        assert!(sheet2.contains("20261201"));
     }
 }

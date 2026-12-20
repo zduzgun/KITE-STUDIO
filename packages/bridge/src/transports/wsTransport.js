@@ -172,9 +172,13 @@ export class WsTransport {
     return decodeTopologyPayload(id, buf, roundTripMs);
   }
 
-  async getReceptorPrep(id, prepConfig = null) {
+  async getReceptorPrep(id, prepConfig = null, gridBox = null) {
     if (prepConfig !== null && prepConfig !== undefined) {
-      return this._postJson('/api/prep/inspect', { id, prep: prepConfig });
+      const body = { id, prep: prepConfig };
+      if (gridBox && Array.isArray(gridBox.center) && Array.isArray(gridBox.size)) {
+        body.grid_box = gridBox;
+      }
+      return this._postJson('/api/prep/inspect', body);
     }
     return this._getJson(`/api/prep/${encodeURIComponent(id)}`);
   }
@@ -193,31 +197,44 @@ export class WsTransport {
     });
   }
 
-  async analyzeInteractions(id, centeredCoords = null, ligandId = null) {
+  async setGridBox(id, gridBox) {
+    return this._postJson('/api/grid-box/set', {
+      id,
+      grid_box: gridBox,
+    });
+  }
+
+  async analyzeInteractions(id, centeredCoords = null, ligandId = null, options = null) {
+    const ligand_target_mode = options?.ligandTargetMode ?? options?.ligand_target_mode ?? null;
     return this._postJson('/api/interactions', {
       id,
       centered_ligand_coords: normalizeCoordsArg(centeredCoords),
       ligand_id: ligandId ?? null,
+      ...(ligand_target_mode ? { ligand_target_mode } : {}),
     });
   }
 
   async getComplexSequence(id, options = {}) {
     const ligandId = options?.ligandId ?? options?.ligand_id ?? null;
     const centeredCoords = options?.centeredCoords ?? options?.centeredLigandCoords ?? null;
+    const ligand_target_mode = options?.ligandTargetMode ?? options?.ligand_target_mode ?? null;
     return this._postJson('/api/sequence', {
       id,
       ligand_id: ligandId ?? null,
       centered_ligand_coords: normalizeCoordsArg(centeredCoords),
+      ...(ligand_target_mode ? { ligand_target_mode } : {}),
     });
   }
 
   async getInteractionDiagram2d(id, options = {}) {
     const ligandId = options?.ligandId ?? options?.ligand_id ?? null;
     const centeredCoords = options?.centeredCoords ?? options?.centeredLigandCoords ?? null;
+    const ligand_target_mode = options?.ligandTargetMode ?? options?.ligand_target_mode ?? null;
     return this._postJson('/api/diagram-2d', {
       id,
       ligand_id: ligandId ?? null,
       centered_ligand_coords: normalizeCoordsArg(centeredCoords),
+      ...(ligand_target_mode ? { ligand_target_mode } : {}),
     });
   }
 
@@ -498,6 +515,21 @@ export class WsTransport {
     );
     return {
       filename: exportFilename(batchId, fmt),
+      mimeType: exportMimeType(fmt),
+      bytes: new Uint8Array(buf),
+    };
+  }
+
+  async exportRunAffinityResults(runId, format = BatchExportFormat.AffinityCsv) {
+    const fmt = normalizeExportFormat(format);
+    const idNum = Math.trunc(Number(runId));
+    const buf = await this._getBuffer(
+      `/api/dock/runs/${encodeURIComponent(String(idNum))}/export/${encodeURIComponent(fmt)}`
+    );
+    const pad = String(Math.max(0, idNum)).padStart(4, '0');
+    const ext = fmt === BatchExportFormat.Xlsx ? 'xlsx' : 'csv';
+    return {
+      filename: `run_${pad}_affinity.${ext}`,
       mimeType: exportMimeType(fmt),
       bytes: new Uint8Array(buf),
     };
@@ -816,9 +848,19 @@ export class WsTransport {
     return this._getText(`/api/md/sessions/${encodeURIComponent(sessionId)}/topology`);
   }
 
-  async getMdFrame(sessionId, frameIndex = 0, alignMode = MdAlignMode.Ca, smoothWindow = 0) {
+  async getMdFrame(
+    sessionId,
+    frameIndex = 0,
+    alignMode = MdAlignMode.Ca,
+    smoothWindow = 0,
+    referenceFrame = null
+  ) {
     const smooth = Math.max(0, Math.min(15, Math.trunc(Number(smoothWindow) || 0)));
-    const qs = `align=${encodeURIComponent(String(alignMode || MdAlignMode.Ca))}&smooth=${smooth}`;
+    const refPart =
+      referenceFrame !== null && referenceFrame !== undefined && Number.isFinite(Number(referenceFrame))
+        ? `&reference_frame=${Math.max(0, Math.trunc(Number(referenceFrame)))}`
+        : '';
+    const qs = `align=${encodeURIComponent(String(alignMode || MdAlignMode.Ca))}&smooth=${smooth}${refPart}`;
     const buf = await this._getBuffer(
       `/api/md/sessions/${encodeURIComponent(sessionId)}/frame/${Number(frameIndex) || 0}?${qs}`
     );
@@ -845,10 +887,15 @@ export class WsTransport {
     return this._postJson('/api/md/compare', req || {});
   }
 
-  async exportMdCsv(sessionId, kind = MdExportKind.TimeSeries) {
+  async exportMdCsv(sessionId, kind = MdExportKind.TimeSeries, opts = null) {
     const k = Object.values(MdExportKind).includes(kind) ? kind : MdExportKind.TimeSeries;
+    const expectedRev =
+      opts?.expectedReportRevision != null && Number.isFinite(Number(opts.expectedReportRevision))
+        ? Math.max(0, Math.trunc(Number(opts.expectedReportRevision)))
+        : null;
+    const qs = expectedRev !== null ? `?expected_report_revision=${expectedRev}` : '';
     const buf = await this._getBuffer(
-      `/api/md/sessions/${encodeURIComponent(sessionId)}/export/${encodeURIComponent(k)}`
+      `/api/md/sessions/${encodeURIComponent(sessionId)}/export/${encodeURIComponent(k)}${qs}`
     );
     const isPdb = k === MdExportKind.ClusterMedoidsPdb;
     return {
@@ -858,9 +905,10 @@ export class WsTransport {
     };
   }
 
-  async snapshotMdFrameToComplex(sessionId, frameIndex = 0, alignMode = MdAlignMode.Ca) {
+  async snapshotMdFrameToComplex(sessionId, frameIndex = 0, alignMode = MdAlignMode.Ca, opts = {}) {
+    const ephPart = opts?.ephemeral ? '&ephemeral=1' : '';
     return this._postJson(
-      `/api/md/sessions/${encodeURIComponent(sessionId)}/snapshot/${Number(frameIndex) || 0}?align=${encodeURIComponent(String(alignMode || MdAlignMode.Ca))}`,
+      `/api/md/sessions/${encodeURIComponent(sessionId)}/snapshot/${Number(frameIndex) || 0}?align=${encodeURIComponent(String(alignMode || MdAlignMode.Ca))}${ephPart}`,
       {}
     );
   }

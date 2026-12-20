@@ -27,6 +27,9 @@ pub const TRAJECTORY_FLAG_HAS_BOX: u32 = 1;
 /// Sub-header flag indicating coordinates were Kabsch-aligned to the session reference frame.
 pub const TRAJECTORY_FLAG_ALIGNED_TO_REF: u32 = 2;
 
+/// Sub-header flag indicating an 8-byte extended metrics trailer (`u32 reference_frame`, `f32 ligand_rmsd_angstrom`) precedes atom coordinates (`KS-27`/`KS-28`).
+pub const TRAJECTORY_FLAG_HAS_EXT_METRICS: u32 = 4;
+
 /// Discriminant identifying the payload format carried by a `KITE` binary frame.
 #[repr(u16)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,7 +99,9 @@ pub struct DecodedTrajectoryFrame {
     pub atom_count: u32,
     pub flags: u32,
     pub rmsd_angstrom: Option<f32>,
+    pub ligand_rmsd_angstrom: Option<f32>,
     pub rg_angstrom: Option<f32>,
+    pub reference_frame: u32,
     pub box_angstrom: Option<[f32; 9]>,
     pub coords: Vec<f32>,
 }
@@ -471,6 +476,66 @@ pub fn encode_trajectory_frame(
     box_angstrom: Option<[f32; 9]>,
     coords: &[f32],
 ) -> Result<Vec<u8>, ProtoError> {
+    encode_trajectory_frame_inner(
+        request_id,
+        frame_index,
+        total_frames,
+        step,
+        time_ps,
+        aligned_to_ref,
+        rmsd_angstrom,
+        rg_angstrom,
+        None,
+        box_angstrom,
+        coords,
+    )
+}
+
+/// Encodes one trajectory frame with extended reference-frame & ligand-RMSD metadata (`TRAJECTORY_FLAG_HAS_EXT_METRICS`).
+#[allow(clippy::too_many_arguments)]
+pub fn encode_trajectory_frame_with_metrics(
+    request_id: u64,
+    frame_index: u32,
+    total_frames: u32,
+    step: i32,
+    time_ps: f32,
+    aligned_to_ref: bool,
+    rmsd_angstrom: Option<f32>,
+    ligand_rmsd_angstrom: Option<f32>,
+    rg_angstrom: Option<f32>,
+    reference_frame: u32,
+    box_angstrom: Option<[f32; 9]>,
+    coords: &[f32],
+) -> Result<Vec<u8>, ProtoError> {
+    encode_trajectory_frame_inner(
+        request_id,
+        frame_index,
+        total_frames,
+        step,
+        time_ps,
+        aligned_to_ref,
+        rmsd_angstrom,
+        rg_angstrom,
+        Some((reference_frame, ligand_rmsd_angstrom)),
+        box_angstrom,
+        coords,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_trajectory_frame_inner(
+    request_id: u64,
+    frame_index: u32,
+    total_frames: u32,
+    step: i32,
+    time_ps: f32,
+    aligned_to_ref: bool,
+    rmsd_angstrom: Option<f32>,
+    rg_angstrom: Option<f32>,
+    ext_metrics: Option<(u32, Option<f32>)>,
+    box_angstrom: Option<[f32; 9]>,
+    coords: &[f32],
+) -> Result<Vec<u8>, ProtoError> {
     if !coords.len().is_multiple_of(3) {
         return Err(ProtoError::InvalidTrajectoryPayload(format!(
             "coords length {} is not divisible by 3",
@@ -487,8 +552,12 @@ pub fn encode_trajectory_frame(
     if aligned_to_ref {
         flags |= TRAJECTORY_FLAG_ALIGNED_TO_REF;
     }
+    if ext_metrics.is_some() {
+        flags |= TRAJECTORY_FLAG_HAS_EXT_METRICS;
+    }
     let box_bytes = if box_angstrom.is_some() { 36 } else { 0 };
-    let payload_len = TRAJECTORY_FRAME_HEADER_BYTES + box_bytes + coords.len() * 4;
+    let ext_bytes = if ext_metrics.is_some() { 8 } else { 0 };
+    let payload_len = TRAJECTORY_FRAME_HEADER_BYTES + box_bytes + ext_bytes + coords.len() * 4;
     let mut payload = Vec::with_capacity(payload_len);
     payload.extend_from_slice(&frame_index.to_le_bytes());
     payload.extend_from_slice(&total_frames.to_le_bytes());
@@ -502,6 +571,10 @@ pub fn encode_trajectory_frame(
         for v in b {
             payload.extend_from_slice(&v.to_le_bytes());
         }
+    }
+    if let Some((ref_frame, lig_rmsd)) = ext_metrics {
+        payload.extend_from_slice(&ref_frame.to_le_bytes());
+        payload.extend_from_slice(&lig_rmsd.unwrap_or(f32::NAN).to_le_bytes());
     }
     for &c in coords {
         payload.extend_from_slice(&c.to_le_bytes());
@@ -542,12 +615,15 @@ pub fn decode_trajectory_frame(bytes: &[u8]) -> Result<DecodedTrajectoryFrame, P
     let raw_rg = f32::from_le_bytes(payload[28..32].try_into().expect("4"));
 
     let has_box = (flags & TRAJECTORY_FLAG_HAS_BOX) != 0;
+    let has_ext = (flags & TRAJECTORY_FLAG_HAS_EXT_METRICS) != 0;
     let box_bytes = if has_box { 36usize } else { 0usize };
+    let ext_bytes = if has_ext { 8usize } else { 0usize };
     let coord_count = (atom_count as usize)
         .checked_mul(3)
         .ok_or_else(|| ProtoError::InvalidTrajectoryPayload("atom_count overflow".to_string()))?;
     let expected_len = TRAJECTORY_FRAME_HEADER_BYTES
         .checked_add(box_bytes)
+        .and_then(|n| n.checked_add(ext_bytes))
         .and_then(|n| n.checked_add(coord_count.checked_mul(4)?))
         .ok_or_else(|| {
             ProtoError::InvalidTrajectoryPayload("trajectory payload overflow".to_string())
@@ -571,6 +647,15 @@ pub fn decode_trajectory_frame(bytes: &[u8]) -> Result<DecodedTrajectoryFrame, P
         None
     };
 
+    let (reference_frame, ligand_rmsd_angstrom) = if has_ext {
+        let rf = u32::from_le_bytes(payload[off..off + 4].try_into().expect("4"));
+        let raw_lig = f32::from_le_bytes(payload[off + 4..off + 8].try_into().expect("4"));
+        off += 8;
+        (rf, raw_lig.is_finite().then_some(raw_lig))
+    } else {
+        (0u32, None)
+    };
+
     let mut coords = Vec::with_capacity(coord_count);
     let (chunks, rem) = payload[off..].as_chunks::<4>();
     debug_assert!(rem.is_empty());
@@ -587,7 +672,9 @@ pub fn decode_trajectory_frame(bytes: &[u8]) -> Result<DecodedTrajectoryFrame, P
         atom_count,
         flags,
         rmsd_angstrom: raw_rmsd.is_finite().then_some(raw_rmsd),
+        ligand_rmsd_angstrom,
         rg_angstrom: raw_rg.is_finite().then_some(raw_rg),
+        reference_frame,
         box_angstrom,
         coords,
     })

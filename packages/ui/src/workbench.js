@@ -18,6 +18,10 @@ import {
   renderProjectModalHtml,
   bindProjectPanel,
 } from './panels/projectPanel.js';
+import {
+  renderStudioPngModalHtml,
+  bindStudioPngModal,
+} from './panels/studioPngExportModal.js';
 import { bindCopilotPanel } from './panels/copilotPanel.js';
 import {
   renderImportAssignBarHtml,
@@ -42,11 +46,25 @@ import {
   getWelcomeSceneById,
 } from './welcomeScenes.js';
 import {
+  MD_ANALYZE_PARAM_LIMITS,
+  PROFILE_ENGINE_PRESETS,
+  PROFILE_GENERATOR_NAMES,
+  collectMdAnalyzeValidationErrors,
+  enginesToSearchConfig,
+  formatBatchRowErrorDetail,
+  formatPoseScoreSummary,
+  getNativeScoreUnitMeta,
+  isBatchRowPoseAvailable,
+  pipelineSupportsUserSeed,
+  resolveMolstarPosePillLabel,
+} from '@kite-studio/bridge';
+import {
   renderMdContactsChartSvg,
   renderMdRgSasaChartSvg,
   renderMdRmsdChartSvg,
   renderMdRmsfChartSvg,
   renderMdSidChartSvg,
+  resolveMdEmptyMessage,
   updateMdChartCursor,
 } from './mdCharts.js';
 import {
@@ -240,47 +258,6 @@ function normalizeInteractionKind(kind) {
   return { key: String(kind || 'Other'), label: String(kind || 'Other'), cls: 'hydrophobic' };
 }
 
-const PROFILE_ENGINE_PRESETS = Object.freeze({
-  hop: Object.freeze({
-    kite3_grid_lbfgs: true,
-    qvina_mc_bfgs: false,
-    gnina_physics_search: false,
-    kite_ga_chemplp: false,
-  }),
-  cruise: Object.freeze({
-    kite3_grid_lbfgs: false,
-    qvina_mc_bfgs: true,
-    gnina_physics_search: false,
-    kite_ga_chemplp: true,
-  }),
-  soar: Object.freeze({
-    kite3_grid_lbfgs: true,
-    qvina_mc_bfgs: true,
-    gnina_physics_search: false,
-    kite_ga_chemplp: true,
-  }),
-  apex: Object.freeze({
-    kite3_grid_lbfgs: true,
-    qvina_mc_bfgs: true,
-    gnina_physics_search: true,
-    kite_ga_chemplp: true,
-  }),
-  apex_plus: Object.freeze({
-    kite3_grid_lbfgs: true,
-    qvina_mc_bfgs: true,
-    gnina_physics_search: true,
-    kite_ga_chemplp: true,
-  }),
-});
-
-const PROFILE_GENERATOR_NAMES = Object.freeze({
-  hop: ['kite_ga'],
-  cruise: ['qvina2', 'kite_ga'],
-  soar: ['qvina2', 'gnina', 'kite_ga'],
-  apex: ['kite3', 'qvina2', 'gnina', 'kite_ga'],
-  apex_plus: ['kite3', 'qvina2', 'gnina', 'kite_ga', 'kite2'],
-});
-
 function formatSourceEngineBadge(sourceEngine) {
   const raw = String(sourceEngine || '').trim();
   const upper = raw.toUpperCase();
@@ -343,6 +320,218 @@ function parseResidueList(rawText) {
     .filter(Boolean);
 }
 
+const WORKBENCH_MOUNT_CLEANUPS = new WeakMap();
+
+/**
+ * KS-99: Horizontally reveal a focused topbar control inside `.kite-toolbar-controls`
+ * without scrolling the document, other panels, or moving focus.
+ * Leaves `toolbar.scrollLeft` untouched when there is no horizontal overflow or when
+ * the target control (plus its focus-ring margin) is already completely visible.
+ */
+export function ensureToolbarControlVisible(toolbar, target, options = {}) {
+  if (!toolbar || !target || target === toolbar) {
+    return { scrolled: false, reason: 'invalid_target', delta: 0, scrollLeft: Number(toolbar?.scrollLeft ?? 0) };
+  }
+  if (typeof toolbar.contains === 'function' && !toolbar.contains(target)) {
+    return { scrolled: false, reason: 'outside_toolbar', delta: 0, scrollLeft: Number(toolbar.scrollLeft ?? 0) };
+  }
+
+  const currentScroll = Number(toolbar.scrollLeft ?? 0);
+  const scrollWidth = Number(toolbar.scrollWidth ?? 0);
+  const clientWidth = Number(toolbar.clientWidth ?? 0);
+  const maxScrollLeft = Math.max(0, scrollWidth - clientWidth);
+  if (!Number.isFinite(maxScrollLeft) || maxScrollLeft <= 0.5) {
+    return { scrolled: false, reason: 'no_overflow', delta: 0, scrollLeft: currentScroll };
+  }
+
+  const toolbarRect = typeof toolbar.getBoundingClientRect === 'function' ? toolbar.getBoundingClientRect() : null;
+  const targetRect = typeof target.getBoundingClientRect === 'function' ? target.getBoundingClientRect() : null;
+  if (
+    !toolbarRect ||
+    !targetRect ||
+    !Number.isFinite(toolbarRect.left) ||
+    !Number.isFinite(toolbarRect.right) ||
+    !Number.isFinite(targetRect.left) ||
+    !Number.isFinite(targetRect.right) ||
+    toolbarRect.width <= 0 ||
+    targetRect.width <= 0
+  ) {
+    return { scrolled: false, reason: 'no_layout', delta: 0, scrollLeft: currentScroll };
+  }
+
+  const ownerWin =
+    options.win ||
+    toolbar.ownerDocument?.defaultView ||
+    (typeof window !== 'undefined' ? window : null);
+  const winWidth = Number.isFinite(options.viewportWidth)
+    ? options.viewportWidth
+    : Number.isFinite(ownerWin?.innerWidth) && ownerWin.innerWidth > 0
+      ? ownerWin.innerWidth
+      : toolbarRect.right;
+
+  const visLeft = Math.max(toolbarRect.left, 0);
+  const visRight = Math.min(toolbarRect.right, winWidth);
+  const visWidth = visRight - visLeft;
+  if (!Number.isFinite(visWidth) || visWidth <= 0) {
+    return { scrolled: false, reason: 'hidden_toolbar', delta: 0, scrollLeft: currentScroll };
+  }
+
+  const requestedPad = Number.isFinite(options.edgePadding) ? Math.max(0, options.edgePadding) : 3;
+  const pad =
+    targetRect.width + requestedPad * 2 <= visWidth
+      ? requestedPad
+      : Math.max(0, (visWidth - targetRect.width) / 2);
+  const leftBound = visLeft + pad;
+  const rightBound = visRight - pad;
+
+  let delta = 0;
+  if (targetRect.width >= visWidth) {
+    if (Math.abs(targetRect.left - visLeft) > 0.5) {
+      delta = targetRect.left - visLeft;
+    }
+  } else if (targetRect.left < leftBound - 0.5) {
+    delta = targetRect.left - leftBound;
+  } else if (targetRect.right > rightBound + 0.5) {
+    delta = targetRect.right - rightBound;
+  }
+
+  if (delta === 0) {
+    return { scrolled: false, reason: 'already_visible', delta: 0, scrollLeft: currentScroll };
+  }
+
+  const rawNext = currentScroll + delta;
+  const nextScrollLeft = Math.max(
+    0,
+    Math.min(maxScrollLeft, delta > 0 ? Math.ceil(rawNext) : Math.floor(rawNext))
+  );
+  if (Math.abs(nextScrollLeft - currentScroll) <= 0.5) {
+    return { scrolled: false, reason: 'at_scroll_bound', delta: 0, scrollLeft: currentScroll };
+  }
+
+  toolbar.scrollLeft = nextScrollLeft;
+  return {
+    scrolled: true,
+    reason: delta > 0 ? 'revealed_right' : 'revealed_left',
+    delta: nextScrollLeft - currentScroll,
+    scrollLeft: nextScrollLeft,
+  };
+}
+
+/**
+ * KS-99: Bind focusin + resize visibility maintenance strictly to `.kite-toolbar-controls`
+ * with deterministic cleanup on dispose, remount, or DOM detachment.
+ */
+export function bindToolbarFocusVisibility(toolbar, options = {}) {
+  if (!toolbar || typeof toolbar.addEventListener !== 'function') {
+    return () => {};
+  }
+  const doc = options.doc || toolbar.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  const win = options.win || doc?.defaultView || (typeof window !== 'undefined' ? window : null);
+  const ResizeObserverCtor =
+    options.ResizeObserverCtor !== undefined
+      ? options.ResizeObserverCtor
+      : typeof ResizeObserver === 'function'
+        ? ResizeObserver
+        : null;
+  const requestFrame =
+    options.requestFrame !== undefined
+      ? options.requestFrame
+      : typeof win?.requestAnimationFrame === 'function'
+        ? (cb) => win.requestAnimationFrame(cb)
+        : null;
+  const cancelFrame =
+    options.cancelFrame !== undefined
+      ? options.cancelFrame
+      : typeof win?.cancelAnimationFrame === 'function'
+        ? (id) => win.cancelAnimationFrame(id)
+        : null;
+  const edgePadding = Number.isFinite(options.edgePadding) ? options.edgePadding : 3;
+
+  let disposed = false;
+  let pendingRafId = null;
+  let resizeObserver = null;
+
+  const cancelPendingRaf = () => {
+    if (pendingRafId !== null && typeof cancelFrame === 'function') {
+      cancelFrame(pendingRafId);
+    }
+    pendingRafId = null;
+  };
+
+  const revealTarget = (explicitTarget = null) => {
+    if (disposed) return null;
+    if (toolbar.isConnected === false) {
+      dispose();
+      return null;
+    }
+    const candidate =
+      explicitTarget && explicitTarget !== toolbar
+        ? explicitTarget
+        : doc?.activeElement && doc.activeElement !== toolbar
+          ? doc.activeElement
+          : null;
+    if (!candidate) return null;
+    if (typeof toolbar.contains === 'function' && !toolbar.contains(candidate)) return null;
+    return ensureToolbarControlVisible(toolbar, candidate, { win, edgePadding });
+  };
+
+  const onFocusIn = (evt) => {
+    if (disposed) return;
+    const target = evt?.target;
+    if (!target || target === toolbar) return;
+    if (typeof toolbar.contains === 'function' && !toolbar.contains(target)) return;
+    revealTarget(target);
+    if (typeof requestFrame === 'function') {
+      cancelPendingRaf();
+      pendingRafId = requestFrame(() => {
+        pendingRafId = null;
+        if (disposed || toolbar.isConnected === false) return;
+        if (doc?.activeElement === target) {
+          revealTarget(target);
+        }
+      });
+    }
+  };
+
+  const onResize = () => {
+    if (disposed) return;
+    if (toolbar.isConnected === false) {
+      dispose();
+      return;
+    }
+    revealTarget(null);
+  };
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    cancelPendingRaf();
+    toolbar.removeEventListener?.('focusin', onFocusIn);
+    win?.removeEventListener?.('resize', onResize);
+    if (resizeObserver) {
+      try {
+        resizeObserver.disconnect?.();
+      } catch {
+        // Ignore observer disconnect failures in teardown
+      }
+      resizeObserver = null;
+    }
+  };
+
+  toolbar.addEventListener('focusin', onFocusIn);
+  win?.addEventListener?.('resize', onResize);
+  if (typeof ResizeObserverCtor === 'function') {
+    try {
+      resizeObserver = new ResizeObserverCtor(() => onResize());
+      resizeObserver.observe(toolbar);
+    } catch {
+      resizeObserver = null;
+    }
+  }
+
+  return dispose;
+}
+
 export function createWorkbenchUI({
   mount,
   complexes,
@@ -356,6 +545,7 @@ export function createWorkbenchUI({
   onComplexChange,
   onPresetChange,
   onPrepConfigChange,
+  onDockingSettingsChange,
   onAutoGridBox,
   onBlindGridBox,
   onGridBoxChange,
@@ -405,7 +595,10 @@ export function createWorkbenchUI({
   onTab5RunKite2Diffusion,
   onTab5RunExternalDocker,
   onTab5EvaluateBenchmark,
+  onTab5InvalidateBenchmark,
   onTab5SelectTelemetryTarget,
+  onTab5ExportAffinityCsv,
+  onTab5ExportXlsx,
   onComparePoses,
   onSelectComparisonCandidate,
   onRepresentationChange,
@@ -414,9 +607,11 @@ export function createWorkbenchUI({
   onFocusInteraction,
   onHoverSequenceResidue,
   onSelectSequenceResidue,
+  onDoubleClickSequenceResidue,
   onResidueSelectionChange,
   onResidueOverridesChange,
   onFocusResidues,
+  getExtraEntityMeta,
   onResidueLabelConfigChange,
   onDiagram2dThemeChange,
   onDiagram2dContactClick,
@@ -428,6 +623,7 @@ export function createWorkbenchUI({
   onClearMeasurements,
   onRunSuperpose,
   onClearSuperpose,
+  onSuperposeInputsChange,
   onSuperposeStyleChange,
   onExportAlignedPdb,
   onFocusSuperposePair,
@@ -456,8 +652,10 @@ export function createWorkbenchUI({
   onLoadDensityMap,
   onRecontourDensityMap,
   onToggleDensityOverlay,
+  onInvalidateDensity,
   onAnalyzeHydrosite,
   onToggleHydrositeOverlay,
+  onInvalidateHydrosite,
   onAnalyzePoseStrain,
   onAnalyzeProtonationSensitivity,
   onToggleStrainOverlay,
@@ -468,6 +666,11 @@ export function createWorkbenchUI({
   onSendToStudio,
   onSyncFromMolstar,
   onLevelStudioCamera,
+  onStudioFullView,
+  onStudioPocketView,
+  onGetStudioPngCapabilities,
+  onRenderHighResStudioPng,
+  onCancelHighResStudioPng,
   onOpenStudioInBrowser,
   onDetectBlender,
   onBrowseBlenderBin,
@@ -661,11 +864,25 @@ export function createWorkbenchUI({
   let dockProgressStepsList = [];
   let dockCurrentPercent = 0;
   let mdSessionState = null;
-  let mdFrameState = { frameIndex: 0, totalFrames: 0, timePs: 0, rmsdAngstrom: null, rgAngstrom: null };
+  let mdFrameState = {
+    frameIndex: 0,
+    totalFrames: 0,
+    timePs: 0,
+    rmsdAngstrom: null,
+    ligandRmsdAngstrom: null,
+    rgAngstrom: null,
+    referenceFrame: 0,
+  };
   let mdPlaying = false;
   let mdBusy = false;
   let mdChartTab = 'rmsd';
   let mdReportState = null;
+  let mdReportAppliedSig = null;
+  let mdReportAppliedParams = null;
+  let mdReportStale = false;
+  let mdExternalOutdatedReason = null;
+  let mdFieldErrors = new Map();
+  let mdAnalyzeError = null;
   let mdSelectedResKey = null;
   let mdPickedTopoUpload = null;
   let mdPickedTrajUpload = null;
@@ -678,6 +895,17 @@ export function createWorkbenchUI({
   let activeWelcomeSceneId = readStoredWelcomeSceneId();
   const initialWelcomeScene = getWelcomeSceneById(activeWelcomeSceneId);
   activeWelcomeSceneId = initialWelcomeScene.id;
+
+  const previousMountCleanup =
+    mount && typeof mount === 'object' ? WORKBENCH_MOUNT_CLEANUPS.get(mount) : null;
+  if (typeof previousMountCleanup === 'function') {
+    try {
+      previousMountCleanup();
+    } catch {
+      // Ignore stale cleanup failures when remounting a stub container
+    }
+    WORKBENCH_MOUNT_CLEANUPS.delete(mount);
+  }
 
   mount.innerHTML = `
     <div class="kite-shell ${hideHud ? 'hud-hidden' : ''}${isWebEdition ? ' kite-web-edition' : ''}">
@@ -727,7 +955,7 @@ export function createWorkbenchUI({
 
           <button id="btn-copilot-chat" data-testid="topbar-copilot-btn" class="kite-btn kite-copilot-top-btn"${desktopOnly} type="button" aria-pressed="false" title="Toggle integrated AI Co-Pilot bottom chat bar (Ctrl+K)">✦ AI Chat</button>
           <button id="btn-ai-bridge" class="kite-btn kite-ai-bridge-btn"${desktopOnly} type="button" aria-pressed="false" title="Toggle local AI Harness &amp; MCP Co-Pilot Bridge (defaults OFF)">AI Bridge: OFF</button>
-          <button id="btn-png" class="kite-btn primary" title="Export high-resolution Studio PNG">PNG Export</button>
+          <button id="btn-png" class="kite-btn primary" title="Configure &amp; export true high-resolution Studio PNG (1080p, 4K, 300/600 DPI)">PNG Export…</button>
           <button id="btn-glb" class="kite-btn" title="Export molecular scene as .glb">Export .glb</button>
         </div>
       </header>
@@ -803,9 +1031,10 @@ export function createWorkbenchUI({
                 <span class="kite-kv-v" id="prep-metals">None</span>
               </div>
               <div class="kite-callout" id="prep-callout">Waiting for Rust receptor inspection...</div>
+              <div id="prep-het-decisions" style="margin-top:6px;display:none;"></div>
 
               <details id="prep-advanced-details" class="kite-details" style="margin-top:6px;">
-                <summary>Prep Options (Waters, Metals, pH, Flex)</summary>
+                <summary>Prep Options (Waters, Metals, Coords, pH, Flex)</summary>
                 <div class="kite-prep-details">
                   <div class="kite-prep-grid">
                     <div class="kite-field">
@@ -853,9 +1082,17 @@ export function createWorkbenchUI({
                       <label for="prep-flex-residues">Flex Residues</label>
                       <input id="prep-flex-residues" class="kite-text-input mono" type="text" placeholder="A:25, B:82" disabled />
                     </div>
+                    <div class="kite-field" style="grid-column:1 / -1;">
+                      <label for="prep-lig-coord-mode">Ligand Coords</label>
+                      <select id="prep-lig-coord-mode" class="kite-select-sm" title="Controls whether input ligand Cartesian coordinates are kept unchanged or shifted to the GridBox center before docking">
+                        <option value="preserve_original" selected>Preserve Original (0 &Aring; shift)</option>
+                        <option value="center_in_grid_box">Center in Grid Box</option>
+                        <option value="auto_center_if_outside_box">Auto-Center if Outside Box</option>
+                      </select>
+                    </div>
                   </div>
                   <div class="kite-check-row">
-                    <label class="kite-check-label">
+                    <label class="kite-check-label" title="Engine-aware explicit hydrogen handling">
                       <input id="prep-lig-strip-h" type="checkbox" checked />
                       <span>Strip H</span>
                     </label>
@@ -868,9 +1105,17 @@ export function createWorkbenchUI({
                       <span>Torsions</span>
                     </label>
                   </div>
+                  <div class="kite-muted" id="prep-lig-strip-h-note" style="font-size:10px;line-height:1.35;margin-top:4px;">
+                    KITE Apex requires heavy-atom SDF: unchecking Strip H rejects ligands containing explicit H instead of silently stripping; stereo-defining H (e.g. C=N–H) blocks by default unless confirmed.
+                  </div>
+                  <label class="kite-check-label" style="margin-top:4px;font-size:10.5px;color:#92400e;" title="Explicit opt-in required to proceed when stripping explicit H removes E/Z or wedged stereo definition; recorded in RunManifest">
+                    <input id="prep-lig-allow-lossy-stereo-h" type="checkbox" />
+                    <span>Allow lossy stereo-H strip (logged in RunManifest)</span>
+                  </label>
                   <div class="kite-summary-meta" id="prep-summary-meta">Waters kept: — · Flex res: none · Rot. bonds: —</div>
                 </div>
               </details>
+              <div id="dock-stereo-confirm-box" class="kite-callout warn" style="display:none;margin-top:6px;"></div>
             </section>
 
             <section class="kite-card" id="card-dock-gridbox">
@@ -1051,9 +1296,10 @@ export function createWorkbenchUI({
                       <option value="4">4 jobs</option>
                     </select>
                   </div>
-                  <div class="kite-field">
-                    <label for="dock-seed-input">Ref Seed</label>
+                  <div class="kite-field" id="dock-seed-field">
+                    <label for="dock-seed-input" id="dock-seed-label">Ref Seed</label>
                     <input id="dock-seed-input" type="number" min="0" value="42" />
+                    <span class="kite-mono-meta" id="dock-seed-hint" style="display:none;font-size:10px;">Engine-managed (CLI ignores --seed)</span>
                   </div>
                   <div class="kite-field">
                     <label for="dock-timeout-input">Timeout (s)</label>
@@ -1318,6 +1564,7 @@ export function createWorkbenchUI({
                     </tbody>
                   </table>
                 </div>
+                <div id="batch-row-error-detail" class="kite-batch-row-error" role="alert" aria-live="polite" style="display:none;margin-top:6px;padding:7px 9px;border:1px solid #fecaca;background:#fef2f2;color:#991b1b;border-radius:6px;font-size:11px;line-height:1.45;"></div>
               </div>
               <div id="batch-multi-pane" style="display:none;">
                 <div class="kite-multi-toolbar">
@@ -1431,12 +1678,12 @@ export function createWorkbenchUI({
                   <thead>
                     <tr>
                       <th>#</th>
-                      <th>Src</th>
-                      <th class="num">CNN</th>
-                      <th class="num">pK</th>
-                      <th class="num">Native</th>
+                      <th title="Search engine that generated this pose">Src</th>
+                      <th class="num" title="Mean 3-CNN pose probability score (0–1, higher is better)">CNN</th>
+                      <th class="num" title="Mean 3-CNN predicted binding affinity (pK = −log10 Kd; ΔG_CNN ≈ −1.364 × pK kcal/mol)">pK</th>
+                      <th class="num" title="Engine-specific native docking score (kcal/mol for Vina/QVina/GNINA; dimensionless ChemPLP for KITE-GA)">Native</th>
                       <th class="num" id="dock-rmsd-th" title="RMSD lower-bound relative to top-ranked Pose #1 (Å)">RMSD</th>
-                      <th class="num">H-B</th>
+                      <th class="num" title="Hydrogen bonds detected for this pose">H-B</th>
                     </tr>
                   </thead>
                   <tbody id="dock-poses-tbody">
@@ -1826,9 +2073,22 @@ export function createWorkbenchUI({
 
             <section class="kite-card">
               <div class="kite-card-header">
-                <span class="kite-card-title">Rust Interactions Table</span>
+                <span class="kite-card-title" title="KITE geometric criteria: H-Bond 2.2–3.6 Å (D–H···A ≥ 100° or R–D···A ≥ 85° cone); Salt Bridge ≤ 5.5 Å (Asp/Glu vs Lys/Arg; His treated neutral by default at pH 7.4); Hydrophobic apolar C–C ≤ 4.0 Å; π-Stack ≤ 5.5 Å (offset ≤ 2.0 Å); Halogen C–X···A ≤ 4.0 Å (≥ 135°); Metal ≤ 2.8 Å (Zn/Mg/Fe/Cu/Ca/Mn/Co/Ni/Cd).">Rust Interactions Table</span>
                 <span class="kite-badge ok" id="interactions-count-badge">0 contacts</span>
               </div>
+              <div class="kite-muted" style="font-size:10px;line-height:1.35;margin-bottom:6px">
+                H-Bond: 2.2–3.6 Å (≥100° D–H···A / ≥85° R–D···A) · Salt: 1.5–5.5 Å (Lys/Arg vs Asp/Glu; His neutral at pH 7.4) · Metal: ≤2.8 Å (Zn/Mg/Fe/Cu/Ca/Mn/Co/Ni/Cd).
+              </div>
+              <details id="interactions-rules-details" class="kite-details" style="margin:0 0 6px 0;">
+                <summary>Rules &amp; exceptions</summary>
+                <ul style="margin:4px 0 0 14px;padding:0;font-size:10px;line-height:1.4;color:#334155">
+                  <li><strong>Hydrogen Bonds (2.2–3.6 &Aring;):</strong> Protein N/O (or Cys SG) paired with ligand N/O. Uses <strong>D–H&middot;&middot;&middot;A &ge; 100&deg;</strong> when explicit H atoms are present or when virtual H positions are constructed for degree-2/3 donors; uses the fallback cone <strong>R–D&middot;&middot;&middot;A &ge; 85&deg;</strong> for rotatable single-neighbor donors without explicit H. Donors with 0 heavy neighbors skip the directional angle check.</li>
+                  <li><strong>H-Bond metal exclusions:</strong> Atom pairs co-coordinating the same metal ion (shared-metal coordination sphere) and metal-bound His ND1/NE2 atoms are excluded from H-bonds.</li>
+                  <li><strong>Salt Bridges (1.5–5.5 &Aring; between charge-group centroids):</strong> Protein anionic Asp/Glu carboxylates (OD1/OD2, OE1/OE2) and cationic Lys NZ / Arg NH1, NH2, NE paired against opposite ligand charged groups. <strong>His is assumed neutral by default at pH 7.4</strong> (histidine protonation is not measured from coordinates; tools such as PLIP treat protonatable His as positively charged).</li>
+                  <li><strong>Metal Coordination (&le; 2.8 &Aring;):</strong> Supported catalytic/structural ions: ZN, MG, FE, CU, CA, MN, CO, NI, CD (unsupported heavy metals raise a preparation warning).</li>
+                  <li><strong>Other contacts:</strong> Hydrophobic apolar C–C &le; 4.0 &Aring; (excluding &pi;-stacked ring pairs); &pi;-Stacking &le; 5.5 &Aring; (plane offset &le; 2.0 &Aring;, angle &le; 30&deg; parallel or &ge; 60&deg; T-shaped); Halogen C–X&middot;&middot;&middot;A &le; 4.0 &Aring; (&ge; 135&deg;).</li>
+                </ul>
+              </details>
               <div class="kite-chip-row" id="interaction-filter-row">
                 <button class="kite-chip active" data-ifilter="ALL" type="button">All</button>
                 <button class="kite-chip" data-ifilter="HydrogenBond" type="button">H-Bond</button>
@@ -1914,6 +2174,10 @@ export function createWorkbenchUI({
               <div class="kite-action-row">
                 <button id="btn-sync-from-molstar" class="kite-btn soft" type="button">Sync Camera &amp; Active Scene</button>
                 <button id="btn-level-studio-camera" class="kite-btn sm" type="button" title="Align camera horizon upright without moving target or distance">Level</button>
+              </div>
+              <div class="kite-action-row" style="margin-top:4px;">
+                <button id="btn-studio-full-view" class="kite-btn sm" type="button" title="Frame entire protein cleanly with margin">Full View</button>
+                <button id="btn-studio-pocket-view" class="kite-btn sm" type="button" title="Focus Studio camera onto ligand binding pocket">Pocket View</button>
               </div>
               <div class="kite-prep-grid" style="margin-top:6px;">
                 <div class="kite-field">
@@ -2358,45 +2622,46 @@ export function createWorkbenchUI({
                   </select>
                 </label>
                 <label class="kite-field">
-                  <span>Reference Frame</span>
-                  <input id="md-ref-frame" class="kite-text-input mono" type="number" min="0" value="0" />
+                  <span>Reference (0-based)</span>
+                  <input id="md-ref-frame" class="kite-text-input mono" type="number" min="0" step="1" value="0" title="0-based reference frame index (0 = Frame 1)" />
                 </label>
                 <label class="kite-field">
                   <span>Stride</span>
-                  <input id="md-stride" class="kite-text-input mono" type="number" min="1" value="1" />
+                  <input id="md-stride" class="kite-text-input mono" type="number" min="1" step="1" value="1" />
                 </label>
                 <label class="kite-field">
-                  <span>Start Frame</span>
-                  <input id="md-start-frame" class="kite-text-input mono" type="number" min="0" value="0" />
+                  <span>Start (0-based incl.)</span>
+                  <input id="md-start-frame" class="kite-text-input mono" type="number" min="0" step="1" value="0" title="0-based inclusive start frame index" />
                 </label>
                 <label class="kite-field">
-                  <span>End Frame</span>
-                  <input id="md-end-frame" class="kite-text-input mono" type="number" min="0" placeholder="End (all)" />
+                  <span>End (0-based excl.)</span>
+                  <input id="md-end-frame" class="kite-text-input mono" type="number" min="1" step="1" placeholder="End (all)" title="0-based exclusive end frame index [start, end); leave blank for all remaining frames" />
                 </label>
                 <label class="kite-field">
                   <span>SASA Max Frames</span>
-                  <input id="md-sasa-samples" class="kite-text-input mono" type="number" min="5" max="500" value="40" />
+                  <input id="md-sasa-samples" class="kite-text-input mono" type="number" min="5" max="500" step="1" value="40" title="Valid integer range: 5–500 frames" />
                 </label>
                 <label class="kite-field">
                   <span>H-Bond Cutoff (Å)</span>
-                  <input id="md-hbond-cutoff" class="kite-text-input mono" type="number" min="2.0" max="6.0" step="0.1" value="3.5" />
+                  <input id="md-hbond-cutoff" class="kite-text-input mono" type="number" min="2.0" max="6.0" step="any" value="3.5" title="Valid range: 2.0–6.0 Å" />
                 </label>
                 <label class="kite-field">
                   <span>Metal Cutoff (Å)</span>
-                  <input id="md-metal-cutoff" class="kite-text-input mono" type="number" min="1.8" max="4.5" step="0.1" value="2.8" />
+                  <input id="md-metal-cutoff" class="kite-text-input mono" type="number" min="1.8" max="4.5" step="any" value="2.8" title="Valid range: 1.8–4.5 Å" />
                 </label>
                 <label class="kite-field">
                   <span>Cluster Cutoff (Å)</span>
-                  <input id="md-cluster-cutoff" class="kite-text-input mono" type="number" min="0.2" max="10.0" step="0.1" value="1.5" />
+                  <input id="md-cluster-cutoff" class="kite-text-input mono" type="number" min="0.2" max="10.0" step="any" value="1.5" title="Valid range: 0.2–10.0 Å" />
                 </label>
                 <label class="kite-field">
                   <span>FEL Temp (K)</span>
-                  <input id="md-fel-temp" class="kite-text-input mono" type="number" min="50" max="1000" step="10" value="300" />
+                  <input id="md-fel-temp" class="kite-text-input mono" type="number" min="50" max="1000" step="any" value="300" title="Valid range: 50–1000 K (e.g. 298 or 300 K)" />
                 </label>
               </div>
               <div class="kite-check-row" style="margin-top:8px;">
                 <label class="kite-check"><input id="md-compute-sasa" type="checkbox" checked /> <span>Shrake-Rupley SASA &amp; ΔSASA</span></label>
               </div>
+              <div id="md-param-feedback" class="kite-md-param-feedback" role="status" aria-live="polite" style="display:none;"></div>
               <div class="kite-action-row" style="margin-top:10px;">
                 <button id="btn-md-analyze" class="kite-btn primary" type="button" disabled>Run Trajectory Analytics</button>
               </div>
@@ -2425,11 +2690,13 @@ export function createWorkbenchUI({
                     </tr>
                   </thead>
                   <tbody id="md-hbonds-tbody">
-                    <tr><td colspan="4" class="kite-empty">Run Trajectory Analytics to populate contacts.</td></tr>
+                    <tr><td colspan="4" class="kite-empty">Load a topology and trajectory to inspect persistent H-bonds.</td></tr>
                   </tbody>
                 </table>
               </div>
-              <div id="md-metals-list" class="kite-md-metals-list"></div>
+              <div id="md-metals-list" class="kite-md-metals-list">
+                <div class="kite-md-metal-empty">Load a topology and trajectory to inspect metal coordination.</div>
+              </div>
             </section>
 
             <section class="kite-card">
@@ -2710,6 +2977,7 @@ export function createWorkbenchUI({
         </main>
       </div>
       ${renderProjectModalHtml({ desktopOnly })}
+      ${renderStudioPngModalHtml()}
       ${renderOnlineHubModalHtml()}
       <div id="copilot-modal-host"></div>
     </div>
@@ -2753,6 +3021,18 @@ export function createWorkbenchUI({
   const btnWelcomeOpenReceptor = mount.querySelector('#btn-welcome-open-receptor');
   const btnWelcomeOpenProject = mount.querySelector('#btn-welcome-open-project');
   const btnWelcomeAddLigands = mount.querySelector('#btn-welcome-add-ligands');
+  const toolbarControlsEl = mount.querySelector('.kite-toolbar-controls');
+  const disposeToolbarFocusVisibility = bindToolbarFocusVisibility(toolbarControlsEl);
+  const disposeWorkbench = () => {
+    disposeToolbarFocusVisibility();
+    if (mount && typeof mount === 'object' && WORKBENCH_MOUNT_CLEANUPS.get(mount) === disposeWorkbench) {
+      WORKBENCH_MOUNT_CLEANUPS.delete(mount);
+    }
+  };
+  if (mount && typeof mount === 'object') {
+    WORKBENCH_MOUNT_CLEANUPS.set(mount, disposeWorkbench);
+  }
+
   const complexSelect = mount.querySelector('#complex-select');
   const poseBtn = mount.querySelector('#btn-pose-stream');
   const poseCountInput = mount.querySelector('#pose-count-input');
@@ -2836,6 +3116,8 @@ export function createWorkbenchUI({
   const dockModesInput = mount.querySelector('#dock-modes-input');
   const dockAllPosesChk = mount.querySelector('#dock-all-poses-chk');
   const dockSeedInput = mount.querySelector('#dock-seed-input');
+  const dockSeedLabel = mount.querySelector('#dock-seed-label');
+  const dockSeedHint = mount.querySelector('#dock-seed-hint');
   const dockDeviceSelect = mount.querySelector('#dock-device-select');
   const dockResourcesSelect = mount.querySelector('#dock-resources-select');
   const dockPocketFormatSelect = mount.querySelector('#dock-pocket-format');
@@ -2908,11 +3190,25 @@ export function createWorkbenchUI({
   const prepLigStripH = mount.querySelector('#prep-lig-strip-h');
   const prepLigCharges = mount.querySelector('#prep-lig-charges');
   const prepLigTorsion = mount.querySelector('#prep-lig-torsion');
+  const prepLigCoordMode = mount.querySelector('#prep-lig-coord-mode');
+  const prepLigStripHNote = mount.querySelector('#prep-lig-strip-h-note');
+  const prepLigAllowLossyStereoH = mount.querySelector('#prep-lig-allow-lossy-stereo-h');
+  const prepHetDecisionsEl = mount.querySelector('#prep-het-decisions');
+  const dockStereoConfirmBox = mount.querySelector('#dock-stereo-confirm-box');
+  const batchRowErrorDetail = mount.querySelector('#batch-row-error-detail');
+  let workbenchInitialized = false;
+  function notifyDockingSettingsChanged(reason) {
+    if (workbenchInitialized) {
+      onDockingSettingsChange?.(reason);
+    }
+  }
   const prepSummaryMeta = mount.querySelector('#prep-summary-meta');
 
   const btnSendToStudio = mount.querySelector('#btn-send-to-studio');
   const btnSyncFromMolstar = mount.querySelector('#btn-sync-from-molstar');
   const btnLevelStudioCamera = mount.querySelector('#btn-level-studio-camera');
+  const btnStudioFullView = mount.querySelector('#btn-studio-full-view');
+  const btnStudioPocketView = mount.querySelector('#btn-studio-pocket-view');
   const studioBrowserHandoffBox = mount.querySelector('#studio-browser-handoff-box');
   const btnOpenBrowserStudio = mount.querySelector('#btn-open-browser-studio');
   const studioBrowserUrlRow = mount.querySelector('#studio-browser-url-row');
@@ -3152,8 +3448,9 @@ export function createWorkbenchUI({
     onRunKite2Diffusion: onTab5RunKite2Diffusion,
     onRunExternalDocker: onTab5RunExternalDocker,
     onEvaluateBenchmark: onTab5EvaluateBenchmark,
-    onExportAffinityCsv: onExportBatchAffinityCsv,
-    onExportXlsx: onExportBatchXlsx,
+    onInvalidateBenchmark: onTab5InvalidateBenchmark,
+    onExportAffinityCsv: onTab5ExportAffinityCsv || onExportBatchAffinityCsv,
+    onExportXlsx: onTab5ExportXlsx || onExportBatchXlsx,
     onSaveProject,
     onDownloadArtifact,
     onSelectTelemetryTarget: onTab5SelectTelemetryTarget,
@@ -3163,7 +3460,13 @@ export function createWorkbenchUI({
     escapeHtml,
     onComparePoses,
     onSelectComparisonCandidate,
-    onFocusSequenceResidue: (res) => onSelectSequenceResidue?.(res),
+    onFocusSequenceResidue: (res) => (onDoubleClickSequenceResidue || onSelectSequenceResidue)?.(res),
+  });
+  const studioPngModal = bindStudioPngModal({
+    mount,
+    getCapabilities: onGetStudioPngCapabilities,
+    onRenderAndSave: onRenderHighResStudioPng,
+    onCancelRender: onCancelHighResStudioPng,
   });
   const projectPanel = bindProjectPanel({
     mount,
@@ -3352,6 +3655,8 @@ export function createWorkbenchUI({
         strip_explicit_h: Boolean(prepLigStripH.checked),
         assign_partial_charges: Boolean(prepLigCharges.checked),
         allow_torsion_sampling: Boolean(prepLigTorsion.checked),
+        coordinate_mode: prepLigCoordMode?.value || 'preserve_original',
+        allow_lossy_stereo_h_strip: Boolean(prepLigAllowLossyStereoH?.checked),
       },
     };
   }
@@ -3385,8 +3690,20 @@ export function createWorkbenchUI({
       if (lig.allow_torsion_sampling !== undefined) {
         prepLigTorsion.checked = Boolean(lig.allow_torsion_sampling);
       }
+      if (prepLigCoordMode && (lig.coordinate_mode !== undefined || lig.coordinateMode !== undefined)) {
+        prepLigCoordMode.value = String(lig.coordinate_mode ?? lig.coordinateMode);
+      }
+      if (
+        prepLigAllowLossyStereoH &&
+        (lig.allow_lossy_stereo_h_strip !== undefined || lig.allowLossyStereoHStrip !== undefined)
+      ) {
+        prepLigAllowLossyStereoH.checked = Boolean(
+          lig.allow_lossy_stereo_h_strip ?? lig.allowLossyStereoHStrip
+        );
+      }
     }
     syncFlexResiduesState();
+    notifyDockingSettingsChanged('prep config updated');
   }
 
   function getEffectiveBinPath() {
@@ -3494,6 +3811,24 @@ export function createWorkbenchUI({
     }
     if (dockModesInput) {
       dockModesInput.disabled = Boolean(dockExportAllPoses);
+    }
+    const seedSupported = pipelineSupportsUserSeed(dockPipeline);
+    if (dockSeedInput) {
+      dockSeedInput.disabled = !seedSupported;
+      dockSeedInput.title = seedSupported
+        ? 'RNG seed passed directly to AutoDock Vina (0 = random)'
+        : 'KITE Apex CLI manages its own internal docking seed (e.g. 20261201) and does not accept --seed on dock; actual effective_seed is recorded in RunManifest.';
+    }
+    if (dockSeedLabel) {
+      dockSeedLabel.textContent = seedSupported ? 'Seed (Vina)' : 'Seed (Engine)';
+    }
+    if (dockSeedHint) {
+      dockSeedHint.style.display = seedSupported ? 'none' : 'block';
+    }
+    if (prepLigStripHNote) {
+      prepLigStripHNote.textContent = isVina
+        ? 'AutoDock Vina honors Strip H: unchecked retains explicit polar H coordinates in PDBQT; checked strips explicit H (stereo-defining H still requires explicit confirmation).'
+        : 'KITE Apex requires heavy-atom SDF: unchecking Strip H rejects ligands with explicit H instead of silently stripping; stereo-defining H (e.g. C=N–H) blocks by default unless confirmed.';
     }
     if (dockCalibrationWrap) {
       dockCalibrationWrap.style.display = dockUseCalibrationChk?.checked ? 'flex' : 'none';
@@ -3613,6 +3948,7 @@ export function createWorkbenchUI({
     if (!isBatch && campaignWizard?.isWizardOpen?.()) {
       campaignWizard.closeWizard();
     }
+    notifyDockingSettingsChanged(`workflow mode changed to ${dockWorkflowMode}`);
     if (isBatch) {
       syncMultiTargetInventory();
       renderMultiTargetsTable();
@@ -3636,18 +3972,33 @@ export function createWorkbenchUI({
     const binPath = getEffectiveBinPath();
     const resPct = Number(dockResourcesSelect?.value || 80);
     const timeoutVal = readNumericInput(dockTimeoutInput, execTimeoutSecs || 600);
+    const capId = dockProfile === 'apex_plus' ? 'apex+' : dockProfile;
+    const capMatch = Array.isArray(lastCapabilities?.profiles_detail)
+      ? lastCapabilities.profiles_detail.find((p) => p.id === dockProfile || p.id === capId)
+      : null;
     const presetSearch =
-      PROFILE_ENGINE_PRESETS[dockProfile] || PROFILE_ENGINE_PRESETS.apex;
-    const isVina = dockPipeline === 'vina';
+      capMatch?.engines?.length > 0
+        ? enginesToSearchConfig(capMatch.engines)
+        : PROFILE_ENGINE_PRESETS[dockProfile] || PROFILE_ENGINE_PRESETS.apex;
+    const livePipeline =
+      dockPipelineSelect && String(dockPipelineSelect.value || '').trim()
+        ? String(dockPipelineSelect.value).trim()
+        : dockPipeline;
+    const liveLigRaw = dockLigandSelect
+      ? String(dockLigandSelect.value || '').trim()
+      : String(dockTargetLigandId || '').trim();
+    const liveLigandId =
+      liveLigRaw && liveLigRaw !== TARGET_SELECTED_LIBRARY_BATCH ? liveLigRaw : null;
+    const liveExportAllPoses = dockAllPosesChk
+      ? Boolean(dockAllPosesChk.checked)
+      : Boolean(dockExportAllPoses);
+    const isVina = livePipeline === 'vina';
     const vinaBinPath = readOptionalText(dockVinaBinInput);
     return {
-      ligand_id:
-        dockTargetLigandId && dockTargetLigandId !== TARGET_SELECTED_LIBRARY_BATCH
-          ? dockTargetLigandId
-          : null,
-      pipeline: dockPipeline,
+      ligand_id: liveLigandId,
+      pipeline: livePipeline,
       num_modes: readNumericInput(dockModesInput, 10),
-      export_all_poses: Boolean(dockExportAllPoses),
+      export_all_poses: liveExportAllPoses,
       exhaustiveness: readNumericInput(dockExhaustivenessInput, 8),
       seed: readNumericInput(dockSeedInput, 42),
       profile: dockProfile,
@@ -3838,6 +4189,7 @@ export function createWorkbenchUI({
     }
 
     syncDockProfileAndPipeline();
+    notifyDockingSettingsChanged('docking config updated');
   }
 
   function renderPoseBreakdown(pose) {
@@ -3867,11 +4219,26 @@ export function createWorkbenchUI({
         );
       });
     }
+    if (pose.cnn_affinity_pk != null && Number.isFinite(Number(pose.cnn_affinity_pk)) && Number(pose.cnn_affinity_pk) > 0 && lastDockingResult?.pipeline !== 'dock_native' && lastDockingResult?.pipeline !== 'vina') {
+      const dgCnn =
+        pose.affinity_kcal != null && Number.isFinite(Number(pose.affinity_kcal))
+          ? Number(pose.affinity_kcal)
+          : -1.364 * Number(pose.cnn_affinity_pk);
+      pills.push(
+        `<span class="kite-breakdown-pill" title="Derived from 3-CNN Affinity pK via ΔG_CNN = −1.364 × pK (kcal/mol)"><span>ΔG_CNN</span>${dgCnn.toFixed(2)} kcal/mol</span>`
+      );
+    }
     if (pose.native_score != null && Number.isFinite(Number(pose.native_score))) {
-      pills.push(`<span class="kite-breakdown-pill"><span>Native</span>${Number(pose.native_score).toFixed(2)} kcal</span>`);
+      const natMeta = getNativeScoreUnitMeta(pose.source_engine, lastDockingResult?.pipeline);
+      const unitSuffix = natMeta.unit ? ` ${natMeta.unit}` : '';
+      pills.push(
+        `<span class="kite-breakdown-pill" title="${escapeHtml(natMeta.tooltip)}"><span>${escapeHtml(natMeta.label)}</span>${Number(pose.native_score).toFixed(2)}${escapeHtml(unitSuffix)}</span>`
+      );
     }
     if (pose.ligand_efficiency != null && Number.isFinite(Number(pose.ligand_efficiency))) {
-      pills.push(`<span class="kite-breakdown-pill"><span>LE</span>${Number(pose.ligand_efficiency).toFixed(2)}</span>`);
+      pills.push(
+        `<span class="kite-breakdown-pill" title="Ligand Efficiency = −ΔG / N_heavy"><span>LE</span>${Number(pose.ligand_efficiency).toFixed(2)}</span>`
+      );
     }
     if (pose.boltz2_affinity && typeof pose.boltz2_affinity === 'object') {
       const b2 = pose.boltz2_affinity;
@@ -3991,18 +4358,31 @@ export function createWorkbenchUI({
     const analyzePoseBadge = mount.querySelector('#analyze-pose-badge');
     if (analyzePoseBadge) {
       if (activePose) {
-        const topMetric =
-          activePose.cnn_score != null
-            ? `CNN ${Number(activePose.cnn_score).toFixed(3)}`
-            : `${Number(activePose.affinity_kcal ?? 0).toFixed(2)} kcal/mol`;
+        const scoreSummary = formatPoseScoreSummary(activePose, lastDockingResult);
         const rmsdSuffix =
           activePose.crystal_rmsd_angstrom != null &&
           Number.isFinite(Number(activePose.crystal_rmsd_angstrom))
             ? ` · RMSD ${Number(activePose.crystal_rmsd_angstrom).toFixed(2)} Å`
             : '';
-        analyzePoseBadge.textContent = `Pose #${activePose.pose_id} (${topMetric}${rmsdSuffix})`;
+        analyzePoseBadge.textContent = `Pose #${activePose.pose_id} (${scoreSummary.badgeMetric}${rmsdSuffix})`;
+        analyzePoseBadge.title = scoreSummary.affinityTooltip;
       } else {
-        analyzePoseBadge.textContent = 'Crystal Pose';
+        const failedBatch =
+          lastDockingResult &&
+          (!Array.isArray(lastDockingResult.poses) || lastDockingResult.poses.length === 0) &&
+          (lastDockingResult.status === 'failed' || Boolean(lastDockingResult.error) || lastDockingResult.batch_id != null)
+            ? {
+                ligand_id: lastDockingResult.ligand_id,
+                ligand_name: lastDockingResult.ligand_id,
+                statusLabel: lastDockingResult.status === 'failed' || lastDockingResult.error ? 'Failed' : '0 Poses',
+              }
+            : null;
+        analyzePoseBadge.textContent = resolveMolstarPosePillLabel({
+          activePose: null,
+          activeBatchRowFailed: failedBatch,
+          hasCrystalLigand: activeReceptorHasCrystalLigand,
+        });
+        analyzePoseBadge.title = failedBatch && lastDockingResult?.error ? String(lastDockingResult.error) : '';
       }
     }
 
@@ -4172,12 +4552,21 @@ export function createWorkbenchUI({
           p.cnn_affinity_pk != null && Number.isFinite(Number(p.cnn_affinity_pk))
             ? Number(p.cnn_affinity_pk).toFixed(2)
             : '—';
+        const natMeta = getNativeScoreUnitMeta(p.source_engine, lastDockingResult?.pipeline);
         const natScore =
           p.native_score != null && Number.isFinite(Number(p.native_score))
             ? Number(p.native_score).toFixed(2)
             : p.affinity_kcal != null
               ? Number(p.affinity_kcal).toFixed(2)
               : '—';
+        const natTitle =
+          p.native_score != null && Number.isFinite(Number(p.native_score))
+            ? ` title="${escapeHtml(`${natMeta.label}: ${Number(p.native_score).toFixed(3)}${natMeta.unit ? ` ${natMeta.unit}` : ''} (${natMeta.unitDescription})`)}"`
+            : '';
+        const pkTitle =
+          p.cnn_affinity_pk != null && Number.isFinite(Number(p.cnn_affinity_pk))
+            ? ` title="3-CNN pK ${Number(p.cnn_affinity_pk).toFixed(3)} → ΔG_CNN ${(Number(p.affinity_kcal ?? -1.364 * Number(p.cnn_affinity_pk))).toFixed(2)} kcal/mol"`
+            : '';
         const hasCry =
           p.crystal_rmsd_angstrom != null && Number.isFinite(Number(p.crystal_rmsd_angstrom));
         const rmsd = hasCry
@@ -4192,8 +4581,8 @@ export function createWorkbenchUI({
             <td>#${p.pose_id}</td>
             <td><span class="kite-src-pill" title="${escapeHtml(p.source_engine || '')}">${escapeHtml(srcBadge)}</span></td>
             <td class="num kite-affinity-val">${cnnScore}</td>
-            <td class="num">${cnnPk}</td>
-            <td class="num">${natScore}</td>
+            <td class="num"${pkTitle}>${cnnPk}</td>
+            <td class="num"${natTitle}>${natScore}</td>
             <td class="${rmsdCls}"${rmsdTitle}>${rmsd}</td>
             <td class="num">${p.hbond_count ?? 0}</td>
           </tr>
@@ -4428,6 +4817,7 @@ export function createWorkbenchUI({
           ligandLibraryItems.length > 0 &&
           ligandLibraryItems.every((it) => selectedLigandIds.has(it.ligand_id));
         updateBatchActionButtons();
+        notifyDockingSettingsChanged('ligand selection changed');
       });
     });
 
@@ -4442,6 +4832,21 @@ export function createWorkbenchUI({
     updateBatchActionButtons();
   }
 
+  function renderBatchRowErrorDetail(row) {
+    if (!batchRowErrorDetail) return;
+    const detail = formatBatchRowErrorDetail(row);
+    if (!detail.hasError) {
+      batchRowErrorDetail.style.display = 'none';
+      batchRowErrorDetail.innerHTML = '';
+      return;
+    }
+    batchRowErrorDetail.style.display = 'block';
+    batchRowErrorDetail.innerHTML = `
+      <div style="font-weight:700;margin-bottom:3px;">${escapeHtml(detail.title)}</div>
+      <div style="white-space:pre-wrap;word-break:break-word;">${escapeHtml(detail.message)}</div>
+    `;
+  }
+
   function renderBatchResultsTable() {
     const tbody = mount.querySelector('#batch-results-tbody');
     const results = Array.isArray(currentBatchReport?.results) ? currentBatchReport.results : [];
@@ -4450,12 +4855,15 @@ export function createWorkbenchUI({
     if (!results.length) {
       tbody.innerHTML =
         '<tr><td colspan="6" class="kite-empty-row">No batch screening results yet.</td></tr>';
+      renderBatchRowErrorDetail(null);
       return;
     }
 
     tbody.innerHTML = results
       .map((row) => {
         const isActive = row.ligand_id === selectedBatchLigandId;
+        const hasPoses = isBatchRowPoseAvailable(row);
+        const errDetail = hasPoses ? null : formatBatchRowErrorDetail(row);
         const cnn =
           row.best_cnn_score != null && Number.isFinite(Number(row.best_cnn_score))
             ? Number(row.best_cnn_score).toFixed(3)
@@ -4475,18 +4883,26 @@ export function createWorkbenchUI({
           row.boltz2_hybrid_pk != null && Number.isFinite(Number(row.boltz2_hybrid_pk))
             ? ` <span class="kite-src-pill" title="Boltz-2 Hybrid pK">B2 ${Number(row.boltz2_hybrid_pk).toFixed(2)}</span>`
             : '';
+        const rowTitleAttr = errDetail?.hasError ? ` title="${escapeHtml(errDetail.message)}"` : '';
+        const rowAriaAttr = errDetail?.hasError
+          ? ` aria-label="${escapeHtml(`${row.ligand_name || row.ligand_id}: ${errDetail.statusLabel} — ${errDetail.message}`)}"`
+          : '';
+        const affCellTitle = errDetail?.hasError ? ` title="${escapeHtml(errDetail.message)}"` : '';
         return `
-          <tr data-batch-ligand-id="${escapeHtml(row.ligand_id)}" class="${isActive ? 'active' : ''}">
+          <tr data-batch-ligand-id="${escapeHtml(row.ligand_id)}" data-batch-status="${escapeHtml(row.status || (hasPoses ? 'completed' : 'empty'))}" class="${isActive ? 'active' : ''}${errDetail?.hasError ? ' is-failed' : ''}"${rowTitleAttr}${rowAriaAttr}>
             <td>#${row.rank}${row.boltz2_affinity_rank != null ? `/${row.boltz2_affinity_rank}` : ''}</td>
-            <td title="${escapeHtml(row.source_file || row.ligand_id)}">${escapeHtml(row.ligand_name || row.ligand_id)}${b2Badge}</td>
+            <td title="${escapeHtml(errDetail?.hasError ? `${row.source_file || row.ligand_id} — ${errDetail.message}` : (row.source_file || row.ligand_id))}">${escapeHtml(row.ligand_name || row.ligand_id)}${b2Badge}</td>
             <td class="num">${cnn}</td>
             <td class="num">${pk}</td>
-            <td class="num kite-affinity-val">${aff}</td>
+            <td class="num kite-affinity-val"${affCellTitle}>${aff}</td>
             <td><span class="kite-src-pill">${escapeHtml(src)}</span></td>
           </tr>
         `;
       })
       .join('');
+
+    const activeRow = results.find((r) => r.ligand_id === selectedBatchLigandId) || null;
+    renderBatchRowErrorDetail(activeRow);
 
     tbody.querySelectorAll('tr[data-batch-ligand-id]').forEach((tr) => {
       tr.addEventListener('click', () => {
@@ -4543,6 +4959,7 @@ export function createWorkbenchUI({
       if (!validIds.has(id)) dismissedMultiTargetIds.delete(id);
     }
     for (const c of complexInventoryState) {
+      if (c?.is_ephemeral) continue;
       if (!knownComplexTargetIds.has(c.id)) {
         knownComplexTargetIds.add(c.id);
         if (!BUILTIN_EXAMPLE_COMPLEX_IDS.has(c.id) && !dismissedMultiTargetIds.has(c.id)) {
@@ -5117,8 +5534,23 @@ export function createWorkbenchUI({
   const mdMetalCutoff = mount.querySelector('#md-metal-cutoff');
   const mdClusterCutoff = mount.querySelector('#md-cluster-cutoff');
   const mdFelTemp = mount.querySelector('#md-fel-temp');
+  const mdParamFeedback = mount.querySelector('#md-param-feedback');
   const mdKeepPocketWaters = mount.querySelector('#md-keep-pocket-waters');
   const btnMdAnalyze = mount.querySelector('#btn-md-analyze');
+  const mdParamFieldEls = {
+    reference_frame: mdRefFrame,
+    stride: mdStride,
+    start_frame: mdStartFrame,
+    end_frame: mdEndFrame,
+    sasa_max_samples: mdSasaSamples,
+    hbond_cutoff_angstrom: mdHbondCutoff,
+    metal_cutoff_angstrom: mdMetalCutoff,
+    cluster_cutoff_angstrom: mdClusterCutoff,
+    fel_temperature_k: mdFelTemp,
+  };
+  const mdParamDefaultTitles = Object.fromEntries(
+    Object.entries(mdParamFieldEls).map(([k, el]) => [k, el?.getAttribute?.('title') || ''])
+  );
 
   const mdHbondsTbody = mount.querySelector('#md-hbonds-tbody');
   const mdMetalsList = mount.querySelector('#md-metals-list');
@@ -5231,16 +5663,25 @@ export function createWorkbenchUI({
     return clamped;
   }
 
+  function currentMdEmptyState() {
+    return {
+      hasSession: Boolean(mdSessionState),
+      busy: Boolean(mdBusy),
+      error: mdAnalyzeError,
+    };
+  }
+
   function buildMdChartSvgString(tab = mdChartTab) {
     const activeFrame = Number(mdFrameState.frameIndex ?? 0);
+    const emptyState = currentMdEmptyState();
     if (tab === 'rmsf') {
-      return renderMdRmsfChartSvg(mdReportState, { selectedResKey: mdSelectedResKey });
+      return renderMdRmsfChartSvg(mdReportState, { selectedResKey: mdSelectedResKey, emptyState });
     }
     if (tab === 'rg_sasa') {
-      return renderMdRgSasaChartSvg(mdReportState, { activeFrame });
+      return renderMdRgSasaChartSvg(mdReportState, { activeFrame, emptyState });
     }
     if (tab === 'contacts') {
-      return renderMdSidChartSvg(mdReportState, { activeFrame, selectedResKey: mdSelectedResKey });
+      return renderMdSidChartSvg(mdReportState, { activeFrame, selectedResKey: mdSelectedResKey, emptyState });
     }
     if (tab === 'pca_fel') {
       return renderMdPcaFelChartSvg(mdReportState, { activeFrame });
@@ -5258,7 +5699,7 @@ export function createWorkbenchUI({
       return mdGeometryAnd2dPanel.getGeometrySvg();
     }
     if (tab === 'diagram2d') {
-      return mdGeometryAnd2dPanel.get2dOccupancySvg() || renderMdSidChartSvg(mdReportState, { activeFrame });
+      return mdGeometryAnd2dPanel.get2dOccupancySvg() || renderMdSidChartSvg(mdReportState, { activeFrame, emptyState });
     }
     if (tab === 'energy') {
       return mdAdvancedPanel.getEnergySvg();
@@ -5266,7 +5707,7 @@ export function createWorkbenchUI({
     if (tab === 'compare') {
       return mdAdvancedPanel.getCompareSvg();
     }
-    return renderMdRmsdChartSvg(mdReportState, { activeFrame });
+    return renderMdRmsdChartSvg(mdReportState, { activeFrame, emptyState });
   }
 
   function renderMdChartView() {
@@ -5326,10 +5767,273 @@ export function createWorkbenchUI({
     });
   }
 
+  function roundMdFloat(val) {
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.round(n * 1e4) / 1e4 : val;
+  }
+
+  function computeMdParamSignature(cfg) {
+    if (!cfg || typeof cfg !== 'object') return '';
+    const normOptInt = (v) => {
+      if (v === null || v === undefined || v === '') return null;
+      const n = Number(v);
+      return Number.isFinite(n) && Number.isInteger(n) ? n : String(v);
+    };
+    const normNum = (v) => {
+      if (v === null || v === undefined || v === '') return '';
+      const n = Number(v);
+      return Number.isFinite(n) ? roundMdFloat(n) : String(v);
+    };
+    return JSON.stringify({
+      align_mode: String(cfg.align_mode || 'backbone').toLowerCase(),
+      reference_frame: normOptInt(cfg.reference_frame),
+      stride: normOptInt(cfg.stride),
+      start_frame: normOptInt(cfg.start_frame),
+      end_frame: normOptInt(cfg.end_frame),
+      compute_sasa: Boolean(cfg.compute_sasa),
+      sasa_max_samples: normOptInt(cfg.sasa_max_samples),
+      hbond_cutoff_angstrom: normNum(cfg.hbond_cutoff_angstrom),
+      metal_cutoff_angstrom: normNum(cfg.metal_cutoff_angstrom),
+      cluster_cutoff_angstrom: normNum(cfg.cluster_cutoff_angstrom),
+      fel_temperature_k: normNum(cfg.fel_temperature_k),
+    });
+  }
+
+  function buildAppliedParamsFromReport(report, explicitParams = null) {
+    const uiCur = readMdAnalyzeConfigUi();
+    const pick = (a, b, c) => (a !== undefined ? a : b !== undefined ? b : c);
+    return {
+      align_mode: String(pick(explicitParams?.align_mode, report?.align_mode, uiCur.align_mode) || 'backbone').toLowerCase(),
+      reference_frame: Number(pick(explicitParams?.reference_frame, report?.reference_frame, uiCur.reference_frame) ?? 0),
+      stride: Number(pick(explicitParams?.stride, report?.stride, uiCur.stride) ?? 1),
+      start_frame: Number(pick(explicitParams?.start_frame, report?.start_frame, uiCur.start_frame) ?? 0),
+      end_frame:
+        explicitParams && Object.prototype.hasOwnProperty.call(explicitParams, 'end_frame')
+          ? explicitParams.end_frame
+          : report && Object.prototype.hasOwnProperty.call(report, 'end_frame')
+            ? report.end_frame ?? null
+            : uiCur.end_frame ?? null,
+      compute_sasa: Boolean(pick(explicitParams?.compute_sasa, report?.compute_sasa, uiCur.compute_sasa)),
+      sasa_max_samples: Number(pick(explicitParams?.sasa_max_samples, report?.sasa_max_samples, uiCur.sasa_max_samples) ?? 40),
+      hbond_cutoff_angstrom: roundMdFloat(
+        pick(explicitParams?.hbond_cutoff_angstrom, report?.hbond_cutoff_angstrom, uiCur.hbond_cutoff_angstrom) ?? 3.5
+      ),
+      metal_cutoff_angstrom: roundMdFloat(
+        pick(explicitParams?.metal_cutoff_angstrom, report?.metal_cutoff_angstrom, uiCur.metal_cutoff_angstrom) ?? 2.8
+      ),
+      cluster_cutoff_angstrom: roundMdFloat(
+        pick(
+          explicitParams?.cluster_cutoff_angstrom,
+          report?.cluster_cutoff_angstrom ?? report?.clustering?.cutoff_angstrom,
+          uiCur.cluster_cutoff_angstrom
+        ) ?? 1.5
+      ),
+      fel_temperature_k: roundMdFloat(
+        pick(
+          explicitParams?.fel_temperature_k,
+          report?.fel_temperature_k ?? report?.pca_fel?.temperature_k,
+          uiCur.fel_temperature_k
+        ) ?? 300
+      ),
+    };
+  }
+
+  function describeMdStaleChanges() {
+    if (!mdReportAppliedParams) return 'parameters';
+    const cur = readMdAnalyzeConfigUi();
+    const diffs = [];
+    const check = (key, label, unit = '') => {
+      const prev = mdReportAppliedParams[key];
+      const next = cur[key];
+      const prevNorm = typeof prev === 'number' ? roundMdFloat(prev) : prev ?? null;
+      const nextNorm = typeof next === 'number' ? roundMdFloat(next) : next ?? null;
+      if (prevNorm !== nextNorm) {
+        const pStr = prevNorm === null || prevNorm === '' ? 'all' : `${prevNorm}${unit ? ` ${unit}` : ''}`;
+        const nStr = nextNorm === null || nextNorm === '' ? 'all' : `${nextNorm}${unit ? ` ${unit}` : ''}`;
+        diffs.push(`${label} ${pStr} → ${nStr}`);
+      }
+    };
+    check('reference_frame', 'Ref');
+    check('align_mode', 'Align');
+    check('stride', 'Stride');
+    check('start_frame', 'Start');
+    check('end_frame', 'End');
+    check('compute_sasa', 'SASA');
+    check('sasa_max_samples', 'SASA Frames');
+    check('hbond_cutoff_angstrom', 'H-Bond', 'Å');
+    check('metal_cutoff_angstrom', 'Metal', 'Å');
+    check('cluster_cutoff_angstrom', 'Cluster', 'Å');
+    check('fel_temperature_k', 'FEL Temp', 'K');
+    return diffs.length ? diffs.slice(0, 3).join(', ') + (diffs.length > 3 ? ` (+${diffs.length - 3} more)` : '') : 'parameters';
+  }
+
+  function renderMdParamFeedback() {
+    if (!mdParamFeedback) return;
+    if (mdFieldErrors.size > 0) {
+      const lines = Array.from(mdFieldErrors.values());
+      mdParamFeedback.textContent = lines.join('\n');
+      mdParamFeedback.className = 'kite-md-param-feedback is-error';
+      mdParamFeedback.style.display = 'block';
+    } else if (mdReportState && mdReportStale) {
+      mdParamFeedback.textContent = mdExternalOutdatedReason
+        ? `${mdExternalOutdatedReason} — click Run Trajectory Analytics to refresh charts and CSV/report exports.`
+        : `Outdated report (${describeMdStaleChanges()}) — click Run Trajectory Analytics to refresh charts and CSV/report exports. Live playback remains active.`;
+      mdParamFeedback.className = 'kite-md-param-feedback is-warn';
+      mdParamFeedback.style.display = 'block';
+    } else {
+      mdParamFeedback.textContent = '';
+      mdParamFeedback.className = 'kite-md-param-feedback';
+      mdParamFeedback.style.display = 'none';
+    }
+  }
+
+  function applyMdFieldErrors(errors = []) {
+    const nextMap = new Map();
+    for (const item of Array.isArray(errors) ? errors : []) {
+      if (!item) continue;
+      const field = String(item.field || '').trim();
+      const msg = String(item.message || '').trim();
+      if (field && msg && !nextMap.has(field)) {
+        nextMap.set(field, msg);
+      }
+    }
+    mdFieldErrors = nextMap;
+    for (const [field, el] of Object.entries(mdParamFieldEls)) {
+      if (!el) continue;
+      const errMsg = mdFieldErrors.get(field) || '';
+      const isBad = Boolean(errMsg);
+      el.classList?.toggle('is-invalid', isBad);
+      if (isBad) {
+        el.setAttribute?.('aria-invalid', 'true');
+        el.title = errMsg;
+      } else {
+        el.removeAttribute?.('aria-invalid');
+        const lim = MD_ANALYZE_PARAM_LIMITS[field];
+        el.title = mdParamDefaultTitles[field] || (lim ? `Valid range: ${lim.min}–${lim.max} ${lim.unit}` : '');
+      }
+    }
+    renderMdParamFeedback();
+  }
+
+  function evaluateMdParamsLive() {
+    const cfg = readMdAnalyzeConfigUi();
+    const totalFrames = Number(mdSessionState?.frame_count ?? 0) || null;
+    const check = collectMdAnalyzeValidationErrors(cfg, { totalFrames });
+    applyMdFieldErrors(check.errors);
+    if (mdReportState && mdReportAppliedSig) {
+      mdReportStale =
+        Boolean(mdExternalOutdatedReason) ||
+        !check.valid ||
+        computeMdParamSignature(cfg) !== mdReportAppliedSig;
+    } else {
+      mdReportStale = Boolean(mdExternalOutdatedReason && mdReportState);
+    }
+    renderMdParamFeedback();
+    renderMdReportDetails();
+    syncMdControlsState();
+    return check;
+  }
+
+  function writeMdAnalyzeInputsFromParams(params) {
+    if (!params || typeof params !== 'object') return;
+    if (
+      mdRefFrame &&
+      Object.prototype.hasOwnProperty.call(params, 'reference_frame') &&
+      params.reference_frame !== undefined &&
+      params.reference_frame !== '' &&
+      Number.isFinite(Number(params.reference_frame))
+    ) {
+      mdRefFrame.value = String(Math.max(0, Math.trunc(Number(params.reference_frame))));
+    }
+    if (mdAlignSelect && Object.prototype.hasOwnProperty.call(params, 'align_mode') && params.align_mode) {
+      mdAlignSelect.value = String(params.align_mode);
+    }
+    if (
+      mdStride &&
+      Object.prototype.hasOwnProperty.call(params, 'stride') &&
+      params.stride !== undefined &&
+      params.stride !== '' &&
+      Number.isFinite(Number(params.stride))
+    ) {
+      mdStride.value = String(Math.max(1, Math.trunc(Number(params.stride))));
+    }
+    if (
+      mdStartFrame &&
+      Object.prototype.hasOwnProperty.call(params, 'start_frame') &&
+      params.start_frame !== undefined &&
+      params.start_frame !== '' &&
+      Number.isFinite(Number(params.start_frame))
+    ) {
+      mdStartFrame.value = String(Math.max(0, Math.trunc(Number(params.start_frame))));
+    }
+    if (mdEndFrame && Object.prototype.hasOwnProperty.call(params, 'end_frame')) {
+      mdEndFrame.value =
+        params.end_frame !== null &&
+        params.end_frame !== undefined &&
+        params.end_frame !== '' &&
+        Number.isFinite(Number(params.end_frame))
+          ? String(Math.trunc(Number(params.end_frame)))
+          : '';
+    }
+    if (mdComputeSasa && Object.prototype.hasOwnProperty.call(params, 'compute_sasa') && params.compute_sasa !== undefined) {
+      mdComputeSasa.checked = Boolean(params.compute_sasa);
+    }
+    if (
+      mdSasaSamples &&
+      Object.prototype.hasOwnProperty.call(params, 'sasa_max_samples') &&
+      params.sasa_max_samples !== undefined &&
+      params.sasa_max_samples !== '' &&
+      Number.isFinite(Number(params.sasa_max_samples))
+    ) {
+      mdSasaSamples.value = String(Math.trunc(Number(params.sasa_max_samples)));
+    }
+    if (
+      mdHbondCutoff &&
+      Object.prototype.hasOwnProperty.call(params, 'hbond_cutoff_angstrom') &&
+      params.hbond_cutoff_angstrom !== undefined &&
+      params.hbond_cutoff_angstrom !== '' &&
+      Number.isFinite(Number(params.hbond_cutoff_angstrom))
+    ) {
+      mdHbondCutoff.value = String(roundMdFloat(params.hbond_cutoff_angstrom));
+    }
+    if (
+      mdMetalCutoff &&
+      Object.prototype.hasOwnProperty.call(params, 'metal_cutoff_angstrom') &&
+      params.metal_cutoff_angstrom !== undefined &&
+      params.metal_cutoff_angstrom !== '' &&
+      Number.isFinite(Number(params.metal_cutoff_angstrom))
+    ) {
+      mdMetalCutoff.value = String(roundMdFloat(params.metal_cutoff_angstrom));
+    }
+    if (
+      mdClusterCutoff &&
+      Object.prototype.hasOwnProperty.call(params, 'cluster_cutoff_angstrom') &&
+      params.cluster_cutoff_angstrom !== undefined &&
+      params.cluster_cutoff_angstrom !== '' &&
+      Number.isFinite(Number(params.cluster_cutoff_angstrom))
+    ) {
+      mdClusterCutoff.value = String(roundMdFloat(params.cluster_cutoff_angstrom));
+    }
+    if (
+      mdFelTemp &&
+      Object.prototype.hasOwnProperty.call(params, 'fel_temperature_k') &&
+      params.fel_temperature_k !== undefined &&
+      params.fel_temperature_k !== '' &&
+      Number.isFinite(Number(params.fel_temperature_k))
+    ) {
+      mdFelTemp.value = String(roundMdFloat(params.fel_temperature_k));
+    }
+  }
+
   function syncMdControlsState() {
     const hasSession = Boolean(mdSessionState);
     const totalFrames = Number(mdSessionState?.frame_count ?? mdFrameState.totalFrames ?? 0);
     const hasReport = Boolean(mdReportState && Array.isArray(mdReportState.frames) && mdReportState.frames.length);
+    const hasFreshReport = Boolean(hasReport && !mdReportStale && mdFieldErrors.size === 0);
+    const staleTip =
+      hasReport && (mdReportStale || mdFieldErrors.size > 0)
+        ? 'Analysis parameters changed or invalid — re-run Trajectory Analytics before exporting.'
+        : '';
     if (btnMdOpen) btnMdOpen.disabled = mdBusy;
     if (btnMdClose) btnMdClose.disabled = mdBusy || !hasSession;
     if (btnMdAnalyze) btnMdAnalyze.disabled = mdBusy || !hasSession;
@@ -5346,19 +6050,34 @@ export function createWorkbenchUI({
       mdFrameSlider.max = String(Math.max(0, totalFrames - 1));
       mdFrameSlider.value = String(Math.min(Math.max(0, totalFrames - 1), Number(mdFrameState.frameIndex ?? 0)));
     }
-    if (btnMdExportTs) btnMdExportTs.disabled = mdBusy || !hasReport;
-    if (btnMdExportRmsf) btnMdExportRmsf.disabled = mdBusy || !hasReport;
-    if (btnMdExportHbonds) btnMdExportHbonds.disabled = mdBusy || !hasReport;
-    if (btnMdExportMetals) btnMdExportMetals.disabled = mdBusy || !hasReport;
-    if (btnMdExportSid) btnMdExportSid.disabled = mdBusy || !hasReport;
-    if (btnMdExportMedoids) btnMdExportMedoids.disabled = mdBusy || !hasReport || !(mdReportState?.clustering?.clusters?.length > 0);
-    if (btnMdExportPca) btnMdExportPca.disabled = mdBusy || !hasReport || !mdReportState?.pca_fel;
-    if (btnMdExportDssp) btnMdExportDssp.disabled = mdBusy || !hasReport || !mdReportState?.dssp_timeline;
-    if (btnMdExportChartSvg) btnMdExportChartSvg.disabled = !hasReport;
-    if (btnMdExportPubSvg) btnMdExportPubSvg.disabled = mdBusy || !hasReport;
-    if (btnMdExportPubPng) btnMdExportPubPng.disabled = mdBusy || !hasReport;
-    if (btnMdExportPubHtml) btnMdExportPubHtml.disabled = mdBusy || !hasReport;
-    if (btnMdRmsf3d) btnMdRmsf3d.disabled = mdBusy || !hasReport || !(mdReportState?.rmsf?.length > 0);
+    const setExportBtn = (btn, cond, defaultTitle = '') => {
+      if (!btn) return;
+      btn.disabled = mdBusy || !cond;
+      if (staleTip) btn.title = staleTip;
+      else if (defaultTitle) btn.title = defaultTitle;
+      else if (btn.title && btn.title.includes('re-run Trajectory Analytics')) btn.title = '';
+    };
+    setExportBtn(btnMdExportTs, hasFreshReport);
+    setExportBtn(btnMdExportRmsf, hasFreshReport);
+    setExportBtn(btnMdExportHbonds, hasFreshReport);
+    setExportBtn(btnMdExportMetals, hasFreshReport);
+    setExportBtn(btnMdExportSid, hasFreshReport);
+    setExportBtn(
+      btnMdExportMedoids,
+      hasFreshReport && Boolean(mdReportState?.clustering?.clusters?.length > 0),
+      'Export top GROMOS conformational cluster medoids as multi-MODEL PDB'
+    );
+    setExportBtn(btnMdExportPca, hasFreshReport && Boolean(mdReportState?.pca_fel));
+    setExportBtn(btnMdExportDssp, hasFreshReport && Boolean(mdReportState?.dssp_timeline));
+    if (btnMdExportChartSvg) {
+      btnMdExportChartSvg.disabled = !hasFreshReport;
+      if (staleTip) btnMdExportChartSvg.title = staleTip;
+      else if (btnMdExportChartSvg.title?.includes('re-run Trajectory Analytics')) btnMdExportChartSvg.title = '';
+    }
+    setExportBtn(btnMdExportPubSvg, hasFreshReport, 'Composite 6-panel A–F publication vector figure');
+    setExportBtn(btnMdExportPubPng, hasFreshReport, 'Composite 6-panel A–F 300 DPI PNG');
+    setExportBtn(btnMdExportPubHtml, hasFreshReport, 'Self-contained printable HTML publication report');
+    if (btnMdRmsf3d) btnMdRmsf3d.disabled = mdBusy || !hasFreshReport || !(mdReportState?.rmsf?.length > 0);
     if (btnMdSendStudio) btnMdSendStudio.disabled = mdBusy || !hasSession;
     if (btnMdSendEnsemble) btnMdSendEnsemble.disabled = mdBusy || !hasSession;
     if (btnMdOpenAnalyze) btnMdOpenAnalyze.disabled = mdBusy || !hasSession;
@@ -5366,21 +6085,29 @@ export function createWorkbenchUI({
   }
 
   function readMdAnalyzeConfigUi() {
-    const endRaw = mdEndFrame?.value?.trim() || '';
+    // KS-36: pass raw user input strictly — never silently clamp or fill blank/invalid user fields with defaults.
+    const rawNumericInput = (el, { allowBlank = false } = {}) => {
+      if (!el) return undefined;
+      if (el.validity?.badInput) return '(invalid number)';
+      const s = String(el.value ?? '').trim();
+      if (s === '') return allowBlank ? null : '';
+      const n = Number(s);
+      return Number.isFinite(n) ? n : s;
+    };
     return {
       session_id: mdSessionState?.session_id || '',
       align_mode: mdAlignSelect?.value || 'backbone',
-      reference_frame: Math.max(0, parseInt(mdRefFrame?.value || '0', 10) || 0),
-      stride: Math.max(1, parseInt(mdStride?.value || '1', 10) || 1),
-      start_frame: Math.max(0, parseInt(mdStartFrame?.value || '0', 10) || 0),
-      end_frame: endRaw ? Math.max(1, parseInt(endRaw, 10) || 1) : null,
+      reference_frame: rawNumericInput(mdRefFrame),
+      stride: rawNumericInput(mdStride),
+      start_frame: rawNumericInput(mdStartFrame),
+      end_frame: rawNumericInput(mdEndFrame, { allowBlank: true }),
       compute_sasa: Boolean(mdComputeSasa?.checked ?? true),
-      sasa_max_samples: Math.max(5, Math.min(500, parseInt(mdSasaSamples?.value || '40', 10) || 40)),
-      hbond_cutoff_angstrom: Math.max(2.0, Math.min(6.0, Number(mdHbondCutoff?.value || 3.5))),
-      metal_cutoff_angstrom: Math.max(1.8, Math.min(4.5, Number(mdMetalCutoff?.value || 2.8))),
+      sasa_max_samples: rawNumericInput(mdSasaSamples),
+      hbond_cutoff_angstrom: rawNumericInput(mdHbondCutoff),
+      metal_cutoff_angstrom: rawNumericInput(mdMetalCutoff),
       compute_advanced_dynamics: true,
-      cluster_cutoff_angstrom: Math.max(0.2, Math.min(10.0, Number(mdClusterCutoff?.value || 1.5))),
-      fel_temperature_k: Math.max(50, Math.min(1000, Number(mdFelTemp?.value || 300))),
+      cluster_cutoff_angstrom: rawNumericInput(mdClusterCutoff),
+      fel_temperature_k: rawNumericInput(mdFelTemp),
     };
   }
 
@@ -5389,10 +6116,27 @@ export function createWorkbenchUI({
     const total = Number(mdFrameState.totalFrames ?? mdSessionState?.frame_count ?? 0);
     const idx = Number(mdFrameState.frameIndex ?? 0);
     const dispFrame = total > 0 ? Math.min(total, idx + 1) : 0;
-    const timeStr = Number(mdFrameState.timePs ?? 0).toFixed(1);
-    const rmsdStr = mdFrameState.rmsdAngstrom != null ? ` · RMSD ${Number(mdFrameState.rmsdAngstrom).toFixed(2)} Å` : '';
-    const rgStr = mdFrameState.rgAngstrom != null ? ` · Rg ${Number(mdFrameState.rgAngstrom).toFixed(2)} Å` : '';
-    mdFrameReadout.textContent = `Frame ${dispFrame} / ${total} · ${timeStr} ps${rmsdStr}${rgStr}`;
+    const timeStr =
+      mdFrameState.timePs != null && Number.isFinite(Number(mdFrameState.timePs))
+        ? `${Number(mdFrameState.timePs).toFixed(1)} ps`
+        : '—';
+    const rmsdStr =
+      mdFrameState.rmsdAngstrom != null && Number.isFinite(Number(mdFrameState.rmsdAngstrom))
+        ? ` · RMSD ${Number(mdFrameState.rmsdAngstrom).toFixed(2)} Å`
+        : '';
+    const ligStr =
+      mdFrameState.ligandRmsdAngstrom != null && Number.isFinite(Number(mdFrameState.ligandRmsdAngstrom))
+        ? ` · Lig ${Number(mdFrameState.ligandRmsdAngstrom).toFixed(2)} Å`
+        : '';
+    const rgStr =
+      mdFrameState.rgAngstrom != null && Number.isFinite(Number(mdFrameState.rgAngstrom))
+        ? ` · Rg ${Number(mdFrameState.rgAngstrom).toFixed(2)} Å`
+        : '';
+    const refIdx = Number.isFinite(Number(mdFrameState.referenceFrame))
+      ? Math.max(0, Math.trunc(Number(mdFrameState.referenceFrame)))
+      : 0;
+    const refStr = total > 0 ? ` · Ref #${refIdx + 1} (idx ${refIdx})` : '';
+    mdFrameReadout.textContent = `Frame ${dispFrame} / ${total} · ${timeStr}${rmsdStr}${ligStr}${rgStr}${refStr}`;
   }
 
   function renderMdSessionInfo() {
@@ -5437,17 +6181,43 @@ export function createWorkbenchUI({
       : '—';
 
     if (mdAnalyzeBadge) {
-      if (!r) {
-        mdAnalyzeBadge.textContent = mdBusy ? 'Running...' : 'Idle';
-        mdAnalyzeBadge.className = `kite-badge ${mdBusy ? 'accent' : ''}`;
+      if (mdBusy) {
+        mdAnalyzeBadge.textContent = 'Running...';
+        mdAnalyzeBadge.className = 'kite-badge accent';
+      } else if (mdFieldErrors.size > 0 && !r) {
+        mdAnalyzeBadge.textContent = mdAnalyzeError ? 'Failed' : 'Invalid Params';
+        mdAnalyzeBadge.className = 'kite-badge err';
+      } else if (mdAnalyzeError && !r) {
+        mdAnalyzeBadge.textContent = 'Failed';
+        mdAnalyzeBadge.className = 'kite-badge err';
+      } else if (!r) {
+        mdAnalyzeBadge.textContent = mdSessionState ? 'Not Analyzed' : 'Idle';
+        mdAnalyzeBadge.className = 'kite-badge';
+      } else if (mdFieldErrors.size > 0) {
+        mdAnalyzeBadge.textContent = 'Invalid Params';
+        mdAnalyzeBadge.className = 'kite-badge err';
+      } else if (mdReportStale) {
+        mdAnalyzeBadge.textContent = 'Outdated · Re-run';
+        mdAnalyzeBadge.className = 'kite-badge warn';
       } else {
-        mdAnalyzeBadge.textContent = `${r.analyzed_frames} frames · ${r.compute_ms} ms`;
+        const refIdx = Number(r.reference_frame ?? 0);
+        const alignLbl = r.align_mode === 'ca' ? 'Cα' : r.align_mode === 'none' ? 'Unaligned' : 'BB';
+        mdAnalyzeBadge.textContent = `${r.analyzed_frames} frames · Ref ${refIdx} (${alignLbl}) · ${r.compute_ms} ms`;
         mdAnalyzeBadge.className = 'kite-badge ok';
       }
     }
 
+    const mdEmptyState = currentMdEmptyState();
     if (mdHbondsTbody) {
-      if (!r?.hbonds?.length) {
+      if (!r) {
+        const msg = resolveMdEmptyMessage({
+          report: null,
+          emptyState: mdEmptyState,
+          loadedHint: 'compute persistent H-bonds',
+          unloadedHint: 'inspect persistent H-bonds',
+        });
+        mdHbondsTbody.innerHTML = `<tr><td colspan="4" class="kite-empty">${escapeHtml(msg)}</td></tr>`;
+      } else if (!r.hbonds?.length) {
         mdHbondsTbody.innerHTML = '<tr><td colspan="4" class="kite-empty">No persistent H-bonds found above cutoff.</td></tr>';
       } else {
         mdHbondsTbody.innerHTML = r.hbonds
@@ -5478,7 +6248,20 @@ export function createWorkbenchUI({
     }
 
     if (mdMetalsList) {
-      if (!r?.metals?.length) {
+      if (!r) {
+        let loadedMetalHint = 'evaluate metal coordination';
+        const nMetals = Number(mdSessionState?.metal_atoms ?? 0);
+        if (mdSessionState && nMetals > 0) {
+          loadedMetalHint = `evaluate coordination for ${nMetals} loaded metal atom${nMetals === 1 ? '' : 's'}`;
+        }
+        const msg = resolveMdEmptyMessage({
+          report: null,
+          emptyState: mdEmptyState,
+          loadedHint: loadedMetalHint,
+          unloadedHint: 'inspect metal coordination',
+        });
+        mdMetalsList.innerHTML = `<div class="kite-md-metal-empty">${escapeHtml(msg)}</div>`;
+      } else if (!r.metals?.length) {
         mdMetalsList.innerHTML = '<div class="kite-md-metal-empty">No coordinated metals in solute.</div>';
       } else {
         mdMetalsList.innerHTML = r.metals
@@ -5648,6 +6431,37 @@ export function createWorkbenchUI({
   mdFpsSelect?.addEventListener('change', emitPlaybackOpts);
   mdLoopCheck?.addEventListener('change', emitPlaybackOpts);
   mdLiveAlignCheck?.addEventListener('change', emitPlaybackOpts);
+  mdAlignSelect?.addEventListener('change', () => {
+    onMdPlaybackSettingsChange?.({ alignMode: mdAlignSelect.value || 'backbone' });
+    evaluateMdParamsLive();
+  });
+  const handleMdRefChange = () => {
+    const raw = mdRefFrame?.value?.trim() ?? '';
+    const total = Number(mdSessionState?.frame_count ?? 0);
+    if (/^\d+$/.test(raw)) {
+      const refIdx = Number(raw);
+      if (Number.isInteger(refIdx) && refIdx >= 0 && (total <= 0 || refIdx < total)) {
+        onMdPlaybackSettingsChange?.({ referenceFrame: refIdx });
+      }
+    }
+    evaluateMdParamsLive();
+  };
+  mdRefFrame?.addEventListener('change', handleMdRefChange);
+  mdRefFrame?.addEventListener('input', evaluateMdParamsLive);
+  for (const el of [
+    mdStride,
+    mdStartFrame,
+    mdEndFrame,
+    mdSasaSamples,
+    mdHbondCutoff,
+    mdMetalCutoff,
+    mdClusterCutoff,
+    mdFelTemp,
+  ]) {
+    el?.addEventListener('input', evaluateMdParamsLive);
+    el?.addEventListener('change', evaluateMdParamsLive);
+  }
+  mdComputeSasa?.addEventListener('change', evaluateMdParamsLive);
   mdUnwrapPbc?.addEventListener('change', emitPlaybackOpts);
 
   function ensureMdDockHeightForTab(tab) {
@@ -5703,6 +6517,7 @@ export function createWorkbenchUI({
   btnMdExportPca?.addEventListener('click', () => onMdExportCsv?.('pca'));
   btnMdExportDssp?.addEventListener('click', () => onMdExportCsv?.('dssp'));
   btnMdExportChartSvg?.addEventListener('click', async () => {
+    if (!mdReportState || mdReportStale || mdFieldErrors.size > 0) return;
     const svgText = buildMdChartSvgString(mdChartTab);
     const base = (mdSessionState?.title || mdSessionState?.session_id || 'md_trajectory')
       .replace(/[^A-Za-z0-9_-]+/g, '_');
@@ -5723,7 +6538,7 @@ export function createWorkbenchUI({
       diagram2dSvg: mdGeometryAnd2dPanel.get2dOccupancySvg(),
     });
   btnMdExportPubSvg?.addEventListener('click', async () => {
-    if (!mdReportState) return;
+    if (!mdReportState || mdReportStale || mdFieldErrors.size > 0) return;
     const base = (mdSessionState?.title || mdSessionState?.session_id || 'md_trajectory')
       .replace(/[^A-Za-z0-9_-]+/g, '_')
       .slice(0, 32);
@@ -5736,7 +6551,7 @@ export function createWorkbenchUI({
     });
   });
   btnMdExportPubPng?.addEventListener('click', async () => {
-    if (!mdReportState) return;
+    if (!mdReportState || mdReportStale || mdFieldErrors.size > 0) return;
     const base = (mdSessionState?.title || mdSessionState?.session_id || 'md_trajectory')
       .replace(/[^A-Za-z0-9_-]+/g, '_')
       .slice(0, 32);
@@ -5750,7 +6565,7 @@ export function createWorkbenchUI({
     });
   });
   btnMdExportPubHtml?.addEventListener('click', async () => {
-    if (!mdReportState) return;
+    if (!mdReportState || mdReportStale || mdFieldErrors.size > 0) return;
     const base = (mdSessionState?.title || mdSessionState?.session_id || 'md_trajectory')
       .replace(/[^A-Za-z0-9_-]+/g, '_')
       .slice(0, 32);
@@ -5834,12 +6649,40 @@ export function createWorkbenchUI({
   renderMdChartView();
   syncMdControlsState();
 
+  function resetAllAnalysisPanels({ scope = 'complex' } = {}) {
+    if (scope === 'complex') {
+      pocketHunterCtrl?.reset?.();
+      mutationLabCtrl?.reset?.({ clearResidues: true });
+      medchemLabCtrl?.reset?.();
+      pharmacophoreCtrl?.reset?.();
+      densityStudioCtrl?.reset?.();
+      hydrositeCtrl?.reset?.();
+      trustShieldCtrl?.reset?.();
+      poseComparisonPanel?.setReport?.(null);
+      poseComparisonPanel?.setBusy?.(false);
+    } else if (scope === 'ligand') {
+      mutationLabCtrl?.reset?.({ clearResidues: false });
+      medchemLabCtrl?.reset?.();
+      pharmacophoreCtrl?.reset?.();
+      densityStudioCtrl?.reset?.();
+      hydrositeCtrl?.reset?.();
+      trustShieldCtrl?.reset?.();
+    } else if (scope === 'pose') {
+      mutationLabCtrl?.reset?.({ clearResidues: false });
+      medchemLabCtrl?.reset?.();
+      pharmacophoreCtrl?.reset?.();
+      densityStudioCtrl?.reset?.();
+      hydrositeCtrl?.reset?.({ reason: 'pose_changed' });
+      trustShieldCtrl?.reset?.();
+    } else if (scope === 'md') {
+      hydrositeCtrl?.reset?.({ reason: 'md_changed' });
+    }
+  }
+
   // Complex selector
   complexSelect.addEventListener('change', () => {
     if (complexSelect.value) {
-      densityStudioCtrl?.reset();
-      hydrositeCtrl?.reset();
-      trustShieldCtrl?.reset();
+      resetAllAnalysisPanels({ scope: 'complex' });
       onComplexChange?.(complexSelect.value);
     }
   });
@@ -5916,26 +6759,34 @@ export function createWorkbenchUI({
     prepLigStripH,
     prepLigCharges,
     prepLigTorsion,
-  ].forEach((el) => {
-    el.addEventListener('change', () => {
-      syncFlexResiduesState();
-      onPrepConfigChange?.(readPrepConfig());
+    prepLigCoordMode,
+    prepLigAllowLossyStereoH,
+  ]
+    .filter(Boolean)
+    .forEach((el) => {
+      el.addEventListener('change', () => {
+        syncFlexResiduesState();
+        notifyDockingSettingsChanged('preparation settings changed');
+        onPrepConfigChange?.(readPrepConfig());
+      });
     });
-  });
 
   // Discovered binary selector & explicit paths
   dockDiscoveredBinSelect?.addEventListener('change', () => {
     syncDockProfileAndPipeline();
+    notifyDockingSettingsChanged('docking binary changed');
   });
 
   dockKiteBinInput?.addEventListener('change', () => {
     onBinaryPathChange?.('kite', readOptionalText(dockKiteBinInput));
     syncDockProfileAndPipeline();
+    notifyDockingSettingsChanged('KITE binary path changed');
   });
 
   dockVinaBinInput?.addEventListener('change', () => {
     onBinaryPathChange?.('vina', readOptionalText(dockVinaBinInput));
     syncDockProfileAndPipeline();
+    notifyDockingSettingsChanged('Vina binary path changed');
   });
 
   btnBrowseKiteBin?.addEventListener('click', async () => {
@@ -5944,6 +6795,7 @@ export function createWorkbenchUI({
       dockKiteBinInput.value = picked.trim();
       onBinaryPathChange?.('kite', picked.trim());
       syncDockProfileAndPipeline();
+      notifyDockingSettingsChanged('KITE binary path changed');
     }
   });
 
@@ -5953,6 +6805,7 @@ export function createWorkbenchUI({
       dockVinaBinInput.value = picked.trim();
       onBinaryPathChange?.('vina', picked.trim());
       syncDockProfileAndPipeline();
+      notifyDockingSettingsChanged('Vina binary path changed');
     }
   });
 
@@ -5960,6 +6813,7 @@ export function createWorkbenchUI({
     const val = String(dockLigandSelect.value || '').trim();
     dockTargetLigandId = val.length > 0 ? val : null;
     syncRunDockingButtonLabel();
+    notifyDockingSettingsChanged('target ligand changed');
   });
 
   mount.querySelectorAll('[data-dock-pipeline]').forEach((btn) => {
@@ -5967,6 +6821,7 @@ export function createWorkbenchUI({
       dockUserTouchedPipeline = true;
       dockPipeline = btn.dataset.dockPipeline || 'dock';
       syncDockProfileAndPipeline();
+      notifyDockingSettingsChanged(`engine pipeline changed to ${dockPipeline}`);
     });
   });
 
@@ -5974,68 +6829,89 @@ export function createWorkbenchUI({
     dockUserTouchedPipeline = true;
     dockPipeline = dockPipelineSelect.value || 'dock';
     syncDockProfileAndPipeline();
+    notifyDockingSettingsChanged(`engine pipeline changed to ${dockPipeline}`);
   });
 
   dockVinaScoringSelect?.addEventListener('change', () => {
     syncDockProfileAndPipeline();
+    notifyDockingSettingsChanged('Vina scoring function changed');
   });
 
   dockExhaustivenessInput?.addEventListener('input', () => {
     syncDockProfileAndPipeline();
+    notifyDockingSettingsChanged('exhaustiveness changed');
   });
 
   dockExhaustivenessInput?.addEventListener('change', () => {
     syncDockProfileAndPipeline();
+    notifyDockingSettingsChanged('exhaustiveness changed');
+  });
+
+  dockSeedInput?.addEventListener('input', () => {
+    notifyDockingSettingsChanged('docking seed changed');
+  });
+  dockSeedInput?.addEventListener('change', () => {
+    notifyDockingSettingsChanged('docking seed changed');
   });
 
   dockAllPosesChk?.addEventListener('change', () => {
     dockExportAllPoses = Boolean(dockAllPosesChk.checked);
     syncDockProfileAndPipeline();
+    notifyDockingSettingsChanged('export-all-poses changed');
   });
 
   dockUseCalibrationChk?.addEventListener('change', () => {
     syncDockProfileAndPipeline();
+    notifyDockingSettingsChanged('calibration setting changed');
   });
 
   dockThreadsSelect?.addEventListener('change', () => {
     syncScorerChips();
     syncBatchEngineSummary();
     campaignWizard?.onEngineChanged?.();
+    notifyDockingSettingsChanged('threads changed');
   });
   dockDeviceSelect?.addEventListener('change', () => {
     syncScorerChips();
     syncBatchEngineSummary();
     campaignWizard?.onEngineChanged?.();
+    notifyDockingSettingsChanged('compute device changed');
   });
   dockResourcesSelect?.addEventListener('change', () => {
     syncScorerChips();
     syncBatchEngineSummary();
     campaignWizard?.onEngineChanged?.();
+    notifyDockingSettingsChanged('resources limit changed');
   });
   dockModesInput?.addEventListener('input', () => {
     syncScorerChips();
     syncBatchEngineSummary();
     campaignWizard?.onEngineChanged?.();
+    notifyDockingSettingsChanged('num_modes changed');
   });
   dockModesInput?.addEventListener('change', () => {
     syncScorerChips();
     syncBatchEngineSummary();
     campaignWizard?.onEngineChanged?.();
+    notifyDockingSettingsChanged('num_modes changed');
   });
   batchJobsSelect?.addEventListener('change', () => {
     syncScorerChips();
     syncBatchEngineSummary();
     campaignWizard?.onEngineChanged?.();
+    notifyDockingSettingsChanged('batch jobs changed');
   });
   mount.querySelector('#dock-affinity-enabled')?.addEventListener('change', () => {
     syncScorerChips();
     syncBatchEngineSummary();
     campaignWizard?.onEngineChanged?.();
+    notifyDockingSettingsChanged('affinity scoring toggled');
   });
   mount.querySelector('#dock-affinity-mode')?.addEventListener('change', () => {
     syncScorerChips();
     syncBatchEngineSummary();
     campaignWizard?.onEngineChanged?.();
+    notifyDockingSettingsChanged('affinity mode changed');
   });
 
   btnDockModeSingle?.addEventListener('click', () => applyDockWorkflowMode('single'));
@@ -6054,6 +6930,7 @@ export function createWorkbenchUI({
       dockProfile = p;
       affinityPanel.onProfileSelected(p);
       syncDockProfileAndPipeline();
+      notifyDockingSettingsChanged(`docking profile changed to ${p}`);
     });
   });
 
@@ -6081,6 +6958,7 @@ export function createWorkbenchUI({
       dockProfile = nextProf;
       affinityPanel.onProfileSelected(nextProf);
       syncDockProfileAndPipeline();
+      notifyDockingSettingsChanged(`search profile changed to ${nextProf}`);
     });
   });
 
@@ -6095,11 +6973,13 @@ export function createWorkbenchUI({
           affinityPanel.setAffinityEnabledAndMode({ enabled: false, openDetails: false });
         }
         syncDockProfileAndPipeline();
+        notifyDockingSettingsChanged('pose scorer changed');
       } else if (kind === 'vinardo') {
         if (dockPipeline === 'vina' && dockVinaScoringSelect) {
           dockVinaScoringSelect.value = 'vinardo';
         }
         syncDockProfileAndPipeline();
+        notifyDockingSettingsChanged('pose scorer changed');
       } else if (kind === 'boltz2_hybrid' || kind === 'boltz2_standard') {
         const wantMode = kind === 'boltz2_standard' ? 'standard' : 'hybrid';
         const cur = affinityPanel.getAffinityConfig();
@@ -6110,6 +6990,7 @@ export function createWorkbenchUI({
           openDetails: !togglingOff,
         });
         syncDockProfileAndPipeline();
+        notifyDockingSettingsChanged('Boltz-2 affinity scorer changed');
       }
     });
   });
@@ -6123,6 +7004,7 @@ export function createWorkbenchUI({
     clrBtn?.addEventListener('click', () => {
       preparedInputsState[stateKey] = null;
       applyPreparedBadge(badgeId, null, fallbackBadge);
+      notifyDockingSettingsChanged(`prepared input ${stateKey} cleared`);
     });
     fileIn?.addEventListener('change', async () => {
       const f = fileIn.files?.[0];
@@ -6131,6 +7013,7 @@ export function createWorkbenchUI({
         if (payload) {
           preparedInputsState[stateKey] = payload;
           applyPreparedBadge(badgeId, payload, fallbackBadge);
+          notifyDockingSettingsChanged(`prepared input ${stateKey} updated`);
         }
       }
       fileIn.value = '';
@@ -7267,6 +8150,21 @@ export function createWorkbenchUI({
     return sequenceResidueMap.get(norm) || null;
   }
 
+  function resolveEntityMetaByKey(rawKey) {
+    const seq = resolveSeqEntryByKey(rawKey);
+    if (seq) return seq;
+    const norm = normalizeResidueKey(rawKey);
+    if (!norm) return null;
+    const extra = typeof getExtraEntityMeta === 'function' ? getExtraEntityMeta(norm) : null;
+    if (!extra || typeof extra !== 'object') return null;
+    return {
+      chain: String(extra.chain || 'A').trim() || 'A',
+      res_seq: Number(extra.res_seq ?? extra.resSeq ?? 0),
+      res_name: String(extra.res_name ?? extra.resName ?? 'LIG').trim() || 'LIG',
+      source: extra.source || 'ligand',
+    };
+  }
+
   function applySelectedResiduesList(keys = [], { emit = true, scrollSelected = false } = {}) {
     const clean = [];
     const seen = new Set();
@@ -7464,10 +8362,117 @@ export function createWorkbenchUI({
     }
   }
 
+  function togglePinResidueLabels(keys) {
+    const list = Array.isArray(keys) ? keys.map((k) => normalizeResidueKey(k) || String(k)).filter(Boolean) : [];
+    if (list.length === 0) return false;
+    const pinnedSet = new Set(residueLabelConfig.pinnedKeys);
+    const allAlreadyPinned = list.every((k) => pinnedSet.has(k));
+    if (allAlreadyPinned) {
+      for (const k of list) pinnedSet.delete(k);
+    } else {
+      for (const k of list) pinnedSet.add(k);
+      if (residueLabelConfig.scope === 'off') {
+        residueLabelConfig.scope = 'pinned';
+      }
+    }
+    residueLabelConfig.pinnedKeys = [...pinnedSet];
+    emitResidueLabelChange();
+    return !allAlreadyPinned;
+  }
+
+  let viewerCtxMenuEl = null;
+  let viewerCtxOutsideHandler = null;
+  let viewerCtxKeyHandler = null;
+
+  function hideViewerContextMenu() {
+    if (viewerCtxMenuEl && viewerCtxMenuEl.parentNode) {
+      viewerCtxMenuEl.parentNode.removeChild(viewerCtxMenuEl);
+    }
+    viewerCtxMenuEl = null;
+    if (viewerCtxOutsideHandler && typeof document !== 'undefined') {
+      document.removeEventListener('pointerdown', viewerCtxOutsideHandler, true);
+      viewerCtxOutsideHandler = null;
+    }
+    if (viewerCtxKeyHandler && typeof document !== 'undefined') {
+      document.removeEventListener('keydown', viewerCtxKeyHandler, true);
+      viewerCtxKeyHandler = null;
+    }
+  }
+
+  function showViewerContextMenu({ title = '', subtitle = '', clientX = 0, clientY = 0, items = [] } = {}) {
+    hideViewerContextMenu();
+    if (typeof document === 'undefined' || !Array.isArray(items) || items.length === 0) {
+      return null;
+    }
+    const menu = document.createElement('div');
+    menu.className = 'kite-ctx-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', title || '3D Viewer Actions');
+
+    const headerHtml = title
+      ? `<div class="kite-ctx-header"><span class="kite-ctx-title">${escapeHtml(title)}</span>${subtitle ? `<span class="kite-ctx-sub">${escapeHtml(subtitle)}</span>` : ''}</div>`
+      : '';
+    const bodyHtml = items
+      .map((item, idx) => {
+        if (item.separator) return '<div class="kite-ctx-sep" role="separator"></div>';
+        const dis = item.disabled ? ' disabled' : '';
+        const kbd = item.shortcut ? `<span class="kite-ctx-kbd">${escapeHtml(item.shortcut)}</span>` : '';
+        const activeMark = item.checked ? '<span class="kite-ctx-check">&#10003;</span>' : '';
+        return `<button type="button" class="kite-ctx-item" role="menuitem" data-ctx-idx="${idx}"${dis}><span>${activeMark}${escapeHtml(item.label)}</span>${kbd}</button>`;
+      })
+      .join('');
+    menu.innerHTML = `${headerHtml}${bodyHtml}`;
+
+    const hostParent = document.body || mount;
+    hostParent.appendChild(menu);
+
+    const vw = typeof window !== 'undefined' ? window.innerWidth || 1280 : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight || 800 : 800;
+    const rect = menu.getBoundingClientRect ? menu.getBoundingClientRect() : { width: 220, height: 240 };
+    const w = Math.max(180, rect.width || 220);
+    const h = Math.max(80, rect.height || 240);
+    const left = Math.max(8, Math.min(Number(clientX) || 0, vw - w - 8));
+    const top = Math.max(8, Math.min(Number(clientY) || 0, vh - h - 8));
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+
+    menu.querySelectorAll('[data-ctx-idx]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation?.();
+        const idx = Number(btn.dataset.ctxIdx);
+        const entry = items[idx];
+        hideViewerContextMenu();
+        if (entry && !entry.disabled && typeof entry.onClick === 'function') {
+          entry.onClick();
+        }
+      });
+    });
+
+    viewerCtxOutsideHandler = (ev) => {
+      if (!viewerCtxMenuEl) return;
+      const t = ev?.target;
+      if (t && typeof viewerCtxMenuEl.contains === 'function' && viewerCtxMenuEl.contains(t)) {
+        return;
+      }
+      hideViewerContextMenu();
+    };
+    viewerCtxKeyHandler = (ev) => {
+      if (ev?.key === 'Escape') {
+        ev.preventDefault?.();
+        ev.stopPropagation?.();
+        hideViewerContextMenu();
+      }
+    };
+    document.addEventListener('pointerdown', viewerCtxOutsideHandler, true);
+    document.addEventListener('keydown', viewerCtxKeyHandler, true);
+    viewerCtxMenuEl = menu;
+    return menu;
+  }
+
   residueSelectionCtrl = createResidueSelectionController({
     mount,
     escapeHtml,
-    getResidueMeta: (k) => resolveSeqEntryByKey(k),
+    getResidueMeta: (k) => resolveEntityMetaByKey(k),
     getSelectedKeys: () => selectedResiduesList,
     getOverrides: () => sceneAppearanceState.residueOverrides,
     getMultiSelect: () => multiSelectMode,
@@ -7484,18 +8489,7 @@ export function createWorkbenchUI({
     },
     onOverrideAction: applyResidueOverrideAction,
     onPinLabels: (keys) => {
-      const list = Array.isArray(keys) ? keys : [];
-      if (list.length === 0) return;
-      const pinnedSet = new Set(residueLabelConfig.pinnedKeys);
-      for (const rawK of list) {
-        const nk = normalizeResidueKey(rawK) || String(rawK);
-        pinnedSet.add(nk);
-      }
-      residueLabelConfig.pinnedKeys = [...pinnedSet];
-      if (residueLabelConfig.scope === 'off') {
-        residueLabelConfig.scope = 'pinned';
-      }
-      emitResidueLabelChange();
+      togglePinResidueLabels(keys);
     },
     onFocusSelected: (keys) => {
       const list = Array.isArray(keys) ? keys : selectedResiduesList;
@@ -7504,7 +8498,7 @@ export function createWorkbenchUI({
         onFocusResidues([...list]);
       } else {
         const last = resolveSeqEntryByKey(list[list.length - 1]);
-        if (last) onSelectSequenceResidue?.(last);
+        if (last) (onDoubleClickSequenceResidue || onSelectSequenceResidue)?.(last);
       }
     },
   });
@@ -7515,7 +8509,7 @@ export function createWorkbenchUI({
     onMutateResidue,
     onRunAlanineScan,
     onClearOverlay: onClearMutationOverlay,
-    onFocusResidue: (chain, resSeq) => onSelectSequenceResidue?.({ chain, res_seq: resSeq }),
+    onFocusResidue: (chain, resSeq) => (onDoubleClickSequenceResidue || onSelectSequenceResidue)?.({ chain, res_seq: resSeq }),
     onLoadRegisteredMutant,
     onSaveMutantPdb,
     onExportCsv: onExportDiscoveryCsv,
@@ -7564,6 +8558,7 @@ export function createWorkbenchUI({
       onLoadDensityMap,
       onRecontourDensityMap,
       onToggleDensityOverlay,
+      onInvalidateDensity,
       onToast: showDiscoveryToast,
     });
 
@@ -7573,6 +8568,7 @@ export function createWorkbenchUI({
       getMdSessionId: () => getActiveMdSessionId?.() || null,
       onAnalyzeHydrosite,
       onToggleHydrositeOverlay,
+      onInvalidateHydrosite,
       onToast: showDiscoveryToast,
     });
 
@@ -7590,7 +8586,7 @@ export function createWorkbenchUI({
   function updateSequenceStatusBadge() {
     const displayKey = hoveredSeqKey || selectedSeqKey;
     if (displayKey) {
-      const res = resolveSeqEntryByKey(displayKey);
+      const res = resolveEntityMetaByKey(displayKey);
       const baseLabel = res ? `${res.res_name} ${res.chain}:${res.res_seq}` : displayKey;
       const label =
         !hoveredSeqKey && selectedResiduesList.length > 1
@@ -7735,6 +8731,10 @@ export function createWorkbenchUI({
           allowToggleOff: true,
           emitSelectCallback: true,
         });
+      });
+      btn.addEventListener('dblclick', (ev) => {
+        ev?.preventDefault?.();
+        onDoubleClickSequenceResidue?.(res);
       });
     });
   }
@@ -7899,6 +8899,8 @@ export function createWorkbenchUI({
   btnSendToStudio.addEventListener('click', () => onSendToStudio?.());
   btnSyncFromMolstar.addEventListener('click', () => onSyncFromMolstar?.());
   btnLevelStudioCamera?.addEventListener('click', () => onLevelStudioCamera?.());
+  btnStudioFullView?.addEventListener('click', () => onStudioFullView?.());
+  btnStudioPocketView?.addEventListener('click', () => onStudioPocketView?.());
   btnOpenBrowserStudio?.addEventListener('click', () => onOpenStudioInBrowser?.());
   btnCopyBrowserUrl?.addEventListener('click', async () => {
     const urlVal = studioBrowserUrlInput?.value || '';
@@ -8093,6 +9095,22 @@ export function createWorkbenchUI({
     }
   }
 
+  const handleSuperposeInputChange = () => {
+    // KS-32: invalidate stale alignment result, 3D overlay, and PDB export whenever any alignment input changes.
+    if (superposeResultState || superposeBusy) {
+      onSuperposeInputsChange?.(readSuperposeRequestFromUI());
+    }
+  };
+  superposeMobileSelect.addEventListener('change', handleSuperposeInputChange);
+  superposeRefChain.addEventListener('input', handleSuperposeInputChange);
+  superposeRefChain.addEventListener('change', handleSuperposeInputChange);
+  superposeMobChain.addEventListener('input', handleSuperposeInputChange);
+  superposeMobChain.addEventListener('change', handleSuperposeInputChange);
+  superposeModeSelect.addEventListener('change', handleSuperposeInputChange);
+  superposePruneCheck.addEventListener('change', handleSuperposeInputChange);
+  superposePruneCutoff.addEventListener('input', handleSuperposeInputChange);
+  superposePruneCutoff.addEventListener('change', handleSuperposeInputChange);
+
   btnSuperposeRun.addEventListener('click', () => {
     onRunSuperpose?.(readSuperposeRequestFromUI());
   });
@@ -8145,7 +9163,13 @@ export function createWorkbenchUI({
   });
 
   benchBtn.addEventListener('click', () => onRunBench?.());
-  pngBtn.addEventListener('click', () => onExportPng?.());
+  pngBtn.addEventListener('click', () => {
+    if (typeof onRenderHighResStudioPng === 'function') {
+      studioPngModal.open(onGetStudioPngCapabilities?.());
+    } else {
+      onExportPng?.();
+    }
+  });
   glbBtn.addEventListener('click', () => onExportGlb?.());
   const onlineHubCtrl = createOnlineHubController({
     root: mount,
@@ -9046,6 +10070,7 @@ export function createWorkbenchUI({
   syncResidueLabelControls();
   syncAppearanceControls();
   renderDiagram2dViews();
+  workbenchInitialized = true;
 
   return {
     canvas,
@@ -9128,14 +10153,22 @@ export function createWorkbenchUI({
       superposeResultState = result || null;
       renderSuperposeResult();
     },
-    clearSuperposeResult() {
+    clearSuperposeResult(opts = {}) {
       superposeBusy = false;
       btnSuperposeRun.disabled = false;
       btnSuperposeRun.textContent = 'Align & Overlay';
       superposeResultState = null;
       superposeStatusEl.textContent =
+        opts?.statusMessage ||
         'Select a mobile structure and click Align & Overlay to inspect 3D fit.';
       renderSuperposeResult();
+      if (opts?.badgeText) {
+        superposeBadge.textContent = String(opts.badgeText);
+        superposeBadge.className = `kite-badge ${opts.badgeCls || ''}`.trim();
+      }
+    },
+    getSuperposeRequest() {
+      return readSuperposeRequestFromUI();
     },
     setLigandLibrary(items) {
       ligandLibraryItems = Array.isArray(items) ? [...items] : [];
@@ -9477,17 +10510,24 @@ export function createWorkbenchUI({
       const callout = mount.querySelector('#prep-callout');
       const metals = Array.isArray(report.metal_cofactors) ? report.metal_cofactors : [];
       const warnings = Array.isArray(report.warnings) ? report.warnings : [];
+      const hetDecisions = Array.isArray(report.het_group_decisions)
+        ? report.het_group_decisions
+        : [];
+      const strippedBufAtoms = Number(report.stripped_buffer_atoms || 0);
 
       mount.querySelector('#prep-protein-atoms').textContent = Number(report.protein_atoms || 0).toLocaleString('en-US');
       mount.querySelector('#prep-ligand-atoms').textContent = Number(report.ligand_atoms || 0).toLocaleString('en-US');
       activeReceptorHasCrystalLigand = Number(report.ligand_atoms || 0) > 0;
       syncDockLigandSelector();
+      syncRedockingDisplay();
       mount.querySelector('#prep-water-count').textContent = `${Number(report.water_count || 0)} HOH`;
       mount.querySelector('#prep-metals').textContent = metals.length ? metals.join(', ') : 'None detected';
 
+      const hasOtherHet = hetDecisions.some((d) => d.role === 'other_hetatm' || d.role === 'unsupported_metal');
       const hasMetalOrWarning =
         metals.length > 0 ||
-        warnings.some((w) => /metal|cofactor|warn|missing|preserve/i.test(String(w)));
+        hasOtherHet ||
+        warnings.some((w) => /metal|cofactor|warn|missing|preserve|unsupported|non-buffer/i.test(String(w)));
 
       if (metals.length > 0) {
         statusBadge.textContent = `Cofactor (${metals.length})`;
@@ -9497,6 +10537,10 @@ export function createWorkbenchUI({
         statusBadge.textContent = 'Check Prep';
         statusBadge.className = 'kite-badge warn';
         callout.className = 'kite-callout warn';
+      } else if (strippedBufAtoms > 0) {
+        statusBadge.textContent = 'Buffers Flagged';
+        statusBadge.className = 'kite-badge';
+        callout.className = 'kite-callout';
       } else {
         statusBadge.textContent = 'Clean Receptor';
         statusBadge.className = 'kite-badge ok';
@@ -9506,18 +10550,126 @@ export function createWorkbenchUI({
       if (warnings.length > 0) {
         callout.innerHTML = `<ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join('')}</ul>`;
       } else {
-        callout.textContent = 'No metal cofactors detected; receptor ready for docking.';
+        callout.textContent = 'No metal or organic cofactors detected; receptor ready for docking.';
+      }
+
+      if (prepHetDecisionsEl) {
+        const nonWaterDecisions = hetDecisions.filter((d) => d.role !== 'water');
+        if (nonWaterDecisions.length > 0) {
+          const roleLabels = {
+            cofactor: 'Cofactor',
+            metal: 'Metal',
+            unsupported_metal: 'Unsupported Metal',
+            bound_ligand: 'Bound Ligand',
+            other_hetatm: 'Other HETATM',
+            solvent_buffer: 'Solvent / Buffer',
+          };
+          const actionStyles = {
+            retained: 'background:#dcfce7;color:#15803d;border:1px solid #86efac;',
+            removed: 'background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;',
+            extracted_as_ligand: 'background:#dbeafe;color:#1d4ed8;border:1px solid #93c5fd;',
+            partially_retained: 'background:#fef3c7;color:#92400e;border:1px solid #fcd34d;',
+          };
+          prepHetDecisionsEl.style.display = 'block';
+          prepHetDecisionsEl.innerHTML = `
+            <div style="font-size:10px;font-weight:700;color:#334155;margin-bottom:4px;">HETATM GROUP DECISIONS (PRE-RUN)</div>
+            <div style="display:flex;flex-direction:column;gap:3px;max-height:140px;overflow-y:auto;">
+              ${nonWaterDecisions
+                .map((d) => {
+                  const idLabel = `${d.res_name} ${d.chain}:${d.res_seq}${d.ins_code || ''}`;
+                  const rLabel = roleLabels[d.role] || d.role;
+                  const aStyle = actionStyles[d.action] || actionStyles.removed;
+                  return `<div class="kite-het-decision-row" data-het-role="${escapeHtml(d.role)}" data-het-action="${escapeHtml(d.action)}" style="display:flex;flex-direction:column;gap:1px;padding:4px 6px;border:1px solid #e2e8f0;border-radius:5px;background:#fff;font-size:10px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;">
+                      <strong style="font-family:ui-monospace,Consolas,monospace;color:#0f172a;">${escapeHtml(idLabel)} (${Number(d.atom_count || 0)} atoms)</strong>
+                      <span style="display:inline-flex;gap:4px;align-items:center;">
+                        <span style="color:#64748b;">${escapeHtml(rLabel)}</span>
+                        <span style="font-size:9.5px;font-weight:700;padding:0 5px;border-radius:4px;${aStyle}">${escapeHtml(d.action)}</span>
+                      </span>
+                    </div>
+                    <div style="color:#475569;line-height:1.3;">${escapeHtml(d.reason || '')}</div>
+                  </div>`;
+                })
+                .join('')}
+            </div>`;
+        } else {
+          prepHetDecisionsEl.style.display = 'none';
+          prepHetDecisionsEl.innerHTML = '';
+        }
       }
 
       if (prepSummaryMeta) {
         const retainedW =
           report.retained_waters !== undefined ? report.retained_waters : 0;
+        const retainedCofs = Array.isArray(report.retained_cofactors)
+          ? report.retained_cofactors
+          : [];
         const flexList = Array.isArray(report.flexible_residues) ? report.flexible_residues : [];
         const flexStr = flexList.length ? flexList.join(', ') : 'none';
         const rotBonds =
           report.ligand_rotatable_bonds !== undefined ? report.ligand_rotatable_bonds : 0;
-        prepSummaryMeta.textContent = `Waters kept: ${retainedW} · Flex res: ${flexStr} · Rot. bonds: ${rotBonds}`;
+        const cofPart = retainedCofs.length ? ` · Retained cofactors: ${retainedCofs.join(', ')}` : '';
+        const bufPart = strippedBufAtoms > 0 ? ` · Buffers stripped: ${strippedBufAtoms} atoms` : '';
+        prepSummaryMeta.textContent = `Waters kept: ${retainedW}${cofPart}${bufPart} · Flex res: ${flexStr} · Rot. bonds: ${rotBonds}`;
       }
+    },
+    showStereoConfirmPrompt(message, { onConfirm, onCancel } = {}) {
+      if (!dockStereoConfirmBox) return;
+      dockStereoConfirmBox.style.display = 'block';
+      dockStereoConfirmBox.dataset.stereoState = 'pending';
+      dockStereoConfirmBox.innerHTML = `
+        <div style="font-weight:700;margin-bottom:4px;">Stereo-Defining Explicit H Guard (Blocked Before Docking)</div>
+        <div style="font-size:10.5px;line-height:1.4;margin-bottom:6px;">${escapeHtml(message)}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" id="btn-stereo-guard-cancel" class="kite-btn sm">Cancel (Keep Safe)</button>
+          <button type="button" id="btn-stereo-guard-confirm" class="kite-btn sm primary">Confirm Lossy Stereo-H Strip &amp; Run</button>
+        </div>
+      `;
+      let handled = false;
+      const cancelBtn = dockStereoConfirmBox.querySelector('#btn-stereo-guard-cancel');
+      const confirmBtn = dockStereoConfirmBox.querySelector('#btn-stereo-guard-confirm');
+      cancelBtn?.addEventListener('click', () => {
+        if (handled) return;
+        handled = true;
+        if (cancelBtn) cancelBtn.disabled = true;
+        if (confirmBtn) confirmBtn.disabled = true;
+        dockStereoConfirmBox.style.display = 'none';
+        dockStereoConfirmBox.dataset.stereoState = '';
+        dockStereoConfirmBox.innerHTML = '';
+        onCancel?.();
+      });
+      confirmBtn?.addEventListener('click', () => {
+        if (handled) return;
+        handled = true;
+        if (cancelBtn) cancelBtn.disabled = true;
+        if (confirmBtn) confirmBtn.disabled = true;
+        dockStereoConfirmBox.style.display = 'none';
+        dockStereoConfirmBox.dataset.stereoState = '';
+        dockStereoConfirmBox.innerHTML = '';
+        onConfirm?.();
+      });
+    },
+    showStereoInvalidatedNotice(reason = '') {
+      if (!dockStereoConfirmBox) return;
+      const detail = String(reason || 'Docking settings changed').trim();
+      dockStereoConfirmBox.style.display = 'block';
+      dockStereoConfirmBox.dataset.stereoState = 'invalidated';
+      dockStereoConfirmBox.innerHTML = `
+        <div style="font-weight:700;margin-bottom:3px;">Previous Stereo-H Warning Cleared</div>
+        <div style="font-size:10.5px;line-height:1.4;margin-bottom:5px;">${escapeHtml(detail)}. The prior confirmation was invalidated — click <strong>Run Docking</strong> again to validate the current setup.</div>
+        <div><button type="button" id="btn-stereo-guard-dismiss" class="kite-btn sm">Dismiss</button></div>
+      `;
+      dockStereoConfirmBox.querySelector('#btn-stereo-guard-dismiss')?.addEventListener('click', () => {
+        dockStereoConfirmBox.style.display = 'none';
+        dockStereoConfirmBox.dataset.stereoState = '';
+        dockStereoConfirmBox.innerHTML = '';
+      });
+    },
+    clearStereoConfirmPrompt() {
+      if (!dockStereoConfirmBox) return;
+      dockStereoConfirmBox.style.display = 'none';
+      dockStereoConfirmBox.dataset.stereoState = '';
+      dockStereoConfirmBox.innerHTML = '';
     },
     getPrepConfig() {
       return readPrepConfig();
@@ -9532,12 +10684,32 @@ export function createWorkbenchUI({
       applyDockingConfig(cfg);
     },
     getDockingSpec() {
+      const resolveLiveBoxNum = (pair, stateVal) => {
+        const raw = parseFloat(pair?.[1]?.value);
+        if (Number.isFinite(raw) && Math.abs(raw - Number(stateVal)) > 0.101) {
+          return raw;
+        }
+        return Number(stateVal);
+      };
+      const livePadRaw = parseFloat(paddingInput?.value);
+      const livePad =
+        Number.isFinite(livePadRaw) && Math.abs(livePadRaw - Number(gridBoxState.padding_angstrom)) > 0.101
+          ? Math.max(0, Math.min(40, livePadRaw))
+          : gridBoxState.padding_angstrom;
       return {
         complex_id: complexSelect.value,
         grid_box: {
-          center: [...gridBoxState.center],
-          size: [...gridBoxState.size],
-          padding_angstrom: gridBoxState.padding_angstrom,
+          center: [
+            resolveLiveBoxNum(gbControls.cx, gridBoxState.center[0]),
+            resolveLiveBoxNum(gbControls.cy, gridBoxState.center[1]),
+            resolveLiveBoxNum(gbControls.cz, gridBoxState.center[2]),
+          ],
+          size: [
+            Math.max(12, Math.min(200, resolveLiveBoxNum(gbControls.sx, gridBoxState.size[0]))),
+            Math.max(12, Math.min(200, resolveLiveBoxNum(gbControls.sy, gridBoxState.size[1]))),
+            Math.max(12, Math.min(200, resolveLiveBoxNum(gbControls.sz, gridBoxState.size[2]))),
+          ],
+          padding_angstrom: livePad,
         },
         ...readDockingConfig(),
       };
@@ -9783,7 +10955,15 @@ export function createWorkbenchUI({
       if (!result) {
         currentPoses = [];
         selectedPoseId = null;
-        mount.querySelector('#analyze-pose-badge').textContent = 'Crystal Pose';
+        const idleAnalyzeBadge = mount.querySelector('#analyze-pose-badge');
+        if (idleAnalyzeBadge) {
+          idleAnalyzeBadge.textContent = resolveMolstarPosePillLabel({
+            activePose: null,
+            activeBatchRowFailed: null,
+            hasCrystalLigand: activeReceptorHasCrystalLigand,
+          });
+          idleAnalyzeBadge.title = '';
+        }
         if (dockRunMeta) {
           dockRunMeta.textContent = 'Ready · Select an engine and run docking to inspect poses.';
         }
@@ -9838,22 +11018,52 @@ export function createWorkbenchUI({
       }
       if (selectedPoseId != null) {
         const pose = currentPoses.find((p) => p.pose_id === selectedPoseId);
-        const topMetric =
-          pose?.cnn_score != null
-            ? `CNN ${Number(pose.cnn_score).toFixed(3)}`
-            : `${Number(pose?.affinity_kcal ?? 0).toFixed(2)} kcal/mol`;
-        const rmsdSuffix =
-          pose?.crystal_rmsd_angstrom != null && Number.isFinite(Number(pose.crystal_rmsd_angstrom))
-            ? ` · RMSD ${Number(pose.crystal_rmsd_angstrom).toFixed(2)} Å`
-            : '';
-        mount.querySelector('#analyze-pose-badge').textContent = pose
-          ? `Pose #${pose.pose_id} (${topMetric}${rmsdSuffix})`
-          : `Pose #${selectedPoseId}`;
+        const analyzeBadge = mount.querySelector('#analyze-pose-badge');
+        if (analyzeBadge) {
+          if (pose) {
+            const scoreSummary = formatPoseScoreSummary(pose, result);
+            const rmsdSuffix =
+              pose.crystal_rmsd_angstrom != null && Number.isFinite(Number(pose.crystal_rmsd_angstrom))
+                ? ` · RMSD ${Number(pose.crystal_rmsd_angstrom).toFixed(2)} Å`
+                : '';
+            analyzeBadge.textContent = `Pose #${pose.pose_id} (${scoreSummary.badgeMetric}${rmsdSuffix})`;
+            analyzeBadge.title = scoreSummary.affinityTooltip;
+          } else {
+            analyzeBadge.textContent = `Pose #${selectedPoseId}`;
+            analyzeBadge.title = '';
+          }
+        }
       }
       renderDockingArtifactsBar(result.artifacts);
       affinityPanel.renderAffinityRunSummary(result, currentPoses.length > 0);
       tab5AffinityPanel.setDockingResult(result);
       renderDockingTable();
+    },
+    resetTab5SessionState(opts = {}) {
+      tab5AffinityPanel.resetSessionState(opts);
+    },
+    resetTab5EndpointPolicy() {
+      tab5AffinityPanel.resetEndpointPolicy();
+    },
+    getTab5ExperimentalSourceState() {
+      return tab5AffinityPanel.getExperimentalSourceState();
+    },
+    resetAnalysisPanels(opts = {}) {
+      resetAllAnalysisPanels(opts);
+    },
+    setAnalysisLigandTargetGuard(guard = null) {
+      mutationLabCtrl?.setLigandTargetGuard?.(guard);
+      medchemLabCtrl?.setLigandTargetGuard?.(guard);
+      pharmacophoreCtrl?.setLigandTargetGuard?.(guard);
+      densityStudioCtrl?.setLigandTargetGuard?.(guard);
+      hydrositeCtrl?.setLigandTargetGuard?.(guard);
+      trustShieldCtrl?.setLigandTargetGuard?.(guard);
+    },
+    openStudioPngModal(caps = null) {
+      studioPngModal.open(caps ?? onGetStudioPngCapabilities?.());
+    },
+    closeStudioPngModal() {
+      studioPngModal.close();
     },
     setTab5Busy(busy, label = '', opts = {}) {
       tab5AffinityPanel.setBusy(busy, label, opts);
@@ -9867,8 +11077,11 @@ export function createWorkbenchUI({
     setTab5ApexSupportReport(report) {
       tab5AffinityPanel.setApexSupportReport(report);
     },
-    setTab5ValidationReport(report) {
-      tab5AffinityPanel.setValidationReport(report);
+    setTab5ValidationReport(report, opts = null) {
+      tab5AffinityPanel.setValidationReport(report, opts);
+    },
+    getTab5State() {
+      return tab5AffinityPanel.getState();
     },
     setTab5WorkflowMode(mode) {
       tab5AffinityPanel.setWorkflowMode(mode);
@@ -9962,13 +11175,13 @@ export function createWorkbenchUI({
       ].join('');
       seqChainSelect.value = seqChainFilter;
       mutationLabCtrl?.populateResidues(sequenceReport);
-      const filteredSel = selectedResiduesList.filter((k) => resolveSeqEntryByKey(k) !== null);
+      const filteredSel = selectedResiduesList.filter((k) => resolveEntityMetaByKey(k) !== null);
       if (filteredSel.length !== selectedResiduesList.length) {
         selectedResiduesList = filteredSel;
         selectedResiduesSet = new Set(filteredSel);
       }
       selectedSeqKey = filteredSel.length > 0 ? filteredSel[filteredSel.length - 1] : null;
-      if (hoveredSeqKey && !resolveSeqEntryByKey(hoveredSeqKey)) {
+      if (hoveredSeqKey && !resolveEntityMetaByKey(hoveredSeqKey)) {
         hoveredSeqKey = null;
       }
       populateSelectableAtoms(sequenceReport?.selectable_atoms || []);
@@ -10014,6 +11227,24 @@ export function createWorkbenchUI({
     },
     getSelectedResidues() {
       return [...selectedResiduesList];
+    },
+    applyResidueOverrideAction(action) {
+      return applyResidueOverrideAction(action);
+    },
+    togglePinResidueLabels(keys) {
+      return togglePinResidueLabels(keys);
+    },
+    triggerQuickSelect(kind) {
+      return handleQuickSelectAction(kind);
+    },
+    showViewerContextMenu(opts) {
+      return showViewerContextMenu(opts);
+    },
+    hideViewerContextMenu() {
+      hideViewerContextMenu();
+    },
+    isViewerContextMenuOpen() {
+      return Boolean(viewerCtxMenuEl);
     },
     setDiagram2dReport(report) {
       diagram2dReport = report || null;
@@ -10115,17 +11346,37 @@ export function createWorkbenchUI({
     },
     setMdSession(summary) {
       mdSessionState = summary || null;
+      mdAnalyzeError = null;
+      mdReportAppliedSig = null;
+      mdReportAppliedParams = null;
+      mdReportStale = false;
+      mdExternalOutdatedReason = null;
+      applyMdFieldErrors([]);
       if (!summary) {
         mdReportState = null;
         mdPlaying = false;
-        mdFrameState = { frameIndex: 0, totalFrames: 0, timePs: 0, rmsdAngstrom: null, rgAngstrom: null };
+        mdFrameState = {
+          frameIndex: 0,
+          totalFrames: 0,
+          timePs: 0,
+          rmsdAngstrom: null,
+          ligandRmsdAngstrom: null,
+          rgAngstrom: null,
+          referenceFrame: 0,
+        };
       } else {
+        mdReportState = null;
+        if (mdRefFrame) mdRefFrame.value = '0';
+        if (mdStartFrame) mdStartFrame.value = '0';
+        if (mdEndFrame) mdEndFrame.value = '';
         mdFrameState = {
           frameIndex: 0,
           totalFrames: Number(summary.frame_count ?? 0),
           timePs: Number(summary.start_time_ps ?? 0),
           rmsdAngstrom: 0,
+          ligandRmsdAngstrom: Number(summary.ligand_atoms ?? 0) > 0 ? 0 : null,
           rgAngstrom: null,
+          referenceFrame: 0,
         };
       }
       renderMdSessionInfo();
@@ -10147,12 +11398,51 @@ export function createWorkbenchUI({
       }
     },
     setMdFrameState(frameInfo = {}) {
+      const nextFrameIndex = Number(frameInfo.frameIndex ?? mdFrameState.frameIndex ?? 0);
+      const frameChanged = nextFrameIndex !== mdFrameState.frameIndex;
+      const hasTimePs =
+        Object.prototype.hasOwnProperty.call(frameInfo, 'timePs') &&
+        frameInfo.timePs !== undefined;
+      const hasRmsd =
+        Object.prototype.hasOwnProperty.call(frameInfo, 'rmsdAngstrom') &&
+        frameInfo.rmsdAngstrom !== undefined;
+      const hasLigRmsd =
+        Object.prototype.hasOwnProperty.call(frameInfo, 'ligandRmsdAngstrom') &&
+        frameInfo.ligandRmsdAngstrom !== undefined;
+      const hasRg =
+        Object.prototype.hasOwnProperty.call(frameInfo, 'rgAngstrom') &&
+        frameInfo.rgAngstrom !== undefined;
+      const hasRefFrame =
+        Object.prototype.hasOwnProperty.call(frameInfo, 'referenceFrame') &&
+        frameInfo.referenceFrame !== undefined;
       mdFrameState = {
-        frameIndex: Number(frameInfo.frameIndex ?? mdFrameState.frameIndex ?? 0),
+        frameIndex: nextFrameIndex,
         totalFrames: Number(frameInfo.totalFrames ?? mdSessionState?.frame_count ?? mdFrameState.totalFrames ?? 0),
-        timePs: Number(frameInfo.timePs ?? 0),
-        rmsdAngstrom: frameInfo.rmsdAngstrom ?? null,
-        rgAngstrom: frameInfo.rgAngstrom ?? null,
+        timePs: hasTimePs
+          ? frameInfo.timePs === null
+            ? null
+            : Number(frameInfo.timePs)
+          : frameChanged
+            ? null
+            : mdFrameState.timePs,
+        rmsdAngstrom: hasRmsd
+          ? frameInfo.rmsdAngstrom
+          : frameChanged
+            ? null
+            : mdFrameState.rmsdAngstrom,
+        ligandRmsdAngstrom: hasLigRmsd
+          ? frameInfo.ligandRmsdAngstrom
+          : frameChanged
+            ? null
+            : mdFrameState.ligandRmsdAngstrom,
+        rgAngstrom: hasRg
+          ? frameInfo.rgAngstrom
+          : frameChanged
+            ? null
+            : mdFrameState.rgAngstrom,
+        referenceFrame: hasRefFrame
+          ? Math.max(0, Math.trunc(Number(frameInfo.referenceFrame) || 0))
+          : mdFrameState.referenceFrame ?? 0,
       };
       if (typeof frameInfo.playing === 'boolean') {
         mdPlaying = frameInfo.playing;
@@ -10172,8 +11462,42 @@ export function createWorkbenchUI({
         renderMdChartView();
       }
     },
-    setMdAnalysisReport(report) {
+    syncMdAnalyzeInputs(partialParams = null) {
+      writeMdAnalyzeInputsFromParams(partialParams);
+    },
+    markMdReportOutdatedExternally(reason = 'MD analysis cache updated outside UI') {
+      if (!mdReportState) return;
+      mdExternalOutdatedReason = String(reason || 'MD analysis report outdated');
+      mdReportStale = true;
+      renderMdParamFeedback();
+      renderMdReportDetails();
+      syncMdControlsState();
+    },
+    setMdAnalysisReport(report, appliedParams = null, opts = null) {
       mdReportState = report || null;
+      mdExternalOutdatedReason = null;
+      if (report) {
+        mdAnalyzeError = null;
+        const resolved = buildAppliedParamsFromReport(report, appliedParams);
+        // KS-41: Only overwrite form inputs on explicit project restore (`syncInputs: true`).
+        // During normal analysis completion, preserve any edits the user made while the job was
+        // running, mark the completed report Outdated · Re-run, and keep exports blocked until re-run.
+        if (opts?.syncInputs) {
+          writeMdAnalyzeInputsFromParams(resolved);
+        }
+        mdReportAppliedParams = resolved;
+        mdReportAppliedSig = computeMdParamSignature(resolved);
+        const liveCfg = readMdAnalyzeConfigUi();
+        const totalFrames = Number(mdSessionState?.frame_count ?? 0) || null;
+        const liveCheck = collectMdAnalyzeValidationErrors(liveCfg, { totalFrames });
+        applyMdFieldErrors(liveCheck.errors);
+        mdReportStale = !liveCheck.valid || computeMdParamSignature(liveCfg) !== mdReportAppliedSig;
+      } else {
+        mdReportAppliedParams = null;
+        mdReportAppliedSig = null;
+        mdReportStale = false;
+      }
+      renderMdParamFeedback();
       renderMdReportDetails();
       renderMdChartView();
       syncMdControlsState();
@@ -10181,6 +11505,24 @@ export function createWorkbenchUI({
       mdStoryboardPanel?.setSession?.(mdSessionState);
       mdGeometryAnd2dPanel?.setMdReport?.(mdReportState);
       mdAdvancedPanel?.setMdReport?.(mdReportState);
+    },
+    setMdFieldErrors(errors = []) {
+      applyMdFieldErrors(errors);
+      renderMdReportDetails();
+      syncMdControlsState();
+    },
+    getMdFieldErrors() {
+      return Object.fromEntries(mdFieldErrors.entries());
+    },
+    isMdReportStale() {
+      return Boolean(mdReportStale || mdFieldErrors.size > 0);
+    },
+    setMdAnalyzeError(errMsg) {
+      mdAnalyzeError = errMsg ? String(errMsg) : null;
+      renderMdParamFeedback();
+      renderMdReportDetails();
+      renderMdChartView();
+      syncMdControlsState();
     },
     setMdGeometryReport(report) {
       mdGeometryAnd2dPanel?.setGeometryReport?.(report || null);
@@ -10229,12 +11571,15 @@ export function createWorkbenchUI({
     },
     setMdBusy(isBusy, label = null) {
       mdBusy = Boolean(isBusy);
+      if (mdBusy) {
+        mdAnalyzeError = null;
+      }
       if (mdAnalyzeBadge && label) {
         mdAnalyzeBadge.textContent = label;
         mdAnalyzeBadge.className = `kite-badge ${mdBusy ? 'accent' : 'ok'}`;
-      } else if (!mdBusy) {
-        renderMdReportDetails();
       }
+      renderMdReportDetails();
+      renderMdChartView();
       syncMdControlsState();
     },
     setMdChartTab(tab) {
@@ -10642,6 +11987,9 @@ export function createWorkbenchUI({
         trTitle,
         caption,
       }));
+    },
+    dispose() {
+      disposeWorkbench();
     },
   };
 }

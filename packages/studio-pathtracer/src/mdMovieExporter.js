@@ -421,14 +421,16 @@ export function compositeMdMovieFrame(
   if (showHud) {
     const timeStr = formatSimTime(frameMeta.timePs, frameMeta.totalDurationPs);
     const frameStr = `Frame ${(Number(frameMeta.frameIndex) || 0) + 1} / ${Math.max(1, Number(frameMeta.totalFrames) || 1)}`;
+    const isFiniteMetric = (v) =>
+      v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
     const metrics = [];
-    if (Number.isFinite(Number(frameMeta.rmsdAngstrom))) {
+    if (isFiniteMetric(frameMeta.rmsdAngstrom)) {
       metrics.push(`Backbone RMSD ${Number(frameMeta.rmsdAngstrom).toFixed(2)} Å`);
     }
-    if (Number.isFinite(Number(frameMeta.ligandRmsdAngstrom))) {
+    if (isFiniteMetric(frameMeta.ligandRmsdAngstrom)) {
       metrics.push(`Ligand ${Number(frameMeta.ligandRmsdAngstrom).toFixed(2)} Å`);
     }
-    if (Number.isFinite(Number(frameMeta.rgAngstrom))) {
+    if (isFiniteMetric(frameMeta.rgAngstrom)) {
       metrics.push(`Rg ${Number(frameMeta.rgAngstrom).toFixed(2)} Å`);
     }
     const line1 = title ? `${title}  ·  ${timeStr}` : `t = ${timeStr}  ·  ${frameStr}`;
@@ -491,8 +493,10 @@ export function compositeMdMovieFrame(
     let maxVal = 0.5;
     let hasLig = false;
     for (const pt of pts) {
-      if (Number.isFinite(pt.backbone) && pt.backbone > maxVal) maxVal = pt.backbone;
-      if (Number.isFinite(pt.ligand)) {
+      if (pt.backbone !== null && pt.backbone !== undefined && Number.isFinite(pt.backbone) && pt.backbone > maxVal) {
+        maxVal = pt.backbone;
+      }
+      if (pt.ligand !== null && pt.ligand !== undefined && Number.isFinite(pt.ligand)) {
         hasLig = true;
         if (pt.ligand > maxVal) maxVal = pt.ligand;
       }
@@ -547,7 +551,7 @@ export function compositeMdMovieFrame(
       let started = false;
       for (const pt of pts) {
         const v = pt[key];
-        if (!Number.isFinite(v)) continue;
+        if (v === null || v === undefined || !Number.isFinite(v)) continue;
         const x = xOf(pt.frameIndex);
         const y = yOf(v);
         if (!started) { ctx.moveTo(x, y); started = true; }

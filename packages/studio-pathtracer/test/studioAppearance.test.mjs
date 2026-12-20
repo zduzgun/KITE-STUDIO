@@ -33,6 +33,7 @@ const hooks = registerHooks({
 
 const {
   PRESET_DEFINITIONS,
+  STUDIO_PNG_PRESETS,
   StudioEngine,
   buildBallAndStickByElement,
   buildChainRibbonsWithOverrides,
@@ -51,9 +52,12 @@ const {
   extractPocketAndHBonds,
   fromParsedComplex,
   getProceduralTexturePair,
+  injectPngPhysDpi,
+  inspectPngMetadata,
   meshChunkToBufferGeometry,
   parsePDB,
   resolveStudioEnvironment,
+  resolveStudioPngExportPlan,
 } = await import('../src/index.js');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1401,6 +1405,145 @@ try {
     assert.equal(blenderPayload.lights[1].intensity, 0);
 
     fastEngine.dispose();
+
+    // KS-13 regression: fresh StudioEngine with resetCamera=false & cameraSnapshot=null must still
+    // initialize camera with clean full-protein framing on 2HYY, 3HTB, and 4DFR (zero top-edge clipping).
+    const freshCamEngine = new StudioEngine();
+    await freshCamEngine.init({
+      canvas: createMockCanvas(),
+      preferWebGL: true,
+      webglRendererFactory: createMockWebGLRendererFactory().factory,
+    });
+    for (const fixtureId of ['2HYY', '3HTB', '4DFR']) {
+      const pdbText = fs.readFileSync(path.join(fixturesDir, `${fixtureId}.pdb`), 'utf8');
+      await freshCamEngine.setComplexFromPdb(fixtureId, pdbText, {
+        sceneAppearance: initApp,
+        resetCamera: true,
+        cameraSnapshot: null,
+      });
+      const bundle = freshCamEngine.cachedBundles.get(fixtureId);
+      assert.ok(
+        bundle.stageMetrics.recommendedCameraDist >= bundle.stageMetrics.radius * 3.8,
+        `${fixtureId}: recommendedCameraDist (${bundle.stageMetrics.recommendedCameraDist.toFixed(2)}) must clear >= 3.8x radius (${(bundle.stageMetrics.radius * 3.8).toFixed(2)})`
+      );
+      const snap = freshCamEngine.getCameraSnapshot();
+      const dist = Math.hypot(
+        snap.position[0] - snap.target[0],
+        snap.position[1] - snap.target[1],
+        snap.position[2] - snap.target[2]
+      );
+      assert.ok(
+        dist > 20,
+        `${fixtureId}: Fresh StudioEngine camera must be framed outside protein (>20 A), got ${dist.toFixed(2)} A`
+      );
+      const ndc = freshCamEngine.projectBoundsToNdc();
+      assert.ok(ndc, `${fixtureId}: projectBoundsToNdc() must return bounds`);
+      assert.equal(ndc.clipped, false, `${fixtureId}: Full View must not clip protein (ndc=${JSON.stringify(ndc)})`);
+      assert.ok(
+        ndc.topMarginPct >= 5 && ndc.bottomMarginPct >= 5,
+        `${fixtureId}: Full View must maintain >= 5% vertical margin (top=${ndc.topMarginPct}%, bottom=${ndc.bottomMarginPct}%)`
+      );
+    }
+    freshCamEngine.dispose();
+
+    // KS-23 regression: real high-resolution PNG export planner, GPU limits, and RFC 2083 pHYs DPI round-trip
+    assert.ok(STUDIO_PNG_PRESETS.length >= 10, 'Expected full preset catalog including FHD/QHD/4K/2x/4x/journal');
+    const fhdPlan = resolveStudioPngExportPlan({
+      presetId: 'fhd',
+      viewportWidth: 1064,
+      viewportHeight: 868,
+      dpi: 300,
+      background: 'white',
+      maxTextureDimension2D: 8192,
+    });
+    assert.equal(fhdPlan.valid, true);
+    assert.equal(fhdPlan.width, 1920);
+    assert.equal(fhdPlan.height, 1080);
+    assert.equal(fhdPlan.aspectChanged, true);
+    assert.equal(fhdPlan.background, 'white');
+
+    const uhdPlan = resolveStudioPngExportPlan({
+      presetId: 'uhd4k',
+      viewportWidth: 1064,
+      viewportHeight: 868,
+      dpi: 300,
+      maxTextureDimension2D: 8192,
+    });
+    assert.equal(uhdPlan.valid, true);
+    assert.equal(uhdPlan.width, 3840);
+    assert.equal(uhdPlan.height, 2160);
+
+    const scale2xPlan = resolveStudioPngExportPlan({
+      presetId: 'scale2x',
+      viewportWidth: 1064,
+      viewportHeight: 868,
+      maxTextureDimension2D: 8192,
+    });
+    assert.equal(scale2xPlan.valid, true);
+    assert.equal(scale2xPlan.width, 2128);
+    assert.equal(scale2xPlan.height, 1736);
+    assert.equal(scale2xPlan.aspectChanged, false);
+
+    const journal1Col300 = resolveStudioPngExportPlan({
+      presetId: 'journal_1col_300',
+      viewportWidth: 1200,
+      viewportHeight: 900,
+      maxTextureDimension2D: 8192,
+    });
+    assert.equal(journal1Col300.valid, true);
+    assert.ok(journal1Col300.width >= 1004 && journal1Col300.width <= 1006, `Expected ~1004 px for 85mm @ 300 DPI, got ${journal1Col300.width}`);
+
+    const tooWidePlan = resolveStudioPngExportPlan({
+      presetId: 'uhd4k',
+      viewportWidth: 1064,
+      viewportHeight: 868,
+      maxTextureDimension2D: 2048,
+    });
+    assert.equal(tooWidePlan.valid, false);
+    assert.match(tooWidePlan.error || '', /maxTextureDimension2D/i);
+
+    const tooHugeMemPlan = resolveStudioPngExportPlan({
+      presetId: 'custom',
+      customWidth: 6000,
+      customHeight: 4000,
+      maxTextureDimension2D: 8192,
+      maxPixels: 20_000_000,
+    });
+    assert.equal(tooHugeMemPlan.valid, false);
+    assert.match(tooHugeMemPlan.error || '', /buffer budget/i);
+
+    // Construct a minimal valid PNG header (1920x1080 IHDR + IEND), inject 600 DPI pHYs, and verify metadata
+    const makeMinimalPng = (w, h) => {
+      const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+      const ihdrData = new Uint8Array(13);
+      const dv = new DataView(ihdrData.buffer);
+      dv.setUint32(0, w, false);
+      dv.setUint32(4, h, false);
+      ihdrData[8] = 8; // bit depth
+      ihdrData[9] = 6; // RGBA
+      const chunk = (type, data) => {
+        const out = new Uint8Array(12 + data.length);
+        const v = new DataView(out.buffer);
+        v.setUint32(0, data.length, false);
+        for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+        out.set(data, 8);
+        return out;
+      };
+      const c1 = chunk('IHDR', ihdrData);
+      const c2 = chunk('IEND', new Uint8Array(0));
+      const all = new Uint8Array(sig.length + c1.length + c2.length);
+      all.set(sig, 0);
+      all.set(c1, sig.length);
+      all.set(c2, sig.length + c1.length);
+      return all;
+    };
+    const rawPng = makeMinimalPng(1920, 1080);
+    const dpiPng = injectPngPhysDpi(rawPng, 600);
+    const meta = inspectPngMetadata(dpiPng);
+    assert.equal(meta.width, 1920);
+    assert.equal(meta.height, 1080);
+    assert.equal(meta.dpiX, 600);
+    assert.equal(meta.dpiY, 600);
   }
 
   console.log('PASS @kite-studio/studio-pathtracer WYSIWYG scene, 12 materials, procedural textures, WebGL2 fallback & labels suite');

@@ -52,10 +52,17 @@ import {
   createLigandSurfaceMaterial,
   resolveStudioEnvironment,
 } from './materialTextures.js';
+import { injectPngPhysDpi } from './imageComposite.js';
+import {
+  decodePngDataUrl,
+  inspectPngMetadata,
+  resolveStudioPngExportPlan,
+} from './pngExport.js';
 
 export { COMPLEX_CONFIGS, PRESET_DEFINITIONS };
 
 const MAX_CACHED_SURFACES = 2;
+const MAX_CACHED_BUNDLES = 3;
 
 const GLB_EXPORT_TEXTURE_SLOTS = Object.freeze([
   'map',
@@ -1013,10 +1020,23 @@ export class StudioEngine {
     this._surfaceProvider = null;
     this._activeCenteredLigandCoords = null;
     this._activeLigandId = null;
+    this._activeHasExternalTopology = false;
+    this._activePoseMeta = null;
+    this._poseOpEpoch = 0;
     this.deviceLostCount = 0;
     this.lastDeviceLostReason = null;
+    this.lastDeviceLostAt = null;
+    this.recoveryCount = 0;
+    this.lastRecoveryMs = null;
+    this.lastRecoveredAt = null;
     this.lastGpuError = null;
     this.gpuDiagnostics = null;
+    this._deviceLost = false;
+    this._rendererEpoch = 0;
+    this._recoveringPromise = null;
+    this._expectedDeviceDestroys = new WeakSet();
+    this._activeRenderWaiters = new Set();
+    this._initParams = null;
 
     this._rafId = null;
     this._fixedSize = false;
@@ -1079,6 +1099,15 @@ export class StudioEngine {
     this._onUpdate = onUpdate || null;
     this._onError = onError || null;
     this._onViewOpticsSync = typeof onViewOpticsSync === 'function' ? onViewOpticsSync : null;
+    this._initParams = {
+      weightsBaseUrl,
+      useOidn,
+      maxSamples,
+      dynamicLowRes,
+      adaptiveBudgetTargetMs,
+      preferWebGL,
+      webglRendererFactory,
+    };
 
     const rect = canvas.getBoundingClientRect?.() || {};
     const w = width || Math.max(320, Math.round(rect.width || globalThis.innerWidth || 960));
@@ -1094,119 +1123,12 @@ export class StudioEngine {
     }
 
     let fallbackReason = null;
-    let adapter = null;
+    this._rendererEpoch += 1;
+    const initEpoch = this._rendererEpoch;
     if (preferWebGL) {
       fallbackReason = 'Forced WebGL2 PBR studio backend via studioBackend=webgl2.';
-    } else if (typeof navigator === 'undefined' || !navigator.gpu) {
-      fallbackReason = 'WebGPU API (navigator.gpu) is unavailable in this browser/WebView.';
     } else {
-      try {
-        adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-        if (!adapter) {
-          fallbackReason = 'No WebGPU GPU adapter found.';
-        }
-      } catch (err) {
-        fallbackReason = err?.message || String(err) || 'WebGPU adapter request failed.';
-      }
-    }
-
-    if (!fallbackReason && adapter) {
-      const info = adapter.info || {};
-      const featuresList = adapter.features ? [...adapter.features] : [];
-      const limits = adapter.limits || {};
-
-      this.gpuDiagnostics = {
-        backend: 'webgpu',
-        fallbackReason: null,
-        adapterName: info.description || info.device || info.vendor || 'WebGPU Adapter',
-        vendor: info.vendor || 'unknown',
-        architecture: info.architecture || 'unknown',
-        device: info.device || 'unknown',
-        description: info.description || '',
-        hasShaderF16: Boolean(adapter.features?.has('shader-f16')),
-        hasSubgroups: Boolean(adapter.features?.has('subgroups')),
-        hasTimestampQuery: Boolean(adapter.features?.has('timestamp-query')),
-        features: featuresList,
-        limits: {
-          maxStorageBufferBindingSize: limits.maxStorageBufferBindingSize ?? 0,
-          maxComputeWorkgroupStorageSize: limits.maxComputeWorkgroupStorageSize ?? 0,
-          maxTextureDimension2D: limits.maxTextureDimension2D ?? 0,
-          maxBufferSize: limits.maxBufferSize ?? 0,
-        },
-        crossOriginIsolated: Boolean(globalThis.crossOriginIsolated),
-      };
-
-      const requiredLimits = {};
-      if ((limits.maxStorageBufferBindingSize ?? 0) > 134217728) {
-        requiredLimits.maxStorageBufferBindingSize = Math.min(limits.maxStorageBufferBindingSize, 536870912);
-      }
-      if ((limits.maxBufferSize ?? 0) > 268435456) {
-        requiredLimits.maxBufferSize = Math.min(limits.maxBufferSize, 1073741824);
-      }
-
-      const createAndInitRenderer = async (withLimits) => {
-        const opts = {
-          canvas,
-          antialias: false,
-          preserveDrawingBuffer: true,
-          trackTimestamp: true,
-          powerPreference: 'high-performance',
-        };
-        if (withLimits && Object.keys(requiredLimits).length > 0) {
-          opts.requiredLimits = requiredLimits;
-        }
-        const renderer = new THREE.WebGPURenderer(opts);
-        renderer.setPixelRatio(1);
-        renderer.setSize(w, h, false);
-        renderer.outputColorSpace = THREE.SRGBColorSpace;
-        await renderer.init();
-        return renderer;
-      };
-
-      try {
-        try {
-          this.renderer = await createAndInitRenderer(true);
-        } catch (err) {
-          if (Object.keys(requiredLimits).length === 0) throw err;
-          console.warn('[StudioEngine] Retrying WebGPURenderer without elevated requiredLimits:', err);
-          this.renderer = await createAndInitRenderer(false);
-        }
-        this.renderBackend = 'webgpu';
-        this.fallbackReason = null;
-
-        const gpuDevice = this.renderer.backend?.device;
-        const deviceLimits = gpuDevice?.limits;
-        this.gpuDiagnostics.limits = {
-          maxStorageBufferBindingSize:
-            deviceLimits?.maxStorageBufferBindingSize ?? limits.maxStorageBufferBindingSize ?? 0,
-          maxComputeWorkgroupStorageSize:
-            deviceLimits?.maxComputeWorkgroupStorageSize ?? limits.maxComputeWorkgroupStorageSize ?? 0,
-          maxTextureDimension2D:
-            deviceLimits?.maxTextureDimension2D ?? limits.maxTextureDimension2D ?? 0,
-          maxBufferSize: deviceLimits?.maxBufferSize ?? limits.maxBufferSize ?? 0,
-        };
-
-        if (gpuDevice?.lost) {
-          gpuDevice.lost.then((lostInfo) => {
-            this.deviceLostCount += 1;
-            this.lastDeviceLostReason = lostInfo?.message || lostInfo?.reason || 'device lost';
-            this._emitUpdate();
-          });
-        }
-        if (typeof gpuDevice?.addEventListener === 'function') {
-          gpuDevice.addEventListener('uncapturederror', (ev) => {
-            const msg = ev?.error?.message || String(ev?.error || 'WebGPU uncaptured error');
-            if (msg !== this.lastGpuError) {
-              this.lastGpuError = msg;
-              this._onError?.(new Error(`WebGPU error: ${msg}`));
-              this._emitUpdate();
-            }
-          });
-        }
-      } catch (err) {
-        this.renderer = null;
-        fallbackReason = err?.message || String(err) || 'WebGPU renderer initialization failed.';
-      }
+      fallbackReason = await this._initWebgpuRendererCore({ canvas, w, h, epoch: initEpoch });
     }
 
     if (fallbackReason || !this.renderer) {
@@ -1316,91 +1238,20 @@ export class StudioEngine {
     this._bindCanvasInteractionListeners(canvas);
 
     if (this.renderBackend === 'webgpu') {
-      this.pathTracer = new WebGPUPathTracer(this.renderer);
-      this.pathTracer.maxBounces = 10;
-      this.pathTracer.maxTransparentBounces = 16;
-      this.pathTracer.maxSubsurfaceBounces = 128;
-      this.pathTracer.maxSamples = maxSamples;
-      this.pathTracer.clampIndirect = 8;
-      this.pathTracer.filterGlossyFactor = 0.8;
-      this.pathTracer.transmissiveBackground = TRANSMISSIVE_BACKGROUND_ENVIRONMENT;
-      this.pathTracer.dynamicLowRes = dynamicLowRes;
-      this.pathTracer.adaptiveFrameBudget = true;
-      this.pathTracer.targetFrameTime = adaptiveBudgetTargetMs;
-      this.pathTracer.setRandom(RANDOM_SOBOL);
-
-      if (useOidn) {
-        const base = weightsBaseUrl.replace(/\/$/, '');
-        this.denoiser = new OIDNDenoiser({
-          initUNetFromURL,
-          auxWeightsUrl: `${base}/rt_hdr_alb_nrm.tza`,
-          colorWeightsUrl: `${base}/rt_hdr_small.tza`,
-          useAuxiliaryBuffers: true,
-        });
-        this.denoiser.addEventListener('progress', (e) => {
-          if (
-            this._pointerDragging ||
-            this._wheelActive ||
-            this._pendingCameraSettle ||
-            this._ptRenderEpoch !== this._cameraEpoch
-          ) {
-            return;
-          }
-          this.oidnProgress = e.progress ?? 0;
-          this.oidnComplete = this.denoiser.complete;
-          this._emitUpdate();
-        });
-        this.denoiser.addEventListener('error', (e) => {
-          this.oidnError = String(e.error?.message || e.error || 'OIDN error');
-          this._onError?.(e.error);
-          this._emitUpdate();
-        });
-        this.pathTracer.setDenoiser(this.denoiser);
-      }
-
-      this.pathTracer.addEventListener('progress', (ev) => {
-        if (
-          this.triangles === 0 ||
-          this._pointerDragging ||
-          this._wheelActive ||
-          this._pendingCameraSettle ||
-          this._ptRenderEpoch !== this._cameraEpoch
-        ) {
-          return;
-        }
-        this.stage = ev.stage;
-        if (ev.samples) this.latestSamples = ev.samples;
-        if (this.denoiser) {
-          this.oidnComplete = this.denoiser.complete;
-        }
-        this._emitUpdate();
-      });
-      this.pathTracer.addEventListener('complete', () => {
-        if (
-          this.triangles === 0 ||
-          this._pointerDragging ||
-          this._wheelActive ||
-          this._pendingCameraSettle ||
-          this._ptRenderEpoch !== this._cameraEpoch
-        ) {
-          return;
-        }
-        this.complete = true;
-        this.stage = 'complete';
-        this.renderCompletedMs = this.renderStartMs
-          ? Math.round(performance.now() - this.renderStartMs)
-          : 0;
-        if (this.denoiser) {
-          this.oidnComplete = this.denoiser.complete;
-        }
-        this._emitUpdate();
+      this._initWebgpuPathTracerAndDenoiser({
+        epoch: initEpoch,
+        maxSamples,
+        dynamicLowRes,
+        adaptiveBudgetTargetMs,
+        useOidn,
+        weightsBaseUrl,
       });
     }
 
     if (typeof requestAnimationFrame === 'function') {
       const tick = () => {
         this._rafId = requestAnimationFrame(tick);
-        if (this._disposed || this._sceneBusy) {
+        if (this._disposed || this._sceneBusy || this._deviceLost || this._recoveringPromise) {
           return;
         }
         this._stepLevelAnimation();
@@ -1438,6 +1289,460 @@ export class StudioEngine {
         this.pathTracer.renderSample();
       };
       tick();
+    }
+  }
+
+  async _initWebgpuRendererCore({ canvas, w, h, epoch }) {
+    if (typeof navigator === 'undefined' || !navigator.gpu) {
+      return 'WebGPU API (navigator.gpu) is unavailable in this browser/WebView.';
+    }
+    let adapter = null;
+    try {
+      adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+      if (!adapter) {
+        return 'No WebGPU GPU adapter found.';
+      }
+    } catch (err) {
+      return err?.message || String(err) || 'WebGPU adapter request failed.';
+    }
+
+    const info = adapter.info || {};
+    const featuresList = adapter.features ? [...adapter.features] : [];
+    const limits = adapter.limits || {};
+
+    this.gpuDiagnostics = {
+      backend: 'webgpu',
+      fallbackReason: null,
+      adapterName: info.description || info.device || info.vendor || 'WebGPU Adapter',
+      vendor: info.vendor || 'unknown',
+      architecture: info.architecture || 'unknown',
+      device: info.device || 'unknown',
+      description: info.description || '',
+      hasShaderF16: Boolean(adapter.features?.has('shader-f16')),
+      hasSubgroups: Boolean(adapter.features?.has('subgroups')),
+      hasTimestampQuery: Boolean(adapter.features?.has('timestamp-query')),
+      features: featuresList,
+      limits: {
+        maxStorageBufferBindingSize: limits.maxStorageBufferBindingSize ?? 0,
+        maxComputeWorkgroupStorageSize: limits.maxComputeWorkgroupStorageSize ?? 0,
+        maxTextureDimension2D: limits.maxTextureDimension2D ?? 0,
+        maxBufferSize: limits.maxBufferSize ?? 0,
+      },
+      crossOriginIsolated: Boolean(globalThis.crossOriginIsolated),
+    };
+
+    const requiredLimits = {};
+    if ((limits.maxStorageBufferBindingSize ?? 0) > 134217728) {
+      requiredLimits.maxStorageBufferBindingSize = Math.min(limits.maxStorageBufferBindingSize, 536870912);
+    }
+    if ((limits.maxBufferSize ?? 0) > 268435456) {
+      requiredLimits.maxBufferSize = Math.min(limits.maxBufferSize, 1073741824);
+    }
+
+    const createAndInitRenderer = async (withLimits) => {
+      const opts = {
+        canvas,
+        antialias: false,
+        preserveDrawingBuffer: true,
+        trackTimestamp: true,
+        powerPreference: 'high-performance',
+      };
+      if (withLimits && Object.keys(requiredLimits).length > 0) {
+        opts.requiredLimits = requiredLimits;
+      }
+      const renderer = new THREE.WebGPURenderer(opts);
+      renderer.setPixelRatio(1);
+      renderer.setSize(w, h, false);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      await renderer.init();
+      return renderer;
+    };
+
+    try {
+      try {
+        this.renderer = await createAndInitRenderer(true);
+      } catch (err) {
+        if (Object.keys(requiredLimits).length === 0) throw err;
+        console.warn('[StudioEngine] Retrying WebGPURenderer without elevated requiredLimits:', err);
+        this.renderer = await createAndInitRenderer(false);
+      }
+      if (this._disposed || epoch !== this._rendererEpoch) {
+        try {
+          const staleDev = this.renderer?.backend?.device;
+          if (staleDev) this._expectedDeviceDestroys.add(staleDev);
+          this.renderer?.dispose?.();
+        } catch {
+          // Ignore stale teardown error
+        }
+        return 'Renderer initialization superseded.';
+      }
+      this.renderBackend = 'webgpu';
+      this.fallbackReason = null;
+      this._deviceLost = false;
+
+      const gpuDevice = this.renderer.backend?.device;
+      const deviceLimits = gpuDevice?.limits;
+      this.gpuDiagnostics.limits = {
+        maxStorageBufferBindingSize:
+          deviceLimits?.maxStorageBufferBindingSize ?? limits.maxStorageBufferBindingSize ?? 0,
+        maxComputeWorkgroupStorageSize:
+          deviceLimits?.maxComputeWorkgroupStorageSize ?? limits.maxComputeWorkgroupStorageSize ?? 0,
+        maxTextureDimension2D:
+          deviceLimits?.maxTextureDimension2D ?? limits.maxTextureDimension2D ?? 0,
+        maxBufferSize: deviceLimits?.maxBufferSize ?? limits.maxBufferSize ?? 0,
+      };
+
+      if (gpuDevice?.lost) {
+        gpuDevice.lost.then((lostInfo) => {
+          this._handleWebgpuDeviceLost(lostInfo, epoch, gpuDevice);
+        });
+      }
+      if (typeof gpuDevice?.addEventListener === 'function') {
+        gpuDevice.addEventListener('uncapturederror', (ev) => {
+          if (this._disposed || epoch !== this._rendererEpoch) return;
+          const msg = ev?.error?.message || String(ev?.error || 'WebGPU uncaptured error');
+          if (msg !== this.lastGpuError) {
+            this.lastGpuError = msg;
+            this._onError?.(new Error(`WebGPU error: ${msg}`));
+            this._emitUpdate();
+          }
+        });
+      }
+      return null;
+    } catch (err) {
+      this.renderer = null;
+      return err?.message || String(err) || 'WebGPU renderer initialization failed.';
+    }
+  }
+
+  _initWebgpuPathTracerAndDenoiser({
+    epoch,
+    maxSamples,
+    dynamicLowRes,
+    adaptiveBudgetTargetMs,
+    useOidn,
+    weightsBaseUrl,
+  }) {
+    this.pathTracer = new WebGPUPathTracer(this.renderer);
+    this.pathTracer.maxBounces = 10;
+    this.pathTracer.maxTransparentBounces = 16;
+    this.pathTracer.maxSubsurfaceBounces = 128;
+    this.pathTracer.maxSamples = maxSamples;
+    this.pathTracer.clampIndirect = 8;
+    this.pathTracer.filterGlossyFactor = 0.8;
+    this.pathTracer.transmissiveBackground = TRANSMISSIVE_BACKGROUND_ENVIRONMENT;
+    this.pathTracer.dynamicLowRes = dynamicLowRes;
+    this.pathTracer.adaptiveFrameBudget = true;
+    this.pathTracer.targetFrameTime = adaptiveBudgetTargetMs;
+    this.pathTracer.setRandom(RANDOM_SOBOL);
+
+    this.denoiser = null;
+    this.oidnProgress = 0;
+    this.oidnComplete = false;
+    this.oidnError = null;
+    if (useOidn) {
+      const base = String(weightsBaseUrl || './weights').replace(/\/$/, '');
+      this.denoiser = new OIDNDenoiser({
+        initUNetFromURL,
+        auxWeightsUrl: `${base}/rt_hdr_alb_nrm.tza`,
+        colorWeightsUrl: `${base}/rt_hdr_small.tza`,
+        useAuxiliaryBuffers: true,
+      });
+      this.denoiser.addEventListener('progress', (e) => {
+        if (
+          this._disposed ||
+          this._deviceLost ||
+          epoch !== this._rendererEpoch ||
+          this._pointerDragging ||
+          this._wheelActive ||
+          this._pendingCameraSettle ||
+          this._ptRenderEpoch !== this._cameraEpoch
+        ) {
+          return;
+        }
+        this.oidnProgress = e.progress ?? 0;
+        this.oidnComplete = Boolean(this.denoiser?.complete);
+        this._emitUpdate();
+      });
+      this.denoiser.addEventListener('error', (e) => {
+        if (this._disposed || epoch !== this._rendererEpoch) return;
+        this.oidnError = String(e.error?.message || e.error || 'OIDN error');
+        this._onError?.(e.error);
+        this._emitUpdate();
+      });
+      this.pathTracer.setDenoiser(this.denoiser);
+    }
+
+    this.pathTracer.addEventListener('progress', (ev) => {
+      if (
+        this._disposed ||
+        this._deviceLost ||
+        epoch !== this._rendererEpoch ||
+        this.triangles === 0 ||
+        this._pointerDragging ||
+        this._wheelActive ||
+        this._pendingCameraSettle ||
+        this._ptRenderEpoch !== this._cameraEpoch
+      ) {
+        return;
+      }
+      this.stage = ev.stage;
+      if (ev.samples) this.latestSamples = ev.samples;
+      if (this.denoiser) {
+        this.oidnComplete = Boolean(this.denoiser.complete);
+      }
+      this._emitUpdate();
+    });
+    this.pathTracer.addEventListener('complete', () => {
+      if (
+        this._disposed ||
+        this._deviceLost ||
+        epoch !== this._rendererEpoch ||
+        this.triangles === 0 ||
+        this._pointerDragging ||
+        this._wheelActive ||
+        this._pendingCameraSettle ||
+        this._ptRenderEpoch !== this._cameraEpoch
+      ) {
+        return;
+      }
+      this.complete = true;
+      this.stage = 'complete';
+      this.renderCompletedMs = this.renderStartMs
+        ? Math.round(performance.now() - this.renderStartMs)
+        : 0;
+      if (this.denoiser) {
+        this.oidnComplete = Boolean(this.denoiser.complete);
+      }
+      this._emitUpdate();
+    });
+  }
+
+  _rejectActiveRenderWaiters(error) {
+    if (!this._activeRenderWaiters || this._activeRenderWaiters.size === 0) return;
+    const waiters = [...this._activeRenderWaiters];
+    this._activeRenderWaiters.clear();
+    for (const fail of waiters) {
+      try {
+        fail(error);
+      } catch {
+        // Ignore waiter teardown errors
+      }
+    }
+  }
+
+  _handleWebgpuDeviceLost(lostInfo, epoch, gpuDevice = null) {
+    // KS-43: Separate planned teardown/recreation from genuine unexpected WebGPU device loss.
+    if (this._disposed) return;
+    if (gpuDevice && this._expectedDeviceDestroys.has(gpuDevice)) return;
+    if (lostInfo?.reason === 'destroyed' && epoch !== this._rendererEpoch) return;
+    if (epoch !== this._rendererEpoch) return;
+
+    const reason = lostInfo?.message || lostInfo?.reason || 'WebGPU device lost';
+    this._deviceLost = true;
+    this.deviceLostCount += 1;
+    this.lastDeviceLostReason = reason;
+    this.lastDeviceLostAt = new Date().toISOString();
+    this.stage = 'device_lost';
+    this.complete = false;
+    this.oidnComplete = false;
+    this.oidnProgress = 0;
+
+    // Immediately reject any pending high-res / frame render promises so callers never hang (KS-43).
+    const lossErr = new Error(
+      `WebGPU device lost (${reason}). Studio will automatically recover on next render or click Recover GPU.`
+    );
+    this._rejectActiveRenderWaiters(lossErr);
+
+    // Release dead GPU / OIDN wrappers safely without touching live CPU scene bundles.
+    try {
+      this.denoiser?.dispose?.();
+    } catch {
+      // Dead device teardown
+    }
+    this.denoiser = null;
+    try {
+      this.pathTracer?.dispose?.();
+    } catch {
+      // Dead device teardown
+    }
+    this.pathTracer = null;
+    try {
+      this._pmremGenerator?.dispose?.();
+    } catch {
+      // Dead device teardown
+    }
+    this._pmremGenerator = null;
+
+    this._onError?.(lossErr);
+    this._emitUpdate();
+  }
+
+  /**
+   * Controlled test helper for verifying KS-43 WebGPU device-loss rejection and recovery without
+   * touching OS GPU drivers. Never invoked in production workflows.
+   */
+  simulateDeviceLostForTesting(message = 'Simulated WebGPU device lost (KS-43 test)') {
+    this._handleWebgpuDeviceLost(
+      { reason: 'unknown', message },
+      this._rendererEpoch,
+      null
+    );
+  }
+
+  /**
+   * Cleanly tears down the lost/stale GPU renderer + OIDN denoiser and rebuilds a fresh WebGPU
+   * (or WebGL2 fallback) context on the active canvas, restoring the active complex, camera, and pose (KS-43).
+   */
+  async recoverDevice({ reason = 'device_lost' } = {}) {
+    if (this._disposed || !this.canvas) {
+      throw new Error('StudioEngine is disposed and cannot recover');
+    }
+    if (this._recoveringPromise) {
+      return this._recoveringPromise;
+    }
+
+    const t0 = performance.now();
+    this._recoveringPromise = (async () => {
+      const savedCam = this.getCameraSnapshot();
+      const savedComplexKey = this.complexKey;
+      const savedBundle = savedComplexKey ? this.cachedBundles.get(savedComplexKey) : null;
+      const savedHadActivePose = Boolean(
+        this.poseInfo &&
+          Array.isArray(this._activeCenteredLigandCoords) &&
+          this._activeCenteredLigandCoords.length >= 3
+      );
+      const savedPoseCoords = savedHadActivePose ? [...this._activeCenteredLigandCoords] : null;
+      const savedPoseMeta = savedHadActivePose
+        ? (this._activePoseMeta
+            ? { ...this._activePoseMeta }
+            : { ...this.poseInfo, ligandId: this._activeLigandId ?? null })
+        : null;
+      const params = this._initParams || {
+        weightsBaseUrl: './weights',
+        useOidn: this.useOidn,
+        maxSamples: this.maxSamples,
+        dynamicLowRes: true,
+        adaptiveBudgetTargetMs: 18,
+        preferWebGL: false,
+        webglRendererFactory: null,
+      };
+
+      // Reject any lingering waiters before swapping epochs.
+      this._rejectActiveRenderWaiters(new Error(`Studio GPU recovery started (${reason})`));
+
+      // Advance epoch so any late callbacks from the dead device/renderer are permanently ignored.
+      this._rendererEpoch += 1;
+      const nextEpoch = this._rendererEpoch;
+
+      const oldDevice = this.renderer?.backend?.device;
+      if (oldDevice) {
+        this._expectedDeviceDestroys.add(oldDevice);
+      }
+      try {
+        this.denoiser?.dispose?.();
+      } catch {
+        // Ignore teardown error on lost device
+      }
+      this.denoiser = null;
+      try {
+        this.pathTracer?.dispose?.();
+      } catch {
+        // Ignore teardown error on lost device
+      }
+      this.pathTracer = null;
+      try {
+        this._disposeActiveMaterials();
+      } catch {
+        // Ignore teardown error on lost device
+      }
+      try {
+        this._pmremGenerator?.dispose?.();
+      } catch {
+        // Ignore teardown error on lost device
+      }
+      this._pmremGenerator = null;
+      try {
+        this.renderer?.dispose?.();
+      } catch {
+        // Ignore teardown error on lost device
+      }
+      this.renderer = null;
+
+      const w = Math.max(320, Math.round(this._logicalWidth || this.canvas.width || 960));
+      const h = Math.max(240, Math.round(this._logicalHeight || this.canvas.height || 640));
+
+      let fallbackReason = null;
+      if (params.preferWebGL) {
+        fallbackReason = 'Forced WebGL2 PBR studio backend.';
+      } else {
+        fallbackReason = await this._initWebgpuRendererCore({
+          canvas: this.canvas,
+          w,
+          h,
+          epoch: nextEpoch,
+        });
+      }
+
+      if (fallbackReason || !this.renderer) {
+        await this._initWebGL2Fallback({
+          canvas: this.canvas,
+          w,
+          h,
+          fallbackReason: fallbackReason || 'WebGPU recovery unavailable; fell back to WebGL2.',
+          webglRendererFactory: params.webglRendererFactory,
+        });
+      } else {
+        this._initWebgpuPathTracerAndDenoiser({
+          epoch: nextEpoch,
+          maxSamples: this.maxSamples || params.maxSamples || 96,
+          dynamicLowRes: params.dynamicLowRes ?? true,
+          adaptiveBudgetTargetMs: params.adaptiveBudgetTargetMs ?? 18,
+          useOidn: params.useOidn ?? true,
+          weightsBaseUrl: params.weightsBaseUrl || './weights',
+        });
+      }
+
+      this._deviceLost = false;
+      this.lastGpuError = null;
+      this.stage = 'recovered';
+
+      if (savedBundle && !this._disposed) {
+        await this._applySceneState(savedBundle, { resetCamera: !savedCam });
+        if (savedCam) {
+          await this.applyCameraSnapshot(savedCam);
+        }
+        if (savedHadActivePose && savedPoseCoords && savedPoseCoords.length >= 3) {
+          await this._applyLigandPoseInternal(
+            savedPoseCoords,
+            savedPoseMeta?.scoreKcal ?? null,
+            savedPoseMeta || {}
+          ).catch(() => {});
+        }
+        if (this.renderBackend === 'webgpu' && this.pathTracer?.scene) {
+          this._settleWebgpuCamera();
+        } else if (this.renderBackend === 'webgl2') {
+          this._renderWebGLNow();
+        }
+      }
+
+      this.recoveryCount += 1;
+      this.lastRecoveryMs = Math.round(performance.now() - t0);
+      this.lastRecoveredAt = new Date().toISOString();
+      this._emitUpdate();
+      return {
+        recovered: true,
+        backend: this.renderBackend,
+        recoveryMs: this.lastRecoveryMs,
+        rendererEpoch: this._rendererEpoch,
+        reason,
+      };
+    })();
+
+    try {
+      return await this._recoveringPromise;
+    } finally {
+      this._recoveringPromise = null;
     }
   }
 
@@ -2090,8 +2395,60 @@ export class StudioEngine {
       residueOverrides: roInit,
     });
     bundle.buildMs = Math.round(performance.now() - t0);
-    this.cachedBundles.set(complexKey, bundle);
+    this._putCachedBundle(complexKey, bundle);
     return bundle;
+  }
+
+  _putCachedBundle(complexKey, bundle) {
+    if (this.cachedBundles.has(complexKey)) {
+      const prev = this.cachedBundles.get(complexKey);
+      this.cachedBundles.delete(complexKey);
+      if (prev && prev !== bundle) {
+        this._disposeBundle(prev);
+      }
+    }
+    this.cachedBundles.set(complexKey, bundle);
+    while (this.cachedBundles.size > MAX_CACHED_BUNDLES) {
+      let evictKey = null;
+      for (const k of this.cachedBundles.keys()) {
+        if (k !== complexKey && k !== this.complexKey) {
+          evictKey = k;
+          break;
+        }
+      }
+      if (evictKey === null) break;
+      const evicted = this.cachedBundles.get(evictKey);
+      this.cachedBundles.delete(evictKey);
+      this._disposeBundle(evicted);
+    }
+  }
+
+  /**
+   * Disposes cached geometry bundles from previous complexes/projects.
+   * When `preserveActive` is false, queues active scene material disposal first so
+   * Three.js geometries are never released while mounted in the live scene graph.
+   */
+  clearCachedBundles({ preserveActive = true } = {}) {
+    if (preserveActive) {
+      for (const [k, b] of Array.from(this.cachedBundles.entries())) {
+        if (k === this.complexKey) continue;
+        this.cachedBundles.delete(k);
+        this._disposeBundle(b);
+      }
+      return Promise.resolve();
+    }
+    return this._enqueueSceneOp(async () => {
+      if (this._disposed) return;
+      this._disposeActiveMaterials();
+      for (const b of this.cachedBundles.values()) {
+        this._disposeBundle(b);
+      }
+      this.cachedBundles.clear();
+      this.triangles = 0;
+      this.complete = false;
+      this.oidnComplete = false;
+      this.oidnProgress = 0;
+    });
   }
 
   _computePosePocketSig(atoms) {
@@ -2128,7 +2485,8 @@ export class StudioEngine {
       ? Math.max(0, Math.min(10, Math.round(Number(appearance.cartoonSmoothness))))
       : 5;
     const posePocketSig = this._computePosePocketSig(bundle.activePoseAtoms);
-    const nextSig = JSON.stringify({ ro, pocketRadius, posePocketSig, cartoonQuality, cartoonSmoothness });
+    const suppressCrystal = Boolean(bundle.suppressCrystalLigand);
+    const nextSig = JSON.stringify({ ro, pocketRadius, posePocketSig, suppressCrystal, cartoonQuality, cartoonSmoothness });
     if (bundle.builtOverridesSig === nextSig) return;
 
     disposeGeometryMap(bundle.ribbonsByChain);
@@ -2170,10 +2528,12 @@ export class StudioEngine {
         })
       : bundle.parsed.proteinAtoms;
 
+    const activeLigBase = bundle.activePoseAtoms?.length
+      ? bundle.activePoseAtoms
+      : (bundle.suppressCrystalLigand ? [] : bundle.parsed.ligandAtoms);
     let pocketResidueKeys = null;
     if (ro.sticks.length > 0 || ro.hiddenSticks.length > 0 || hiddenSet.size > 0) {
-      const activeLigAtoms = bundle.activePoseAtoms || bundle.parsed.ligandAtoms;
-      const baseAuto = extractPocketAndHBonds(visibleProtAtoms, activeLigAtoms, pocketRadius, {
+      const baseAuto = extractPocketAndHBonds(visibleProtAtoms, activeLigBase, pocketRadius, {
         includePocketAtoms: true,
         maxPocketResidues: Infinity,
         hbondCutoff: 3.5,
@@ -2191,7 +2551,7 @@ export class StudioEngine {
       pocketResidueKeys = keys;
     }
 
-    const activeLigForHbonds = bundle.activePoseAtoms || bundle.parsed.ligandAtoms;
+    const activeLigForHbonds = activeLigBase;
     const { pocketAtoms, hbondGeometry, hbondCount, pocketResidueCount } = extractPocketAndHBonds(
       visibleProtAtoms,
       activeLigForHbonds,
@@ -2412,7 +2772,7 @@ export class StudioEngine {
     const hiddenSet = new Set(ro.hidden);
     const poseKey = this.poseInfo
       ? `${this.poseInfo.runId}:${this._activeLigandId || 'native'}:${this.poseInfo.poseId}`
-      : 'crystal';
+      : (bundle.suppressCrystalLigand ? 'no_pose' : 'crystal');
     const sliceKeyPart = sliceSpec ? `|sl:${sliceSpec.cacheTag}` : '';
     const exclKeyPart = ro.hidden.length > 0 ? `|ex:${ro.hidden.join(',')}` : '';
     const aoKeyPart = aoStrength > 0.005 ? `|ao:${aoStrength.toFixed(2)}` : '|ao:0';
@@ -2438,6 +2798,9 @@ export class StudioEngine {
           carve_mode: carveMode,
           centered_ligand_coords: this._activeCenteredLigandCoords || null,
           ligand_id: this._activeLigandId || null,
+          ligand_target_mode: this.poseInfo
+            ? 'pose'
+            : (bundle.suppressCrystalLigand ? 'none' : 'auto'),
           smooth_passes: smoothPasses,
           slice_mode: sliceSpec?.rustMode || null,
           slice_normal: sliceSpec?.normal || null,
@@ -2659,6 +3022,11 @@ export class StudioEngine {
       return;
     }
 
+    if (bundle.suppressCrystalLigand && !bundle.activePoseAtoms?.length) {
+      bundle.activeLigandSurfaceGeo = null;
+      return;
+    }
+
     const activeAtoms = bundle.activePoseAtoms?.length
       ? bundle.activePoseAtoms
       : bundle.parsed.ligandAtoms;
@@ -2676,7 +3044,7 @@ export class StudioEngine {
     const aoTag = Math.round(aoStrength * 100);
     const poseKey = this.poseInfo
       ? `${this.poseInfo.runId}:${this._activeLigandId || 'native'}:${this.poseInfo.poseId}`
-      : 'crystal';
+      : (bundle.suppressCrystalLigand ? 'no_pose' : 'crystal');
     const sliceSpec = this._resolveActiveSliceSpec(appearance);
     const sliceKeyPart = sliceSpec ? `|sl:${sliceSpec.cacheTag}` : '';
     const cacheKey = `${ligSurfMode}|${usePolarityUv ? 'pol' : 'uv3d'}|ao${aoTag}|${poseKey}|${this._activeLigandId || 'native'}${sliceKeyPart}`;
@@ -2701,6 +3069,9 @@ export class StudioEngine {
           carve_mode: 'none',
           centered_ligand_coords: this._activeCenteredLigandCoords || null,
           ligand_id: this._activeLigandId || null,
+          ligand_target_mode: this.poseInfo
+            ? 'pose'
+            : (bundle.suppressCrystalLigand ? 'none' : 'auto'),
           smooth_passes: 6,
           slice_mode: sliceSpec?.rustMode || null,
           slice_normal: sliceSpec?.normal || null,
@@ -2782,20 +3153,31 @@ export class StudioEngine {
       this.surfaceMetrics = null;
       this._activeCenteredLigandCoords = null;
       this._activeLigandId = null;
+      this._activeHasExternalTopology = false;
+      this._activePoseMeta = null;
+      this._poseOpEpoch += 1;
       this._emitUpdate();
 
       let bundle = this.cachedBundles.get(complexKey);
-      if (bundle && (forceRebuild || Boolean(metalAtoms))) {
+      const hasExplicitMetals = Array.isArray(metalAtoms) && metalAtoms.length > 0;
+      const expectedMetalCount = hasExplicitMetals
+        ? metalAtoms.length
+        : (complexInput?.parsedComplex?.metal_atoms?.length || 0);
+      if (bundle && forceRebuild) {
         this._disposeBundle(bundle);
         this.cachedBundles.delete(complexKey);
         bundle = null;
       } else if (bundle && complexInput?.parsedComplex) {
-        const incomingSig = `${complexInput.parsedComplex.protein_atoms?.length || 0}:${complexInput.parsedComplex.ligand_atoms?.length || 0}`;
-        if (!bundle.sig.startsWith(incomingSig)) {
+        const incomingSig = `${complexInput.parsedComplex.protein_atoms?.length || 0}:${complexInput.parsedComplex.ligand_atoms?.length || 0}:${expectedMetalCount}`;
+        if (bundle.sig !== incomingSig) {
           this._disposeBundle(bundle);
           this.cachedBundles.delete(complexKey);
           bundle = null;
         }
+      } else if (bundle && hasExplicitMetals && (bundle.parsed?.metalAtoms?.length || 0) !== metalAtoms.length) {
+        this._disposeBundle(bundle);
+        this.cachedBundles.delete(complexKey);
+        bundle = null;
       }
       if (!bundle) {
         bundle = this._buildBundleFromInput(complexKey, complexInput, {
@@ -2804,14 +3186,19 @@ export class StudioEngine {
           secondaryStructure,
         });
       } else {
+        // Touch LRU entry so the active complex stays at the tail of cachedBundles.
+        this.cachedBundles.delete(complexKey);
+        this.cachedBundles.set(complexKey, bundle);
         disposeGeometryMap(bundle.activeLigandByElem);
         bundle.activeLigandByElem = null;
         bundle.activePoseAtoms = null;
         bundle.activePocketKeySig = '';
         bundle.activeLigandSurfaceGeo = null;
+        bundle.suppressCrystalLigand = false;
         bundle.hasCrystalReference = false;
         bundle.showCrystalReference = false;
         bundle.hbondFromPose = false;
+        bundle.builtOverridesSig = '';
       }
       this.geometryBuildMs = bundle.buildMs;
 
@@ -3779,19 +4166,26 @@ export class StudioEngine {
     const shadowsOn = Boolean(isWebGL2 && shadowsEnabled && this.renderer?.shadowMap?.enabled);
     const ligGroup = new THREE.Group();
     ligGroup.name = 'LigandAndHBonds';
-    const emitLigand = includeLigand !== undefined ? Boolean(includeLigand) : Boolean(comp.ligand?.visible);
-    const emitCrystalRef = Boolean(
-      bundle.crystalRefByElem &&
-        (includeCrystalLigand !== undefined
-          ? Boolean(includeCrystalLigand)
-          : bundle.hasCrystalReference &&
-            bundle.showCrystalReference &&
-            comp.crystalLigand?.visible)
-    );
-    const emitHbonds = Boolean(
-      bundle.hbondGeometry &&
-        (includeHbonds !== undefined ? Boolean(includeHbonds) : Boolean(comp.hbonds?.visible))
-    );
+    const suppressAllLigands = Boolean(bundle.suppressCrystalLigand && !bundle.activePoseAtoms?.length);
+    const emitLigand = suppressAllLigands
+      ? false
+      : (includeLigand !== undefined ? Boolean(includeLigand) : Boolean(comp.ligand?.visible));
+    const emitCrystalRef = suppressAllLigands
+      ? false
+      : Boolean(
+          bundle.crystalRefByElem &&
+            (includeCrystalLigand !== undefined
+              ? Boolean(includeCrystalLigand)
+              : bundle.hasCrystalReference &&
+                bundle.showCrystalReference &&
+                comp.crystalLigand?.visible)
+        );
+    const emitHbonds = suppressAllLigands
+      ? false
+      : Boolean(
+          bundle.hbondGeometry &&
+            (includeHbonds !== undefined ? Boolean(includeHbonds) : Boolean(comp.hbonds?.visible))
+        );
     if (emitLigand) {
       const ligSpec = comp.ligand;
       const isSurfaceOnly = Boolean(
@@ -4087,13 +4481,19 @@ export class StudioEngine {
     const isWebGL2 = this.renderBackend === 'webgl2';
 
     this._applyProteinStageBounds(bundle);
+    const hadBasis = Boolean(this.activeBasis);
+    const fovDeg = appearance.viewOptics?.fovDeg ?? 36;
     const basis = !resetCamera && this.activeBasis
       ? this.activeBasis
-      : computeCameraBasis(bundle.cfg);
+      : this.computeAutoFullViewBasis(bundle, {
+          fovDeg,
+          direction: bundle.cfg?.cameraDir,
+          up: bundle.cfg?.cameraUp,
+        });
     this._applyLightingForBasis(basis, { syncPathTracer: false, bundle });
 
-    if (resetCamera) {
-      this._applyCameraToControls(basis, { fovDeg: appearance.viewOptics?.fovDeg ?? 36, focusToOrigin: true });
+    if (resetCamera || !hadBasis) {
+      this._applyCameraToControls(basis, { fovDeg, focusToOrigin: false });
     }
     this._syncCameraProjectionParams(appearance.viewOptics, { env });
     this._syncWebglClippingPlanes(appearance.viewOptics);
@@ -4635,7 +5035,9 @@ export class StudioEngine {
     const points = [];
     const bundle = this.cachedBundles.get(this.complexKey);
     if (bundle) {
-      const ligAtoms = bundle.activePoseAtoms?.length ? bundle.activePoseAtoms : bundle.parsed?.ligandAtoms;
+      const ligAtoms = bundle.activePoseAtoms?.length
+        ? bundle.activePoseAtoms
+        : (bundle.suppressCrystalLigand ? [] : bundle.parsed?.ligandAtoms);
       const ligCount = ligAtoms?.length || 0;
       const ligStride = Math.max(1, Math.ceil(ligCount / 90));
       for (let i = 0; i < ligCount; i += ligStride) {
@@ -4694,7 +5096,9 @@ export class StudioEngine {
     let minRelZ = Infinity;
     let maxRelZ = -Infinity;
     if (bundle) {
-      const ligAtoms = bundle.activePoseAtoms?.length ? bundle.activePoseAtoms : bundle.parsed?.ligandAtoms;
+      const ligAtoms = bundle.activePoseAtoms?.length
+        ? bundle.activePoseAtoms
+        : (bundle.suppressCrystalLigand ? [] : bundle.parsed?.ligandAtoms);
       if (ligAtoms?.length) {
         for (const a of ligAtoms) {
           const z = (a.x - tgt[0]) * fwd[0] + (a.y - tgt[1]) * fwd[1] + (a.z - tgt[2]) * fwd[2];
@@ -4733,6 +5137,9 @@ export class StudioEngine {
   }
 
   async _applyLigandPoseInternal(coordsInput, scoreKcal, poseMeta = {}) {
+    if (poseMeta._poseOpEpoch !== undefined && poseMeta._poseOpEpoch !== this._poseOpEpoch) {
+      return false;
+    }
     const bundle = this.cachedBundles.get(this.complexKey);
     if (!bundle || !this.activeSceneGroup || this._disposed) return false;
     if (!coordsInput || coordsInput.length < 3) return false;
@@ -4742,20 +5149,42 @@ export class StudioEngine {
 
     const t0 = performance.now();
     const refCenter = bundle.parsed.originalCentroid || bundle.parsed.center;
-    const baseTopology =
-      poseMeta.ligandTopology?.atoms?.length
-        ? poseMeta.ligandTopology.atoms.map((a, idx) => ({
+    const poseAtomCount = Math.floor(coordsFloat32Array.length / 3);
+    const hasMatchingExtTopo =
+      Array.isArray(poseMeta.ligandTopology?.atoms) &&
+      poseMeta.ligandTopology.atoms.length === poseAtomCount &&
+      poseAtomCount > 0;
+    const canUseCrystalTopo =
+      !hasMatchingExtTopo &&
+      !poseMeta.ligandId &&
+      Array.isArray(bundle.parsed.ligandAtoms) &&
+      bundle.parsed.ligandAtoms.length === poseAtomCount &&
+      poseAtomCount > 0;
+    const baseTopology = hasMatchingExtTopo
+      ? poseMeta.ligandTopology.atoms.map((a, idx) => ({
+          rec: 'HETATM',
+          name: a.name || a.atom_name || `${a.elem || 'C'}${idx + 1}`,
+          resName: a.resName || a.res_name || 'LIG',
+          chain: a.chain || 'L',
+          resSeq: Number(a.resSeq ?? a.res_seq ?? 1),
+          x: 0,
+          y: 0,
+          z: 0,
+          elem: String(a.elem || 'C').trim().toUpperCase() || 'C',
+        }))
+      : canUseCrystalTopo
+        ? bundle.parsed.ligandAtoms
+        : Array.from({ length: poseAtomCount }, (_, idx) => ({
             rec: 'HETATM',
-            name: a.name || a.atom_name || `${a.elem || 'C'}${idx + 1}`,
-            resName: a.resName || a.res_name || 'LIG',
-            chain: a.chain || 'L',
-            resSeq: Number(a.resSeq ?? a.res_seq ?? 1),
+            name: `C${idx + 1}`,
+            resName: 'LIG',
+            chain: 'L',
+            resSeq: 1,
             x: 0,
             y: 0,
             z: 0,
-            elem: String(a.elem || 'C').trim().toUpperCase() || 'C',
-          }))
-        : bundle.parsed.ligandAtoms;
+            elem: 'C',
+          }));
 
     const updatedLigandAtoms = mapLigandPoseCoords(
       baseTopology,
@@ -4843,6 +5272,7 @@ export class StudioEngine {
       isCrystalRef: false,
     });
 
+    bundle.suppressCrystalLigand = false;
     bundle.activePoseAtoms = updatedLigandAtoms;
     bundle.activeLigandByElem = ligandByElem;
     bundle.builtLigandStyle = targetLigStyle;
@@ -4862,6 +5292,17 @@ export class StudioEngine {
     this._activeCenteredLigandCoords = Array.from(coordsFloat32Array);
     this._activeLigandId = poseMeta.ligandId ?? null;
     this._activeHasExternalTopology = Boolean(poseMeta.ligandTopology?.atoms?.length);
+    this._activePoseMeta = {
+      runId: poseMeta.runId ?? 0,
+      poseId: poseMeta.poseId ?? 0,
+      scoreKcal,
+      ligandId: poseMeta.ligandId ?? null,
+      ligandTopology: poseMeta.ligandTopology ?? null,
+      isRedock: Boolean(poseMeta.isRedock),
+      showCrystalReference: poseMeta.showCrystalReference,
+      checksumOk: poseMeta.checksumOk ?? true,
+      staticPose: Boolean(poseMeta.staticPose),
+    };
     this.poseInfo = {
       runId: poseMeta.runId ?? 0,
       poseId: poseMeta.poseId ?? 0,
@@ -5004,7 +5445,8 @@ export class StudioEngine {
    * + latest-wins coalescing so rapid 30 Hz pose streams never overlap `setScene`.
    */
   updateLigandPose(coordsFloat32Array, scoreKcal, poseMeta = {}) {
-    this._pendingPose = { coords: coordsFloat32Array, scoreKcal, poseMeta };
+    const opEpoch = ++this._poseOpEpoch;
+    this._pendingPose = { coords: coordsFloat32Array, scoreKcal, poseMeta: { ...poseMeta, _poseOpEpoch: opEpoch } };
     if (this._poseDrainPromise) {
       return this._poseDrainPromise;
     }
@@ -5013,6 +5455,9 @@ export class StudioEngine {
       while (this._pendingPose && !this._disposed) {
         const next = this._pendingPose;
         this._pendingPose = null;
+        if (next.poseMeta?._poseOpEpoch !== undefined && next.poseMeta._poseOpEpoch !== this._poseOpEpoch) {
+          continue;
+        }
         lastResult = await this._applyLigandPoseInternal(
           next.coords,
           next.scoreKcal,
@@ -5044,12 +5489,184 @@ export class StudioEngine {
    */
   setLigandPoseStatic(coordsFloat32Array, scoreKcal = null, meta = {}) {
     this._pendingPose = null;
+    const opEpoch = ++this._poseOpEpoch;
     return this._enqueueSceneOp(async () =>
       this._applyLigandPoseInternal(coordsFloat32Array, scoreKcal, {
         ...meta,
         staticPose: true,
+        _poseOpEpoch: opEpoch,
       })
     );
+  }
+
+  /**
+   * Clears any previously applied docked / external batch ligand pose and its pocket sticks,
+   * H-bonds, coordinates, surfaces, and cached pose metadata from the active Studio scene
+   * (`KS-91`, `KS-94`), optionally restoring the receptor's bound crystal ligand.
+   */
+  clearDockedLigandPose({ restoreCrystal = false } = {}) {
+    this._pendingPose = null;
+    const clearEpoch = ++this._poseOpEpoch;
+    // Immediately invalidate active pose references before awaiting the queue so concurrent
+    // callers / recovery never observe stale coordinates from a cleared row.
+    this.poseInfo = null;
+    this._activePoseMeta = null;
+    this._activeCenteredLigandCoords = null;
+    this._activeLigandId = null;
+    this._activeHasExternalTopology = false;
+
+    return this._enqueueSceneOp(async () => {
+      if (clearEpoch !== this._poseOpEpoch || this._disposed) {
+        return false;
+      }
+      const bundle = this.cachedBundles.get(this.complexKey);
+      const canRestoreCrystal = Boolean(restoreCrystal && bundle?.parsed?.ligandAtoms?.length > 0);
+
+      if (!bundle || !this.activeSceneGroup || this._disposed) {
+        this.poseInfo = null;
+        this._activePoseMeta = null;
+        this._activeCenteredLigandCoords = null;
+        this._activeLigandId = null;
+        this._activeHasExternalTopology = false;
+        if (bundle) {
+          if (bundle.activeLigandByElem && bundle.activeLigandByElem !== bundle.ligandByElem) {
+            disposeGeometryMap(bundle.activeLigandByElem);
+          }
+          if (bundle.hbondGeometry) {
+            if (bundle.hbondGeometry.boundsTree) bundle.hbondGeometry.boundsTree = null;
+            bundle.hbondGeometry.dispose();
+          }
+          bundle.activeLigandByElem = null;
+          bundle.activePoseAtoms = null;
+          bundle.hbondGeometry = null;
+          bundle.hbondCount = 0;
+          bundle.hbondFromPose = false;
+          bundle.activeLigandSurfaceGeo = null;
+          bundle.suppressCrystalLigand = !canRestoreCrystal;
+          bundle.hasCrystalReference = false;
+          bundle.showCrystalReference = false;
+          bundle.activePocketKeySig = '';
+          bundle.builtOverridesSig = '';
+        }
+        return false;
+      }
+
+      const prevLigandByElem = bundle.activeLigandByElem;
+      const prevHBondGeo = bundle.hbondGeometry;
+      const prevPocketByElem = bundle.pocketByElem;
+      const prevLigGroup = this.activeLigandGroup;
+
+      if (prevLigGroup) {
+        this.activeSceneGroup.remove(prevLigGroup);
+        prevLigGroup.traverse((o) => {
+          if (o.isMesh && o.material) {
+            if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+            else o.material.dispose();
+          }
+        });
+        this.activeLigandGroup = null;
+      }
+
+      const stalePocketMeshes = this.activeSceneGroup.children.filter(
+        (c) => c?.userData?.kiteComponent === 'pocket' || c?.userData?.kiteComponent === 'pocketSticks'
+      );
+      for (const oldMesh of stalePocketMeshes) {
+        this.activeSceneGroup.remove(oldMesh);
+        if (oldMesh.material) {
+          if (Array.isArray(oldMesh.material)) oldMesh.material.forEach((m) => m.dispose());
+          else oldMesh.material.dispose();
+        }
+      }
+
+      // Evict pose-specific ligand surfaces from cache so cleared pose meshes can never resurface.
+      if (bundle.ligandSurfaceCache instanceof Map) {
+        for (const [k, geo] of [...bundle.ligandSurfaceCache.entries()]) {
+          if (!String(k).includes('|crystal|')) {
+            bundle.ligandSurfaceCache.delete(k);
+            if (geo) {
+              if (geo.boundsTree) geo.boundsTree = null;
+              geo.dispose?.();
+            }
+          }
+        }
+      }
+
+      bundle.activeLigandByElem = null;
+      bundle.activePoseAtoms = null;
+      bundle.activeLigandSurfaceGeo = null;
+      bundle.suppressCrystalLigand = !canRestoreCrystal;
+      bundle.hbondGeometry = null;
+      bundle.hbondCount = 0;
+      bundle.hbondFromPose = false;
+      bundle.hasCrystalReference = false;
+      bundle.showCrystalReference = false;
+      bundle.pocketByElem = new Map();
+      bundle.pocketResidueCount = 0;
+      bundle.activePocketKeySig = '';
+      bundle.builtOverridesSig = '';
+      this._activeCenteredLigandCoords = null;
+      this._activeLigandId = null;
+      this._activeHasExternalTopology = false;
+      this._activePoseMeta = null;
+      this.poseInfo = null;
+
+      if (canRestoreCrystal) {
+        this._syncBundleResidueOverrides(bundle, this.sceneAppearance);
+        await this._ensureLigandGeometryForAppearance(bundle, this.sceneAppearance);
+        if (this.sceneAppearance?.components?.pocket?.visible) {
+          const nextPocketMeshes = await this._collectComponentMeshes(
+            bundle,
+            this.sceneAppearance,
+            new Set(['pocket'])
+          );
+          for (const pm of nextPocketMeshes) {
+            this.activeSceneGroup.add(pm);
+          }
+        }
+      }
+
+      const nextLigGroup = this._buildLigandGroup(bundle, this.sceneAppearance, {
+        includeLigand: canRestoreCrystal,
+        includeCrystalLigand: false,
+        includeHbonds: canRestoreCrystal,
+      });
+      this.activeLigandGroup = nextLigGroup;
+      if (nextLigGroup.children.length > 0) {
+        this.activeSceneGroup.add(nextLigGroup);
+      }
+
+      this.triangles = countSceneTriangles(this.activeSceneGroup);
+      this.complete = false;
+      this.oidnComplete = false;
+      this.oidnProgress = 0;
+      this.latestSamples = null;
+      this.renderCompletedMs = null;
+
+      try {
+        if (this.triangles > 0) {
+          if (this.renderBackend === 'webgl2') {
+            this._renderWebGLNow();
+          } else {
+            await this.pathTracer.setScene(this.scene, this.camera);
+          }
+        }
+      } finally {
+        if (prevLigandByElem && prevLigandByElem !== bundle.ligandByElem && prevLigandByElem !== bundle.activeLigandByElem) {
+          disposeGeometryMap(prevLigandByElem);
+        }
+        if (prevPocketByElem && prevPocketByElem !== bundle.pocketByElem) {
+          disposeGeometryMap(prevPocketByElem);
+        }
+        if (prevHBondGeo && prevHBondGeo !== bundle.hbondGeometry) {
+          if (prevHBondGeo.boundsTree) prevHBondGeo.boundsTree = null;
+          prevHBondGeo.dispose();
+        }
+      }
+      this._renderStudioOverlayLabels();
+      this._renderStudioFogOverlay();
+      this._emitUpdate();
+      return true;
+    });
   }
 
   async setShowCrystalReference(visible) {
@@ -5115,7 +5732,7 @@ export class StudioEngine {
   }
 
   resize(width, height, { allowMovieOverride = false } = {}) {
-    if (!this.renderer || !this.camera || (this.renderBackend === 'webgpu' && !this.pathTracer) || this._disposed) {
+    if (!this.renderer || !this.camera || (this.renderBackend === 'webgpu' && !this.pathTracer) || this._disposed || this._deviceLost) {
       return;
     }
     if (this._fixedSize && !allowMovieOverride) return;
@@ -5147,14 +5764,21 @@ export class StudioEngine {
       this._renderWebGLNow();
     } else if (this.triangles > 0 && !this._sceneBusy && this.pathTracer.scene && this.pathTracer._cameraRayFnHandle) {
       this._ptRenderEpoch = this._cameraEpoch;
+      this.complete = false;
+      this.oidnComplete = false;
+      this.oidnProgress = 0;
+      this.latestSamples = null;
+      this.renderCompletedMs = null;
+      this.renderStartMs = performance.now();
       this.pathTracer.updateCamera();
+      this.pathTracer.reset?.();
     }
     this._renderStudioOverlayLabels();
     this._renderStudioFogOverlay();
   }
 
   exportPngDataUrl() {
-    if (!this.canvas) return null;
+    if (!this.canvas || this._deviceLost) return null;
     if (this.renderBackend === 'webgl2') {
       this._renderWebGLNow();
     } else if (this.renderBackend === 'webgpu' && this.pathTracer?.scene && this.triangles > 0) {
@@ -5555,8 +6179,14 @@ export class StudioEngine {
         totalRenderAndOidnMs: this.complete ? elapsedMs : null,
         samplesPerSecond: this.latestSamples?.samplesPerSecond ?? 0,
       },
+      deviceLost: this._deviceLost,
       deviceLostCount: this.deviceLostCount,
       lastDeviceLostReason: this.lastDeviceLostReason,
+      lastDeviceLostAt: this.lastDeviceLostAt,
+      recoveryCount: this.recoveryCount,
+      lastRecoveryMs: this.lastRecoveryMs,
+      lastRecoveredAt: this.lastRecoveredAt,
+      rendererEpoch: this._rendererEpoch,
       lastGpuError: this.lastGpuError,
       surfaceMetrics: this.surfaceMetrics,
     };
@@ -5577,7 +6207,7 @@ export class StudioEngine {
    * Pass `(null, null)` to restore normal container sizing.
    */
   setOverrideRenderSize(width, height) {
-    if (!this.renderer || !this.camera || this._disposed) return false;
+    if (!this.renderer || !this.camera || this._disposed || this._deviceLost) return false;
     if (width == null || height == null) {
       this._movieSizeOverride = null;
       const rect = this.canvas?.parentElement?.getBoundingClientRect?.() || {};
@@ -5613,15 +6243,429 @@ export class StudioEngine {
   }
 
   /**
+   * Computes a Full View camera basis centered on the active protein's 3D bounding sphere
+   * so all atoms remain inside the viewport with clean margins on top, bottom, left, and right (KS-13).
+   */
+  computeAutoFullViewBasis(bundle, { margin = 0.80, fovDeg = null, direction = null, up = null } = {}) {
+    const metrics = bundle?.stageMetrics || this._stageMetrics || { center: [0, 0, 0], radius: 24 };
+    const center = Array.isArray(metrics.center) && metrics.center.length >= 3
+      ? new THREE.Vector3(Number(metrics.center[0]) || 0, Number(metrics.center[1]) || 0, Number(metrics.center[2]) || 0)
+      : new THREE.Vector3(0, 0, 0);
+    const radius = Math.max(10.0, Number(metrics.radius) || 24.0);
+    const effMargin = Math.max(0.55, Math.min(0.92, Number(margin) || 0.80));
+    const vo = normalizeViewOptics(this.sceneAppearance?.viewOptics);
+    const effFovDeg = Math.max(15, Math.min(75, Number(fovDeg ?? vo.fovDeg ?? 36)));
+    const vHalfRad = ((effFovDeg * Math.PI) / 180) * 0.5;
+    const w = Math.max(320, this._logicalWidth || this.canvas?.clientWidth || this.canvas?.width || 960);
+    const h = Math.max(240, this._logicalHeight || this.canvas?.clientHeight || this.canvas?.height || 640);
+    const aspect = Math.max(0.4, Math.min(3.5, w / h));
+    const hHalfRad = Math.atan(Math.tan(vHalfRad) * aspect);
+    const limHalfRad = Math.min(vHalfRad, hHalfRad);
+    const dist = Math.max(radius * 1.8, radius / Math.max(0.12, Math.sin(limHalfRad) * effMargin));
+
+    const dirArr = Array.isArray(direction) && direction.length >= 3
+      ? direction
+      : this.activeBasis
+        ? [this.activeBasis.forward.x, this.activeBasis.forward.y, this.activeBasis.forward.z]
+        : [0.45, -0.15, 0.88];
+    const upArr = Array.isArray(up) && up.length >= 3
+      ? up
+      : this.activeBasis
+        ? [this.activeBasis.up.x, this.activeBasis.up.y, this.activeBasis.up.z]
+        : [0, 1, 0];
+
+    const forward = new THREE.Vector3(Number(dirArr[0]) || 0, Number(dirArr[1]) || 0, Number(dirArr[2]) || 1);
+    if (forward.lengthSq() < 1e-8) forward.set(0, 0, 1);
+    forward.normalize();
+
+    const rawUp = new THREE.Vector3(Number(upArr[0]) || 0, Number(upArr[1]) || 1, Number(upArr[2]) || 0);
+    if (rawUp.lengthSq() < 1e-8) rawUp.set(0, 1, 0);
+    rawUp.normalize();
+
+    const right = new THREE.Vector3().crossVectors(rawUp, forward);
+    if (right.lengthSq() < 1e-6) {
+      const fb = Math.abs(forward.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+      right.crossVectors(fb, forward);
+    }
+    right.normalize();
+    const orthoUp = new THREE.Vector3().crossVectors(forward, right).normalize();
+    const pos = center.clone().addScaledVector(forward, dist);
+    return { forward, right, up: orthoUp, target: center, pos, radius, dist };
+  }
+
+  /**
+   * Frames the entire loaded protein cleanly in Full View (both perspective and orthographic)
+   * without touching user manual zoom unless explicitly invoked (KS-13).
+   */
+  fitFullView({ margin = 0.80 } = {}) {
+    const bundle = this.cachedBundles.get(this.complexKey);
+    if (!bundle || !this.camera || !this.controls) return null;
+    const vo = normalizeViewOptics(this.sceneAppearance?.viewOptics);
+    const basis = this.computeAutoFullViewBasis(bundle, {
+      margin,
+      fovDeg: vo.fovDeg,
+      direction: this.activeBasis
+        ? [this.activeBasis.forward.x, this.activeBasis.forward.y, this.activeBasis.forward.z]
+        : bundle.cfg?.cameraDir,
+      up: this.activeBasis
+        ? [this.activeBasis.up.x, this.activeBasis.up.y, this.activeBasis.up.z]
+        : bundle.cfg?.cameraUp,
+    });
+    if (vo.projection === 'orthographic') {
+      const w = Math.max(320, this._logicalWidth || this.canvas?.clientWidth || 960);
+      const h = Math.max(240, this._logicalHeight || this.canvas?.clientHeight || 640);
+      const aspect = Math.max(0.4, w / h);
+      const neededScale = Math.ceil((basis.radius * 2) / (margin * Math.min(1, aspect)));
+      this.sceneAppearance = normalizeSceneAppearance({
+        ...this.sceneAppearance,
+        viewOptics: { ...vo, orthoScale: Math.max(12, Math.min(260, neededScale)) },
+      });
+    }
+    this._applyCameraToControls(basis, { fovDeg: vo.fovDeg, focusToOrigin: false });
+    this._syncCameraProjectionParams(this.sceneAppearance?.viewOptics, { env: this.activeMatSet });
+    this.activeBasis = basis;
+    if (this.activeMatSet && !this.lightsPinnedToWorld) {
+      this._updateLightTransformsForBasis(basis);
+    }
+    this._cameraEpoch += 1;
+    if (this.renderBackend === 'webgl2') {
+      this._renderWebGLNow();
+    } else {
+      this._settleWebgpuCamera();
+    }
+    this._renderStudioOverlayLabels();
+    this._renderStudioFogOverlay();
+    return this.getCameraSnapshot();
+  }
+
+  /**
+   * Focuses Studio camera onto the ligand binding pocket (centered at `[0, 0, 0]`) cleanly (KS-13).
+   */
+  focusPocketView({ radius = 14 } = {}) {
+    if (!this.camera || !this.controls) return null;
+    const vo = normalizeViewOptics(this.sceneAppearance?.viewOptics);
+    const vHalfRad = (((vo.fovDeg || 36) * Math.PI) / 180) * 0.5;
+    const pocketR = Math.max(7, Math.min(35, Number(radius) || 14));
+    const dist = Math.max(18, pocketR / Math.max(0.15, Math.sin(vHalfRad) * 0.80));
+    const dir = this.activeBasis?.forward?.clone() || new THREE.Vector3(0.45, -0.15, 0.88).normalize();
+    const up = this.activeBasis?.up?.clone() || new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(up, dir).normalize();
+    const orthoUp = new THREE.Vector3().crossVectors(dir, right).normalize();
+    const target = new THREE.Vector3(0, 0, 0);
+    const pos = target.clone().addScaledVector(dir, dist);
+    const basis = { forward: dir, right, up: orthoUp, target, pos };
+    if (vo.projection === 'orthographic') {
+      this.sceneAppearance = normalizeSceneAppearance({
+        ...this.sceneAppearance,
+        viewOptics: { ...vo, orthoScale: Math.max(14, Math.round(pocketR * 2.4)) },
+      });
+    }
+    this._applyCameraToControls(basis, { fovDeg: vo.fovDeg, focusToOrigin: true });
+    this._syncCameraProjectionParams(this.sceneAppearance?.viewOptics, { env: this.activeMatSet });
+    this.activeBasis = basis;
+    if (this.activeMatSet && !this.lightsPinnedToWorld) {
+      this._updateLightTransformsForBasis(basis);
+    }
+    this._cameraEpoch += 1;
+    if (this.renderBackend === 'webgl2') {
+      this._renderWebGLNow();
+    } else {
+      this._settleWebgpuCamera();
+    }
+    this._renderStudioOverlayLabels();
+    this._renderStudioFogOverlay();
+    return this.getCameraSnapshot();
+  }
+
+  /**
+   * Projects all heavy atoms of the active protein-ligand complex into normalized device coordinates
+   * (`[-1, +1]`) to verify camera framing and edge margins quantitatively (KS-13).
+   */
+  projectBoundsToNdc() {
+    const bundle = this.cachedBundles.get(this.complexKey);
+    if (!bundle || !this.camera) return null;
+    this.camera.updateMatrixWorld(true);
+    this.camera.updateProjectionMatrix?.();
+    const parsed = bundle.parsed || {};
+    const groups = [parsed.proteinAtoms || [], parsed.ligandAtoms || [], parsed.metalAtoms || []];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let behindCount = 0;
+    let total = 0;
+    const v = new THREE.Vector3();
+    for (const list of groups) {
+      for (const a of list) {
+        if (!Number.isFinite(a?.x) || !Number.isFinite(a?.y) || !Number.isFinite(a?.z)) continue;
+        v.set(a.x, a.y, a.z).project(this.camera);
+        total += 1;
+        if (v.z > 1 || v.z < -1) behindCount += 1;
+        if (v.x < minX) minX = v.x;
+        if (v.x > maxX) maxX = v.x;
+        if (v.y < minY) minY = v.y;
+        if (v.y > maxY) maxY = v.y;
+      }
+    }
+    if (total === 0) return null;
+    return {
+      atomCount: total,
+      behindCount,
+      minX: Number(minX.toFixed(4)),
+      maxX: Number(maxX.toFixed(4)),
+      minY: Number(minY.toFixed(4)),
+      maxY: Number(maxY.toFixed(4)),
+      leftMarginPct: Number((((minX + 1) * 0.5) * 100).toFixed(1)),
+      rightMarginPct: Number((((1 - maxX) * 0.5) * 100).toFixed(1)),
+      bottomMarginPct: Number((((minY + 1) * 0.5) * 100).toFixed(1)),
+      topMarginPct: Number((((1 - maxY) * 0.5) * 100).toFixed(1)),
+      clipped: minX < -1 || maxX > 1 || minY < -1 || maxY > 1 || behindCount > 0,
+    };
+  }
+
+  /**
+   * Returns current viewport dimensions and hardware texture limits for high-resolution PNG export (KS-23).
+   */
+  getPngExportCapabilities() {
+    const vpW = Math.max(320, Math.round(this.canvas?.width || this._logicalWidth || this.canvas?.clientWidth || 1064));
+    const vpH = Math.max(240, Math.round(this.canvas?.height || this._logicalHeight || this.canvas?.clientHeight || 868));
+    let maxTex = Number(this.gpuDiagnostics?.limits?.maxTextureDimension2D || 0);
+    if (!maxTex && this.renderBackend === 'webgl2') {
+      try {
+        const gl = this.renderer?.getContext?.();
+        maxTex = Number(gl?.getParameter?.(gl.MAX_TEXTURE_SIZE) || 4096);
+      } catch {
+        maxTex = 4096;
+      }
+    }
+    if (!maxTex || !Number.isFinite(maxTex)) maxTex = 4096;
+    return {
+      viewportWidth: vpW,
+      viewportHeight: vpH,
+      maxTextureDimension2D: Math.min(8192, maxTex),
+      renderBackend: this.renderBackend,
+      targetSamples: this.maxSamples,
+    };
+  }
+
+  /**
+   * Renders a true off-viewport high-resolution PNG directly via the active WebGPU Path Tracer + Intel OIDN
+   * (or WebGL2 PBR fallback), injecting standard PNG `pHYs` DPI metadata and always restoring the viewport (KS-23).
+   */
+  async renderHighResPng({
+    presetId = 'fhd',
+    width = null,
+    height = null,
+    dpi = 300,
+    background = 'current',
+    samples = null,
+    onProgress = null,
+    signal = null,
+    timeoutMs = 240000,
+  } = {}) {
+    if (this._disposed || !this.canvas) {
+      throw new Error('StudioEngine is not initialized');
+    }
+    if (signal?.aborted) {
+      throw new Error('High-resolution PNG render cancelled');
+    }
+
+    // KS-43: Automatically recover from a prior WebGPU device loss before attempting high-res export.
+    if (this._deviceLost) {
+      onProgress?.({
+        stage: 'Recovering WebGPU device…',
+        percent: 2,
+        width: width || 0,
+        height: height || 0,
+      });
+      await this.recoverDevice({ reason: 'high_res_png_export' });
+      if (signal?.aborted) {
+        throw new Error('High-resolution PNG render cancelled');
+      }
+      if (this._deviceLost) {
+        throw new Error(
+          `WebGPU device recovery failed (${this.lastDeviceLostReason || 'device lost'})`
+        );
+      }
+    }
+
+    const caps = this.getPngExportCapabilities();
+    const plan = resolveStudioPngExportPlan({
+      presetId: width && height ? 'custom' : presetId,
+      viewportWidth: caps.viewportWidth,
+      viewportHeight: caps.viewportHeight,
+      customWidth: width,
+      customHeight: height,
+      dpi,
+      background,
+      maxTextureDimension2D: caps.maxTextureDimension2D,
+    });
+    if (!plan.valid) {
+      throw new Error(plan.error || `Unsupported PNG resolution ${plan.width}×${plan.height}`);
+    }
+
+    const t0 = performance.now();
+    const prevAppearance = this.sceneAppearance ? JSON.parse(JSON.stringify(this.sceneAppearance)) : null;
+    const prevTransparent = this.transparentBackground;
+    const prevMaxSamples = this.maxSamples;
+    const needsResize =
+      plan.width !== (this.canvas.width || caps.viewportWidth) ||
+      plan.height !== (this.canvas.height || caps.viewportHeight);
+    const wantsBgOverride =
+      plan.background === 'white' || plan.background === 'transparent';
+    const prevBg = this.sceneAppearance?.background || 'white';
+    const bgChanged =
+      wantsBgOverride &&
+      ((plan.background === 'transparent' && !this.transparentBackground) ||
+        (plan.background === 'white' && (this.transparentBackground || prevBg !== 'white')));
+
+    let progressTimer = null;
+    try {
+      onProgress?.({
+        stage: `Preparing ${plan.width}×${plan.height} render…`,
+        percent: 5,
+        width: plan.width,
+        height: plan.height,
+      });
+
+      if (bgChanged && prevAppearance) {
+        const nextApp = {
+          ...prevAppearance,
+          background: plan.background === 'transparent' ? 'transparent' : 'white',
+        };
+        if (plan.background === 'white') nextApp.backgroundHex = '#ffffff';
+        await this.setSceneAppearance(nextApp, { resetCamera: false });
+      }
+
+      if (Number.isFinite(samples) && Number(samples) >= 4 && this.renderBackend === 'webgpu') {
+        this.maxSamples = Math.max(4, Math.min(512, Math.round(Number(samples))));
+        if (this.pathTracer) this.pathTracer.maxSamples = this.maxSamples;
+      }
+
+      if (needsResize) {
+        const ok = this.setOverrideRenderSize(plan.width, plan.height);
+        if (!ok) {
+          throw new Error(`Failed to allocate ${plan.width}×${plan.height} Studio render target`);
+        }
+      } else if (this.renderBackend === 'webgpu' && this.maxSamples !== prevMaxSamples && this.pathTracer) {
+        this.complete = false;
+        this.oidnComplete = false;
+        this.oidnProgress = 0;
+        this.latestSamples = null;
+        this.renderCompletedMs = null;
+        this.renderStartMs = performance.now();
+        this.pathTracer.reset?.();
+      } else if (this.renderBackend === 'webgpu' && (!this.complete || (this.denoiser && !this.oidnComplete))) {
+        // Wait for current viewport render to finish converging + denoising
+      }
+
+      if (signal?.aborted) {
+        throw new Error('High-resolution PNG render cancelled');
+      }
+      if (this._deviceLost) {
+        throw new Error(`WebGPU device lost (${this.lastDeviceLostReason || 'device lost'})`);
+      }
+
+      if (this.renderBackend === 'webgpu') {
+        progressTimer = setInterval(() => {
+          const avg = Number(this.latestSamples?.avg ?? 0);
+          const tgt = Math.max(1, Number(this.maxSamples || 64));
+          const sampleFrac = Math.min(1, avg / tgt);
+          let pct = 10 + Math.round(sampleFrac * 70);
+          let stage = `Path tracing ${plan.width}×${plan.height} (${avg.toFixed(0)}/${tgt} spp)…`;
+          if (this.complete && this.denoiser && !this.oidnComplete) {
+            pct = 82 + Math.round(Math.min(1, Number(this.oidnProgress || 0)) * 14);
+            stage = `Intel OIDN denoising ${plan.width}×${plan.height} (${Math.round((this.oidnProgress || 0) * 100)}%)…`;
+          }
+          onProgress?.({ stage, percent: Math.min(96, pct), width: plan.width, height: plan.height });
+        }, 120);
+
+        await this.waitForRenderComplete({
+          timeoutMs,
+          signal,
+          cancelMessage: 'High-resolution PNG render cancelled',
+        });
+      } else {
+        this._renderWebGLNow();
+      }
+
+      if (signal?.aborted) {
+        throw new Error('High-resolution PNG render cancelled');
+      }
+      if (this._deviceLost) {
+        throw new Error(`WebGPU device lost before PNG encode (${this.lastDeviceLostReason || 'device lost'})`);
+      }
+
+      onProgress?.({
+        stage: `Encoding ${plan.width}×${plan.height} PNG…`,
+        percent: 97,
+        width: plan.width,
+        height: plan.height,
+      });
+
+      const dataUrl = this.exportPngDataUrl();
+      if (!dataUrl) {
+        throw new Error('Studio canvas returned empty PNG image');
+      }
+      let pngBytes = decodePngDataUrl(dataUrl);
+      if (plan.dpi > 0) {
+        pngBytes = injectPngPhysDpi(pngBytes, plan.dpi);
+      }
+      const meta = inspectPngMetadata(pngBytes);
+      if (meta.width !== plan.width || meta.height !== plan.height) {
+        throw new Error(
+          `PNG output dimensions (${meta.width}×${meta.height}) did not match requested ${plan.width}×${plan.height}`
+        );
+      }
+
+      return {
+        bytes: pngBytes,
+        width: meta.width,
+        height: meta.height,
+        dpi: meta.dpiX ?? plan.dpi,
+        plan,
+        renderMs: Math.round(performance.now() - t0),
+        backend: this.renderBackend,
+      };
+    } finally {
+      if (progressTimer) {
+        clearInterval(progressTimer);
+        progressTimer = null;
+      }
+      if (this.maxSamples !== prevMaxSamples) {
+        this.maxSamples = prevMaxSamples;
+        if (this.pathTracer) this.pathTracer.maxSamples = prevMaxSamples;
+      }
+      if (needsResize && !this._deviceLost && !this._disposed) {
+        this.setOverrideRenderSize(null, null);
+      }
+      if (bgChanged && prevAppearance && !this._deviceLost && !this._disposed) {
+        this.transparentBackground = prevTransparent;
+        try {
+          await this.setSceneAppearance(prevAppearance, { resetCamera: false });
+        } catch {
+          // Best-effort restore
+        }
+      }
+    }
+  }
+
+  /**
    * Resolves when the active frame has completed path tracing + Intel OIDN denoising
    * (or immediately for synchronous WebGL2 PBR fallback).
+   * Immediately rejects if the WebGPU device is lost so callers never hang (KS-43).
    */
-  waitForRenderComplete({ timeoutMs = 120000, signal = null } = {}) {
+  waitForRenderComplete({ timeoutMs = 120000, signal = null, cancelMessage = 'MD movie rendering cancelled' } = {}) {
     if (this._disposed) {
       return Promise.reject(new Error('StudioEngine disposed'));
     }
+    if (this._deviceLost) {
+      return Promise.reject(
+        new Error(`WebGPU device lost (${this.lastDeviceLostReason || 'device lost'})`)
+      );
+    }
     if (signal?.aborted) {
-      return Promise.reject(new Error('MD movie rendering cancelled'));
+      return Promise.reject(new Error(cancelMessage));
     }
     if (this.renderBackend === 'webgl2') {
       if (this.activeSceneGroup) this._renderWebGLNow();
@@ -5639,22 +6683,32 @@ export class StudioEngine {
       const started = performance.now();
       let settled = false;
       let timer = null;
+      const failOnDeviceLoss = (err) => finish(reject, err);
       const finish = (fn, val) => {
         if (settled) return;
         settled = true;
         if (timer) clearInterval(timer);
         if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+        this._activeRenderWaiters.delete(failOnDeviceLoss);
         fn(val);
       };
-      const onAbort = () => finish(reject, new Error('MD movie rendering cancelled'));
+      const onAbort = () => finish(reject, new Error(cancelMessage));
+      this._activeRenderWaiters.add(failOnDeviceLoss);
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
       timer = setInterval(() => {
         if (this._disposed) {
           finish(reject, new Error('StudioEngine disposed'));
           return;
         }
+        if (this._deviceLost) {
+          finish(
+            reject,
+            new Error(`WebGPU device lost (${this.lastDeviceLostReason || 'device lost'})`)
+          );
+          return;
+        }
         if (signal?.aborted) {
-          finish(reject, new Error('MD movie rendering cancelled'));
+          finish(reject, new Error(cancelMessage));
           return;
         }
         if (isDone()) {
@@ -5694,6 +6748,12 @@ export class StudioEngine {
 
   dispose() {
     this._disposed = true;
+    this._rendererEpoch += 1;
+    this._rejectActiveRenderWaiters(new Error('StudioEngine disposed'));
+    const liveDevice = this.renderer?.backend?.device;
+    if (liveDevice) {
+      this._expectedDeviceDestroys.add(liveDevice);
+    }
     this._pendingPose = null;
     this._pendingAppearance = null;
     this._levelAnim = null;
@@ -5763,10 +6823,15 @@ export class StudioEngine {
     this._pmremGenerator?.dispose?.();
     this._pmremGenerator = null;
     this.pathTracer?.dispose();
+    this.pathTracer = null;
     this.denoiser?.dispose();
-    if (this.renderBackend === 'webgl2') {
+    this.denoiser = null;
+    try {
       this.renderer?.dispose?.();
+    } catch {
+      // Ignore renderer teardown errors
     }
+    this.renderer = null;
     if (this.controls) {
       this.controls.removeEventListener?.('change', this._onControlsChange);
       this.controls.dispose();

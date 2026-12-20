@@ -7,12 +7,15 @@ import { MeshBuilder } from 'molstar/lib/mol-geo/geometry/mesh/mesh-builder.js';
 import { Shape, ShapeGroup } from 'molstar/lib/mol-model/shape.js';
 import {
   CHAIN_PALETTE_COLORS,
+  KITE_MOLSTAR_SHAPE_TRANSFORMS,
   MOLSTAR_LIGHT_BG_HEX,
   MolstarViewer,
   buildMolstarClipProps,
+  classifyMolstarClickInteraction,
   createMolstarViewer,
   extractPocketResidueKeysNearCoords,
   isPointKeptByViewSlice,
+  selectResiduesInScreenRect,
 } from '../src/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -44,6 +47,7 @@ for (const method of [
   'focusAtoms',
   'focusContactPair',
   'focusLigand',
+  'resetCamera',
   'setMeasurementMode',
   'setCallbacks',
   'setMeasurements',
@@ -243,7 +247,7 @@ assert.equal(surfSpecVdw.typeParams.quality, 'custom');
 assert.equal(surfSpecVdw.typeParams.resolution, 0.35);
 assert.equal(surfSpecVdw.typeParams.probePositions, 64);
 assert.equal(surfSpecVdw.typeParams.probeRadius, 0.0);
-assert.equal(surfSpecVdw.typeParams.smoothColors.name, 'on');
+assert.equal(surfSpecVdw.typeParams.smoothColors.name, 'off');
 assert.equal(surfSpecVdw.color, 'hydrophobicity');
 await viewer.applySceneAppearance({
   surfaceMode: 'ses',
@@ -256,7 +260,14 @@ const surfSpecSes = viewer._buildMolecularSurfaceSpec(viewer._sceneAppearance.co
 assert.equal(surfSpecSes.typeParams.probeRadius, 1.5);
 assert.equal(surfSpecSes.typeParams.resolution, 0.22);
 assert.equal(surfSpecSes.typeParams.probePositions, 90);
+assert.equal(surfSpecSes.typeParams.smoothColors.name, 'off');
 assert.equal(surfSpecSes.color, 'chain-id');
+const surfSpecPlddt = viewer._buildMolecularSurfaceSpec(
+  { ...viewer._sceneAppearance.components.surface, colorMode: 'plddt' },
+  { asymId: 'auth' }
+);
+assert.equal(surfSpecPlddt.color, 'kite-plddt');
+assert.equal(surfSpecPlddt.typeParams.smoothColors.name, 'off');
 await viewer.applySceneAppearance({ surfaceQuality: 'fast', surfaceSmoothness: 0 });
 const surfSpecFast = viewer._buildMolecularSurfaceSpec(viewer._sceneAppearance.components.surface, { asymId: 'auth' });
 assert.equal(surfSpecFast.typeParams.resolution, 0.5);
@@ -726,6 +737,304 @@ assert.equal(
   assert.equal(vApo._dockedPocketKeys.length, 0);
   vApo.plugin = null;
   vApo.dispose();
+}
+
+// KS-12 regression: Execute EVERY custom Mol* ShapeTransform (getShape) with real geometry
+// to guarantee zero ReferenceError (e.g. stray `meshes` / `groupIdx` / `includePt`) and non-empty meshes.
+{
+  async function evalShapeTransform(transform, params) {
+    const task = transform.definition.apply({ params });
+    const providerObj = await task.run();
+    const provider = providerObj?.data;
+    assert.ok(provider && typeof provider.getShape === 'function', `${transform.id} must return a Shape.Provider`);
+    const shape = provider.getShape(null, provider.data, {}, undefined);
+    assert.ok(shape && shape.geometry, `${transform.id} getShape() must produce geometry`);
+    return shape;
+  }
+
+  const dockedShape = await evalShapeTransform(KITE_MOLSTAR_SHAPE_TRANSFORMS.dockedPose, {
+    coords: [0, 0, 0, 1.4, 0, 0, 2.8, 0.5, 0],
+    atoms: [
+      { name: 'C1', resName: 'STI', elem: 'C', chain: 'L', resSeq: 1 },
+      { name: 'N1', resName: 'STI', elem: 'N', chain: 'L', resSeq: 1 },
+      { name: 'O1', resName: 'STI', elem: 'O', chain: 'L', resSeq: 1 },
+    ],
+    bonds: [[0, 1], [1, 2]],
+    polarReceptorAtoms: [{ x: 2.8, y: 3.3, z: 0 }],
+    showLigand: true,
+    showHbonds: true,
+    hideLigandAtomsForSurface: false,
+    ligandStyle: 'ball-and-stick',
+    ligandColorMode: 'cpk',
+    ligandCarbonColor: 0x10b981,
+    hbondColor: 0x0284c7,
+    crystalRmsd: 0.88,
+  });
+  assert.ok(dockedShape.geometry.triangleCount > 0, 'dockedPose shape must build non-empty ligand triangles');
+
+  const crystalRefShape = await evalShapeTransform(KITE_MOLSTAR_SHAPE_TRANSFORMS.crystalRef, {
+    coords: [0, 0, 0, 1.5, 0, 0],
+    atoms: [
+      { name: 'C1', resName: 'STI', elem: 'C', chain: 'A', resSeq: 600 },
+      { name: 'C2', resName: 'STI', elem: 'C', chain: 'A', resSeq: 600 },
+    ],
+    bonds: [[0, 1]],
+    showCrystalLigand: true,
+    crystalLigandStyle: 'sticks',
+    colorMode: 'uniform',
+    carbonColor: 0xd97706,
+  });
+  assert.ok(crystalRefShape.geometry.triangleCount > 0, 'crystalRef shape must build non-empty reference ligand triangles');
+
+  const gridWireShape = await evalShapeTransform(KITE_MOLSTAR_SHAPE_TRANSFORMS.gridBoxWireframe, {
+    center: [14.9, 16.8, 17.2],
+    size: [23.9, 21.6, 16.8],
+  });
+  assert.ok(gridWireShape.geometry.triangleCount > 0, 'gridBoxWireframe shape must build non-empty box edges');
+
+  const gridFacesShape = await evalShapeTransform(KITE_MOLSTAR_SHAPE_TRANSFORMS.gridBoxFaces, {
+    center: [14.9, 16.8, 17.2],
+    size: [23.9, 21.6, 16.8],
+  });
+  assert.ok(gridFacesShape.geometry.triangleCount >= 12, 'gridBoxFaces shape must build 12 box face triangles');
+
+  const measureShape = await evalShapeTransform(KITE_MOLSTAR_SHAPE_TRANSFORMS.measurements, {
+    measurements: [
+      {
+        measurement_id: 'm1',
+        kind: 'distance',
+        value: 3.1,
+        label: '3.10 Å',
+        atoms: [
+          { coords: [0, 0, 0] },
+          { coords: [3.1, 0, 0] },
+        ],
+      },
+    ],
+  });
+  assert.ok(measureShape.geometry.triangleCount > 0, 'measurements shape must build non-empty geometry');
+
+  const discoveryShape = await evalShapeTransform(KITE_MOLSTAR_SHAPE_TRANSFORMS.discoveryOverlay, {
+    label: 'Density Surface',
+    spheres: [{ coords: [1, 2, 3], radius: 0.5, color: 0xdc2626, label: 'Peak' }],
+    cylinders: [{ a: [0, 0, 0], b: [1, 0, 0], radius: 0.1, color: 0x10b981, label: 'Torsion' }],
+    meshes: [{ vertices: [0, 0, 0, 1, 0, 0, 0, 1, 0], indices: [0, 1, 2], color: 0x2563eb, label: '2Fo-Fc' }],
+  });
+  assert.ok(discoveryShape.geometry.triangleCount > 0, 'discoveryOverlay shape must build spheres, cylinders, and meshes');
+
+  const densityWireShape = await evalShapeTransform(KITE_MOLSTAR_SHAPE_TRANSFORMS.densityWireframe, {
+    label: 'Wireframe',
+    layers: [{ edge_coords: [0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0], color_hex: 0x2563eb }],
+  });
+  assert.ok(densityWireShape.geometry.lineCount > 0, 'densityWireframe shape must build wireframe edges');
+
+  const ligSurfShape = await evalShapeTransform(KITE_MOLSTAR_SHAPE_TRANSFORMS.ligandSurface, {
+    positions: [0, 0, 0, 1, 0, 0, 0, 1, 0],
+    normals: [0, 0, 1, 0, 0, 1, 0, 0, 1],
+    indices: [0, 1, 2],
+    polarity: [0.5, 0.5, 0.5],
+    centroid: [10, 10, 10],
+    colorMode: 'polarity',
+    uniformColor: 0x10b981,
+  });
+  assert.ok(ligSurfShape.geometry.triangleCount > 0, 'ligandSurface shape must build surface mesh triangles');
+}
+
+// 8. Verify ChimeraX/PyMOL ergonomic 3D click classifier (no single-click focus, double-click focus, Ctrl+Click select, right-click menu)
+{
+  const resInfo = { source: 'receptor', chain: 'A', resSeq: 315, resName: 'THR', atomName: 'OG1', coords: [1, 2, 3] };
+  const ligInfo = { source: 'ligand', chain: 'B', resSeq: 1, resName: 'STI', atomName: 'N1', coords: [4, 5, 6] };
+  const metalInfo = { source: 'metal', chain: 'A', resSeq: 400, resName: 'ZN', atomName: 'ZN', coords: [7, 8, 9] };
+
+  // Plain single Left-Click on residue NEVER focuses and NEVER selects (passive inspect only)
+  const c1 = classifyMolstarClickInteraction({
+    button: 1,
+    modifiers: {},
+    info: resInfo,
+    measurementMode: 'off',
+    nowMs: 1000,
+    lastPrimaryClick: null,
+    clickPos: { x: 200, y: 150 },
+  });
+  assert.equal(c1.action, 'inspect', 'single plain click must not focus or select');
+  assert.ok(c1.nextLastPrimaryClick, 'first plain click records candidate for double-click');
+
+  // Second plain Left-Click on same residue within 340 ms & 10 px focuses residue!
+  const c2 = classifyMolstarClickInteraction({
+    button: 1,
+    modifiers: {},
+    info: resInfo,
+    measurementMode: 'off',
+    nowMs: 1220,
+    lastPrimaryClick: c1.nextLastPrimaryClick,
+    clickPos: { x: 203, y: 152 },
+  });
+  assert.equal(c2.action, 'focus-residue', 'double-click on residue must focus residue');
+  assert.equal(c2.nextLastPrimaryClick, null);
+
+  // Slow second click (> 340 ms) is NOT a double-click
+  const cSlow = classifyMolstarClickInteraction({
+    button: 1,
+    modifiers: {},
+    info: resInfo,
+    measurementMode: 'off',
+    nowMs: 1600,
+    lastPrimaryClick: c1.nextLastPrimaryClick,
+    clickPos: { x: 200, y: 150 },
+  });
+  assert.equal(cSlow.action, 'inspect', 'slow second click must not focus');
+
+  // Double-click on ligand -> focus-ligand; on metal -> focus-atom; on empty space -> reset-camera
+  const l1 = classifyMolstarClickInteraction({ button: 1, info: ligInfo, nowMs: 2000, clickPos: { x: 10, y: 10 } });
+  const l2 = classifyMolstarClickInteraction({ button: 1, info: ligInfo, nowMs: 2180, lastPrimaryClick: l1.nextLastPrimaryClick, clickPos: { x: 11, y: 11 } });
+  assert.equal(l2.action, 'focus-ligand');
+
+  const m1 = classifyMolstarClickInteraction({ button: 1, info: metalInfo, nowMs: 2500, clickPos: { x: 10, y: 10 } });
+  const m2 = classifyMolstarClickInteraction({ button: 1, info: metalInfo, nowMs: 2650, lastPrimaryClick: m1.nextLastPrimaryClick, clickPos: { x: 10, y: 10 } });
+  assert.equal(m2.action, 'focus-atom');
+
+  const e1 = classifyMolstarClickInteraction({ button: 1, info: null, nowMs: 3000, clickPos: { x: 50, y: 50 } });
+  assert.equal(e1.action, 'ignore', 'single click on empty space must not reset camera');
+  const e2 = classifyMolstarClickInteraction({ button: 1, info: null, nowMs: 3180, lastPrimaryClick: e1.nextLastPrimaryClick, clickPos: { x: 52, y: 51 } });
+  assert.equal(e2.action, 'reset-camera', 'double-click on empty space resets camera to full complex');
+
+  // Ctrl+Left-Click marks/toggles ANY entity (residue, ligand, crystal-ligand, metal) without moving camera; empty clears selection
+  const ctrlRes = classifyMolstarClickInteraction({
+    button: 1,
+    modifiers: { control: true },
+    info: resInfo,
+    nowMs: 4000,
+    clickPos: { x: 100, y: 100 },
+  });
+  assert.equal(ctrlRes.action, 'select-residue');
+  assert.equal(ctrlRes.modifiers.ctrl, true);
+
+  const ctrlLig = classifyMolstarClickInteraction({
+    button: 1,
+    modifiers: { control: true },
+    info: ligInfo,
+    nowMs: 4050,
+    clickPos: { x: 110, y: 110 },
+  });
+  assert.equal(ctrlLig.action, 'select-residue', 'Ctrl+Click on ligand must select ligand');
+
+  const ctrlCrystalLig = classifyMolstarClickInteraction({
+    button: 1,
+    modifiers: { control: true },
+    info: { ...ligInfo, source: 'crystal-ligand' },
+    nowMs: 4060,
+    clickPos: { x: 112, y: 112 },
+  });
+  assert.equal(ctrlCrystalLig.action, 'select-residue', 'Ctrl+Click on crystal reference ligand must select');
+
+  const ctrlMetal = classifyMolstarClickInteraction({
+    button: 1,
+    modifiers: { control: true },
+    info: metalInfo,
+    nowMs: 4070,
+    clickPos: { x: 115, y: 115 },
+  });
+  assert.equal(ctrlMetal.action, 'select-residue', 'Ctrl+Click on metal/ion must select');
+
+  const ctrlEmpty = classifyMolstarClickInteraction({
+    button: 1,
+    modifiers: { control: true },
+    info: null,
+    nowMs: 4100,
+    clickPos: { x: 100, y: 100 },
+  });
+  assert.equal(ctrlEmpty.action, 'clear-selection');
+
+  // Shift+Left-Click on residue, ligand, or metal selects without moving camera
+  const shiftRes = classifyMolstarClickInteraction({
+    button: 1,
+    modifiers: { shift: true },
+    info: resInfo,
+    nowMs: 4200,
+    clickPos: { x: 100, y: 100 },
+  });
+  assert.equal(shiftRes.action, 'select-residue');
+  assert.equal(shiftRes.modifiers.shift, true);
+
+  const shiftLig = classifyMolstarClickInteraction({
+    button: 1,
+    modifiers: { shift: true },
+    info: ligInfo,
+    nowMs: 4220,
+    clickPos: { x: 110, y: 110 },
+  });
+  assert.equal(shiftLig.action, 'select-residue', 'Shift+Click on ligand must select ligand');
+
+  // Measurement mode picks atoms on primary click without focusing or selecting
+  const measPick = classifyMolstarClickInteraction({
+    button: 1,
+    modifiers: {},
+    info: resInfo,
+    measurementMode: 'distance',
+    nowMs: 5000,
+    clickPos: { x: 100, y: 100 },
+  });
+  assert.equal(measPick.action, 'pick-atom');
+
+  // Stationary Right-Click opens quick context menu
+  const rClick = classifyMolstarClickInteraction({
+    button: 2,
+    modifiers: {},
+    info: resInfo,
+    nowMs: 6000,
+    clickPos: { x: 300, y: 200 },
+  });
+  assert.equal(rClick.action, 'context-menu');
+}
+
+// 9. Verify Shift+Drag 2D marquee rectangle bulk selection (replace, add, subtract, reversed corners, dedup)
+{
+  const pts = [
+    { key: 'A:315', px: 100, py: 100 },
+    { key: 'A:315', px: 105, py: 102 }, // second heavy atom of same residue -> must dedup
+    { key: 'A:318', px: 140, py: 130 },
+    { key: 'A:381', px: 260, py: 220 },
+    { key: 'A:400', px: 420, py: 380 },
+  ];
+
+  // Shift+Drag replace (even dragging bottom-right -> top-left!)
+  const rep = selectResiduesInScreenRect(pts, { x0: 160, y0: 150, x1: 90, y1: 90 }, { existingKeys: ['A:400'], mode: 'replace' });
+  assert.deepEqual(rep.boxedKeys, ['A:315', 'A:318']);
+  assert.deepEqual(rep.nextSelectedKeys, ['A:315', 'A:318']);
+
+  // Ctrl+Shift+Drag adds to existing selection without duplicates
+  const added = selectResiduesInScreenRect(pts, { x0: 130, y0: 120, x1: 270, y1: 230 }, { existingKeys: ['A:315', 'A:318'], mode: 'add' });
+  assert.deepEqual(added.boxedKeys, ['A:318', 'A:381']);
+  assert.deepEqual(added.nextSelectedKeys, ['A:315', 'A:318', 'A:381']);
+
+  // Alt+Shift+Drag subtracts boxed residues from existing selection
+  const sub = selectResiduesInScreenRect(pts, { x0: 95, y0: 95, x1: 150, y1: 140 }, { existingKeys: ['A:315', 'A:318', 'A:381'], mode: 'subtract' });
+  assert.deepEqual(sub.boxedKeys, ['A:315', 'A:318']);
+  assert.deepEqual(sub.nextSelectedKeys, ['A:381']);
+
+  // Empty marquee box replaces with empty selection
+  const empty = selectResiduesInScreenRect(pts, { x0: 0, y0: 0, x1: 20, y1: 20 }, { existingKeys: ['A:315'], mode: 'replace' });
+  assert.deepEqual(empty.nextSelectedKeys, []);
+
+  // Mixed entity marquee box: polymer residues + ligand + metal ion in the same screen rectangle
+  const mixedPts = [
+    { key: 'A:315', px: 100, py: 100, kind: 'receptor' },
+    { key: 'A:600', px: 120, py: 115, kind: 'ligand' },
+    { key: 'A:600', px: 126, py: 118, kind: 'ligand' }, // multiple ligand heavy atoms dedup cleanly
+    { key: 'A:301', px: 135, py: 125, kind: 'metal' },
+    { key: 'A:400', px: 420, py: 380, kind: 'receptor' },
+  ];
+  const mixedRes = selectResiduesInScreenRect(mixedPts, { x0: 90, y0: 90, x1: 150, y1: 150 }, { mode: 'replace' });
+  assert.deepEqual(mixedRes.boxedKeys, ['A:315', 'A:600', 'A:301']);
+  assert.deepEqual(mixedRes.boxedCounts, { total: 3, receptor: 1, ligand: 1, metal: 1 });
+
+  // Subtracting ligand & metal from mixed selection keeps remaining residue
+  const mixedSub = selectResiduesInScreenRect(
+    mixedPts,
+    { x0: 115, y0: 110, x1: 145, y1: 135 },
+    { existingKeys: mixedRes.nextSelectedKeys, mode: 'subtract' }
+  );
+  assert.deepEqual(mixedSub.nextSelectedKeys, ['A:315']);
 }
 
 console.log(`PASS @kite-studio/viewer-molstar contract & MIT license check (molstar@${molstarPkg.version})`);

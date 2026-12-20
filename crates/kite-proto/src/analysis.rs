@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::discovery::LigandTargetMode;
+
 fn default_surface_probe() -> f32 {
     1.4
 }
@@ -81,6 +83,8 @@ pub struct MolecularSurfaceRequest {
     pub centered_ligand_coords: Option<Vec<[f32; 3]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ligand_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_target_mode: Option<LigandTargetMode>,
     #[serde(default = "default_surface_smooth_passes")]
     pub smooth_passes: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,6 +120,7 @@ impl Default for MolecularSurfaceRequest {
             carve_mode: SurfaceCarveMode::None,
             centered_ligand_coords: None,
             ligand_id: None,
+            ligand_target_mode: None,
             smooth_passes: default_surface_smooth_passes(),
             slice_mode: None,
             slice_normal: None,

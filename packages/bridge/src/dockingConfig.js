@@ -165,8 +165,11 @@ export const MdTrajectoryPolicy = Object.freeze({
 
 export const ReproducibilityGrade = Object.freeze({
   ExactDeterministic: 'exact_deterministic',
+  CpuSeeded: 'cpu_seeded',
+  MixedCpuGpuSeeded: 'mixed_cpu_gpu_seeded',
   GpuStochasticSeeded: 'gpu_stochastic_seeded',
   ExternalUnpinned: 'external_unpinned',
+  UnknownDeviceSeeded: 'unknown_device_seeded',
 });
 
 export const ScoringFunction = Object.freeze({
@@ -213,6 +216,12 @@ export const FlexibleSideChainMode = Object.freeze({
   Rigid: 'rigid',
   PocketPolarAuto: 'pocket_polar_auto',
   ExplicitResidues: 'explicit_residues',
+});
+
+export const LigandCoordinateMode = Object.freeze({
+  PreserveOriginal: 'preserve_original',
+  CenterInGridBox: 'center_in_grid_box',
+  AutoCenterIfOutsideBox: 'auto_center_if_outside_box',
 });
 
 export const ExecutionProfile = Object.freeze({
@@ -313,6 +322,10 @@ export const KiteErrorCode = Object.freeze({
   CampaignEmptyTarget: 'CAMPAIGN_EMPTY_TARGET',
   CampaignApoBlindUnconfirmed: 'CAMPAIGN_APO_BLIND_UNCONFIRMED',
   CampaignUnresolvedSet: 'CAMPAIGN_UNRESOLVED_SET',
+  WorkingDirError: 'WORKING_DIR_ERROR',
+  StereoDefiningHLoss: 'STEREO_DEFINING_H_LOSS',
+  InvalidDensityInput: 'INVALID_DENSITY_INPUT',
+  DensityMapNotFound: 'DENSITY_MAP_NOT_FOUND',
 });
 
 const VALID_ERROR_CODES = new Set(Object.values(KiteErrorCode));
@@ -347,12 +360,32 @@ const SEARCH_KEYS = Object.freeze([
   'kite_ga_chemplp',
 ]);
 
+export const PROFILE_GENERATOR_NAMES = Object.freeze({
+  [KiteProfile.Hop]: Object.freeze(['kite_ga']),
+  [KiteProfile.Cruise]: Object.freeze(['qvina2', 'kite_ga']),
+  [KiteProfile.Soar]: Object.freeze(['qvina2', 'gnina', 'kite_ga']),
+  [KiteProfile.Apex]: Object.freeze(['kite3', 'qvina2', 'gnina', 'kite_ga']),
+  [KiteProfile.ApexPlus]: Object.freeze(['kite3', 'qvina2', 'gnina', 'kite_ga', 'kite2']),
+});
+
+export function enginesToSearchConfig(engines) {
+  const set = new Set(
+    (Array.isArray(engines) ? engines : []).map((e) => String(e || '').trim().toLowerCase())
+  );
+  return {
+    kite3_grid_lbfgs: set.has('kite3'),
+    qvina_mc_bfgs: set.has('qvina2') || set.has('qvina'),
+    gnina_physics_search: set.has('gnina'),
+    kite_ga_chemplp: set.has('kite_ga') || set.has('kite-ga'),
+  };
+}
+
 export const PROFILE_ENGINE_PRESETS = Object.freeze({
   [KiteProfile.Hop]: Object.freeze({
-    kite3_grid_lbfgs: true,
+    kite3_grid_lbfgs: false,
     qvina_mc_bfgs: false,
     gnina_physics_search: false,
-    kite_ga_chemplp: false,
+    kite_ga_chemplp: true,
   }),
   [KiteProfile.Cruise]: Object.freeze({
     kite3_grid_lbfgs: false,
@@ -361,9 +394,9 @@ export const PROFILE_ENGINE_PRESETS = Object.freeze({
     kite_ga_chemplp: true,
   }),
   [KiteProfile.Soar]: Object.freeze({
-    kite3_grid_lbfgs: true,
+    kite3_grid_lbfgs: false,
     qvina_mc_bfgs: true,
-    gnina_physics_search: false,
+    gnina_physics_search: true,
     kite_ga_chemplp: true,
   }),
   [KiteProfile.Apex]: Object.freeze({
@@ -379,6 +412,166 @@ export const PROFILE_ENGINE_PRESETS = Object.freeze({
     kite_ga_chemplp: true,
   }),
 });
+
+/**
+ * Returns whether the given docking pipeline accepts a user-controlled CLI `--seed` flag.
+ * AutoDock Vina 1.2.7 accepts `seed = N` (0 = random); KITE Apex `dock`, `dock-native`,
+ * and `gnina-original` CLI binaries manage their own internal seed (e.g. 20261201).
+ * @param {string} pipeline
+ */
+export function pipelineSupportsUserSeed(pipeline) {
+  return String(pipeline || '').trim().toLowerCase() === ApexPipeline.AutoDockVina;
+}
+
+/**
+ * Returns honest scientific label, unit, and tooltip for a pose's `native_score`.
+ * Never appends `kcal/mol` to dimensionless ChemPLP (`kite_ga`) or unknown native scores.
+ * @param {string|null|undefined} sourceEngine
+ * @param {string|null|undefined} pipeline
+ */
+export function getNativeScoreUnitMeta(sourceEngine, pipeline = null) {
+  const eng = String(sourceEngine || '').trim().toLowerCase();
+  const pipe = String(pipeline || '').trim().toLowerCase();
+  if (eng === 'kite_ga' || eng === 'kite-ga') {
+    return {
+      label: 'Native (ChemPLP)',
+      shortLabel: 'ChemPLP',
+      unit: '',
+      unitDescription: 'dimensionless ChemPLP + MMFF94 score',
+      tooltip: 'KITE-GA native ChemPLP + MMFF94 search score (dimensionless; not kcal/mol)',
+    };
+  }
+  if (
+    eng === 'vina' ||
+    eng === 'vinardo' ||
+    eng === 'qvina2' ||
+    eng === 'qvina' ||
+    eng === 'gnina' ||
+    eng === 'smina' ||
+    pipe === ApexPipeline.AutoDockVina ||
+    pipe === ApexPipeline.GninaOriginal
+  ) {
+    const tag = eng === 'vinardo' ? 'Vinardo' : eng === 'qvina2' ? 'QVina2' : eng === 'gnina' ? 'GNINA' : 'Vina';
+    return {
+      label: `Native (${tag})`,
+      shortLabel: tag,
+      unit: 'kcal/mol',
+      unitDescription: 'kcal/mol empirical scoring function',
+      tooltip: `${tag} empirical physical docking score (kcal/mol)`,
+    };
+  }
+  if (eng === 'kite3' || pipe === ApexPipeline.DockNative) {
+    return {
+      label: 'Native (KITE3)',
+      shortLabel: 'KITE3',
+      unit: '',
+      unitDescription: 'KITE3 grid L-BFGS score',
+      tooltip: 'KITE3 physical grid L-BFGS docking score (engine score units)',
+    };
+  }
+  return {
+    label: 'Native',
+    shortLabel: 'Native',
+    unit: '',
+    unitDescription: 'engine-specific native score',
+    tooltip: 'Engine-specific native docking score (unit depends on search engine)',
+  };
+}
+
+/**
+ * Formats an unambiguous scientific summary for a selected docking pose across the 3D pill,
+ * Analyze badge, and tooltips without altering or equating distinct scoring metrics.
+ * @param {Record<string, any>|null|undefined} pose
+ * @param {Record<string, any>|null|undefined} result
+ */
+export function formatPoseScoreSummary(pose, result = null) {
+  if (!pose) {
+    return {
+      compactPill: 'Crystal Pose',
+      badgeMetric: '',
+      affinitySourceLabel: '',
+      affinityTooltip: '',
+      nativeMeta: getNativeScoreUnitMeta(null, result?.pipeline),
+    };
+  }
+  const pipeline = String(result?.pipeline || '').trim().toLowerCase();
+  const nativeMeta = getNativeScoreUnitMeta(pose.source_engine, pipeline);
+  const hasCnnScore = pose.cnn_score != null && Number.isFinite(Number(pose.cnn_score));
+  const hasCnnPk =
+    pose.cnn_affinity_pk != null &&
+    Number.isFinite(Number(pose.cnn_affinity_pk)) &&
+    Number(pose.cnn_affinity_pk) > 0;
+  const hasNative = pose.native_score != null && Number.isFinite(Number(pose.native_score));
+  const hasAff = pose.affinity_kcal != null && Number.isFinite(Number(pose.affinity_kcal));
+
+  if (pipeline === ApexPipeline.AutoDockVina) {
+    const val = hasNative ? Number(pose.native_score) : Number(pose.affinity_kcal ?? 0);
+    return {
+      compactPill: `Vina ${val.toFixed(2)} kcal/mol`,
+      badgeMetric: `Vina ${val.toFixed(2)} kcal/mol`,
+      affinitySourceLabel: 'Vina empirical ΔG (kcal/mol)',
+      affinityTooltip: 'Empirical AutoDock Vina / Vinardo binding affinity (kcal/mol)',
+      nativeMeta,
+    };
+  }
+
+  if (pipeline === ApexPipeline.DockNative) {
+    const val = hasNative ? Number(pose.native_score) : Number(pose.affinity_kcal ?? 0);
+    const unitPart = nativeMeta.unit ? ` ${nativeMeta.unit}` : '';
+    return {
+      compactPill: `KITE3 Native ${val.toFixed(2)}${unitPart}`,
+      badgeMetric: `KITE3 ${val.toFixed(2)}${unitPart}`,
+      affinitySourceLabel: 'KITE3 native physical score',
+      affinityTooltip: nativeMeta.tooltip,
+      nativeMeta,
+    };
+  }
+
+  if (hasCnnScore && hasCnnPk) {
+    const cnnStr = Number(pose.cnn_score).toFixed(3);
+    const pkStr = Number(pose.cnn_affinity_pk).toFixed(2);
+    const dgStr = hasAff ? Number(pose.affinity_kcal).toFixed(2) : (-1.364 * Number(pose.cnn_affinity_pk)).toFixed(2);
+    return {
+      compactPill: `CNN ${cnnStr} · pK ${pkStr} (ΔG_CNN ${dgStr} kcal/mol)`,
+      badgeMetric: `CNN ${cnnStr} · pK ${pkStr}`,
+      affinitySourceLabel: 'CNN-derived ΔG (−1.364 × pK, kcal/mol)',
+      affinityTooltip: `3-CNN pose score ${cnnStr}; CNN Affinity pK ${pkStr} converted via −1.364 × pK = ${dgStr} kcal/mol`,
+      nativeMeta,
+    };
+  }
+
+  if (hasCnnScore) {
+    const cnnStr = Number(pose.cnn_score).toFixed(3);
+    return {
+      compactPill: `CNN ${cnnStr}`,
+      badgeMetric: `CNN ${cnnStr}`,
+      affinitySourceLabel: '3-CNN pose score',
+      affinityTooltip: 'Mean GNINA 3-CNN pose probability score (0–1)',
+      nativeMeta,
+    };
+  }
+
+  if (hasNative) {
+    const val = Number(pose.native_score).toFixed(2);
+    const unitPart = nativeMeta.unit ? ` ${nativeMeta.unit}` : '';
+    return {
+      compactPill: `${nativeMeta.label} ${val}${unitPart}`,
+      badgeMetric: `${nativeMeta.shortLabel} ${val}${unitPart}`,
+      affinitySourceLabel: nativeMeta.label,
+      affinityTooltip: nativeMeta.tooltip,
+      nativeMeta,
+    };
+  }
+
+  const val = Number(pose.affinity_kcal ?? 0).toFixed(2);
+  return {
+    compactPill: `Score ${val}`,
+    badgeMetric: `Score ${val}`,
+    affinitySourceLabel: 'Docking score',
+    affinityTooltip: 'Docking score reported by engine',
+    nativeMeta,
+  };
+}
 
 export class KiteStudioError extends Error {
   /**
@@ -630,6 +823,8 @@ export function createDefaultPrepConfig() {
       strip_explicit_h: true,
       assign_partial_charges: true,
       allow_torsion_sampling: true,
+      coordinate_mode: LigandCoordinateMode.PreserveOriginal,
+      allow_lossy_stereo_h_strip: false,
     },
   };
 }
@@ -808,6 +1003,15 @@ function normalizePrepConfig(rawPrep) {
           : lig.allowTorsionSampling !== undefined
             ? Boolean(lig.allowTorsionSampling)
             : defaults.ligand.allow_torsion_sampling,
+      coordinate_mode: String(
+        lig.coordinate_mode ?? lig.coordinateMode ?? defaults.ligand.coordinate_mode
+      ).toLowerCase(),
+      allow_lossy_stereo_h_strip:
+        lig.allow_lossy_stereo_h_strip !== undefined
+          ? Boolean(lig.allow_lossy_stereo_h_strip)
+          : lig.allowLossyStereoHStrip !== undefined
+            ? Boolean(lig.allowLossyStereoHStrip)
+            : defaults.ligand.allow_lossy_stereo_h_strip,
     },
   };
 }
@@ -2168,11 +2372,255 @@ export function validateMultiProteinBatchSpecClient(spec) {
   return spec;
 }
 
+export const MD_ANALYZE_PARAM_LIMITS = Object.freeze({
+  hbond_cutoff_angstrom: { min: 2.0, max: 6.0, defaultValue: 3.5, unit: 'Å', label: 'H-Bond Cutoff (Å)', integer: false },
+  metal_cutoff_angstrom: { min: 1.8, max: 4.5, defaultValue: 2.8, unit: 'Å', label: 'Metal Cutoff (Å)', integer: false },
+  fel_temperature_k: { min: 50, max: 1000, defaultValue: 300.0, unit: 'K', label: 'FEL Temp (K)', integer: false },
+  cluster_cutoff_angstrom: { min: 0.2, max: 10.0, defaultValue: 1.5, unit: 'Å', label: 'Cluster Cutoff (Å)', integer: false },
+  sasa_max_samples: { min: 5, max: 500, defaultValue: 40, unit: 'frames', label: 'SASA Max Frames', integer: true },
+});
+
+function parseStrictMdIntField(
+  raw,
+  fieldName,
+  { min = 0, max = null, allowBlank = false, defaultValue = 0, label = fieldName, unit = '' } = {}
+) {
+  if (raw === undefined) {
+    return allowBlank ? null : defaultValue;
+  }
+  if (raw === null || (typeof raw === 'string' && raw.trim() === '')) {
+    if (allowBlank) return null;
+    const rangeHint = max !== null ? `${min}–${max}${unit ? ` ${unit}` : ''}` : `>= ${min}`;
+    throw new KiteStudioError({
+      code: KiteErrorCode.InvalidMdInput,
+      field: fieldName,
+      message: `${label} (${fieldName}) is required and must be an integer in ${rangeHint}`,
+    });
+  }
+  const rangeHint = max !== null ? `${min}–${max}${unit ? ` ${unit}` : ''}` : `>= ${min}`;
+  if (typeof raw === 'boolean') {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InvalidMdInput,
+      field: fieldName,
+      message: `${fieldName} must be an integer in ${rangeHint} (got ${JSON.stringify(raw)})`,
+    });
+  }
+  const str = typeof raw === 'string' ? raw.trim() : String(raw);
+  if (typeof raw === 'string' && !/^[+-]?\d+$/.test(str)) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InvalidMdInput,
+      field: fieldName,
+      message: `${fieldName} must be an integer in ${rangeHint} (got "${str}")`,
+    });
+  }
+  const num = Number(raw);
+  if (!Number.isFinite(num) || !Number.isInteger(num) || !Number.isSafeInteger(num)) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InvalidMdInput,
+      field: fieldName,
+      message: `${fieldName} must be an integer in ${rangeHint} (got ${JSON.stringify(raw)})`,
+    });
+  }
+  if (num < min || (max !== null && num > max)) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InvalidMdInput,
+      field: fieldName,
+      message: `${fieldName} must be an integer in ${rangeHint} (got ${num})`,
+    });
+  }
+  return num;
+}
+
+function parseStrictMdFloatField(
+  raw,
+  fieldName,
+  { min, max, defaultValue, label = fieldName, unit = '' }
+) {
+  if (raw === undefined) {
+    return defaultValue;
+  }
+  const rangeHint = `${min}–${max}${unit ? ` ${unit}` : ''}`;
+  if (raw === null || (typeof raw === 'string' && raw.trim() === '')) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InvalidMdInput,
+      field: fieldName,
+      message: `${label} (${fieldName}) is required and must be a finite number in ${rangeHint}`,
+    });
+  }
+  if (typeof raw === 'boolean') {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InvalidMdInput,
+      field: fieldName,
+      message: `${fieldName} must be a finite number in ${rangeHint} (got ${JSON.stringify(raw)})`,
+    });
+  }
+  const num = Number(typeof raw === 'string' ? raw.trim() : raw);
+  if (!Number.isFinite(num)) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InvalidMdInput,
+      field: fieldName,
+      message: `${fieldName} must be a finite number in ${rangeHint} (got ${JSON.stringify(raw)})`,
+    });
+  }
+  if (num < min || num > max) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InvalidMdInput,
+      field: fieldName,
+      message: `${fieldName} must be in ${rangeHint} (got ${num}${unit ? ` ${unit}` : ''})`,
+    });
+  }
+  return num;
+}
+
 /**
- * Normalize an MdAnalyzeRequest payload into canonical Rust wire shape.
+ * Validates every field of an MdAnalyzeRequest independently without stopping at the first error (KS-29 & KS-36).
+ * Useful for highlighting all invalid fields simultaneously in UI before running analysis.
  * @param {Record<string, any>} [input]
+ * @param {{ totalFrames?: number | null }} [opts]
  */
-export function normalizeMdAnalyzeRequest(input = {}) {
+export function collectMdAnalyzeValidationErrors(input = {}, { totalFrames = null } = {}) {
+  const src = input && typeof input === 'object' ? input : {};
+  const errors = [];
+  const tryField = (field, fn, fallbackVal = null) => {
+    try {
+      return fn();
+    } catch (err) {
+      errors.push({
+        field: err?.field || field,
+        message: err?.message || String(err),
+      });
+      return fallbackVal;
+    }
+  };
+
+  const refRaw = src.reference_frame !== undefined ? src.reference_frame : src.referenceFrame;
+  const strideRaw = src.stride;
+  const startRaw = src.start_frame !== undefined ? src.start_frame : src.startFrame;
+  const endRaw = src.end_frame !== undefined ? src.end_frame : src.endFrame;
+  const sasaRaw = src.sasa_max_samples !== undefined ? src.sasa_max_samples : src.sasaMaxSamples;
+  const hbondRaw = src.hbond_cutoff_angstrom !== undefined ? src.hbond_cutoff_angstrom : src.hbondCutoffAngstrom;
+  const metalRaw = src.metal_cutoff_angstrom !== undefined ? src.metal_cutoff_angstrom : src.metalCutoffAngstrom;
+  const clusterRaw = src.cluster_cutoff_angstrom !== undefined ? src.cluster_cutoff_angstrom : src.clusterCutoffAngstrom;
+  const tempRaw = src.fel_temperature_k !== undefined ? src.fel_temperature_k : src.felTemperatureK;
+
+  const referenceFrame = tryField('reference_frame', () =>
+    parseStrictMdIntField(refRaw, 'reference_frame', { min: 0, defaultValue: 0, label: 'Reference (0-based)' })
+  );
+  const stride = tryField('stride', () =>
+    parseStrictMdIntField(strideRaw, 'stride', { min: 1, defaultValue: 1, label: 'Stride' })
+  );
+  const startFrame = tryField('start_frame', () =>
+    parseStrictMdIntField(startRaw, 'start_frame', { min: 0, defaultValue: 0, label: 'Start (0-based incl.)' })
+  );
+  const endFrame = tryField('end_frame', () =>
+    parseStrictMdIntField(endRaw, 'end_frame', { min: 0, allowBlank: true, defaultValue: null, label: 'End (0-based excl.)' })
+  );
+
+  if (endFrame !== null && startFrame !== null) {
+    if (endFrame === 0) {
+      errors.push({
+        field: 'end_frame',
+        message: `end_frame 0 produces an empty [start, end) range; use an integer > ${startFrame} or leave End blank for all frames`,
+      });
+    } else if (endFrame <= startFrame) {
+      errors.push({
+        field: 'end_frame',
+        message: `invalid frame range [start=${startFrame}, end=${endFrame}): end_frame must be strictly greater than start_frame (0-based half-open interval)`,
+      });
+    }
+  }
+
+  const maxFrames =
+    totalFrames !== null && totalFrames !== undefined && Number.isFinite(Number(totalFrames)) && Number(totalFrames) > 0
+      ? Math.trunc(Number(totalFrames))
+      : null;
+  if (maxFrames !== null) {
+    if (referenceFrame !== null && referenceFrame >= maxFrames) {
+      errors.push({
+        field: 'reference_frame',
+        message: `reference_frame ${referenceFrame} is out of bounds for ${maxFrames} frames (valid 0-based range: 0..=${maxFrames - 1})`,
+      });
+    }
+    if (startFrame !== null && startFrame >= maxFrames) {
+      errors.push({
+        field: 'start_frame',
+        message: `start_frame ${startFrame} is out of bounds for ${maxFrames} frames (valid 0-based range: 0..=${maxFrames - 1})`,
+      });
+    }
+    if (endFrame !== null && endFrame > maxFrames) {
+      errors.push({
+        field: 'end_frame',
+        message: `end_frame ${endFrame} exceeds trajectory frame count (${maxFrames}); valid exclusive end_frame range is ${(startFrame ?? 0) + 1}..=${maxFrames}`,
+      });
+    }
+  }
+
+  const sasaMaxSamples = tryField('sasa_max_samples', () =>
+    parseStrictMdIntField(sasaRaw, 'sasa_max_samples', {
+      ...MD_ANALYZE_PARAM_LIMITS.sasa_max_samples,
+      defaultValue: 80,
+    })
+  );
+  const hbondCutoff = tryField('hbond_cutoff_angstrom', () =>
+    parseStrictMdFloatField(hbondRaw, 'hbond_cutoff_angstrom', MD_ANALYZE_PARAM_LIMITS.hbond_cutoff_angstrom)
+  );
+  const metalCutoff = tryField('metal_cutoff_angstrom', () =>
+    parseStrictMdFloatField(metalRaw, 'metal_cutoff_angstrom', MD_ANALYZE_PARAM_LIMITS.metal_cutoff_angstrom)
+  );
+  const clusterCutoff = tryField('cluster_cutoff_angstrom', () =>
+    parseStrictMdFloatField(clusterRaw, 'cluster_cutoff_angstrom', MD_ANALYZE_PARAM_LIMITS.cluster_cutoff_angstrom)
+  );
+  const felTemperatureK = tryField('fel_temperature_k', () =>
+    parseStrictMdFloatField(tempRaw, 'fel_temperature_k', MD_ANALYZE_PARAM_LIMITS.fel_temperature_k)
+  );
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    values: {
+      referenceFrame,
+      stride,
+      startFrame,
+      endFrame,
+      sasaMaxSamples,
+      hbondCutoff,
+      metalCutoff,
+      clusterCutoff,
+      felTemperatureK,
+    },
+  };
+}
+
+/**
+ * Strictly validates an MdAnalyzeRequest (KS-29 & KS-36) without silently clamping invalid ranges/params.
+ * @param {Record<string, any>} [input]
+ * @param {{ totalFrames?: number | null }} [opts]
+ */
+export function validateMdAnalyzeRequestClient(input = {}, { totalFrames = null } = {}) {
+  const res = collectMdAnalyzeValidationErrors(input, { totalFrames });
+  if (!res.valid) {
+    const first = res.errors[0];
+    const combinedMsg =
+      res.errors.length === 1
+        ? first.message
+        : `Multiple invalid MD analysis parameters: ${res.errors.map((e) => e.message).join('; ')}`;
+    const err = new KiteStudioError({
+      code: KiteErrorCode.InvalidMdInput,
+      field: first.field,
+      message: combinedMsg,
+    });
+    err.fieldErrors = res.errors;
+    throw err;
+  }
+  return res.values;
+}
+
+/**
+ * Normalize an MdAnalyzeRequest payload into canonical Rust wire shape, throwing on invalid bounds/params (`KS-29`, `KS-36`).
+ * @param {Record<string, any>} [input]
+ * @param {{ totalFrames?: number | null }} [opts]
+ */
+export function normalizeMdAnalyzeRequest(input = {}, opts = {}) {
   const src = input && typeof input === 'object' ? input : {};
   const sessionId = String(src.session_id ?? src.sessionId ?? '').trim();
   const rawAlign = String(src.align_mode ?? src.alignMode ?? MdAlignMode.Ca)
@@ -2180,54 +2628,26 @@ export function normalizeMdAnalyzeRequest(input = {}) {
     .toLowerCase();
   const alignMode = Object.values(MdAlignMode).includes(rawAlign) ? rawAlign : MdAlignMode.Ca;
 
-  const refRaw = Number(src.reference_frame ?? src.referenceFrame ?? 0);
-  const referenceFrame = Number.isFinite(refRaw) && refRaw >= 0 ? Math.floor(refRaw) : 0;
-
-  const strideRaw = Number(src.stride ?? 1);
-  const stride = Number.isFinite(strideRaw) && strideRaw >= 1 ? Math.floor(strideRaw) : 1;
-
-  const startRaw = Number(src.start_frame ?? src.startFrame ?? 0);
-  const startFrame = Number.isFinite(startRaw) && startRaw >= 0 ? Math.floor(startRaw) : 0;
-
-  const endCandidate = src.end_frame !== undefined ? src.end_frame : src.endFrame;
-  const endFrame =
-    endCandidate !== null && endCandidate !== undefined && Number.isFinite(Number(endCandidate))
-      ? Math.max(startFrame + 1, Math.floor(Number(endCandidate)))
-      : null;
+  const {
+    referenceFrame,
+    stride,
+    startFrame,
+    endFrame,
+    sasaMaxSamples,
+    hbondCutoff,
+    metalCutoff,
+    clusterCutoff,
+    felTemperatureK,
+  } = validateMdAnalyzeRequestClient(src, opts);
 
   const computeSasaRaw = src.compute_sasa !== undefined ? src.compute_sasa : src.computeSasa;
   const computeSasa = computeSasaRaw !== undefined ? Boolean(computeSasaRaw) : true;
-
-  const sasaSamplesRaw = Number(src.sasa_max_samples ?? src.sasaMaxSamples ?? 80);
-  const sasaMaxSamples = Number.isFinite(sasaSamplesRaw)
-    ? Math.max(1, Math.min(500, Math.floor(sasaSamplesRaw)))
-    : 80;
-
-  const hbondRaw = Number(src.hbond_cutoff_angstrom ?? src.hbondCutoffAngstrom ?? 3.5);
-  const hbondCutoff = Number.isFinite(hbondRaw)
-    ? Math.max(2.0, Math.min(6.0, hbondRaw))
-    : 3.5;
-
-  const metalRaw = Number(src.metal_cutoff_angstrom ?? src.metalCutoffAngstrom ?? 2.8);
-  const metalCutoff = Number.isFinite(metalRaw)
-    ? Math.max(1.8, Math.min(4.5, metalRaw))
-    : 2.8;
 
   const advRaw =
     src.compute_advanced_dynamics !== undefined
       ? src.compute_advanced_dynamics
       : src.computeAdvancedDynamics;
   const computeAdvancedDynamics = advRaw !== undefined ? Boolean(advRaw) : true;
-
-  const clCutRaw = Number(src.cluster_cutoff_angstrom ?? src.clusterCutoffAngstrom ?? 1.5);
-  const clusterCutoff = Number.isFinite(clCutRaw)
-    ? Math.max(0.2, Math.min(10.0, clCutRaw))
-    : 1.5;
-
-  const tempRaw = Number(src.fel_temperature_k ?? src.felTemperatureK ?? 300.0);
-  const felTemperatureK = Number.isFinite(tempRaw)
-    ? Math.max(10.0, Math.min(2000.0, tempRaw))
-    : 300.0;
 
   return {
     session_id: sessionId,

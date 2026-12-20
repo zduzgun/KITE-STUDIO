@@ -104,14 +104,30 @@ export function createOnlineHubController({
   let activeTab = 'pdb';
   let busy = false;
   let lastChembl = null;
+  let autoCloseTimer = null;
+
+  function cancelAutoClose() {
+    if (autoCloseTimer) {
+      clearTimeout(autoCloseTimer);
+      autoCloseTimer = null;
+    }
+  }
 
   function setStatus(msg, kind = 'info') {
     if (!statusBox) return;
-    const color = kind === 'error' ? '#b91c1c' : kind === 'ok' ? '#15803d' : '#334155';
+    const color =
+      kind === 'error'
+        ? '#b91c1c'
+        : kind === 'warn'
+          ? '#b45309'
+          : kind === 'ok'
+            ? '#15803d'
+            : '#334155';
     statusBox.innerHTML = msg ? `<div style="color:${color};font-weight:500">${esc(msg)}</div>` : '';
   }
 
   function setTab(tab) {
+    cancelAutoClose();
     activeTab = tab;
     backdrop?.querySelectorAll('[data-hub-tab]').forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-hub-tab') === tab);
@@ -123,11 +139,13 @@ export function createOnlineHubController({
   }
 
   function open(tab = null) {
+    cancelAutoClose();
     if (tab) setTab(tab);
     if (backdrop) backdrop.style.display = 'flex';
   }
 
   function close() {
+    cancelAutoClose();
     if (backdrop) backdrop.style.display = 'none';
   }
 
@@ -157,13 +175,18 @@ export function createOnlineHubController({
 
   async function doStructureFetch(source, query) {
     if (busy || !query.trim()) return;
+    cancelAutoClose();
+    const startTab = activeTab;
     busy = true;
     setStatus(`Fetching ${query.trim()} from ${source === 'alphafold' ? 'AlphaFold DB' : 'RCSB PDB'}...`);
     try {
       const rep = await onFetchStructure?.({ source, query: query.trim() });
       if (rep) {
         setStatus(`✓ Loaded ${rep.resolved_id} (${rep.title}) in ${rep.compute_ms} ms.`, 'ok');
-        setTimeout(close, 550);
+        autoCloseTimer = setTimeout(() => {
+          autoCloseTimer = null;
+          if (activeTab === startTab) close();
+        }, 550);
       }
     } catch (err) {
       setStatus(err?.message || String(err), 'error');
@@ -172,14 +195,7 @@ export function createOnlineHubController({
     }
   }
 
-  backdrop?.querySelector('#btn-hub-pdb-fetch')?.addEventListener('click', () => {
-    void doStructureFetch('rcsb_pdb', pdbInput?.value || '');
-  });
-  backdrop?.querySelector('#btn-hub-af-fetch')?.addEventListener('click', () => {
-    void doStructureFetch('alphafold', afInput?.value || '');
-  });
-
-  backdrop?.querySelector('#btn-hub-pc-fetch')?.addEventListener('click', async () => {
+  async function doPubchemFetch() {
     const q = (pcInput?.value || '').trim();
     if (busy || !q) return;
     busy = true;
@@ -187,19 +203,26 @@ export function createOnlineHubController({
     try {
       const rep = await onFetchLigand?.({ query_kind: 'auto', query: q });
       if (rep) {
-        setStatus(
-          `✓ Added ${rep.added_count} ligand (${rep.is_3d_conformer ? '3D conformer' : '2D fallback'}) to Docking Library in ${rep.compute_ms} ms.`,
-          'ok',
-        );
+        if (rep.is_3d_conformer) {
+          setStatus(
+            `✓ Added ${rep.added_count} ligand (3D conformer) to Docking Library in ${rep.compute_ms} ms.`,
+            'ok',
+          );
+        } else {
+          setStatus(
+            `⚠ Added ${rep.added_count} ligand as 2D fallback (flat Z=0 coords) in ${rep.compute_ms} ms — PubChem had no 3D conformer; convert to 3D before docking for accurate bond geometry.`,
+            'warn',
+          );
+        }
       }
     } catch (err) {
       setStatus(err?.message || String(err), 'error');
     } finally {
       busy = false;
     }
-  });
+  }
 
-  backdrop?.querySelector('#btn-hub-ch-search')?.addEventListener('click', async () => {
+  async function doChemblSearch() {
     const q = (chInput?.value || '').trim();
     if (busy || !q) return;
     busy = true;
@@ -216,6 +239,43 @@ export function createOnlineHubController({
       setStatus(err?.message || String(err), 'error');
     } finally {
       busy = false;
+    }
+  }
+
+  backdrop?.querySelector('#btn-hub-pdb-fetch')?.addEventListener('click', () => {
+    void doStructureFetch('rcsb_pdb', pdbInput?.value || '');
+  });
+  pdbInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void doStructureFetch('rcsb_pdb', pdbInput.value || '');
+    }
+  });
+  backdrop?.querySelector('#btn-hub-af-fetch')?.addEventListener('click', () => {
+    void doStructureFetch('alphafold', afInput?.value || '');
+  });
+  afInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void doStructureFetch('alphafold', afInput.value || '');
+    }
+  });
+  backdrop?.querySelector('#btn-hub-pc-fetch')?.addEventListener('click', () => {
+    void doPubchemFetch();
+  });
+  pcInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void doPubchemFetch();
+    }
+  });
+  backdrop?.querySelector('#btn-hub-ch-search')?.addEventListener('click', () => {
+    void doChemblSearch();
+  });
+  chInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void doChemblSearch();
     }
   });
 
@@ -261,15 +321,24 @@ export function createOnlineHubController({
         btn.disabled = true;
         btn.textContent = '...';
         try {
-          await onFetchLigand?.({
+          const rep = await onFetchLigand?.({
             query_kind: 'smiles',
             query: c.canonical_smiles,
             label: c.pref_name || c.molecule_chembl_id,
           });
-          btn.textContent = '✓';
-          setStatus(`✓ Imported ${c.pref_name} (3D SDF) into Docking Ligand Library.`, 'ok');
+          if (rep?.is_3d_conformer) {
+            btn.textContent = '✓ 3D';
+            setStatus(`✓ Imported ${c.pref_name} (3D SDF) into Docking Ligand Library.`, 'ok');
+          } else {
+            btn.textContent = '2D';
+            setStatus(
+              `⚠ Imported ${c.pref_name} as 2D fallback (flat Z=0 coords) — PubChem had no 3D conformer; convert to 3D before docking.`,
+              'warn',
+            );
+          }
         } catch (err) {
-          btn.textContent = 'Err';
+          btn.disabled = false;
+          btn.textContent = 'Retry';
           setStatus(err?.message || String(err), 'error');
         } finally {
           busy = false;
@@ -279,23 +348,59 @@ export function createOnlineHubController({
 
     chemblResults.querySelector('#btn-hub-ch-import-top')?.addEventListener('click', async () => {
       if (busy) return;
+      const topBtn = chemblResults.querySelector('#btn-hub-ch-import-top');
+      const targets = rows.slice(0, 5);
       busy = true;
-      let added = 0;
-      for (const c of rows.slice(0, 5)) {
-        setStatus(`Importing ${c.pref_name} (${added + 1}/5) via PubChem 3D...`);
+      if (topBtn) topBtn.disabled = true;
+      let added3d = 0;
+      let added2d = 0;
+      let failed = 0;
+      let lastErr = '';
+      for (let idx = 0; idx < targets.length; idx += 1) {
+        const c = targets[idx];
+        const rowBtn = chemblResults.querySelector(`.hub-ch-import-one[data-idx="${idx}"]`);
+        setStatus(`Importing ${c.pref_name} (${idx + 1}/${targets.length}) via PubChem 3D...`);
         try {
-          await onFetchLigand?.({
+          const rep = await onFetchLigand?.({
             query_kind: 'smiles',
             query: c.canonical_smiles,
             label: c.pref_name || c.molecule_chembl_id,
           });
-          added += 1;
-        } catch {
-          // continue importing remaining compounds
+          if (rep?.is_3d_conformer) {
+            added3d += 1;
+            if (rowBtn) {
+              rowBtn.disabled = true;
+              rowBtn.textContent = '✓ 3D';
+            }
+          } else {
+            added2d += 1;
+            if (rowBtn) {
+              rowBtn.disabled = true;
+              rowBtn.textContent = '2D';
+            }
+          }
+        } catch (err) {
+          failed += 1;
+          lastErr = err?.message || String(err);
+          if (rowBtn) {
+            rowBtn.disabled = false;
+            rowBtn.textContent = 'Retry';
+          }
         }
       }
       busy = false;
-      setStatus(`✓ Imported ${added}/5 ChEMBL actives into your Docking Ligand Library.`, 'ok');
+      if (topBtn) topBtn.disabled = false;
+      const totalAdded = added3d + added2d;
+      if (totalAdded === 0) {
+        setStatus(`Failed to import ChEMBL actives (0/${targets.length}): ${lastErr || 'PubChem fetch error'}`, 'error');
+      } else if (added2d > 0 || failed > 0) {
+        setStatus(
+          `⚠ Imported ${totalAdded}/${targets.length} ChEMBL actives (${added3d} 3D, ${added2d} 2D fallback, ${failed} failed).`,
+          'warn',
+        );
+      } else {
+        setStatus(`✓ Imported ${added3d}/${targets.length} ChEMBL actives (3D SDF) into Docking Ligand Library.`, 'ok');
+      }
     });
   }
 

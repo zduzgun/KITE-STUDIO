@@ -1205,10 +1205,13 @@ fn inspect_receptor_prep(
 async fn inspect_receptor_prep_with_config(
     id: String,
     prep: PrepConfig,
+    grid_box: Option<GridBox>,
     state: tauri::State<'_, AppState>,
 ) -> Result<ReceptorPrepReport, StructuredError> {
     let core = state.core.clone();
-    tauri::async_runtime::spawn_blocking(move || core.inspect_receptor_prep_with_config(&id, &prep))
+    tauri::async_runtime::spawn_blocking(move || {
+        core.inspect_receptor_prep_with_config_and_box(&id, &prep, grid_box.as_ref())
+    })
         .await
         .map_err(|e| StructuredError {
             code: KiteErrorCode::InternalError,
@@ -1243,6 +1246,18 @@ async fn whole_receptor_grid_box(
     })
         .await
         .map_err(|e| join_err_to_structured("Blind grid box worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+fn set_grid_box(
+    id: String,
+    grid_box: GridBox,
+    state: tauri::State<'_, AppState>,
+) -> Result<GridBox, StructuredError> {
+    state
+        .core
+        .set_grid_box(&id, grid_box)
         .map_err(|e| e.to_structured_error())
 }
 
@@ -1289,8 +1304,9 @@ async fn run_apex_rescore(
     state: tauri::State<'_, AppState>,
 ) -> Result<ApexRescoreReport, StructuredError> {
     let core = state.core.clone();
+    let session = core.capture_project_session();
     tauri::async_runtime::spawn_blocking(move || {
-        core.run_apex_rescore_with_progress(req, move |event| {
+        core.run_apex_rescore_with_progress_for_session(req, session, None, move |event| {
             let _ = on_progress.send(event);
         })
     })
@@ -1364,14 +1380,16 @@ fn analyze_interactions(
     id: String,
     centered_ligand_coords: Option<Vec<f32>>,
     ligand_id: Option<String>,
+    ligand_target_mode: Option<kite_proto::LigandTargetMode>,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<InteractionRow>, StructuredError> {
     state
         .core
-        .analyze_ligand_interactions(
+        .analyze_ligand_interactions_with_mode(
             &id,
             ligand_id.as_deref(),
             centered_ligand_coords.as_deref(),
+            ligand_target_mode,
         )
         .map_err(|e| e.to_structured_error())
 }
@@ -1381,14 +1399,16 @@ async fn get_complex_sequence(
     id: String,
     ligand_id: Option<String>,
     centered_ligand_coords: Option<Vec<f32>>,
+    ligand_target_mode: Option<kite_proto::LigandTargetMode>,
     state: tauri::State<'_, AppState>,
 ) -> Result<ComplexSequenceReport, StructuredError> {
     let core = state.core.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        core.get_complex_sequence(
+        core.get_complex_sequence_with_mode(
             &id,
             ligand_id.as_deref(),
             centered_ligand_coords.as_deref(),
+            ligand_target_mode,
         )
     })
     .await
@@ -1570,7 +1590,10 @@ async fn load_and_validate_density(
     state: tauri::State<'_, AppState>,
 ) -> Result<DensityValidationReport, StructuredError> {
     let core = state.core.clone();
-    tauri::async_runtime::spawn_blocking(move || core.load_and_validate_density(&request))
+    let session = core.capture_project_session();
+    tauri::async_runtime::spawn_blocking(move || {
+        core.load_and_validate_density_for_session(&request, &session)
+    })
         .await
         .map_err(|e| join_err_to_structured("Density validation worker join error", e))?
         .map_err(|e| e.to_structured_error())
@@ -1645,14 +1668,16 @@ async fn get_interaction_diagram_2d(
     id: String,
     ligand_id: Option<String>,
     centered_ligand_coords: Option<Vec<f32>>,
+    ligand_target_mode: Option<kite_proto::LigandTargetMode>,
     state: tauri::State<'_, AppState>,
 ) -> Result<InteractionDiagram2dReport, StructuredError> {
     let core = state.core.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        core.generate_interaction_diagram_2d(
+        core.generate_interaction_diagram_2d_with_mode(
             &id,
             ligand_id.as_deref(),
             centered_ligand_coords.as_deref(),
+            ligand_target_mode,
         )
     })
     .await
@@ -1667,8 +1692,9 @@ async fn run_docking_job(
     state: tauri::State<'_, AppState>,
 ) -> Result<DockingJobResult, StructuredError> {
     let core = state.core.clone();
+    let session = core.capture_project_session();
     tauri::async_runtime::spawn_blocking(move || {
-        core.run_docking_job_with_progress(spec, move |event| {
+        core.run_docking_job_with_progress_for_session(spec, session, move |event| {
             let _ = on_progress.send(event);
         })
     })
@@ -1729,8 +1755,9 @@ async fn run_universal_score_batch(
     state: tauri::State<'_, AppState>,
 ) -> Result<UniversalScoreBatchReport, StructuredError> {
     let core = state.core.clone();
+    let session = core.capture_project_session();
     tauri::async_runtime::spawn_blocking(move || {
-        core.run_universal_score_batch_with_progress(req, move |event| {
+        core.run_universal_score_batch_with_progress_for_session(req, session, move |event| {
             let _ = on_progress.send(event);
         })
     })
@@ -1746,8 +1773,9 @@ async fn run_external_docker_affinity(
     state: tauri::State<'_, AppState>,
 ) -> Result<RunExternalDockerAffinityReport, StructuredError> {
     let core = state.core.clone();
+    let session = core.capture_project_session();
     tauri::async_runtime::spawn_blocking(move || {
-        core.run_external_docker_affinity_with_progress(req, move |event| {
+        core.run_external_docker_affinity_with_progress_for_session(req, session, move |event| {
             let _ = on_progress.send(event);
         })
     })
@@ -1763,8 +1791,9 @@ async fn run_apex_support(
     state: tauri::State<'_, AppState>,
 ) -> Result<ApexSupportReport, StructuredError> {
     let core = state.core.clone();
+    let session = core.capture_project_session();
     tauri::async_runtime::spawn_blocking(move || {
-        core.run_apex_support_with_progress(req, move |event| {
+        core.run_apex_support_with_progress_for_session(req, session, move |event| {
             let _ = on_progress.send(event);
         })
     })
@@ -1950,6 +1979,7 @@ async fn md_get_frame(
     frame_index: usize,
     align_mode: Option<MdAlignMode>,
     smooth_window: Option<usize>,
+    reference_frame: Option<usize>,
     request_id: Option<u64>,
     state: tauri::State<'_, AppState>,
 ) -> Result<Response, StructuredError> {
@@ -1958,7 +1988,14 @@ async fn md_get_frame(
     let smooth = smooth_window.unwrap_or(0).min(15);
     let req_id = request_id.unwrap_or(1);
     let packet = tauri::async_runtime::spawn_blocking(move || {
-        core.read_md_frame_smoothed(&session_id, frame_index, mode, smooth, req_id)
+        core.read_md_frame_smoothed_for_ref(
+            &session_id,
+            frame_index,
+            mode,
+            smooth,
+            reference_frame,
+            req_id,
+        )
     })
     .await
     .map_err(|e| join_err_to_structured("MD frame worker join error", e))?
@@ -1968,14 +2005,41 @@ async fn md_get_frame(
 
 #[tauri::command]
 async fn md_analyze_trajectory(
+    app: tauri::AppHandle,
     req: MdAnalyzeRequest,
     state: tauri::State<'_, AppState>,
 ) -> Result<MdAnalysisReport, StructuredError> {
     let core = state.core.clone();
-    tauri::async_runtime::spawn_blocking(move || core.analyze_md_trajectory(req))
+    let sid = req.session_id.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || core.analyze_md_trajectory(req))
         .await
-        .map_err(|e| join_err_to_structured("MD analyze worker join error", e))?
-        .map_err(|e| e.to_structured_error())
+        .map_err(|e| join_err_to_structured("MD analyze worker join error", e))?;
+    match res {
+        Ok(report) => {
+            let _ = app.emit(
+                "md-report-updated",
+                serde_json::json!({
+                    "session_id": report.session_id,
+                    "report_revision": report.report_revision,
+                    "reference_frame": report.reference_frame,
+                    "analyzed_frames": report.analyzed_frames,
+                }),
+            );
+            Ok(report)
+        }
+        Err(err) => {
+            let structured = err.to_structured_error();
+            let _ = app.emit(
+                "md-report-invalidated",
+                serde_json::json!({
+                    "session_id": sid,
+                    "code": structured.code,
+                    "reason": structured.message,
+                }),
+            );
+            Err(structured)
+        }
+    }
 }
 
 #[tauri::command]
@@ -2030,14 +2094,16 @@ async fn md_compare_reports(
 async fn md_export_csv(
     session_id: String,
     kind: MdExportKind,
+    expected_report_revision: Option<u64>,
     state: tauri::State<'_, AppState>,
 ) -> Result<Response, StructuredError> {
     let core = state.core.clone();
-    let (_fname, _mime, bytes) =
-        tauri::async_runtime::spawn_blocking(move || core.export_md_csv(&session_id, kind))
-            .await
-            .map_err(|e| join_err_to_structured("MD export worker join error", e))?
-            .map_err(|e| e.to_structured_error())?;
+    let (_fname, _mime, bytes) = tauri::async_runtime::spawn_blocking(move || {
+        core.export_md_csv_checked(&session_id, kind, expected_report_revision)
+    })
+    .await
+    .map_err(|e| join_err_to_structured("MD export worker join error", e))?
+    .map_err(|e| e.to_structured_error())?;
     Ok(Response::new(bytes))
 }
 
@@ -2046,12 +2112,14 @@ async fn md_snapshot_to_complex(
     session_id: String,
     frame_index: usize,
     align_mode: Option<MdAlignMode>,
+    ephemeral: Option<bool>,
     state: tauri::State<'_, AppState>,
 ) -> Result<ComplexSummary, StructuredError> {
     let core = state.core.clone();
     let mode = align_mode.unwrap_or(MdAlignMode::Ca);
+    let is_ephemeral = ephemeral.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        core.snapshot_md_frame_to_complex(&session_id, frame_index, mode)
+        core.snapshot_md_frame_to_complex_with_options(&session_id, frame_index, mode, is_ephemeral)
     })
     .await
     .map_err(|e| join_err_to_structured("MD snapshot worker join error", e))?
@@ -2065,8 +2133,9 @@ async fn run_batch_docking(
     state: tauri::State<'_, AppState>,
 ) -> Result<BatchDockingReport, StructuredError> {
     let core = state.core.clone();
+    let session = core.capture_project_session();
     tauri::async_runtime::spawn_blocking(move || {
-        core.run_batch_docking(spec, move |event| {
+        core.run_batch_docking_for_session(spec, &session, move |event| {
             let _ = on_progress.send(event);
         })
     })
@@ -2119,6 +2188,19 @@ fn export_batch_results(
     let (_filename, _mime, bytes) = state
         .core
         .export_batch_results(&batch_id, format)
+        .map_err(|e| e.to_structured_error())?;
+    Ok(Response::new(bytes))
+}
+
+#[tauri::command]
+fn export_run_affinity_results(
+    run_id: u32,
+    format: BatchExportFormat,
+    state: tauri::State<'_, AppState>,
+) -> Result<Response, StructuredError> {
+    let (_filename, _mime, bytes) = state
+        .core
+        .export_run_affinity_results(run_id, format)
         .map_err(|e| e.to_structured_error())?;
     Ok(Response::new(bytes))
 }
@@ -2228,8 +2310,9 @@ async fn run_multi_protein_batch_docking(
     state: tauri::State<'_, AppState>,
 ) -> Result<MultiProteinBatchReport, StructuredError> {
     let core = state.core.clone();
+    let session = core.capture_project_session();
     tauri::async_runtime::spawn_blocking(move || {
-        core.run_multi_protein_batch_docking(spec, move |event| {
+        core.run_multi_protein_batch_docking_for_session(spec, &session, move |event| {
             let _ = on_progress.send(event);
         })
     })
@@ -2414,11 +2497,13 @@ async fn save_kite_project(
         let (bytes, summary) = core
             .save_project(req)
             .map_err(|e| e.to_structured_error())?;
-        std::fs::write(&write_path, &bytes).map_err(|e| StructuredError {
-            code: KiteErrorCode::IoError,
-            message: format!("Failed to write {}: {e}", write_path.display()),
-            field: None,
-            detail: None,
+        kite_studio_core::write_file_atomically(&write_path, &bytes).map_err(|e| {
+            StructuredError {
+                code: KiteErrorCode::IoError,
+                message: format!("Failed to write {}: {e}", write_path.display()),
+                field: None,
+                detail: None,
+            }
         })?;
         Ok(summary)
     })
@@ -2871,6 +2956,7 @@ pub fn run() {
             inspect_receptor_prep_with_config,
             auto_grid_box,
             whole_receptor_grid_box,
+            set_grid_box,
             run_apex_doctor,
             run_apex_calibrate,
             run_apex_score,
@@ -2934,6 +3020,7 @@ pub fn run() {
             cancel_batch_docking,
             get_batch_report,
             export_batch_results,
+            export_run_affinity_results,
             resolve_campaign,
             pick_campaign_output_dir,
             open_output_folder,

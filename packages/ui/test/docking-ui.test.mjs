@@ -10,9 +10,13 @@ import {
   renderAffinityMethodComparisonSvg,
   renderAffinityScatterSvg,
   renderDualHeadBasinSvg,
+  renderMdContactsChartSvg,
+  renderMdRmsdChartSvg,
+  renderMdRmsfChartSvg,
   VIEW_OPTICS_PRESETS,
   WELCOME_SCENES,
 } from '../src/index.js';
+import { formatGradeMeta } from '../src/panels/projectPanel.js';
 import { resolveInitialTab } from '../../../apps/shell-tauri/src/startup.js';
 import { createAffinityController } from '../../../apps/shell-tauri/src/controllers/affinityController.js';
 import { createRevisionGuard } from '../../../apps/shell-tauri/src/controllers/revisionGuard.js';
@@ -1009,13 +1013,13 @@ test('main.js window.__KITE_STUDIO__.runDocking({ profile: "hop" }) forwards hop
                   compute_backend: 'cpu',
                   binary_version: 'kite3-product 1.0.0-alpha.5.standalone.3',
                   cnn_device: 'cpu',
-                  active_engines: ['kite3'],
+                  active_engines: ['kite_ga'],
                   top1_cnn_score: 0.912,
                   top1_cnn_affinity_pk: 7.45,
                   poses: [
                     {
                       pose_id: 1,
-                      source_engine: 'kite3',
+                      source_engine: 'kite_ga',
                       cnn_score: 0.912,
                       cnn_affinity_pk: 7.45,
                       native_score: -10.2,
@@ -1085,13 +1089,13 @@ test('main.js window.__KITE_STUDIO__.runDocking({ profile: "hop" }) forwards hop
   const forwarded = capturedSpecs[0];
   assert.equal(forwarded.profile, 'hop');
   assert.deepEqual(forwarded.search, {
-    kite3_grid_lbfgs: true,
+    kite3_grid_lbfgs: false,
     qvina_mc_bfgs: false,
     gnina_physics_search: false,
-    kite_ga_chemplp: false,
+    kite_ga_chemplp: true,
   });
   assert.equal(result.profile, 'hop');
-  assert.deepEqual(result.active_engines, ['kite3']);
+  assert.deepEqual(result.active_engines, ['kite_ga']);
 });
 
 test('Tab 1 Local Receptor & Ligand Library, Dropzone, Batch Screening, Selection, and CSV/XLSX Export callbacks work', async () => {
@@ -3538,17 +3542,22 @@ test('main.js window.__KITE_STUDIO__ integrates Tab 4 MD session lifecycle, fram
   assert.equal(report.analyzed_frames, 3);
   assert.equal(api.getMdReport().session_id, 'md_live_1');
 
-  // Switching to docking/analyze/studio preserves the active MD frame (frame 2) instead of losing the protein
-  const loadsBeforeDock = events.molstarLoads.length;
-  appMount.querySelector('#tab-btn-docking').click();
+  // KS-33: Switching from MD -> Analyze/Studio views the active MD frame transiently,
+  // while switching to Docking restores the permanent docking target without mutating campaigns.
+  const loadsBeforeAnalyze = events.molstarLoads.length;
+  appMount.querySelector('#tab-btn-analyze').click();
   await new Promise((r) => setTimeout(r, 60));
-  assert.ok(events.molstarLoads.length > loadsBeforeDock, 'Switching to docking loads active MD frame snapshot in Mol*');
+  assert.ok(events.molstarLoads.length > loadsBeforeAnalyze, 'Switching to Analyze loads active MD frame snapshot in Mol*');
   assert.equal(events.molstarLoads.at(-1), 'md_live_1_f2');
   assert.equal(events.mdSnapshots.at(-1)?.frameIndex, 2);
 
   appMount.querySelector('#tab-btn-studio').click();
   await new Promise((r) => setTimeout(r, 60));
-  assert.equal(events.studioLoads.at(-1), 'md_live_1_f2', 'Studio Render displays active MD frame 2');
+  assert.equal(events.studioLoads.at(-1), '__md_preview__', 'Studio Render displays active MD frame 2 in bounded preview slot');
+
+  appMount.querySelector('#tab-btn-docking').click();
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(events.molstarLoads.at(-1), '2HYY', 'Switching to Docking restores permanent target without MD contamination');
 
   const mdLoadsBeforeReturn = events.molstarMdLoads.length;
   appMount.querySelector('#tab-btn-md').click();
@@ -6545,4 +6554,654 @@ test('Tab 3 Manual Light Rig 2D Light Dome Pad, templates, per-light sliders & l
   assert.equal(emitted.at(-1).lighting, 'dark-jewel');
   assert.equal(emitted.at(-1).lightRig.enabled, false);
   assert.equal(modeBadge.textContent, 'Auto');
+});
+
+test('KS-03b/KS-04/KS-05/KS-06/KS-07/KS-11 UI regressions: seed honesty, CPU/GPU grade separation, ChemPLP units, 6-state MD, single-run export', () => {
+  // KS-04: formatGradeMeta must never mislabel CPU or unknown grades as GPU
+  assert.equal(formatGradeMeta('exact_deterministic').label, 'Exact Deterministic (CPU)');
+  assert.equal(formatGradeMeta('cpu_seeded').label, 'CPU Seeded');
+  assert.equal(formatGradeMeta('mixed_cpu_gpu_seeded').label, 'CPU Docking + GPU Affinity (Seeded)');
+  assert.equal(formatGradeMeta('gpu_stochastic_seeded').label, 'GPU Stochastic Seeded');
+  assert.equal(formatGradeMeta('external_unpinned').label, 'External Unpinned');
+  assert.doesNotMatch(formatGradeMeta('unknown_device_seeded').label, /GPU/i);
+  assert.doesNotMatch(formatGradeMeta('future_unrecognized_grade').label, /GPU/i);
+  assert.doesNotMatch(formatGradeMeta('').label, /GPU/i);
+
+  const exportCalls = [];
+  const { mount, ui } = createMountedWorkbench({
+    onTab5ExportAffinityCsv: (target) => exportCalls.push({ fmt: 'affinity_csv', target }),
+    onTab5ExportXlsx: (target) => exportCalls.push({ fmt: 'xlsx', target }),
+  });
+
+  // KS-03b: Seed input disabled with engine-managed note for KITE Apex, enabled for AutoDock Vina
+  const seedInput = mount.querySelector('#dock-seed-input');
+  const seedHint = mount.querySelector('#dock-seed-hint');
+  assert.equal(seedInput.disabled, true, 'KITE Apex dock does not support --seed and must disable input');
+  assert.equal(seedHint.style.display, 'block');
+  ui.setDockingConfig({ pipeline: 'vina', seed: 1337 });
+  assert.equal(seedInput.disabled, false, 'AutoDock Vina supports --seed and must enable input');
+  assert.equal(seedHint.style.display, 'none');
+  assert.equal(ui.getDockingConfig().seed, 1337);
+  ui.setDockingConfig({ pipeline: 'dock', profile: 'hop' });
+  assert.equal(seedInput.disabled, true);
+  assert.deepEqual(ui.getDockingConfig().search, {
+    kite3_grid_lbfgs: false,
+    qvina_mc_bfgs: false,
+    gnina_physics_search: false,
+    kite_ga_chemplp: true,
+  });
+
+  // KS-05: kite_ga ChemPLP native score must NOT show bogus 'kcal' suffix in breakdown
+  ui.setDockingResult({
+    run_id: 1,
+    complex_id: '2HYY',
+    pipeline: 'dock',
+    profile: 'hop',
+    engine_mode: 'kite-apex:hop',
+    active_engines: ['kite_ga'],
+    cnn_device: 'cpu',
+    compute_backend: 'cpu (25 CPU workers)',
+    seed: 20261201,
+    poses: [
+      {
+        pose_id: 1,
+        source_engine: 'kite_ga',
+        cnn_score: 0.855,
+        cnn_affinity_pk: 8.4315,
+        native_score: -79.49,
+        affinity_kcal: -11.5,
+        ligand_efficiency: 0.31,
+        crystal_rmsd_angstrom: 0.88,
+        hbond_count: 3,
+        boltz2_affinity: {
+          affinity_rank: 1,
+          est_pk: 7.42,
+          s_rank: 0.81,
+          p_bind: 0.94,
+          y_hat_log10_um: -1.42,
+          head1: -1.4,
+          head2: -1.44,
+          prob1: 0.95,
+          prob2: 0.93,
+          msa_source: 'query_only',
+        },
+      },
+    ],
+  });
+  const breakdownHtml = mount.querySelector('#dock-pose-breakdown').innerHTML;
+  assert.match(breakdownHtml, /Native \(ChemPLP\)<\/span>-79\.49<\/span>/);
+  assert.doesNotMatch(breakdownHtml, /-79\.49\s*kcal/i);
+  assert.match(breakdownHtml, /ΔG_CNN<\/span>-11\.50 kcal\/mol/);
+  const analyzeBadge = mount.querySelector('#analyze-pose-badge').textContent;
+  assert.match(analyzeBadge, /CNN 0\.855/);
+  assert.match(analyzeBadge, /pK 8\.43/);
+
+  // KS-07: Single-run rescore enables Tab 5 Affinity CSV & Excel .xlsx targeting run_id=1
+  const affCsvBtn = mount.querySelector('#btn-aff5-export-csv');
+  const affXlsxBtn = mount.querySelector('#btn-aff5-export-xlsx');
+  assert.equal(affCsvBtn.disabled, false, 'Single-run rescore should enable Affinity CSV');
+  assert.equal(affXlsxBtn.disabled, false, 'Single-run rescore should enable Excel .xlsx');
+  affCsvBtn.click();
+  affXlsxBtn.click();
+  assert.deepEqual(exportCalls[0], {
+    fmt: 'affinity_csv',
+    target: {
+      kind: 'run',
+      runId: 1,
+      csvLabel: 'Run Affinity CSV',
+      xlsxLabel: 'Run Excel .xlsx',
+      hint: 'Active export target: Run #1 (1 poses, 1 Boltz-2 scored).',
+    },
+  });
+  assert.equal(exportCalls[1].fmt, 'xlsx');
+  assert.equal(exportCalls[1].target.kind, 'run');
+  assert.equal(exportCalls[1].target.runId, 1);
+
+  // KS-07 + KS-09: Batch then newer Single-Run Rescore must NOT silently export the stale batch!
+  ui.setBatchReport({
+    batch_id: 'batch_old_0001',
+    complex_id: '2HYY',
+    total_ligands: 2,
+    completed_ligands: 2,
+    boltz2_affinity_enabled: true,
+    results: [{ ligand_id: 'L1', ligand_name: 'L1', poses: [] }],
+  });
+  affCsvBtn.click();
+  assert.equal(exportCalls.at(-1).target.kind, 'batch');
+  assert.equal(exportCalls.at(-1).target.batchId, 'batch_old_0001');
+
+  ui.setDockingResult({
+    run_id: 2,
+    complex_id: '2HYY',
+    pipeline: 'dock',
+    profile: 'hop',
+    poses: [{ pose_id: 1, source_engine: 'kite_ga', affinity_kcal: -11.0, boltz2_affinity: { est_pk: 7.5, s_rank: 0.8, p_bind: 0.9 } }],
+  });
+  affCsvBtn.click();
+  assert.equal(exportCalls.at(-1).target.kind, 'run');
+  assert.equal(exportCalls.at(-1).target.runId, 2);
+
+  // KS-07: Universal score batch disables CSV/XLSX with explicit explanatory hint
+  ui.setTab5UniversalBatchReport({
+    total_items: 1,
+    completed_items: 1,
+    items: [{ case_id: 'ext_1', hybrid_pk: 7.1 }],
+  });
+  assert.equal(affCsvBtn.disabled, true);
+  assert.equal(affXlsxBtn.disabled, true);
+  assert.match(mount.querySelector('#aff5-export-hint').textContent, /external Score-Batch/i);
+
+  // KS-09: resetTab5SessionState clears stale state
+  ui.resetTab5SessionState();
+  assert.equal(affCsvBtn.disabled, true);
+  assert.equal(mount.querySelector('#aff5-dock-source-badge').textContent, 'Standby');
+
+  // KS-11: Tab 5 seed=0 must not be silently replaced by 20261201
+  const aff5Seed = mount.querySelector('#aff5-seed-input');
+  aff5Seed.value = '0';
+  assert.equal(ui.getTab5AffinityConfig().affinity_seed, 0);
+
+  // KS-06: 6-state MD empty/loading/error/zero-findings/findings separation
+  const hbBody = mount.querySelector('#md-hbonds-tbody');
+  const metalList = mount.querySelector('#md-metals-list');
+  // State 1: Unloaded
+  assert.doesNotMatch(hbBody.innerHTML, /No persistent H-bonds found/);
+  assert.doesNotMatch(metalList.innerHTML, /No coordinated metals in solute/);
+  assert.match(renderMdContactsChartSvg(null, { emptyState: { hasSession: false, busy: false, error: null } }), /Load a topology/);
+  // State 2: Loaded (1 Zn metal), NOT analyzed yet -> must NOT claim "No coordinated metals in solute"
+  ui.setMdSession({
+    session_id: 'md_ca1',
+    title: 'CA1',
+    frame_count: 1001,
+    solute_atoms: 3989,
+    protein_atoms: 3964,
+    ligand_atoms: 24,
+    metal_atoms: 1,
+    start_time_ps: 0,
+    end_time_ps: 100000,
+    has_box: true,
+  });
+  assert.doesNotMatch(hbBody.innerHTML, /No persistent H-bonds found/);
+  assert.doesNotMatch(metalList.innerHTML, /No coordinated metals in solute/);
+  assert.match(metalList.innerHTML, /1 loaded metal atom/);
+  assert.match(renderMdRmsdChartSvg(null, { emptyState: { hasSession: true, busy: false, error: null } }), /Run Trajectory Analytics/);
+  assert.match(renderMdRmsfChartSvg(null, { emptyState: { hasSession: true, busy: false, error: null } }), /Run Trajectory Analytics/);
+  // State 3: Running
+  ui.setMdBusy(true, 'Analyzing...');
+  assert.match(hbBody.innerHTML, /Running trajectory analytics/);
+  assert.match(metalList.innerHTML, /Running trajectory analytics/);
+  // State 4: Failed
+  ui.setMdBusy(false);
+  ui.setMdAnalyzeError('corrupt XTC header');
+  assert.match(hbBody.innerHTML, /Trajectory analysis failed: corrupt XTC header/);
+  assert.doesNotMatch(metalList.innerHTML, /No coordinated metals in solute/);
+  // State 5: Completed with 0 findings -> ONLY NOW show negative scientific messages
+  ui.setMdAnalysisReport({
+    session_id: 'md_ca1',
+    analyzed_frames: 10,
+    compute_ms: 42,
+    frames: [{ frame_index: 0, time_ps: 0, backbone_rmsd_angstrom: 0, rg_angstrom: 17.5 }],
+    rmsf: [],
+    hbonds: [],
+    metals: [],
+  });
+  assert.match(hbBody.innerHTML, /No persistent H-bonds found above cutoff/);
+  assert.match(metalList.innerHTML, /No coordinated metals in solute/);
+  // State 6: Completed with findings
+  ui.setMdAnalysisReport({
+    session_id: 'md_ca1',
+    analyzed_frames: 10,
+    compute_ms: 55,
+    frames: [{ frame_index: 0, time_ps: 0, backbone_rmsd_angstrom: 1.2, rg_angstrom: 17.6 }],
+    rmsf: [],
+    hbonds: [{ protein_res_name: 'HIS', protein_chain: 'A', protein_res_seq: 96, protein_atom: 'NE2', partner_label: 'LIG:262', partner_atom: 'N1', occupancy_pct: 88, mean_distance_angstrom: 2.9 }],
+    metals: [{ metal_label: 'ZN:L:261', element: 'ZN', mean_coord_number: 2.0, donors: [{ donor_label: 'HIS A:96', donor_atom: 'NE2', occupancy_pct: 100 }] }],
+  });
+  assert.match(hbBody.innerHTML, /HIS A:96/);
+  assert.match(metalList.innerHTML, /Mean CN 2\.00/);
+});
+
+test('KS-01/KS-02/KS-10 main.js end-to-end: 3x consecutive rescores, cancel/delayed stale response, and campaign/non-campaign saveProject', async (t) => {
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevSetInterval = globalThis.setInterval;
+  const activeIntervals = [];
+  const clearedIntervals = [];
+  const appMount = new MockElement('div', { id: 'app' });
+
+  const bridgeRealUrl = new URL('../../bridge/src/index.js', import.meta.url).href;
+  const uiRealUrl = new URL('../src/index.js', import.meta.url).href;
+  const sceneRealUrl = new URL('../../scene/src/index.js', import.meta.url).href;
+
+  const state = {
+    rescoreResolvers: [],
+    rescoreCalls: 0,
+    saveCalls: [],
+    saveMode: 'ok',
+    auditCalls: 0,
+    runExportCalls: [],
+    molstarPill: '',
+  };
+
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === '@kite-studio/ui/theme.css') return { shortCircuit: true, url: 'kite-ks-mock:///theme.css' };
+      if (specifier === '@kite-studio/ui') return { shortCircuit: true, url: uiRealUrl };
+      if (specifier === '@kite-studio/scene') return { shortCircuit: true, url: sceneRealUrl };
+      if (specifier === '@kite-studio/viewer-molstar') return { shortCircuit: true, url: 'kite-ks-mock:///molstar' };
+      if (specifier === '@kite-studio/studio-pathtracer') return { shortCircuit: true, url: 'kite-ks-mock:///studio' };
+      if (specifier === '@kite-studio/bridge') return { shortCircuit: true, url: `kite-ks-bridge:///${encodeURIComponent(bridgeRealUrl)}` };
+      return nextResolve(specifier, context);
+    },
+    load(url, context, nextLoad) {
+      if (url === 'kite-ks-mock:///theme.css') return { shortCircuit: true, format: 'module', source: 'export default "";' };
+      if (url === 'kite-ks-mock:///molstar') {
+        return {
+          shortCircuit: true,
+          format: 'module',
+          source: `
+            export class MolstarViewer {
+              async init() {}
+              async loadPdbText() { return { ligandCentroid: [14.8, 16.8, 17.2] }; }
+              async applyPoseCoords() {}
+              setRepresentations() {}
+              setViewOptics() {}
+              setGridBox() {}
+              setMeasurements() {}
+              setResidueLabels() {}
+              applySceneAppearance() {}
+              resize() {}
+              getStats() { return { fps: 60 }; }
+              getCameraSnapshot() { return { position: [0,0,40], target: [0,0,0], up: [0,1,0], fovDeg: 40 }; }
+              setCameraSnapshot() {}
+            }
+          `,
+        };
+      }
+      if (url === 'kite-ks-mock:///studio') {
+        return {
+          shortCircuit: true,
+          format: 'module',
+          source: `
+            ${STUDIO_PATHTRACER_BLENDER_REEXPORTS}
+            export const COMPLEX_CONFIGS = { '2HYY': { title: 'Human ABL1 Kinase (2HYY)', ligandRes: 'STI' }, '3HTB': { title: 'T4 Lysozyme (3HTB)', ligandRes: 'JZ4' } };
+            export const PRESET_DEFINITIONS = [{ id: 'active-scene', label: 'Active Scene' }];
+            export class StudioEngine {
+              async init() {}
+              async setComplexFromPdb() {}
+              async setSceneAppearance() {}
+              async setPreset() {}
+              setOverlayLabels() {}
+              setLabelLayer() {}
+              getCameraSnapshot() { return { position: [0,0,40], target: [0,0,0], up: [0,1,0], fovDeg: 40 }; }
+              async applyCameraSnapshot(s) { return s; }
+              resize() {}
+              getState() { return { stage: 'standby', complete: false }; }
+              getDiagnostics() { return { gpu: null, oidn: null, deviceLostCount: 0 }; }
+            }
+          `,
+        };
+      }
+      if (url.startsWith('kite-ks-bridge:///')) {
+        const realHref = decodeURIComponent(url.slice('kite-ks-bridge:///'.length));
+        return {
+          shortCircuit: true,
+          format: 'module',
+          source: `
+            import * as realBridge from ${JSON.stringify(realHref)};
+            export * from ${JSON.stringify(realHref)};
+            export function createKiteBridge(options) {
+              const b = realBridge.createKiteBridge(options);
+              Object.defineProperty(b, 'transportKind', { get: () => 'ws', configurable: true });
+              const S = globalThis.__KS_TEST_STATE__;
+              b.runDockingJob = async (spec) => ({
+                run_id: 1,
+                complex_id: spec.complex_id || '2HYY',
+                pipeline: 'dock',
+                profile: 'hop',
+                engine_mode: 'kite-apex:hop',
+                active_engines: ['kite_ga'],
+                cnn_device: 'cpu',
+                compute_backend: 'cpu (25 CPU workers)',
+                seed: 20261201,
+                grid_box: spec.grid_box,
+                ligand_centroid: [14.8, 16.8, 17.2],
+                poses: [{
+                  pose_id: 1,
+                  source_engine: 'kite_ga',
+                  cnn_score: 0.855,
+                  cnn_affinity_pk: 8.4315,
+                  native_score: -79.49,
+                  affinity_kcal: -11.5,
+                  crystal_rmsd_angstrom: 0.88,
+                  hbond_count: 3,
+                  coords_centered: new Array(37 * 3).fill(0),
+                }],
+              });
+              b.runApexRescore = async (req, { onProgress } = {}) => {
+                S.rescoreCalls += 1;
+                const callNum = S.rescoreCalls;
+                onProgress?.({ percent: 50, stage: 'Boltz-2 scoring', elapsed_ms: 500 });
+                if (S.deferNextRescore) {
+                  S.deferNextRescore = false;
+                  return await new Promise((resolve, reject) => {
+                    S.rescoreResolvers.push({ callNum, resolve, reject });
+                  });
+                }
+                if (S.failNextRescore) {
+                  S.failNextRescore = false;
+                  throw new Error('simulated GPU OOM');
+                }
+                onProgress?.({ percent: 100, stage: 'Complete', elapsed_ms: 900 });
+                return {
+                  updated_run: {
+                    run_id: 1,
+                    complex_id: '2HYY',
+                    pipeline: 'dock',
+                    profile: 'hop',
+                    engine_mode: 'kite-apex:hop',
+                    active_engines: ['kite_ga'],
+                    cnn_device: 'cpu',
+                    seed: 20261201,
+                    grid_box: { center: [14.8, 16.8, 17.2], size: [20, 20, 20], padding_angstrom: 4 },
+                    ligand_centroid: [14.8, 16.8, 17.2],
+                    boltz2_affinity: { n_poses_scored: 1, hybrid_pk: 7.4 + callNum * 0.01, gpu_device: 'RTX 4070' },
+                    poses: [{
+                      pose_id: 1,
+                      source_engine: 'kite_ga',
+                      cnn_score: 0.855,
+                      cnn_affinity_pk: 8.4315,
+                      native_score: -79.49,
+                      affinity_kcal: -11.5,
+                      crystal_rmsd_angstrom: 0.88,
+                      hbond_count: 3,
+                      coords_centered: new Array(37 * 3).fill(0),
+                      boltz2_affinity: { affinity_rank: 1, est_pk: 7.4 + callNum * 0.01, s_rank: 0.81, p_bind: 0.94 },
+                    }],
+                  },
+                };
+              };
+              b.saveProject = async (req) => {
+                S.saveCalls.push(req);
+                if (S.saveMode === 'cancel') return { saved: false, cancelled: true };
+                if (S.saveMode === 'fail') throw new Error('disk full');
+                return { saved: true, cancelled: false, path: 'C:/tmp/test.kiteproj', summary: { archive_bytes: 1234 } };
+              };
+              b.getProjectAudit = async () => {
+                S.auditCalls += 1;
+                return { active_project: null, integrity: null, run_manifests: [] };
+              };
+              b.exportRunAffinityResults = async (runId, format) => {
+                S.runExportCalls.push({ runId, format });
+                return { filename: 'run_0001_affinity.csv', mimeType: 'text/csv', bytes: new Uint8Array([65, 66]) };
+              };
+              return b;
+            }
+          `,
+        };
+      }
+      return nextLoad(url, context);
+    },
+  });
+
+  globalThis.__KS_TEST_STATE__ = state;
+  globalThis.window = {
+    location: { search: '', origin: 'http://localhost:5180' },
+    crossOriginIsolated: false,
+    addEventListener() {},
+  };
+  globalThis.document = {
+    getElementById(id) { return id === 'app' ? appMount : null; },
+  };
+  globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+  const prevClearInterval = globalThis.clearInterval;
+  globalThis.setInterval = (...args) => {
+    const id = prevSetInterval(...args);
+    if (id && typeof id.unref === 'function') id.unref();
+    activeIntervals.push(id);
+    return id;
+  };
+  globalThis.clearInterval = (id) => {
+    clearedIntervals.push(id);
+    return prevClearInterval(id);
+  };
+
+  t.after(() => {
+    hooks.deregister();
+    for (const id of activeIntervals) prevClearInterval(id);
+    globalThis.setInterval = prevSetInterval;
+    globalThis.clearInterval = prevClearInterval;
+    delete globalThis.__KS_TEST_STATE__;
+    if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+    if (prevDocument === undefined) delete globalThis.document; else globalThis.document = prevDocument;
+    if (prevRaf === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = prevRaf;
+  });
+
+  const mainUrl = new URL('../../../apps/shell-tauri/src/main.js?ksBetaFixTest=1', import.meta.url).href;
+  await import(mainUrl);
+  const deadline = Date.now() + 5000;
+  while (!globalThis.window.__KITE_STUDIO__ && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  const api = globalThis.window.__KITE_STUDIO__;
+  assert.ok(api, 'window.__KITE_STUDIO__ should initialize');
+
+  await api.runDocking({ profile: 'hop' });
+  // KS-05: 3D Mol* pill must show explicit CNN + pK + ΔG_CNN provenance (not bare kcal/mol)
+  const molPill = appMount.querySelector('#molstar-pill')?.textContent || '';
+  assert.match(molPill, /CNN 0\.855/);
+  assert.match(molPill, /ΔG_CNN -11\.50 kcal\/mol/);
+
+  // KS-01: 3 consecutive Tab 5 Rescore Active Run calls must NEVER lock buttons or leave interval running
+  const btnRescore = appMount.querySelector('#btn-aff5-rescore-active-run');
+  const btnValidate = appMount.querySelector('#btn-aff5-validate');
+  const runBadge = appMount.querySelector('#aff5-run-status-badge');
+  for (let i = 1; i <= 3; i += 1) {
+    const preCleared = clearedIntervals.length;
+    await api.runApexRescore({ fromTab5: true });
+    assert.equal(btnRescore.disabled, false, `Rescore #${i} must re-enable Rescore Active Run button`);
+    assert.equal(btnValidate.disabled, false, `Rescore #${i} must re-enable Evaluate Benchmark button`);
+    assert.match(runBadge.textContent, /^Complete/, `Rescore #${i} badge must reach Complete`);
+    assert.ok(clearedIntervals.length > preCleared, `Rescore #${i} must clear progress setInterval`);
+  }
+
+  // KS-01 error path: failure must release busy state cleanly
+  state.failNextRescore = true;
+  await assert.rejects(() => api.runApexRescore({ fromTab5: true }), /simulated GPU OOM/);
+  assert.equal(btnRescore.disabled, false);
+  assert.equal(runBadge.textContent, 'Failed');
+
+  // KS-01/KS-10 cancel + delayed stale response: cancelled op releases UI immediately and delayed settlement does not break newer op
+  state.deferNextRescore = true;
+  const stalePromise = api.runApexRescore({ fromTab5: true });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(btnRescore.disabled, true, 'in-flight rescore must disable buttons');
+  api.cancelRescoreState('User cancelled test');
+  assert.equal(btnRescore.disabled, false, 'cancellation must immediately re-enable buttons');
+  assert.equal(runBadge.textContent, 'Cancelled');
+
+  // Start a newer deferred rescore (#2) while #1 is still unresolved
+  state.deferNextRescore = true;
+  const freshPromise = api.runApexRescore({ fromTab5: true });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(btnRescore.disabled, true, 'newer rescore #2 must hold busy lock');
+  // Resolve stale #1 first -> MUST NOT unlock #2 or overwrite run result!
+  state.rescoreResolvers[0].resolve({
+    updated_run: {
+      run_id: 1,
+      complex_id: '2HYY',
+      pipeline: 'dock',
+      profile: 'hop',
+      poses: [{ pose_id: 1, source_engine: 'kite_ga', affinity_kcal: -99.9, coords_centered: new Array(37 * 3).fill(0) }],
+    },
+  });
+  await stalePromise;
+  assert.equal(btnRescore.disabled, true, 'stale rescore #1 finishing must NOT unlock active rescore #2');
+  assert.notEqual(api.getDockingResult().poses[0].affinity_kcal, -99.9, 'stale rescore #1 must NOT overwrite result');
+
+  // Now resolve fresh #2 -> unlocks cleanly
+  state.rescoreResolvers[1].resolve({
+    updated_run: {
+      run_id: 1,
+      complex_id: '2HYY',
+      pipeline: 'dock',
+      profile: 'hop',
+      poses: [{ pose_id: 1, source_engine: 'kite_ga', cnn_score: 0.855, cnn_affinity_pk: 8.4315, affinity_kcal: -11.5, coords_centered: new Array(37 * 3).fill(0), boltz2_affinity: { affinity_rank: 1, est_pk: 7.99, s_rank: 0.85, p_bind: 0.97 } }],
+    },
+  });
+  await freshPromise;
+  assert.equal(btnRescore.disabled, false, 'fresh rescore #2 completion must re-enable buttons');
+  assert.equal(api.getDockingResult().poses[0].boltz2_affinity.est_pk, 7.99);
+
+  // KS-02: saveProject (non-campaign, campaign, cancel, and error propagation — zero ReferenceError!)
+  const auditBefore = state.auditCalls;
+  const resNoCamp = await api.saveProject({ title: 'No Campaign', campaign: null });
+  assert.equal(resNoCamp.saved, true);
+  assert.equal(state.auditCalls, auditBefore + 1);
+
+  const resWithCamp = await api.saveProject({ title: 'With Campaign', campaign: { name: 'C1' } });
+  assert.equal(resWithCamp.saved, true);
+  assert.equal(state.auditCalls, auditBefore + 2);
+
+  state.saveMode = 'cancel';
+  const resCancel = await api.saveProject({ title: 'Cancelled' });
+  assert.equal(resCancel.cancelled, true);
+  assert.equal(state.auditCalls, auditBefore + 2, 'cancelled save must not trigger audit refresh');
+
+  state.saveMode = 'fail';
+  await assert.rejects(() => api.saveProject({ title: 'Fails' }), /disk full/);
+});
+
+test('3D ergonomic interactions: sequence double-click focuses separately from click, label pin toggles, and viewer context menu runs actions', () => {
+  const mount = new MockElement('div');
+  const prevDoc = globalThis.document;
+  const docListeners = new Map();
+  globalThis.document = {
+    createElement: (tag) => new MockElement(tag),
+    body: mount,
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const arr = docListeners.get(type);
+      if (!arr) return;
+      const idx = arr.indexOf(fn);
+      if (idx >= 0) arr.splice(idx, 1);
+    },
+  };
+  try {
+    const selectedEvents = [];
+    const dblFocusedEvents = [];
+    const labelCfgs = [];
+    const ui = createWorkbenchUI({
+      mount,
+      complexes: [{ id: '2HYY', title: '2HYY' }],
+      presets: [{ id: 'active-scene', label: 'Active' }],
+      initialComplex: '2HYY',
+      initialPreset: 'active-scene',
+      initialTab: 'analyze',
+      onSelectSequenceResidue: (r) => selectedEvents.push(r),
+      onDoubleClickSequenceResidue: (r) => dblFocusedEvents.push(r),
+      onResidueLabelConfigChange: (cfg) => labelCfgs.push(cfg),
+    });
+
+    ui.setSequenceReport({
+      complex_id: '2HYY',
+      chains: [
+        {
+          chain: 'A',
+          residues: [
+            { chain: 'A', res_seq: 315, res_name: 'THR', code1: 'T', ss: 'coil', is_pocket: true },
+            { chain: 'A', res_seq: 318, res_name: 'MET', code1: 'M', ss: 'helix', is_pocket: true },
+          ],
+        },
+      ],
+      selectable_atoms: [],
+    });
+
+    const thrBtn = mount.querySelector('[data-seq-key="A:315"]');
+    assert.ok(thrBtn);
+    thrBtn.click();
+    assert.equal(selectedEvents.length, 1, 'single click on sequence strip selects residue');
+    assert.equal(dblFocusedEvents.length, 0, 'single click on sequence strip must NOT trigger double-click focus');
+
+    thrBtn.dispatchEvent('dblclick');
+    assert.equal(dblFocusedEvents.length, 1, 'double-click on sequence strip triggers focus callback');
+    assert.equal(dblFocusedEvents[0].res_seq, 315);
+
+    // Toggle pin labels ON then OFF cleanly
+    assert.equal(ui.togglePinResidueLabels(['A:315']), true);
+    assert.ok(labelCfgs.at(-1).pinnedKeys.includes('A:315'));
+    assert.equal(ui.togglePinResidueLabels(['A:315']), false);
+    assert.ok(!labelCfgs.at(-1).pinnedKeys.includes('A:315'));
+
+    // 3D quick context menu opens, executes clicked item, and auto-dismisses
+    let ctxRan = 0;
+    ui.showViewerContextMenu({
+      title: 'A:THR315',
+      subtitle: 'Residue',
+      clientX: 120,
+      clientY: 160,
+      items: [
+        { label: 'Focus A:THR315', shortcut: 'Dbl-Click', onClick: () => { ctxRan += 1; } },
+      ],
+    });
+    assert.equal(ui.isViewerContextMenuOpen(), true);
+    const menuItem = mount.querySelector('[data-ctx-idx="0"]');
+    assert.ok(menuItem);
+    menuItem.click();
+    assert.equal(ctxRan, 1);
+    assert.equal(ui.isViewerContextMenuOpen(), false);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('KS-99: createWorkbenchUI cleans up topbar focus and resize listeners on remount and dispose', () => {
+  const prevWin = globalThis.window;
+  const winResizeListeners = new Set();
+  globalThis.window = {
+    innerWidth: 1440,
+    innerHeight: 960,
+    addEventListener(type, fn) {
+      if (type === 'resize') winResizeListeners.add(fn);
+    },
+    removeEventListener(type, fn) {
+      if (type === 'resize') winResizeListeners.delete(fn);
+    },
+  };
+  try {
+    const mount = new MockElement('div');
+    const baseOpts = {
+      mount,
+      complexes: [{ id: '2HYY', title: 'Human ABL1 Kinase + Imatinib (2HYY)' }],
+      presets: [{ id: 'studio-clay', label: 'Studio Clay' }],
+      initialComplex: '2HYY',
+      initialPreset: 'studio-clay',
+      transportKind: 'tauri-ipc',
+    };
+
+    const ui1 = createWorkbenchUI(baseOpts);
+    assert.equal(winResizeListeners.size, 1, 'First mount attaches exactly one window resize listener');
+    const toolbar1 = mount.querySelector('.kite-toolbar-controls');
+    assert.ok(toolbar1);
+
+    // Remount on the same mount container: old listener MUST be cleaned up, count remains 1!
+    const ui2 = createWorkbenchUI(baseOpts);
+    assert.equal(winResizeListeners.size, 1, 'Remount replaces previous resize listener instead of leaking');
+
+    // Disposing the stale handle must not break the active remounted handle
+    ui1.dispose();
+    assert.equal(winResizeListeners.size, 1, 'Disposing superseded handle leaves active remount intact');
+
+    // Disposing the active handle removes all listeners cleanly (idempotent)
+    ui2.dispose();
+    assert.equal(winResizeListeners.size, 0, 'Active dispose removes window resize listener');
+    ui2.dispose();
+    assert.equal(winResizeListeners.size, 0, 'Second dispose is idempotent');
+  } finally {
+    globalThis.window = prevWin;
+  }
 });

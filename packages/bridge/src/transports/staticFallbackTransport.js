@@ -1770,6 +1770,13 @@ export class StaticFallbackTransport {
     };
   }
 
+  async exportRunAffinityResults() {
+    throw new KiteStudioError({
+      code: KiteErrorCode.UnsupportedFormat,
+      message: 'Single-run affinity CSV/XLSX export requires the local desktop backend or daemon.',
+    });
+  }
+
   async saveExportedFile() {
     return null;
   }

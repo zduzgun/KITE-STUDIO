@@ -1,11 +1,17 @@
 export {
   CHAIN_PALETTE_COLORS,
   CRYSTAL_REFERENCE_HEX,
+  KITE_MOLSTAR_SHAPE_TRANSFORMS,
+  MOLSTAR_BOX_SELECT_DRAG_PX,
+  MOLSTAR_DOUBLE_CLICK_MS,
+  MOLSTAR_DOUBLE_CLICK_PX,
   MOLSTAR_LIGHT_BG_HEX,
   REDOCKED_POSE_HEX,
   MolstarViewer,
   buildMolstarClipProps,
+  classifyMolstarClickInteraction,
   createMolstarViewer,
   extractPocketResidueKeysNearCoords,
   isPointKeptByViewSlice,
+  selectResiduesInScreenRect,
 } from './molstarViewer.js';

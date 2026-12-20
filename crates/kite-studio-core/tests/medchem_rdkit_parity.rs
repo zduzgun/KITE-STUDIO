@@ -86,6 +86,7 @@ fn medchem_60_fda_drugs_rdkit_parity() {
                 z: *z,
                 elem: el.to_ascii_uppercase(),
                 is_hetatm: true,
+                b_factor: None,
             })
             .collect();
         let prof = compute_admet_profile(&parsed);

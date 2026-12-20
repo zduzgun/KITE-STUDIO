@@ -57,6 +57,8 @@ import { StateObjectRef, StateTransform, StateTransformer } from 'molstar/lib/mo
 import { Task } from 'molstar/lib/mol-task/index.js';
 import { UUID } from 'molstar/lib/mol-util/index.js';
 import { Color } from 'molstar/lib/mol-util/color/index.js';
+import { Binding } from 'molstar/lib/mol-util/binding.js';
+import { ButtonsType } from 'molstar/lib/mol-util/input/input-observer.js';
 import { Material } from 'molstar/lib/mol-util/material.js';
 import { now } from 'molstar/lib/mol-util/now.js';
 import { ParamDefinition as PD } from 'molstar/lib/mol-util/param-definition.js';
@@ -105,8 +107,54 @@ const LIGAND_POLARITY_COLORS = Array.from({ length: 64 }, (_, i) => {
 
 const MEASUREMENT_DISTANCE_COLOR = Color(0x6d28d9);
 const MEASUREMENT_ANGLE_COLOR = Color(0x0f766e);
-const METAL_RESIDUES = new Set(['ZN', 'MG', 'FE', 'CU', 'CA', 'MN', 'CO', 'NI', 'FE2', 'CU1']);
+const METAL_RESIDUES = new Set(['ZN', 'MG', 'FE', 'CU', 'CA', 'MN', 'CO', 'NI', 'CD', 'FE2', 'CU1', '3CO', '3NI']);
 const WATER_RESIDUES = new Set(['HOH', 'WAT', 'DOD']);
+
+const PLDDT_NO_SCORE_COLOR = Color(0xaaaaaa);
+const PLDDT_VERY_LOW_COLOR = Color(0xff7d45);
+const PLDDT_LOW_COLOR = Color(0xffdb13);
+const PLDDT_CONFIDENT_COLOR = Color(0x65cbf3);
+const PLDDT_VERY_HIGH_COLOR = Color(0x0053d6);
+
+function colorFromPlddtScore(score) {
+  if (!Number.isFinite(score) || score < 0) return PLDDT_NO_SCORE_COLOR;
+  if (score < 50) return PLDDT_VERY_LOW_COLOR;
+  if (score < 70) return PLDDT_LOW_COLOR;
+  if (score < 90) return PLDDT_CONFIDENT_COLOR;
+  return PLDDT_VERY_HIGH_COLOR;
+}
+
+const KitePlddtColorThemeProvider = {
+  name: 'kite-plddt',
+  label: 'AlphaFold pLDDT Confidence',
+  category: 'Validation',
+  factory: (_ctx, props) => {
+    const getUnitScore = (unit, element) => {
+      if (!Unit.isAtomic(unit)) return -1;
+      const bCol = unit.model.atomicConformation?.B_iso_or_equiv;
+      return bCol && bCol.isDefined ? bCol.value(element) : -1;
+    };
+    return {
+      factory: KitePlddtColorThemeProvider.factory,
+      granularity: 'group',
+      preferSmoothing: false,
+      color: (location) => {
+        if (StructureElement.Location.is(location)) {
+          return colorFromPlddtScore(getUnitScore(location.unit, location.element));
+        }
+        if (Bond.isLocation(location)) {
+          return colorFromPlddtScore(getUnitScore(location.aUnit, location.aUnit.elements[location.aIndex]));
+        }
+        return PLDDT_NO_SCORE_COLOR;
+      },
+      props,
+      description: 'AlphaFold 4-band pLDDT confidence coloring from B-factor/pLDDT values.',
+    };
+  },
+  getParams: () => ({}),
+  defaultValues: {},
+  isApplicable: (ctx) => Boolean(ctx.structure),
+};
 
 function parseHexColorInt(hexStr, fallback = 0x64748b) {
   if (typeof hexStr === 'number' && Number.isFinite(hexStr)) {
@@ -352,31 +400,6 @@ const KiteMeasurementsShapeTransform = PluginStateTransform.BuiltIn({
                   }
                 }
               }
-            }
-          }
-
-          for (const m of meshes) {
-            const verts = m?.vertices;
-            const inds = m?.indices;
-            if (!Array.isArray(verts) || !Array.isArray(inds) || inds.length < 3) continue;
-            groupColors.push(typeof m.color === 'number' ? Color(m.color) : Color(0x2563eb));
-            groupLabels.push(String(m.label || 'Density Isosurface'));
-            state.currentGroup = groupIdx++;
-            const vA = Vec3();
-            const vB = Vec3();
-            const vC = Vec3();
-            for (let t = 0; t + 2 < inds.length; t += 3) {
-              const ia = inds[t] * 3;
-              const ib = inds[t + 1] * 3;
-              const ic = inds[t + 2] * 3;
-              if (ic + 2 >= verts.length || ib + 2 >= verts.length || ia + 2 >= verts.length) continue;
-              Vec3.set(vA, verts[ia], verts[ia + 1], verts[ia + 2]);
-              Vec3.set(vB, verts[ib], verts[ib + 1], verts[ib + 2]);
-              Vec3.set(vC, verts[ic], verts[ic + 1], verts[ic + 2]);
-              includePt(vA, 0.2);
-              includePt(vB, 0.2);
-              includePt(vC, 0.2);
-              MeshBuilder.addTriangle(state, vA, vB, vC);
             }
           }
 
@@ -706,31 +729,6 @@ const KiteGridBoxWireframeTransform = PluginStateTransform.BuiltIn({
           addSimpleCylinder(state, Vec3.create(cx, cy - tick, cz), Vec3.create(cx, cy + tick, cz), cylProps);
           addSimpleCylinder(state, Vec3.create(cx, cy, cz - tick), Vec3.create(cx, cy, cz + tick), cylProps);
 
-          for (const m of meshes) {
-            const verts = m?.vertices;
-            const inds = m?.indices;
-            if (!Array.isArray(verts) || !Array.isArray(inds) || inds.length < 3) continue;
-            groupColors.push(typeof m.color === 'number' ? Color(m.color) : Color(0x2563eb));
-            groupLabels.push(String(m.label || 'Density Isosurface'));
-            state.currentGroup = groupIdx++;
-            const vA = Vec3();
-            const vB = Vec3();
-            const vC = Vec3();
-            for (let t = 0; t + 2 < inds.length; t += 3) {
-              const ia = inds[t] * 3;
-              const ib = inds[t + 1] * 3;
-              const ic = inds[t + 2] * 3;
-              if (ic + 2 >= verts.length || ib + 2 >= verts.length || ia + 2 >= verts.length) continue;
-              Vec3.set(vA, verts[ia], verts[ia + 1], verts[ia + 2]);
-              Vec3.set(vB, verts[ib], verts[ib + 1], verts[ib + 2]);
-              Vec3.set(vC, verts[ic], verts[ic + 1], verts[ic + 2]);
-              includePt(vA, 0.2);
-              includePt(vB, 0.2);
-              includePt(vC, 0.2);
-              MeshBuilder.addTriangle(state, vA, vB, vC);
-            }
-          }
-
           const mesh = MeshBuilder.getMesh(state);
           const sphereRadius = Math.hypot(sx * 0.5, sy * 0.5, sz * 0.5) + cornerRadius + 0.5;
           mesh.setBoundingSphere(Sphere3D.create(Vec3.create(cx, cy, cz), sphereRadius));
@@ -802,31 +800,6 @@ const KiteGridBoxFacesTransform = PluginStateTransform.BuiltIn({
           for (const [q0, q1, q2, q3] of quads) {
             MeshBuilder.addTriangle(state, c[q0], c[q1], c[q2]);
             MeshBuilder.addTriangle(state, c[q0], c[q2], c[q3]);
-          }
-
-          for (const m of meshes) {
-            const verts = m?.vertices;
-            const inds = m?.indices;
-            if (!Array.isArray(verts) || !Array.isArray(inds) || inds.length < 3) continue;
-            groupColors.push(typeof m.color === 'number' ? Color(m.color) : Color(0x2563eb));
-            groupLabels.push(String(m.label || 'Density Isosurface'));
-            state.currentGroup = groupIdx++;
-            const vA = Vec3();
-            const vB = Vec3();
-            const vC = Vec3();
-            for (let t = 0; t + 2 < inds.length; t += 3) {
-              const ia = inds[t] * 3;
-              const ib = inds[t + 1] * 3;
-              const ic = inds[t + 2] * 3;
-              if (ic + 2 >= verts.length || ib + 2 >= verts.length || ia + 2 >= verts.length) continue;
-              Vec3.set(vA, verts[ia], verts[ia + 1], verts[ia + 2]);
-              Vec3.set(vB, verts[ib], verts[ib + 1], verts[ib + 2]);
-              Vec3.set(vC, verts[ic], verts[ic + 1], verts[ic + 2]);
-              includePt(vA, 0.2);
-              includePt(vB, 0.2);
-              includePt(vC, 0.2);
-              MeshBuilder.addTriangle(state, vA, vB, vC);
-            }
           }
 
           const mesh = MeshBuilder.getMesh(state);
@@ -1038,31 +1011,6 @@ const KiteDockedPoseShapeTransform = PluginStateTransform.BuiltIn({
             }
           }
 
-          for (const m of meshes) {
-            const verts = m?.vertices;
-            const inds = m?.indices;
-            if (!Array.isArray(verts) || !Array.isArray(inds) || inds.length < 3) continue;
-            groupColors.push(typeof m.color === 'number' ? Color(m.color) : Color(0x2563eb));
-            groupLabels.push(String(m.label || 'Density Isosurface'));
-            state.currentGroup = groupIdx++;
-            const vA = Vec3();
-            const vB = Vec3();
-            const vC = Vec3();
-            for (let t = 0; t + 2 < inds.length; t += 3) {
-              const ia = inds[t] * 3;
-              const ib = inds[t + 1] * 3;
-              const ic = inds[t + 2] * 3;
-              if (ic + 2 >= verts.length || ib + 2 >= verts.length || ia + 2 >= verts.length) continue;
-              Vec3.set(vA, verts[ia], verts[ia + 1], verts[ia + 2]);
-              Vec3.set(vB, verts[ib], verts[ib + 1], verts[ib + 2]);
-              Vec3.set(vC, verts[ic], verts[ic + 1], verts[ic + 2]);
-              includePt(vA, 0.2);
-              includePt(vB, 0.2);
-              includePt(vC, 0.2);
-              MeshBuilder.addTriangle(state, vA, vB, vC);
-            }
-          }
-
           const mesh = MeshBuilder.getMesh(state);
           if (count > 0) {
             const cx = (minX + maxX) * 0.5;
@@ -1208,31 +1156,6 @@ const KiteCrystalRefShapeTransform = PluginStateTransform.BuiltIn({
               addSimpleCylinder(state, pa, mid, bondProps);
               state.currentGroup = j;
               addSimpleCylinder(state, mid, pb, bondProps);
-            }
-          }
-
-          for (const m of meshes) {
-            const verts = m?.vertices;
-            const inds = m?.indices;
-            if (!Array.isArray(verts) || !Array.isArray(inds) || inds.length < 3) continue;
-            groupColors.push(typeof m.color === 'number' ? Color(m.color) : Color(0x2563eb));
-            groupLabels.push(String(m.label || 'Density Isosurface'));
-            state.currentGroup = groupIdx++;
-            const vA = Vec3();
-            const vB = Vec3();
-            const vC = Vec3();
-            for (let t = 0; t + 2 < inds.length; t += 3) {
-              const ia = inds[t] * 3;
-              const ib = inds[t + 1] * 3;
-              const ic = inds[t + 2] * 3;
-              if (ic + 2 >= verts.length || ib + 2 >= verts.length || ia + 2 >= verts.length) continue;
-              Vec3.set(vA, verts[ia], verts[ia + 1], verts[ia + 2]);
-              Vec3.set(vB, verts[ib], verts[ib + 1], verts[ib + 2]);
-              Vec3.set(vC, verts[ic], verts[ic + 1], verts[ic + 2]);
-              includePt(vA, 0.2);
-              includePt(vB, 0.2);
-              includePt(vC, 0.2);
-              MeshBuilder.addTriangle(state, vA, vB, vC);
             }
           }
 
@@ -1613,15 +1536,257 @@ function buildStaticPocketExpression(pocketKeys, ligandExpr) {
     : baseExpr;
 }
 
+export const MOLSTAR_DOUBLE_CLICK_MS = 340;
+export const MOLSTAR_DOUBLE_CLICK_PX = 10;
+export const MOLSTAR_BOX_SELECT_DRAG_PX = 6;
+
+/**
+ * Pure 2D marquee rectangle selection helper over projected residue atom points.
+ * Supports ChimeraX/3D-viewport bulk selection modes:
+ * - `replace` (`Shift+Drag`): replaces selection with residues inside the rectangle.
+ * - `add` (`Ctrl+Shift+Drag`): adds residues inside the rectangle to existing selection.
+ * - `subtract` (`Alt+Shift+Drag`): removes residues inside the rectangle from existing selection.
+ *
+ * @param {Array<{ key: string, px: number, py: number }>} projectedPoints
+ * @param {{ x0: number, y0: number, x1: number, y1: number }} rect
+ * @param {{ existingKeys?: string[], mode?: 'replace' | 'add' | 'subtract' }} [opts]
+ * @returns {{ boxedKeys: string[], nextSelectedKeys: string[], mode: 'replace' | 'add' | 'subtract' }}
+ */
+export function selectResiduesInScreenRect(
+  projectedPoints = [],
+  rect = { x0: 0, y0: 0, x1: 0, y1: 0 },
+  { existingKeys = [], mode = 'replace' } = {}
+) {
+  const minX = Math.min(Number(rect?.x0 ?? 0), Number(rect?.x1 ?? 0));
+  const maxX = Math.max(Number(rect?.x0 ?? 0), Number(rect?.x1 ?? 0));
+  const minY = Math.min(Number(rect?.y0 ?? 0), Number(rect?.y1 ?? 0));
+  const maxY = Math.max(Number(rect?.y0 ?? 0), Number(rect?.y1 ?? 0));
+  const normMode = mode === 'add' || mode === 'subtract' ? mode : 'replace';
+
+  const boxedKeys = [];
+  const boxedSet = new Set();
+  const boxedCounts = { total: 0, receptor: 0, ligand: 0, metal: 0 };
+  for (let i = 0; i < projectedPoints.length; i += 1) {
+    const pt = projectedPoints[i];
+    if (!pt || !pt.key || boxedSet.has(pt.key)) continue;
+    if (pt.px >= minX && pt.px <= maxX && pt.py >= minY && pt.py <= maxY) {
+      boxedSet.add(pt.key);
+      boxedKeys.push(pt.key);
+      boxedCounts.total += 1;
+      const knd = pt.kind === 'ligand' || pt.kind === 'crystal-ligand'
+        ? 'ligand'
+        : pt.kind === 'metal'
+          ? 'metal'
+          : 'receptor';
+      boxedCounts[knd] += 1;
+    }
+  }
+
+  const base = [];
+  const baseSeen = new Set();
+  for (const raw of Array.isArray(existingKeys) ? existingKeys : []) {
+    const nk = normalizeResidueKey(raw) || String(raw || '').trim();
+    if (nk && !baseSeen.has(nk)) {
+      baseSeen.add(nk);
+      base.push(nk);
+    }
+  }
+
+  let nextSelectedKeys;
+  if (normMode === 'add') {
+    nextSelectedKeys = [...base];
+    for (const k of boxedKeys) {
+      if (!baseSeen.has(k)) {
+        baseSeen.add(k);
+        nextSelectedKeys.push(k);
+      }
+    }
+  } else if (normMode === 'subtract') {
+    nextSelectedKeys = base.filter((k) => !boxedSet.has(k));
+  } else {
+    nextSelectedKeys = [...boxedKeys];
+  }
+
+  return { boxedKeys, boxedCounts, nextSelectedKeys, mode: normMode };
+}
+
+const DISABLED_FOCUS_LOCI_BINDINGS = {
+  clickCenterFocus: Binding.Empty,
+  clickCenterFocusSelectMode: Binding.Empty,
+  clickResetCameraOnEmpty: Binding.Empty,
+  clickResetCameraOnEmptySelectMode: Binding.Empty,
+};
+
+const DISABLED_SELECT_LOCI_BINDINGS = {
+  clickSelect: Binding.Empty,
+  clickSelectOnly: Binding.Empty,
+  clickToggle: Binding.Empty,
+  clickToggleExtend: Binding.Empty,
+  clickDeselect: Binding.Empty,
+  clickDeselectAllOnEmpty: Binding.Empty,
+};
+
+function isSelectableEntityInfo(info) {
+  return Boolean(
+    info &&
+      info.chain != null &&
+      String(info.chain).trim() !== '' &&
+      Number.isFinite(Number(info.resSeq))
+  );
+}
+
+function clickTargetKey(info) {
+  if (!info) return 'empty';
+  if (info.source === 'ligand' || info.source === 'crystal-ligand') {
+    return `ligand:${String(info.chain || 'A').trim()}:${Number(info.resSeq ?? 0)}`;
+  }
+  if (info.source === 'metal') return `metal:${info.chain || 'A'}:${info.resSeq ?? 0}:${info.atomName || ''}`;
+  return `res:${String(info.chain || 'A').trim()}:${Number(info.resSeq)}`;
+}
+
+/**
+ * Pure interaction classifier for Mol* 3D canvas clicks (ChimeraX / PyMOL ergonomics):
+ * - Plain single Left-Click: passive inspect only (NEVER jumps camera, NEVER toggles selection),
+ *   except when Measurement mode (`distance`/`angle`) is active (picks atom without moving camera).
+ * - Double Left-Click: focuses residue, ligand, metal atom, or resets camera on empty canvas.
+ * - Ctrl+Left-Click (Cmd on macOS): toggles persistent selection on ANY entity (residue, ligand, metal, cofactor)
+ *   and clears selection when clicking empty canvas.
+ * - Shift+Left-Click / Ctrl+Shift+Left-Click: range/toggle selection on any entity.
+ * - Stationary Right-Click (right-drag panning never fires click): opens quick 3D context menu.
+ */
+export function classifyMolstarClickInteraction({
+  button = ButtonsType.Flag.Primary,
+  modifiers = null,
+  info = null,
+  measurementMode = 'off',
+  nowMs = 0,
+  lastPrimaryClick = null,
+  clickPos = null,
+} = {}) {
+  const mods = {
+    shift: Boolean(modifiers?.shift),
+    ctrl: Boolean(modifiers?.ctrl || modifiers?.control || modifiers?.meta),
+    alt: Boolean(modifiers?.alt),
+  };
+
+  if (button === ButtonsType.Flag.Secondary) {
+    return {
+      action: 'context-menu',
+      modifiers: mods,
+      nextLastPrimaryClick: null,
+    };
+  }
+
+  if (button !== ButtonsType.Flag.Primary) {
+    return {
+      action: 'ignore',
+      modifiers: mods,
+      nextLastPrimaryClick: lastPrimaryClick,
+    };
+  }
+
+  // Measurement atom picking takes precedence on primary click (camera remains steady).
+  if (measurementMode && measurementMode !== 'off') {
+    if (info && info.atomName && Array.isArray(info.coords)) {
+      return {
+        action: 'pick-atom',
+        modifiers: mods,
+        nextLastPrimaryClick: null,
+      };
+    }
+    return {
+      action: 'ignore',
+      modifiers: mods,
+      nextLastPrimaryClick: null,
+    };
+  }
+
+  // Ctrl+Left-Click marks/selects ANY molecular entity (residue, ligand, metal, cofactor) without moving camera.
+  if (mods.ctrl) {
+    if (isSelectableEntityInfo(info)) {
+      return {
+        action: 'select-residue',
+        modifiers: mods,
+        nextLastPrimaryClick: null,
+      };
+    }
+    if (!info) {
+      return {
+        action: 'clear-selection',
+        modifiers: mods,
+        nextLastPrimaryClick: null,
+      };
+    }
+    return {
+      action: 'inspect',
+      modifiers: mods,
+      nextLastPrimaryClick: null,
+    };
+  }
+
+  if (mods.shift) {
+    if (isSelectableEntityInfo(info)) {
+      return {
+        action: 'select-residue',
+        modifiers: mods,
+        nextLastPrimaryClick: null,
+      };
+    }
+    return {
+      action: 'ignore',
+      modifiers: mods,
+      nextLastPrimaryClick: null,
+    };
+  }
+
+  // Plain Left-Click: detect Double-Click for camera focus; 1st click never moves camera or mutates selection.
+  const tKey = clickTargetKey(info);
+  const cx = Number(clickPos?.x ?? 0);
+  const cy = Number(clickPos?.y ?? 0);
+  const isDouble = Boolean(
+    lastPrimaryClick &&
+      lastPrimaryClick.targetKey === tKey &&
+      Number(nowMs) - Number(lastPrimaryClick.timeMs) <= MOLSTAR_DOUBLE_CLICK_MS &&
+      Math.hypot(cx - Number(lastPrimaryClick.x), cy - Number(lastPrimaryClick.y)) <= MOLSTAR_DOUBLE_CLICK_PX
+  );
+
+  if (isDouble) {
+    if (!info) {
+      return { action: 'reset-camera', modifiers: mods, nextLastPrimaryClick: null };
+    }
+    if (info.source === 'ligand' || info.source === 'crystal-ligand') {
+      return { action: 'focus-ligand', modifiers: mods, nextLastPrimaryClick: null };
+    }
+    if (info.source === 'metal' && Array.isArray(info.coords)) {
+      return { action: 'focus-atom', modifiers: mods, nextLastPrimaryClick: null };
+    }
+    if (info.chain != null && Number.isFinite(Number(info.resSeq))) {
+      return { action: 'focus-residue', modifiers: mods, nextLastPrimaryClick: null };
+    }
+    return { action: 'reset-camera', modifiers: mods, nextLastPrimaryClick: null };
+  }
+
+  return {
+    action: info ? 'inspect' : 'ignore',
+    modifiers: mods,
+    nextLastPrimaryClick: { timeMs: Number(nowMs), x: cx, y: cy, targetKey: tKey },
+  };
+}
+
 function createKiteMolstarSpec() {
   const base = DefaultPluginSpec();
   return {
     ...base,
     behaviors: [
       PluginSpec.Behavior(PluginBehaviors.Representation.HighlightLoci, { mark: true }),
-      PluginSpec.Behavior(PluginBehaviors.Representation.SelectLoci, { mark: true }),
+      PluginSpec.Behavior(PluginBehaviors.Representation.SelectLoci, {
+        mark: true,
+        bindings: DISABLED_SELECT_LOCI_BINDINGS,
+      }),
       PluginSpec.Behavior(PluginBehaviors.Representation.DefaultLociLabelProvider),
-      PluginSpec.Behavior(PluginBehaviors.Camera.FocusLoci),
+      PluginSpec.Behavior(PluginBehaviors.Camera.FocusLoci, {
+        bindings: DISABLED_FOCUS_LOCI_BINDINGS,
+      }),
       PluginSpec.Behavior(PluginBehaviors.Camera.CameraAxisHelper),
       PluginSpec.Behavior(PluginBehaviors.Camera.CameraControls),
       PluginSpec.Behavior(PluginBehaviors.CustomProps.StructureInfo),
@@ -2099,15 +2264,19 @@ export class MolstarViewer {
     this._cartoonOverpaintRef = null;
     this._pocketOverpaintRef = null;
     this._surfaceOverpaintRef = null;
+    this._crystalLigandOverpaintRef = null;
+    this._ionsOverpaintRef = null;
     this._basePolymerExpr = null;
     this._basePocketExpr = null;
     this._baseLigandExpr = null;
+    this._baseIonExpr = null;
     this._dockedPocketExpr = null;
     this._dockedPocketSig = '';
     this._dockedPocketKeys = [];
     this._rawLoadedPdbText = '';
     this._appliedOverridesSig = '';
     this._selectedResidues = [];
+    this._selectableEntityMeta = new Map();
     this._crystalLigandReprRef = null;
     this._crystalLigandReprType = 'ball-and-stick';
     this._crystalInteractionsReprRef = null;
@@ -2145,6 +2314,15 @@ export class MolstarViewer {
     this._hoverSub = null;
     this._clickSub = null;
     this._didDrawSub = null;
+    this._lastPrimaryClick = null;
+    this._lastPointerClient = null;
+    this._onCanvasPointerDown = null;
+    this._onCanvasPointerUp = null;
+    this._controlsHintEl = null;
+    this._boxSelectEl = null;
+    this._boxSelectBadgeEl = null;
+    this._boxDrag = null;
+    this._boxWindowCleanup = null;
     this._measureShapeProviderRef = null;
     this._measureShapeReprRef = null;
     this._discoveryOverlays = new Map();
@@ -2273,6 +2451,66 @@ export class MolstarViewer {
     });
     hostEl.appendChild(hoverBadgeEl);
 
+    const controlsHintEl = document.createElement('div');
+    controlsHintEl.className = 'kite-molstar-controls-hint';
+    controlsHintEl.textContent = 'Ctrl+Click: Select · Shift+Drag: Box Select · Dbl-Click: Focus · Right-Click: Menu';
+    Object.assign(controlsHintEl.style, {
+      position: 'absolute',
+      right: '12px',
+      bottom: '10px',
+      padding: '3px 8px',
+      borderRadius: '6px',
+      background: 'rgba(255, 255, 255, 0.86)',
+      border: '1px solid #d6dde8',
+      color: '#475569',
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+      fontSize: '10.5px',
+      lineHeight: '1.35',
+      pointerEvents: 'none',
+      zIndex: '4',
+      whiteSpace: 'nowrap',
+    });
+    hostEl.appendChild(controlsHintEl);
+    this._controlsHintEl = controlsHintEl;
+
+    const boxSelectEl = document.createElement('div');
+    boxSelectEl.className = 'kite-molstar-box-select';
+    Object.assign(boxSelectEl.style, {
+      position: 'absolute',
+      left: '0px',
+      top: '0px',
+      width: '0px',
+      height: '0px',
+      border: '1.5px dashed #0b63ce',
+      background: 'rgba(11, 99, 206, 0.14)',
+      borderRadius: '4px',
+      pointerEvents: 'none',
+      display: 'none',
+      zIndex: '6',
+      boxSizing: 'border-box',
+    });
+    const boxSelectBadgeEl = document.createElement('div');
+    boxSelectBadgeEl.className = 'kite-molstar-box-select-badge';
+    Object.assign(boxSelectBadgeEl.style, {
+      position: 'absolute',
+      right: '4px',
+      bottom: '4px',
+      padding: '1px 6px',
+      borderRadius: '4px',
+      background: 'rgba(11, 99, 206, 0.92)',
+      color: '#ffffff',
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+      fontSize: '10.5px',
+      fontWeight: '600',
+      lineHeight: '1.35',
+      whiteSpace: 'nowrap',
+      pointerEvents: 'none',
+    });
+    boxSelectEl.appendChild(boxSelectBadgeEl);
+    hostEl.appendChild(boxSelectEl);
+    this._boxSelectEl = boxSelectEl;
+    this._boxSelectBadgeEl = boxSelectBadgeEl;
+
     const residueLabelLayerEl = document.createElement('div');
     residueLabelLayerEl.className = 'kite-molstar-residue-labels';
     Object.assign(residueLabelLayerEl.style, {
@@ -2304,6 +2542,9 @@ export class MolstarViewer {
 
     const plugin = new PluginContext(createKiteMolstarSpec());
     await plugin.init();
+    if (!plugin.representation.structure.themes.colorThemeRegistry.has(KitePlddtColorThemeProvider)) {
+      plugin.representation.structure.themes.colorThemeRegistry.add(KitePlddtColorThemeProvider);
+    }
     const ok = await plugin.initViewerAsync(canvasEl, hostEl);
     if (!ok || !plugin.canvas3d) {
       plugin.dispose();
@@ -2391,34 +2632,130 @@ export class MolstarViewer {
       }
     });
 
+    this._onCanvasPointerDown = (ev) => {
+      this._callbacks.onDismissContextMenu?.();
+      if (
+        this._disposed ||
+        !ev ||
+        ev.button !== 0 ||
+        !ev.shiftKey ||
+        this._measurementMode !== 'off' ||
+        !this.plugin?.canvas3d ||
+        !this.hostEl
+      ) {
+        return;
+      }
+      // Capture Shift+Left-Drag for ChimeraX-style rectangle box selection without orbiting/rolling camera.
+      ev.preventDefault();
+      ev.stopPropagation();
+      this._startBoxSelectDrag(ev);
+    };
+    this._onCanvasPointerUp = (ev) => {
+      this._lastPointerClient = { x: Number(ev?.clientX ?? 0), y: Number(ev?.clientY ?? 0) };
+    };
+    canvasEl.addEventListener('pointerdown', this._onCanvasPointerDown, { capture: true });
+    canvasEl.addEventListener('pointerup', this._onCanvasPointerUp, { passive: true });
+
     this._clickSub = plugin.behaviors.interaction.click.subscribe((ev) => {
       if (this._disposed) return;
       const info = this._extractLociInfo(ev?.current?.loci);
-      if (!info) return;
-      const modifiers = {
-        shift: Boolean(ev?.modifiers?.shift),
-        ctrl: Boolean(ev?.modifiers?.control || ev?.modifiers?.meta),
+      const clickPos = this._lastPointerClient || {
+        x: Number(ev?.page?.[0] ?? 0),
+        y: Number(ev?.page?.[1] ?? 0),
       };
-      this._callbacks.onClickResidue?.({
-        chain: info.chain,
-        resSeq: info.resSeq,
-        resName: info.resName,
-        insCode: info.insCode || '',
-        atomName: info.atomName || '',
-        source: info.source,
-        modifiers,
+      const decision = classifyMolstarClickInteraction({
+        button: ev?.button ?? ButtonsType.Flag.Primary,
+        modifiers: ev?.modifiers || null,
+        info,
+        measurementMode: this._measurementMode,
+        nowMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+        lastPrimaryClick: this._lastPrimaryClick,
+        clickPos,
       });
-      if (info.atomName && Array.isArray(info.coords)) {
-        this._callbacks.onPickAtom?.({
-          source: info.source,
-          chain: info.chain,
-          resSeq: info.resSeq,
-          resName: info.resName,
-          atomName: info.atomName,
-          elem: info.elem,
-          coords: info.coords,
-          atomIndex: info.atomIndex ?? null,
-        });
+      this._lastPrimaryClick = decision.nextLastPrimaryClick;
+
+      switch (decision.action) {
+        case 'pick-atom':
+          if (info?.atomName && Array.isArray(info.coords)) {
+            this._callbacks.onPickAtom?.({
+              source: info.source,
+              chain: info.chain,
+              resSeq: info.resSeq,
+              resName: info.resName,
+              atomName: info.atomName,
+              elem: info.elem,
+              coords: info.coords,
+              atomIndex: info.atomIndex ?? null,
+            });
+          }
+          break;
+        case 'select-residue':
+          if (info) {
+            this._callbacks.onSelectResidue?.({
+              chain: info.chain,
+              resSeq: info.resSeq,
+              resName: info.resName,
+              insCode: info.insCode || '',
+              atomName: info.atomName || '',
+              source: info.source,
+              modifiers: decision.modifiers,
+            });
+          }
+          break;
+        case 'clear-selection':
+          this._callbacks.onClearSelection?.();
+          break;
+        case 'focus-residue':
+          if (info) {
+            this.focusResidue(info.chain, info.resSeq);
+            this._callbacks.onDoubleClickResidue?.({
+              chain: info.chain,
+              resSeq: info.resSeq,
+              resName: info.resName,
+              insCode: info.insCode || '',
+              atomName: info.atomName || '',
+              source: info.source,
+            });
+          }
+          break;
+        case 'focus-ligand':
+          this.focusLigand();
+          this._callbacks.onDoubleClickLigand?.(info || null);
+          break;
+        case 'focus-atom':
+          if (info && Array.isArray(info.coords)) {
+            this.focusAtoms([info.coords]);
+            this._callbacks.onDoubleClickResidue?.(info);
+          }
+          break;
+        case 'reset-camera':
+          this.resetCamera();
+          this._callbacks.onDoubleClickEmpty?.();
+          break;
+        case 'context-menu':
+          this._callbacks.onContextMenu?.({
+            info: info || null,
+            clientX: clickPos.x,
+            clientY: clickPos.y,
+            modifiers: decision.modifiers,
+          });
+          break;
+        case 'inspect':
+          if (info) {
+            this._callbacks.onClickResidue?.({
+              chain: info.chain,
+              resSeq: info.resSeq,
+              resName: info.resName,
+              insCode: info.insCode || '',
+              atomName: info.atomName || '',
+              source: info.source,
+              modifiers: decision.modifiers,
+              intent: 'inspect',
+            });
+          }
+          break;
+        default:
+          break;
       }
     });
 
@@ -2683,6 +3020,7 @@ export class MolstarViewer {
         roInit.hidden.length ? new Set(roInit.hidden) : null
       );
       this._activeDockedCrystalCoords = null;
+      this._suppressCrystalLigand = false;
       this._showCrystalReference = false;
       this._activeCrystalRmsd = null;
 
@@ -2852,8 +3190,17 @@ export class MolstarViewer {
         });
 
       const roLoad = normalizeResidueOverrides(this._sceneAppearance?.residueOverrides);
+      const structureDataObj = structureCell.obj?.data || null;
+      let resolvedBaseLigandExpr = ligandExpr;
+      if (structureDataObj && (ligandAtoms.length > 0 || resolvedLigandRes)) {
+        const testLigSel = Script.getStructureSelection(ligandExpr, structureDataObj);
+        if (StructureSelection.isEmpty(testLigSel)) {
+          resolvedBaseLigandExpr = StructureSelectionQueries.ligand.expression;
+        }
+      }
       this._basePolymerExpr = StructureSelectionQueries.polymer.expression;
-      this._baseLigandExpr = ligandExpr;
+      this._baseLigandExpr = resolvedBaseLigandExpr;
+      this._baseIonExpr = StructureSelectionQueries.ion.expression;
       this._basePocketExpr = ligandAtoms.length > 0 || resolvedLigandRes ? pocketExpr : null;
       this._dockedPocketExpr = null;
       this._dockedPocketSig = '';
@@ -2861,6 +3208,8 @@ export class MolstarViewer {
 
       const effPolymerExpr = this._buildPolymerExprWithOverrides(roLoad);
       const effPocketExpr = this._buildPocketExprWithOverrides(roLoad);
+      const effLigandExpr = this._buildLigandExprWithOverrides(roLoad);
+      const effIonExpr = this._buildIonExprWithOverrides(roLoad);
 
       const polymerNode = await plugin
         .build()
@@ -2877,14 +3226,51 @@ export class MolstarViewer {
         .commit({ revertOnError: true });
       const polymerComp = polymerNode?.isOk ? polymerNode : await presetStaticComponent(plugin, structureCell, 'polymer');
 
-      const ionComp = await presetStaticComponent(plugin, structureCell, 'ion');
+      let ionComp = null;
+      const hasIonsInStructure = structureDataObj
+        ? !StructureSelection.isEmpty(Script.getStructureSelection(this._baseIonExpr, structureDataObj))
+        : false;
+      if (hasIonsInStructure) {
+        const ionNode = await plugin
+          .build()
+          .to(structureCell)
+          .apply(
+            StateTransforms.Model.StructureComponent,
+            {
+              type: { name: 'expression', params: effIonExpr },
+              nullIfEmpty: false,
+              label: 'Ions / Metals',
+            },
+            { tags: ['kite-ion-comp'] }
+          )
+          .commit({ revertOnError: true });
+        ionComp = ionNode?.isOk ? ionNode : await presetStaticComponent(plugin, structureCell, 'ion');
+      } else {
+        ionComp = await presetStaticComponent(plugin, structureCell, 'ion');
+      }
       let ligandComp = null;
       if (ligandAtoms.length > 0 || resolvedLigandRes) {
-        ligandComp = await plugin.builders.structure.tryCreateComponentFromSelection(
-          structureCell,
-          ligandQuery,
-          `ligand-${resolvedLigandRes || 'main'}`
-        );
+        const ligNode = await plugin
+          .build()
+          .to(structureCell)
+          .apply(
+            StateTransforms.Model.StructureComponent,
+            {
+              type: { name: 'expression', params: effLigandExpr },
+              nullIfEmpty: false,
+              label: `Ligand (${resolvedLigandRes || 'auto'})`,
+            },
+            { tags: ['kite-ligand-comp'] }
+          )
+          .commit({ revertOnError: true });
+        ligandComp = ligNode?.isOk ? ligNode : null;
+        if (!ligandComp) {
+          ligandComp = await plugin.builders.structure.tryCreateComponentFromSelection(
+            structureCell,
+            ligandQuery,
+            `ligand-${resolvedLigandRes || 'main'}`
+          );
+        }
         if (!ligandComp) {
           ligandComp = await presetStaticComponent(plugin, structureCell, 'ligand');
         }
@@ -3056,6 +3442,7 @@ export class MolstarViewer {
       }
 
       await update.commit({ revertOnError: true });
+      this._rebuildSelectableEntityMeta();
       await this._syncOverpaintTransforms(roLoad);
       this._appliedOverridesSig = JSON.stringify(roLoad);
 
@@ -3101,14 +3488,18 @@ export class MolstarViewer {
     this._cartoonOverpaintRef = null;
     this._pocketOverpaintRef = null;
     this._surfaceOverpaintRef = null;
+    this._crystalLigandOverpaintRef = null;
+    this._ionsOverpaintRef = null;
     this._basePolymerExpr = null;
     this._basePocketExpr = null;
     this._baseLigandExpr = null;
+    this._baseIonExpr = null;
     this._dockedPocketExpr = null;
     this._dockedPocketSig = '';
     this._dockedPocketKeys = [];
     this._rawLoadedPdbText = '';
     this._appliedOverridesSig = '';
+    this._selectableEntityMeta?.clear?.();
     this._crystalLigandReprRef = null;
     this._crystalLigandReprType = 'ball-and-stick';
     this._crystalInteractionsReprRef = null;
@@ -3362,6 +3753,15 @@ export class MolstarViewer {
   _syncVisibilityFromReprState() {
     if (!this.plugin || this._disposed) return;
     const state = this.plugin.state.data;
+    const ro = normalizeResidueOverrides(this._sceneAppearance?.residueOverrides);
+    const hiddenSet = new Set(ro.hidden);
+    const dockedActive = Boolean(this._activeDockedCrystalCoords);
+    const dockedMeta = dockedActive ? this._getActiveDockedLigandMeta() : null;
+    const crystalMeta = this._getCrystalRefLigandMeta();
+    const isDockedHidden = Boolean(dockedMeta && hiddenSet.has(dockedMeta.key));
+    const isCrystalHidden = Boolean(crystalMeta && hiddenSet.has(crystalMeta.key));
+    const activeLigHidden = dockedActive ? isDockedHidden : isCrystalHidden;
+
     if (this._cartoonReprRef && state.cells.has(this._cartoonReprRef)) {
       setSubtreeVisibility(state, this._cartoonReprRef, !this._reprState.cartoon);
     }
@@ -3375,25 +3775,26 @@ export class MolstarViewer {
       setSubtreeVisibility(state, this._ionsReprRef, !this._reprState.metals);
     }
 
+    const hideCrystal = Boolean(this._suppressCrystalLigand);
     const showLigSurf = Boolean(
       this._reprState.ligand &&
+        !activeLigHidden &&
+        (!hideCrystal || dockedActive) &&
         this._sceneAppearance?.ligandStyle === 'surface' &&
         this._hasLigandSurfaceData
     );
-    const dockedActive = Boolean(this._activeDockedCrystalCoords);
     if (dockedActive) {
       if (this._poseShapeReprRef && state.cells.has(this._poseShapeReprRef)) {
-        setSubtreeVisibility(
-          state,
-          this._poseShapeReprRef,
-          !this._reprState.ligand && !this._reprState.hbonds
-        );
+        const showPoseLig = Boolean(this._reprState.ligand && !isDockedHidden);
+        const showPoseHb = Boolean(this._reprState.hbonds && !isDockedHidden);
+        setSubtreeVisibility(state, this._poseShapeReprRef, !showPoseLig && !showPoseHb);
       }
       if (this._crystalRefShapeReprRef && state.cells.has(this._crystalRefShapeReprRef)) {
         const showCrystalRef = Boolean(
           this._hasCrystalReference &&
             this._showCrystalReference &&
-            this._reprState.crystalLigand
+            this._reprState.crystalLigand &&
+            !isCrystalHidden
         );
         setSubtreeVisibility(state, this._crystalRefShapeReprRef, !showCrystalRef);
       }
@@ -3411,10 +3812,10 @@ export class MolstarViewer {
         setSubtreeVisibility(state, this._crystalRefShapeReprRef, true);
       }
       if (this._crystalLigandReprRef && state.cells.has(this._crystalLigandReprRef)) {
-        setSubtreeVisibility(state, this._crystalLigandReprRef, !this._reprState.ligand || showLigSurf);
+        setSubtreeVisibility(state, this._crystalLigandReprRef, hideCrystal || !this._reprState.ligand || showLigSurf);
       }
       if (this._crystalInteractionsReprRef && state.cells.has(this._crystalInteractionsReprRef)) {
-        setSubtreeVisibility(state, this._crystalInteractionsReprRef, !this._reprState.hbonds);
+        setSubtreeVisibility(state, this._crystalInteractionsReprRef, hideCrystal || !this._reprState.hbonds || isCrystalHidden);
       }
     }
     if (this._ligandSurfaceReprRef && state.cells.has(this._ligandSurfaceReprRef)) {
@@ -4021,6 +4422,14 @@ export class MolstarViewer {
     }
     const state = this.plugin.state.data;
     const comp = this._sceneAppearance?.components || {};
+    const ro = normalizeResidueOverrides(this._sceneAppearance?.residueOverrides);
+    const hiddenSet = new Set(ro.hidden);
+    const dockedMeta = this._getActiveDockedLigandMeta();
+    const crystalMeta = this._getCrystalRefLigandMeta();
+    const isDockedHidden = Boolean(dockedMeta && hiddenSet.has(dockedMeta.key));
+    const isCrystalHidden = Boolean(crystalMeta && hiddenSet.has(crystalMeta.key));
+    const dockedColorOverride = dockedMeta && !isDockedHidden ? ro.colors?.[dockedMeta.key] : null;
+    const crystalColorOverride = crystalMeta && !isCrystalHidden ? ro.colors?.[crystalMeta.key] : null;
     const builder = this.plugin.build();
     let didQueue = false;
 
@@ -4030,14 +4439,16 @@ export class MolstarViewer {
         atoms: this._activePoseAtoms || this._baseLigandAtoms || [],
         bonds: this._activePoseBonds || this._baseLigandBonds || [],
         polarReceptorAtoms: this._polarReceptorAtoms,
-        showLigand: this._reprState.ligand,
-        showHbonds: this._reprState.hbonds,
+        showLigand: Boolean(this._reprState.ligand && !isDockedHidden),
+        showHbonds: Boolean(this._reprState.hbonds && !isDockedHidden),
         hideLigandAtomsForSurface: Boolean(
           this._hasLigandSurfaceData && this._sceneAppearance?.ligandStyle === 'surface'
         ),
         ligandStyle: this._sceneAppearance?.ligandStyle || 'ball-and-stick',
-        ligandColorMode: comp.ligand?.colorMode || 'cpk',
-        ligandCarbonColor: parseHexColorInt(comp.ligand?.color, 0xd97706),
+        ligandColorMode: dockedColorOverride ? 'uniform' : (comp.ligand?.colorMode || 'cpk'),
+        ligandCarbonColor: dockedColorOverride
+          ? parseHexColorInt(dockedColorOverride, 0xd97706)
+          : parseHexColorInt(comp.ligand?.color, 0xd97706),
         hbondColor: parseHexColorInt(comp.hbonds?.color, 0x0284c7),
         crystalRmsd: this._activeCrystalRmsd,
       };
@@ -4061,10 +4472,12 @@ export class MolstarViewer {
         coords: this._baseCrystalCoords ? Array.from(this._baseCrystalCoords) : [],
         atoms: this._baseLigandAtoms || [],
         bonds: this._baseLigandBonds || [],
-        showCrystalLigand: Boolean(this._showCrystalReference && this._reprState.crystalLigand),
+        showCrystalLigand: Boolean(this._showCrystalReference && this._reprState.crystalLigand && !isCrystalHidden),
         crystalLigandStyle: this._sceneAppearance?.crystalLigandStyle || 'sticks',
-        colorMode: comp.crystalLigand?.colorMode || 'uniform',
-        carbonColor: parseHexColorInt(comp.crystalLigand?.color, 0xd97706),
+        colorMode: crystalColorOverride ? 'uniform' : (comp.crystalLigand?.colorMode || 'uniform'),
+        carbonColor: crystalColorOverride
+          ? parseHexColorInt(crystalColorOverride, 0xd97706)
+          : parseHexColorInt(comp.crystalLigand?.color, 0xd97706),
       };
       builder.to(this._crystalRefShapeProviderRef).update(crystalPayload);
       if (this._crystalRefShapeReprRef && state.cells.has(this._crystalRefShapeReprRef)) {
@@ -4081,6 +4494,7 @@ export class MolstarViewer {
       await builder.commit({ revertOnError: true });
     }
     this._syncVisibilityFromReprState();
+    this._syncSelectedResiduesVisual();
   }
 
   /**
@@ -4184,7 +4598,7 @@ export class MolstarViewer {
       color = 'hydrophobicity';
       colorParams = {};
     } else if (colorMode === 'plddt') {
-      color = 'uncertainty';
+      color = 'kite-plddt';
       colorParams = {};
     }
 
@@ -4198,7 +4612,9 @@ export class MolstarViewer {
         resolution: qual.molstarResolution,
         probePositions,
         probeRadius: surfaceMode === 'vdw' ? 0.0 : probeRadius,
-        smoothColors: smoothLevel > 0 ? { name: 'on', params: { resolutionFactor: 2, sampleStride: 3 } } : { name: 'off', params: {} },
+        // Disable Mol*'s RGB volume-texture color smoothing (`tColorGrid`), which renders solid black
+        // on WebGL2/ANGLE for group-colored themes (plddt/electrostatic/lipophilicity/sasa/chain).
+        smoothColors: { name: 'off', params: {} },
         doubleSided: true,
         clip: this._buildCurrentClipProps(true),
         solidInterior: true,
@@ -4351,7 +4767,7 @@ export class MolstarViewer {
       if (this._ionCompRef && state.cells.has(this._ionCompRef)) {
         const metalUniform = compSpec.metals.colorMode === 'uniform';
         const metalCol = Color(parseHexColorInt(compSpec.metals.color, 0x94a3b8));
-        reprBuilder.buildRepresentation(
+        const ionSel = reprBuilder.buildRepresentation(
           update,
           this._ionCompRef,
           {
@@ -4368,6 +4784,7 @@ export class MolstarViewer {
           },
           { tag: 'kite-ions', initialState: { isHidden: !this._reprState.metals } }
         );
+        this._ionsReprRef = ionSel?.ref || this._ionsReprRef;
         hasUpdates = true;
       }
 
@@ -4820,12 +5237,14 @@ export class MolstarViewer {
         seqSet,
         MS.struct.atomProperty.macromolecular.auth_seq_id(),
       ]);
-      clauses.push(
+      const chainMatch = MS.core.logic.or([
+        MS.core.rel.eq([MS.struct.atomProperty.macromolecular.auth_asym_id(), chain]),
         MS.core.logic.and([
-          MS.core.rel.eq([MS.struct.atomProperty.macromolecular.auth_asym_id(), chain]),
-          seqTest,
-        ])
-      );
+          MS.core.rel.eq([MS.struct.atomProperty.macromolecular.auth_asym_id(), '']),
+          MS.core.rel.eq([MS.struct.atomProperty.macromolecular.label_asym_id(), chain]),
+        ]),
+      ]);
+      clauses.push(MS.core.logic.and([chainMatch, seqTest]));
     }
     const residueTest = clauses.length === 1 ? clauses[0] : MS.core.logic.or(clauses);
     return MS.struct.generator.atomGroups({ 'residue-test': residueTest });
@@ -4839,6 +5258,178 @@ export class MolstarViewer {
       0: base,
       by: this._buildResidueSetExpression(ro.hidden),
     });
+  }
+
+  _buildLigandExprWithOverrides(overrides) {
+    const base = this._baseLigandExpr || StructureSelectionQueries.ligand.expression;
+    const ro = normalizeResidueOverrides(overrides);
+    if (ro.hidden.length === 0) return base;
+    return MS.struct.modifier.exceptBy({
+      0: base,
+      by: this._buildResidueSetExpression(ro.hidden),
+    });
+  }
+
+  _buildIonExprWithOverrides(overrides) {
+    const base = this._baseIonExpr || StructureSelectionQueries.ion.expression;
+    const ro = normalizeResidueOverrides(overrides);
+    if (ro.hidden.length === 0) return base;
+    return MS.struct.modifier.exceptBy({
+      0: base,
+      by: this._buildResidueSetExpression(ro.hidden),
+    });
+  }
+
+  _getActiveDockedLigandMeta() {
+    if (!this._activeDockedCrystalCoords || this._activeDockedCrystalCoords.length < 3) return null;
+    const atoms = this._activePoseAtoms || this._baseLigandAtoms || [];
+    if (!atoms.length) return null;
+    const first = atoms[0];
+    const fallbackChain = this._baseLigandAtoms?.[0]?.chain || 'L';
+    const fallbackResSeq = Number.isFinite(Number(this._baseLigandAtoms?.[0]?.resSeq))
+      ? Number(this._baseLigandAtoms[0].resSeq)
+      : 1;
+    const chain = String(first.chain || fallbackChain).trim() || 'L';
+    const resSeq = Number.isFinite(Number(first.resSeq)) ? Number(first.resSeq) : fallbackResSeq;
+    const resName = String(first.resName || this._ligandRes || 'LIG').trim() || 'LIG';
+    const key = normalizeResidueKey(`${chain}:${resSeq}`);
+    if (!key) return null;
+    const coords = this._activeDockedCrystalCoords;
+    const n = Math.min(atoms.length, Math.floor(coords.length / 3));
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    for (let i = 0; i < n; i += 1) {
+      sx += coords[i * 3];
+      sy += coords[i * 3 + 1];
+      sz += coords[i * 3 + 2];
+    }
+    const centroid = n > 0 ? [sx / n, sy / n, sz / n] : [...(this._ligandCentroid || [0, 0, 0])];
+    return { key, chain, res_seq: resSeq, resSeq, res_name: resName, resName, source: 'ligand', coords: centroid };
+  }
+
+  _getCrystalRefLigandMeta() {
+    if (!this._baseLigandAtoms?.length) return null;
+    const first = this._baseLigandAtoms[0];
+    const chain = String(first.chain || 'B').trim() || 'B';
+    const resSeq = Number.isFinite(Number(first.resSeq)) ? Number(first.resSeq) : 1;
+    const resName = String(first.resName || this._ligandRes || 'LIG').trim() || 'LIG';
+    const key = normalizeResidueKey(`${chain}:${resSeq}`);
+    if (!key) return null;
+    const coords = this._baseCrystalCoords;
+    const n = coords ? Math.min(this._baseLigandAtoms.length, Math.floor(coords.length / 3)) : 0;
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    for (let i = 0; i < n; i += 1) {
+      sx += coords[i * 3];
+      sy += coords[i * 3 + 1];
+      sz += coords[i * 3 + 2];
+    }
+    const centroid = n > 0 ? [sx / n, sy / n, sz / n] : [...(this._ligandCentroid || [0, 0, 0])];
+    return { key, chain, res_seq: resSeq, resSeq, res_name: resName, resName, source: 'crystal-ligand', coords: centroid };
+  }
+
+  _rebuildSelectableEntityMeta() {
+    const map = new Map();
+    const structureData = this._getCurrentStructureData();
+    if (structureData && Array.isArray(structureData.units)) {
+      const accum = new Map();
+      const loc = StructureElement.Location.create(structureData);
+      for (const unit of structureData.units) {
+        if (!Unit.isAtomic(unit)) continue;
+        loc.unit = unit;
+        const elements = unit.elements;
+        for (let i = 0; i < elements.length; i += 1) {
+          loc.element = elements[i];
+          const elemSym = String(StructureProperties.atom.type_symbol(loc) || '').trim().toUpperCase();
+          if (elemSym === 'H' || elemSym === 'D') continue;
+          const entityType = StructureProperties.entity.type(loc);
+          const resName = String(
+            StructureProperties.residue.label_comp_id(loc) ||
+              StructureProperties.residue.auth_comp_id(loc) ||
+              'UNK'
+          ).trim();
+          const upperRes = resName.toUpperCase();
+          if (WATER_RESIDUES.has(upperRes)) continue;
+          const chain = String(
+            StructureProperties.chain.auth_asym_id(loc) ||
+              StructureProperties.chain.label_asym_id(loc) ||
+              'A'
+          ).trim() || 'A';
+          const authSeq = StructureProperties.residue.auth_seq_id(loc);
+          const labelSeq = StructureProperties.residue.label_seq_id(loc);
+          const resSeq = Number.isFinite(authSeq) ? authSeq : labelSeq;
+          if (!Number.isFinite(resSeq)) continue;
+          const key = normalizeResidueKey(`${chain}:${resSeq}`);
+          if (!key) continue;
+
+          let source = 'receptor';
+          if (METAL_RESIDUES.has(upperRes) || (entityType === 'non-polymer' && METAL_RESIDUES.has(elemSym))) {
+            source = 'metal';
+          } else if (
+            (this._ligandRes && upperRes === this._ligandRes) ||
+            entityType === 'non-polymer'
+          ) {
+            source = 'ligand';
+          }
+
+          const x = StructureProperties.atom.x(loc);
+          const y = StructureProperties.atom.y(loc);
+          const z = StructureProperties.atom.z(loc);
+          let acc = accum.get(key);
+          if (!acc) {
+            acc = { key, chain, res_seq: resSeq, resSeq, res_name: resName, resName, source, sx: 0, sy: 0, sz: 0, count: 0 };
+            accum.set(key, acc);
+          }
+          if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+            acc.sx += x;
+            acc.sy += y;
+            acc.sz += z;
+            acc.count += 1;
+          }
+        }
+      }
+      for (const [k, acc] of accum.entries()) {
+        map.set(k, {
+          key: acc.key,
+          chain: acc.chain,
+          res_seq: acc.res_seq,
+          resSeq: acc.resSeq,
+          res_name: acc.res_name,
+          resName: acc.resName,
+          source: acc.source,
+          coords: acc.count > 0 ? [acc.sx / acc.count, acc.sy / acc.count, acc.sz / acc.count] : [0, 0, 0],
+        });
+      }
+    }
+
+    const crystalMeta = this._getCrystalRefLigandMeta();
+    if (crystalMeta && !map.has(crystalMeta.key)) {
+      map.set(crystalMeta.key, { ...crystalMeta, source: 'ligand' });
+    }
+    const dockedMeta = this._getActiveDockedLigandMeta();
+    if (dockedMeta) {
+      map.set(dockedMeta.key, dockedMeta);
+    }
+    this._selectableEntityMeta = map;
+    return map;
+  }
+
+  getSelectableEntityMeta(rawKey) {
+    const k = normalizeResidueKey(rawKey);
+    if (!k) return null;
+    if (!this._selectableEntityMeta || this._selectableEntityMeta.size === 0) {
+      this._rebuildSelectableEntityMeta();
+    }
+    return this._selectableEntityMeta?.get(k) || null;
+  }
+
+  getSelectableEntities() {
+    if (!this._selectableEntityMeta || this._selectableEntityMeta.size === 0) {
+      this._rebuildSelectableEntityMeta();
+    }
+    return Array.from(this._selectableEntityMeta?.values() || []);
   }
 
   _buildPocketExprWithOverrides(overrides) {
@@ -4878,9 +5469,54 @@ export class MolstarViewer {
     if (!selects) return false;
     selects.deselectAll();
     if (this._selectedResidues.length > 0) {
+      const selectedSet = new Set(this._selectedResidues);
+      const state = this.plugin.state.data;
       const loci = this._getResidueSetLoci(this._selectedResidues);
       if (loci && !StructureElement.Loci.isEmpty(loci)) {
-        selects.selectOnly({ loci });
+        selects.select({ loci }, false);
+      }
+
+      const dockedMeta = this._getActiveDockedLigandMeta();
+      const crystalMeta = this._getCrystalRefLigandMeta();
+      if (dockedMeta && selectedSet.has(dockedMeta.key) && this._poseShapeReprRef && state.cells.has(this._poseShapeReprRef)) {
+        const poseRepr = state.cells.get(this._poseShapeReprRef)?.obj?.data?.repr;
+        const baseLoci = poseRepr?.getAllLoci?.()?.[0];
+        if (baseLoci && Shape.isLoci(baseLoci)) {
+          const atomCount = (this._activePoseAtoms || this._baseLigandAtoms || []).length;
+          const poseLoci = atomCount > 0
+            ? ShapeGroup.Loci(baseLoci.shape, [{ ids: OrderedSet.ofBounds(0, atomCount), instance: 0 }])
+            : baseLoci;
+          selects.select({ loci: poseLoci }, false);
+        }
+      }
+      if (
+        this._hasCrystalReference &&
+        this._showCrystalReference &&
+        crystalMeta &&
+        selectedSet.has(crystalMeta.key) &&
+        this._crystalRefShapeReprRef &&
+        state.cells.has(this._crystalRefShapeReprRef)
+      ) {
+        const refRepr = state.cells.get(this._crystalRefShapeReprRef)?.obj?.data?.repr;
+        const refLoci = refRepr?.getAllLoci?.()?.[0];
+        if (refLoci) {
+          selects.select({ loci: refLoci }, false);
+        }
+      }
+      const activeLigKey = dockedMeta?.key || crystalMeta?.key;
+      if (
+        activeLigKey &&
+        selectedSet.has(activeLigKey) &&
+        this._hasLigandSurfaceData &&
+        this._sceneAppearance?.ligandStyle === 'surface' &&
+        this._ligandSurfaceReprRef &&
+        state.cells.has(this._ligandSurfaceReprRef)
+      ) {
+        const surfRepr = state.cells.get(this._ligandSurfaceReprRef)?.obj?.data?.repr;
+        const surfLoci = surfRepr?.getAllLoci?.()?.[0];
+        if (surfLoci) {
+          selects.select({ loci: surfLoci }, false);
+        }
       }
     }
     this._flushCanvasSync();
@@ -4914,12 +5550,47 @@ export class MolstarViewer {
   }
 
   /**
-   * Smoothly focuses Mol* camera on one or more canonical residue keys (default: current selection).
+   * Smoothly focuses Mol* camera on one or more canonical entity keys (residues, ligands, docked poses, metals).
    */
   focusResidues(resKeys = []) {
     if (!this.plugin || this._disposed) return false;
-    const targetKeys = Array.isArray(resKeys) && resKeys.length > 0 ? resKeys : this._selectedResidues;
-    const loci = this._getResidueSetLoci(targetKeys);
+    const rawTargets = Array.isArray(resKeys) && resKeys.length > 0 ? resKeys : this._selectedResidues;
+    const targetKeys = rawTargets.map((k) => normalizeResidueKey(k)).filter(Boolean);
+    if (targetKeys.length === 0) return false;
+
+    const dockedMeta = this._getActiveDockedLigandMeta();
+    const includesDockedLig = Boolean(
+      dockedMeta &&
+        this._activeDockedCrystalCoords?.length >= 3 &&
+        targetKeys.includes(dockedMeta.key)
+    );
+    const nonDockedKeys = includesDockedLig
+      ? targetKeys.filter((k) => k !== dockedMeta.key)
+      : targetKeys;
+
+    if (includesDockedLig && nonDockedKeys.length === 0) {
+      return this.focusLigand({ durationMs: 260, extraRadius: 4.5 });
+    }
+
+    const loci = this._getResidueSetLoci(includesDockedLig ? nonDockedKeys : targetKeys);
+    if (includesDockedLig) {
+      const pts = [];
+      const coords = this._activeDockedCrystalCoords;
+      const n = Math.floor(coords.length / 3);
+      for (let i = 0; i < n; i += 1) {
+        pts.push([coords[i * 3], coords[i * 3 + 1], coords[i * 3 + 2]]);
+      }
+      if (loci && !StructureElement.Loci.isEmpty(loci)) {
+        const boundary = StructureElement.Loci.getBoundary(loci);
+        if (boundary?.sphere?.center) {
+          const c = boundary.sphere.center;
+          const r = Math.max(0, Number(boundary.sphere.radius) || 0);
+          pts.push([c[0] - r, c[1], c[2]], [c[0] + r, c[1], c[2]], [c[0], c[1] - r, c[2]], [c[0], c[1] + r, c[2]], [c[0], c[1], c[2] - r], [c[0], c[1], c[2] + r]);
+        }
+      }
+      return this.focusAtoms(pts);
+    }
+
     if (!loci || StructureElement.Loci.isEmpty(loci)) return false;
     this.plugin.managers.camera.focusLoci(loci, {
       durationMs: 260,
@@ -4965,6 +5636,8 @@ export class MolstarViewer {
       ['_cartoonReprRef', '_cartoonOverpaintRef'],
       ['_pocketSticksReprRef', '_pocketOverpaintRef'],
       ['_surfaceReprRef', '_surfaceOverpaintRef'],
+      ['_crystalLigandReprRef', '_crystalLigandOverpaintRef'],
+      ['_ionsReprRef', '_ionsOverpaintRef'],
     ];
     const builder = this.plugin.build();
     let queued = false;
@@ -5018,6 +5691,8 @@ export class MolstarViewer {
     if (structureData) {
       const polyExpr = this._buildPolymerExprWithOverrides(ro);
       const pocketExpr = this._buildPocketExprWithOverrides(ro);
+      const ligExpr = this._buildLigandExprWithOverrides(ro);
+      const ionExpr = this._buildIonExprWithOverrides(ro);
       const compBuilder = this.plugin.build();
       let hasCompUpdates = false;
       if (this._polymerCompRef && state.cells.has(this._polymerCompRef)) {
@@ -5036,11 +5711,32 @@ export class MolstarViewer {
         });
         hasCompUpdates = true;
       }
+      if (this._ligandCompRef && state.cells.has(this._ligandCompRef)) {
+        compBuilder.to(this._ligandCompRef).update({
+          type: { name: 'expression', params: ligExpr },
+          nullIfEmpty: false,
+          label: `Ligand (${this._ligandRes || 'auto'})`,
+        });
+        hasCompUpdates = true;
+      }
+      if (this._ionCompRef && state.cells.has(this._ionCompRef)) {
+        compBuilder.to(this._ionCompRef).update({
+          type: { name: 'expression', params: ionExpr },
+          nullIfEmpty: false,
+          label: 'Ions / Metals',
+        });
+        hasCompUpdates = true;
+      }
       if (hasCompUpdates) {
         await compBuilder.commit({ revertOnError: true });
       }
       await this._syncOverpaintTransforms(ro);
-      this._syncSelectedResiduesVisual();
+      if (this._activeDockedCrystalCoords) {
+        await this._updatePoseShapeAppearance();
+      } else {
+        this._syncVisibilityFromReprState();
+        this._syncSelectedResiduesVisual();
+      }
       this._renderResidueLabels();
       this._renderFrontFogOverlay();
       this._flushCanvasSync();
@@ -5102,6 +5798,330 @@ export class MolstarViewer {
     });
     this.plugin.canvas3d?.requestDraw(true);
     return true;
+  }
+
+  /**
+   * Projects ALL visible, non-hidden heavy atoms across every rendered entity in the 3D scene
+   * (polymer residues, pocket sticks, crystal ligand, docked ligand pose, crystal reference overlay,
+   * metals/ions, cofactors) into host-relative CSS pixel coordinates for 60+ FPS `Shift+Drag` marquee selection.
+   */
+  _projectSelectableResiduesToHost() {
+    if (!this.plugin?.canvas3d || this._disposed) return [];
+    const state = this.plugin.state.data;
+
+    const hostW = this.hostEl?.clientWidth || this.canvasEl?.clientWidth || 0;
+    const hostH = this.hostEl?.clientHeight || this.canvasEl?.clientHeight || 0;
+    const camera = this.plugin.canvas3d.camera;
+    const vp = camera?.viewport;
+    if (hostW <= 0 || hostH <= 0 || !vp || vp.width <= 0 || vp.height <= 0) return [];
+
+    const ro = normalizeResidueOverrides(this._sceneAppearance?.residueOverrides);
+    const hiddenSet = new Set(ro.hidden);
+    const vo = normalizeViewOptics(this._viewOptics);
+    const camPos = camera.position;
+    const camTarget = camera.target;
+    const fx = camTarget[0] - camPos[0];
+    const fy = camTarget[1] - camPos[1];
+    const fz = camTarget[2] - camPos[2];
+    const flen = Math.hypot(fx, fy, fz) || 1;
+    const sliceParams = resolveViewSliceParams(vo, this._ligandCentroid || [0, 0, 0], [fx / flen, fy / flen, fz / flen]);
+
+    const projected = Vec4();
+    const worldPos = Vec3();
+    const out = [];
+
+    const pushProjected = (key, x, y, z, kind) => {
+      if (!key || (hiddenSet.size > 0 && hiddenSet.has(key))) return;
+      if (sliceParams && !testViewSliceKeep(x, y, z, sliceParams)) return;
+      Vec3.set(worldPos, x, y, z);
+      camera.project(projected, worldPos);
+      if (
+        projected[3] <= 0 ||
+        !Number.isFinite(projected[0]) ||
+        !Number.isFinite(projected[1]) ||
+        projected[2] < 0 ||
+        projected[2] > 1
+      ) {
+        return;
+      }
+      const px = ((projected[0] - vp.x) / vp.width) * hostW;
+      const py = ((vp.y + vp.height - projected[1]) / vp.height) * hostH;
+      if (Number.isFinite(px) && Number.isFinite(py)) {
+        out.push({ key, px, py, kind });
+      }
+    };
+
+    const projectStructureObj = (structObj, kindHint) => {
+      if (!structObj || !Array.isArray(structObj.units)) return;
+      const loc = StructureElement.Location.create(structObj);
+      for (const unit of structObj.units) {
+        if (!Unit.isAtomic(unit)) continue;
+        loc.unit = unit;
+        const elements = unit.elements;
+        for (let i = 0; i < elements.length; i += 1) {
+          loc.element = elements[i];
+          const elemSym = String(StructureProperties.atom.type_symbol(loc) || '').trim().toUpperCase();
+          if (elemSym === 'H' || elemSym === 'D') continue;
+          const resName = String(
+            StructureProperties.residue.label_comp_id(loc) ||
+              StructureProperties.residue.auth_comp_id(loc) ||
+              ''
+          ).trim().toUpperCase();
+          if (WATER_RESIDUES.has(resName)) continue;
+          const chain = String(
+            StructureProperties.chain.auth_asym_id(loc) ||
+              StructureProperties.chain.label_asym_id(loc) ||
+              'A'
+          ).trim() || 'A';
+          const authSeq = StructureProperties.residue.auth_seq_id(loc);
+          const labelSeq = StructureProperties.residue.label_seq_id(loc);
+          const resSeq = Number.isFinite(authSeq) ? authSeq : labelSeq;
+          if (!Number.isFinite(resSeq)) continue;
+          const key = normalizeResidueKey(`${chain}:${resSeq}`);
+          const x = StructureProperties.atom.x(loc);
+          const y = StructureProperties.atom.y(loc);
+          const z = StructureProperties.atom.z(loc);
+          pushProjected(key, x, y, z, kindHint);
+        }
+      }
+    };
+
+    const dockedActive = Boolean(this._activeDockedCrystalCoords && this._activeDockedCrystalCoords.length >= 3);
+
+    // 1. Visible polymer / pocket residues
+    if (this._reprState.cartoon || this._reprState.surface) {
+      const polyStruct = this._polymerCompRef ? state.cells.get(this._polymerCompRef)?.obj?.data : null;
+      projectStructureObj(polyStruct, 'receptor');
+    } else if (this._reprState.pocketSticks) {
+      const pocketStruct = this._pocketCompRef ? state.cells.get(this._pocketCompRef)?.obj?.data : null;
+      projectStructureObj(pocketStruct, 'receptor');
+    }
+
+    // 2. Visible crystal ligand / cofactors (when not replaced by docked pose)
+    if (!dockedActive && this._reprState.ligand && this._ligandCompRef) {
+      const ligStruct = state.cells.get(this._ligandCompRef)?.obj?.data || null;
+      projectStructureObj(ligStruct, 'ligand');
+    }
+
+    // 3. Visible metals / ions
+    if (this._reprState.metals && this._ionCompRef) {
+      const ionStruct = state.cells.get(this._ionCompRef)?.obj?.data || null;
+      projectStructureObj(ionStruct, 'metal');
+    }
+
+    // 4. Visible docked ligand pose overlay
+    if (dockedActive && this._reprState.ligand) {
+      const dockedMeta = this._getActiveDockedLigandMeta();
+      if (dockedMeta && !hiddenSet.has(dockedMeta.key)) {
+        const coords = this._activeDockedCrystalCoords;
+        const n = Math.floor(coords.length / 3);
+        for (let i = 0; i < n; i += 1) {
+          pushProjected(dockedMeta.key, coords[i * 3], coords[i * 3 + 1], coords[i * 3 + 2], 'ligand');
+        }
+      }
+    }
+
+    // 5. Visible crystal reference ligand overlay during redocking
+    if (
+      dockedActive &&
+      this._hasCrystalReference &&
+      this._showCrystalReference &&
+      this._reprState.crystalLigand &&
+      this._baseCrystalCoords?.length >= 3
+    ) {
+      const refMeta = this._getCrystalRefLigandMeta();
+      if (refMeta && !hiddenSet.has(refMeta.key)) {
+        const coords = this._baseCrystalCoords;
+        const n = Math.floor(coords.length / 3);
+        for (let i = 0; i < n; i += 1) {
+          pushProjected(refMeta.key, coords[i * 3], coords[i * 3 + 1], coords[i * 3 + 2], 'ligand');
+        }
+      }
+    }
+
+    return out;
+  }
+
+  _cancelBoxSelectDrag() {
+    if (this._boxWindowCleanup) {
+      this._boxWindowCleanup();
+      this._boxWindowCleanup = null;
+    }
+    this._boxDrag = null;
+    if (this._boxSelectEl) {
+      this._boxSelectEl.style.display = 'none';
+    }
+  }
+
+  _startBoxSelectDrag(downEv) {
+    this._cancelBoxSelectDrag();
+    const hostRect = this.hostEl.getBoundingClientRect();
+    const clampX = (cx) => Math.max(0, Math.min(cx - hostRect.left, hostRect.width));
+    const clampY = (cy) => Math.max(0, Math.min(cy - hostRect.top, hostRect.height));
+    const startHostX = clampX(downEv.clientX);
+    const startHostY = clampY(downEv.clientY);
+
+    const drag = {
+      startClientX: downEv.clientX,
+      startClientY: downEv.clientY,
+      startHostX,
+      startHostY,
+      curHostX: startHostX,
+      curHostY: startHostY,
+      active: false,
+      ctrl: Boolean(downEv.ctrlKey || downEv.metaKey),
+      alt: Boolean(downEv.altKey),
+      projected: null,
+    };
+    this._boxDrag = drag;
+
+    const resolveMode = (ev) => {
+      const alt = Boolean(ev?.altKey ?? drag.alt);
+      const ctrl = Boolean(ev?.ctrlKey || ev?.metaKey || drag.ctrl);
+      if (alt) return 'subtract';
+      if (ctrl) return 'add';
+      return 'replace';
+    };
+
+    const renderMarquee = (ev) => {
+      if (!this._boxSelectEl) return;
+      const minX = Math.min(drag.startHostX, drag.curHostX);
+      const minY = Math.min(drag.startHostY, drag.curHostY);
+      const w = Math.abs(drag.curHostX - drag.startHostX);
+      const h = Math.abs(drag.curHostY - drag.startHostY);
+      const mode = resolveMode(ev);
+      const isSub = mode === 'subtract';
+      this._boxSelectEl.style.display = 'block';
+      this._boxSelectEl.style.left = `${Math.round(minX)}px`;
+      this._boxSelectEl.style.top = `${Math.round(minY)}px`;
+      this._boxSelectEl.style.width = `${Math.round(w)}px`;
+      this._boxSelectEl.style.height = `${Math.round(h)}px`;
+      this._boxSelectEl.style.borderColor = isSub ? '#e11d48' : '#0b63ce';
+      this._boxSelectEl.style.background = isSub ? 'rgba(225, 29, 72, 0.13)' : 'rgba(11, 99, 206, 0.14)';
+      if (this._boxSelectBadgeEl) {
+        const res = selectResiduesInScreenRect(
+          drag.projected || [],
+          { x0: drag.startHostX, y0: drag.startHostY, x1: drag.curHostX, y1: drag.curHostY },
+          { existingKeys: this._selectedResidues, mode }
+        );
+        const counts = res.boxedCounts || { total: res.boxedKeys.length, receptor: res.boxedKeys.length, ligand: 0, metal: 0 };
+        const parts = [];
+        if (counts.receptor > 0 || (counts.ligand === 0 && counts.metal === 0)) {
+          parts.push(`${counts.receptor} res`);
+        }
+        if (counts.ligand > 0) {
+          parts.push(counts.ligand === 1 ? 'Lig' : `${counts.ligand} Lig`);
+        }
+        if (counts.metal > 0) {
+          parts.push(counts.metal === 1 ? 'Ion' : `${counts.metal} Ion`);
+        }
+        const prefix = mode === 'add' ? '+' : mode === 'subtract' ? '−' : '';
+        const modeTag = mode === 'add' ? ' (Add)' : mode === 'subtract' ? ' (Remove)' : '';
+        this._boxSelectBadgeEl.textContent = `${prefix}${parts.join(' + ')}${modeTag}`;
+        this._boxSelectBadgeEl.style.background = isSub ? 'rgba(225, 29, 72, 0.92)' : 'rgba(11, 99, 206, 0.92)';
+      }
+    };
+
+    const onMove = (ev) => {
+      if (this._boxDrag !== drag) return;
+      ev.preventDefault();
+      drag.curHostX = clampX(ev.clientX);
+      drag.curHostY = clampY(ev.clientY);
+      const dist = Math.hypot(ev.clientX - drag.startClientX, ev.clientY - drag.startClientY);
+      if (!drag.active && dist >= MOLSTAR_BOX_SELECT_DRAG_PX) {
+        drag.active = true;
+        drag.projected = this._projectSelectableResiduesToHost();
+      }
+      if (drag.active) {
+        renderMarquee(ev);
+      }
+    };
+
+    const onUp = (ev) => {
+      if (this._boxDrag !== drag) return;
+      ev.preventDefault();
+      const wasActive = drag.active;
+      const projected = drag.projected || [];
+      const finalX = clampX(ev.clientX);
+      const finalY = clampY(ev.clientY);
+      const mode = resolveMode(ev);
+      this._cancelBoxSelectDrag();
+
+      if (wasActive) {
+        const res = selectResiduesInScreenRect(
+          projected,
+          { x0: drag.startHostX, y0: drag.startHostY, x1: finalX, y1: finalY },
+          { existingKeys: this._selectedResidues, mode }
+        );
+        this._callbacks.onBoxSelectResidues?.({
+          boxedKeys: res.boxedKeys,
+          selectedKeys: res.nextSelectedKeys,
+          mode: res.mode,
+        });
+      } else if (this.plugin?.canvas3d && this.canvasEl) {
+        // Stationary Shift+Click (< 6 px drag): fall back to entity pick for range/toggle selection.
+        const cRect = this.canvasEl.getBoundingClientRect();
+        const ox = (ev.clientX || 0) - cRect.left;
+        const oy = (ev.clientY || 0) - cRect.top;
+        const pick = this.plugin.canvas3d.identify([ox, oy]);
+        const picked = pick ? this.plugin.canvas3d.getLoci(pick.id) : null;
+        const info = picked ? this._extractLociInfo(picked.loci) : null;
+        if (isSelectableEntityInfo(info)) {
+          this._callbacks.onSelectResidue?.({
+            chain: info.chain,
+            resSeq: info.resSeq,
+            resName: info.resName,
+            insCode: info.insCode || '',
+            atomName: info.atomName || '',
+            source: info.source,
+            modifiers: { shift: true, ctrl: Boolean(ev.ctrlKey || ev.metaKey || drag.ctrl), alt: Boolean(ev.altKey || drag.alt) },
+          });
+        }
+      }
+    };
+
+    const onCancel = () => {
+      if (this._boxDrag === drag) this._cancelBoxSelectDrag();
+    };
+
+    const onKeyDown = (ev) => {
+      if (ev?.key === 'Escape' && this._boxDrag === drag) {
+        ev.preventDefault?.();
+        ev.stopPropagation?.();
+        this._cancelBoxSelectDrag();
+      }
+    };
+
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onCancel, true);
+    window.addEventListener('blur', onCancel);
+    window.addEventListener('keydown', onKeyDown, true);
+    this._boxWindowCleanup = () => {
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onCancel, true);
+      window.removeEventListener('blur', onCancel);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }
+
+  /**
+   * Smoothly resets the Mol* camera to frame the entire loaded complex without altering representations.
+   *
+   * @param {{ durationMs?: number }} [opts]
+   * @returns {boolean}
+   */
+  resetCamera({ durationMs = 260 } = {}) {
+    if (!this.plugin || this._disposed) return false;
+    const dur = Number.isFinite(Number(durationMs)) ? Math.max(0, Number(durationMs)) : 260;
+    try {
+      PluginCommands.Camera.Reset(this.plugin, { durationMs: dur });
+      this.plugin.canvas3d?.requestDraw(true);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -5203,6 +6223,20 @@ export class MolstarViewer {
 
     if (ShapeGroup.isLoci(loci) || Shape.isLoci(loci)) {
       const shapeName = loci.shape?.name;
+      if (shapeName === 'KITE Ligand Surface') {
+        const meta = this._getActiveDockedLigandMeta() || this._getCrystalRefLigandMeta();
+        if (!meta) return null;
+        return {
+          source: 'ligand',
+          chain: meta.chain,
+          resSeq: meta.resSeq,
+          resName: meta.resName,
+          atomName: '',
+          elem: '',
+          coords: [...(meta.coords || this._ligandCentroid || [0, 0, 0])],
+          atomIndex: 0,
+        };
+      }
       if (shapeName !== 'Docked Ligand Pose' && shapeName !== 'Crystal Reference Ligand') {
         return null;
       }
@@ -5247,7 +6281,7 @@ export class MolstarViewer {
       }
       const atom = atoms[groupId];
       const fallbackResSeq = this._baseLigandAtoms[0]?.resSeq ?? 1;
-      const fallbackChain = this._baseLigandAtoms[0]?.chain || 'B';
+      const fallbackChain = this._baseLigandAtoms[0]?.chain || 'L';
       return {
         source: 'ligand',
         chain: atom.chain || fallbackChain,
@@ -5949,28 +6983,19 @@ export class MolstarViewer {
     return true;
   }
 
-  async _hideDockedPoseOverlay() {
+  async _hideDockedPoseOverlay({ suppressCrystal = false } = {}) {
     this._activeDockedCrystalCoords = null;
     this._activePoseAtoms = null;
     this._activePoseBonds = null;
+    this._suppressCrystalLigand = Boolean(suppressCrystal);
     this._hasCrystalReference = false;
     this._showCrystalReference = false;
     this._activeCrystalRmsd = null;
     await this._syncDockedPocketComponent(null);
+    this._rebuildSelectableEntityMeta();
     if (!this.plugin) return;
-    const state = this.plugin.state.data;
-    if (this._poseShapeReprRef && state.cells.has(this._poseShapeReprRef)) {
-      setSubtreeVisibility(state, this._poseShapeReprRef, true);
-    }
-    if (this._crystalRefShapeReprRef && state.cells.has(this._crystalRefShapeReprRef)) {
-      setSubtreeVisibility(state, this._crystalRefShapeReprRef, true);
-    }
-    if (this._crystalLigandReprRef && state.cells.has(this._crystalLigandReprRef)) {
-      setSubtreeVisibility(state, this._crystalLigandReprRef, !this._reprState.ligand);
-    }
-    if (this._crystalInteractionsReprRef && state.cells.has(this._crystalInteractionsReprRef)) {
-      setSubtreeVisibility(state, this._crystalInteractionsReprRef, !this._reprState.hbonds);
-    }
+    this._syncVisibilityFromReprState();
+    this._syncSelectedResiduesVisual();
   }
 
   /**
@@ -5995,14 +7020,25 @@ export class MolstarViewer {
       const state = plugin.state.data;
 
       if (!centeredCoordsFloat32Array || centeredCoordsFloat32Array.length < 3) {
-        await this._hideDockedPoseOverlay();
+        await this._hideDockedPoseOverlay({ suppressCrystal: Boolean(poseOptions?.suppressCrystal) });
         plugin.canvas3d?.requestDraw(true);
         return true;
       }
+      this._suppressCrystalLigand = false;
 
+      const poseAtomCount = Math.floor(centeredCoordsFloat32Array.length / 3);
       const hasExternalTopology = Boolean(
-        ligandTopology && Array.isArray(ligandTopology.atoms) && ligandTopology.atoms.length > 0
+        ligandTopology &&
+          Array.isArray(ligandTopology.atoms) &&
+          ligandTopology.atoms.length === poseAtomCount &&
+          poseAtomCount > 0
       );
+      const canUseCrystalTopology =
+        !hasExternalTopology &&
+        !poseOptions?.isExternalLigand &&
+        Array.isArray(this._baseLigandAtoms) &&
+        this._baseLigandAtoms.length === poseAtomCount &&
+        poseAtomCount > 0;
       const atoms = hasExternalTopology
         ? ligandTopology.atoms.map((a, idx) => ({
             name: a.name || a.atom_name || `${a.elem || 'C'}${idx + 1}`,
@@ -6011,7 +7047,15 @@ export class MolstarViewer {
             chain: a.chain || 'L',
             resSeq: Number.isFinite(Number(a.resSeq ?? a.res_seq)) ? Number(a.resSeq ?? a.res_seq) : 1,
           }))
-        : this._baseLigandAtoms;
+        : canUseCrystalTopology
+          ? this._baseLigandAtoms
+          : Array.from({ length: poseAtomCount }, (_, idx) => ({
+              name: `C${idx + 1}`,
+              resName: 'LIG',
+              elem: 'C',
+              chain: 'L',
+              resSeq: 1,
+            }));
 
       if (atoms.length === 0) {
         return false;
@@ -6019,6 +7063,8 @@ export class MolstarViewer {
 
       const canShowRef =
         !hasExternalTopology &&
+        !poseOptions?.isExternalLigand &&
+        canUseCrystalTopology &&
         Boolean(this._baseCrystalCoords && this._baseCrystalCoords.length >= atoms.length * 3);
       this._hasCrystalReference =
         canShowRef && Boolean(poseOptions?.isRedock ?? poseOptions?.showCrystalReference ?? false);
@@ -6042,8 +7088,22 @@ export class MolstarViewer {
 
       let bonds;
       if (hasExternalTopology) {
-        if (Array.isArray(ligandTopology.bonds) && ligandTopology.bonds.length > 0) {
-          bonds = ligandTopology.bonds;
+        const validExtBonds = Array.isArray(ligandTopology.bonds)
+          ? ligandTopology.bonds.filter(
+              (b) =>
+                Array.isArray(b) &&
+                b.length >= 2 &&
+                Number.isInteger(b[0]) &&
+                Number.isInteger(b[1]) &&
+                b[0] >= 0 &&
+                b[1] >= 0 &&
+                b[0] < poseAtomCount &&
+                b[1] < poseAtomCount &&
+                b[0] !== b[1]
+            )
+          : [];
+        if (validExtBonds.length > 0) {
+          bonds = validExtBonds;
         } else {
           const atomsWithCoords = atoms.map((a, idx) => ({
             ...a,
@@ -6053,8 +7113,17 @@ export class MolstarViewer {
           }));
           bonds = computeCovalentBonds(atomsWithCoords);
         }
-      } else {
+      } else if (canUseCrystalTopology) {
         bonds = this._baseLigandBonds;
+      } else {
+        // Never apply mismatched crystal ligand bond indices onto an external ligand pose.
+        const atomsWithCoords = atoms.map((a, idx) => ({
+          ...a,
+          x: crystalCoords[idx * 3] ?? 0,
+          y: crystalCoords[idx * 3 + 1] ?? 0,
+          z: crystalCoords[idx * 3 + 2] ?? 0,
+        }));
+        bonds = computeCovalentBonds(atomsWithCoords);
       }
       this._activePoseBonds = bonds;
 
@@ -6067,19 +7136,29 @@ export class MolstarViewer {
       }
 
       const compSpec = this._sceneAppearance?.components || {};
+      const roPose = normalizeResidueOverrides(this._sceneAppearance?.residueOverrides);
+      const hiddenPoseSet = new Set(roPose.hidden);
+      const dockedMeta = this._getActiveDockedLigandMeta();
+      const crystalMeta = this._getCrystalRefLigandMeta();
+      const isDockedHidden = Boolean(dockedMeta && hiddenPoseSet.has(dockedMeta.key));
+      const isCrystalHidden = Boolean(crystalMeta && hiddenPoseSet.has(crystalMeta.key));
+      const dockedColorOverride = dockedMeta && !isDockedHidden ? roPose.colors?.[dockedMeta.key] : null;
+      const crystalColorOverride = crystalMeta && !isCrystalHidden ? roPose.colors?.[crystalMeta.key] : null;
       const shapePayload = {
         coords: Array.from(crystalCoords),
         atoms,
         bonds,
         polarReceptorAtoms: this._polarReceptorAtoms,
-        showLigand: this._reprState.ligand,
-        showHbonds: this._reprState.hbonds,
+        showLigand: Boolean(this._reprState.ligand && !isDockedHidden),
+        showHbonds: Boolean(this._reprState.hbonds && !isDockedHidden),
         hideLigandAtomsForSurface: Boolean(
           this._hasLigandSurfaceData && this._sceneAppearance?.ligandStyle === 'surface'
         ),
         ligandStyle: this._sceneAppearance?.ligandStyle || 'ball-and-stick',
-        ligandColorMode: compSpec.ligand?.colorMode || 'cpk',
-        ligandCarbonColor: parseHexColorInt(compSpec.ligand?.color, 0xd97706),
+        ligandColorMode: dockedColorOverride ? 'uniform' : (compSpec.ligand?.colorMode || 'cpk'),
+        ligandCarbonColor: dockedColorOverride
+          ? parseHexColorInt(dockedColorOverride, 0xd97706)
+          : parseHexColorInt(compSpec.ligand?.color, 0xd97706),
         hbondColor: parseHexColorInt(compSpec.hbonds?.color, 0x0284c7),
         crystalRmsd: this._activeCrystalRmsd,
       };
@@ -6124,10 +7203,12 @@ export class MolstarViewer {
           coords: this._baseCrystalCoords ? Array.from(this._baseCrystalCoords) : [],
           atoms: this._baseLigandAtoms || [],
           bonds: this._baseLigandBonds || [],
-          showCrystalLigand: Boolean(this._showCrystalReference && this._reprState.crystalLigand),
+          showCrystalLigand: Boolean(this._showCrystalReference && this._reprState.crystalLigand && !isCrystalHidden),
           crystalLigandStyle: this._sceneAppearance?.crystalLigandStyle || 'sticks',
-          colorMode: compSpec.crystalLigand?.colorMode || 'uniform',
-          carbonColor: parseHexColorInt(compSpec.crystalLigand?.color, 0xd97706),
+          colorMode: crystalColorOverride ? 'uniform' : (compSpec.crystalLigand?.colorMode || 'uniform'),
+          carbonColor: crystalColorOverride
+            ? parseHexColorInt(crystalColorOverride, 0xd97706)
+            : parseHexColorInt(compSpec.crystalLigand?.color, 0xd97706),
         };
         const hasCrystalOverlay =
           this._crystalRefShapeProviderRef &&
@@ -6160,7 +7241,9 @@ export class MolstarViewer {
         }
         await cBuilder.commit({ revertOnError: true });
       }
+      this._rebuildSelectableEntityMeta();
       this._syncVisibilityFromReprState();
+      this._syncSelectedResiduesVisual();
 
       this._flushCanvasSync();
       return true;
@@ -6976,6 +8059,20 @@ export class MolstarViewer {
       }
       this.plugin = null;
     }
+    this._cancelBoxSelectDrag();
+    if (this.canvasEl && this._onCanvasPointerDown) {
+      this.canvasEl.removeEventListener('pointerdown', this._onCanvasPointerDown, { capture: true });
+      this._onCanvasPointerDown = null;
+    }
+    if (this.canvasEl && this._onCanvasPointerUp) {
+      this.canvasEl.removeEventListener('pointerup', this._onCanvasPointerUp);
+      this._onCanvasPointerUp = null;
+    }
+    this._lastPrimaryClick = null;
+    this._lastPointerClient = null;
+    this._controlsHintEl = null;
+    this._boxSelectEl = null;
+    this._boxSelectBadgeEl = null;
     if (this.hostEl && this.hostEl.parentElement) {
       this.hostEl.parentElement.removeChild(this.hostEl);
     }
@@ -6997,6 +8094,7 @@ export class MolstarViewer {
     this._measureShapeProviderRef = null;
     this._measureShapeReprRef = null;
     this._discoveryOverlays?.clear();
+    this._selectableEntityMeta?.clear?.();
     this._superposeDataRef = null;
     this._superposeCartoonReprRef = null;
     this._superposeLigandReprRef = null;
@@ -7006,6 +8104,17 @@ export class MolstarViewer {
     this._pendingMdFrame = null;
   }
 }
+
+export const KITE_MOLSTAR_SHAPE_TRANSFORMS = Object.freeze({
+  measurements: KiteMeasurementsShapeTransform,
+  discoveryOverlay: KiteDiscoveryOverlayShapeTransform,
+  densityWireframe: KiteDensityWireframeShapeTransform,
+  gridBoxWireframe: KiteGridBoxWireframeTransform,
+  gridBoxFaces: KiteGridBoxFacesTransform,
+  dockedPose: KiteDockedPoseShapeTransform,
+  crystalRef: KiteCrystalRefShapeTransform,
+  ligandSurface: KiteLigandSurfaceTransform,
+});
 
 export function createMolstarViewer() {
   return new MolstarViewer();

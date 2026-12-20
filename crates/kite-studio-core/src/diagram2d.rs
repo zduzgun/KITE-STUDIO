@@ -55,6 +55,10 @@ fn format_element_symbol(elem: &str) -> String {
         "MG" => "Mg".to_string(),
         "CA" => "Ca".to_string(),
         "MN" => "Mn".to_string(),
+        "CU" => "Cu".to_string(),
+        "CO" => "Co".to_string(),
+        "NI" => "Ni".to_string(),
+        "CD" => "Cd".to_string(),
         "" => "C".to_string(),
         other => other.to_string(),
     }
@@ -1717,10 +1721,12 @@ impl ScTplBuilder {
 
 /// Returns template reach distance in Angstrom so pocket ellipse scales cleanly without collisions.
 fn sidechain_template_reach(res_name: &str) -> f64 {
+    if crate::metal_residue_alias(res_name).is_some() {
+        return 0.35;
+    }
     match res_name.trim().to_ascii_uppercase().as_str() {
         "ARG" | "LYS" | "LYN" | "TRP" => 3.1,
         "PHE" | "TYR" | "PTR" | "HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP" | "GLN" | "GLU" | "GLH" | "MET" | "MSE" => 2.55,
-        "ZN" | "MG" | "FE" | "CU" | "CA" | "MN" | "CO" | "NI" | "FE2" | "CU1" => 0.35,
         _ => 2.05,
     }
 }
@@ -1770,12 +1776,7 @@ fn build_residue_sidechain_lattice(
     let has_bb = contacts.iter().any(|c| c.is_backbone);
     let primary_pa = p0.protein_atom.trim().to_ascii_uppercase();
 
-    if res_class == DiagramResidueClass::Metal
-        || matches!(
-            rn.as_str(),
-            "ZN" | "MG" | "FE" | "CU" | "CA" | "MN" | "CO" | "NI" | "FE2" | "CU1"
-        )
-    {
+    if res_class == DiagramResidueClass::Metal || crate::metal_residue_alias(&rn).is_some() {
         let elem = format_element_symbol(&p0.protein_elem);
         let atom = DiagramSidechainAtom {
             name: p0.protein_atom.clone(),
@@ -2178,6 +2179,9 @@ fn build_residue_sidechain_lattice(
 }
 
 fn classify_residue(res_name: &str) -> DiagramResidueClass {
+    if crate::metal_residue_alias(res_name).is_some() {
+        return DiagramResidueClass::Metal;
+    }
     match res_name.trim().to_ascii_uppercase().as_str() {
         "ASP" | "GLU" | "ASH" | "GLH" => DiagramResidueClass::Acidic,
         "ARG" | "LYS" | "HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP" | "LYN" => {
@@ -2185,9 +2189,6 @@ fn classify_residue(res_name: &str) -> DiagramResidueClass {
         }
         "ALA" | "VAL" | "LEU" | "ILE" | "MET" | "PHE" | "TRP" | "PRO" | "GLY" | "MSE" => {
             DiagramResidueClass::Hydrophobic
-        }
-        "ZN" | "MG" | "FE" | "CU" | "CA" | "MN" | "CO" | "NI" | "FE2" | "CU1" => {
-            DiagramResidueClass::Metal
         }
         _ => DiagramResidueClass::Polar,
     }
@@ -2573,11 +2574,27 @@ pub fn generate_interaction_diagram_2d(
     ligand_id: Option<&str>,
     centered_ligand_coords: Option<&[f32]>,
 ) -> Result<InteractionDiagram2dReport, CoreError> {
+    generate_interaction_diagram_2d_with_mode(core, id, ligand_id, centered_ligand_coords, None)
+}
+
+/// Generates a deterministic 2D interaction diagram honoring explicit [`kite_proto::LigandTargetMode`] (`KS-92`).
+pub fn generate_interaction_diagram_2d_with_mode(
+    core: &StudioCore,
+    id: &str,
+    ligand_id: Option<&str>,
+    centered_ligand_coords: Option<&[f32]>,
+    target_mode: Option<kite_proto::LigandTargetMode>,
+) -> Result<InteractionDiagram2dReport, CoreError> {
     let bundle = core.load_receptor_bundle(id)?;
     let complex = bundle.complex;
     let metals = formats::aux_metals_to_parsed_atoms(&bundle.aux);
-    let mut active_lig_atoms =
-        analysis::resolve_active_ligand(core, &complex, ligand_id, centered_ligand_coords)?;
+    let mut active_lig_atoms = analysis::resolve_active_ligand_with_mode(
+        core,
+        &complex,
+        ligand_id,
+        centered_ligand_coords,
+        target_mode,
+    )?;
     if active_lig_atoms.is_empty() {
         return Err(CoreError::NoLigandAtoms(complex.summary.id));
     }

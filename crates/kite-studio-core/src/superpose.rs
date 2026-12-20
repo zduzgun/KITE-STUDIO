@@ -965,6 +965,7 @@ fn serialize_aligned_pdb(
             z: 0.0,
             elem: aux_atom.elem.clone(),
             is_hetatm: true,
+            b_factor: None,
         };
         let moved = transform_centered(aux_atom.x, aux_atom.y, aux_atom.z);
         push_pdb_atom_line(&mut out, serial, "HETATM", &dummy, moved);

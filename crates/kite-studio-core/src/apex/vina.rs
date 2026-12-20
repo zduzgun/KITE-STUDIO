@@ -14,21 +14,23 @@ use kite_proto::{
     ApexCitation, ApexPipeline, ApexRunArtifacts, BatchDockingReport, BatchDockingSpec,
     BatchItemStatus, BatchJobStatus, BatchLigandResult, BatchProgressEvent, DiscoveredApexBinary,
     DockingJobResult, DockingJobSpec, DockingPoseRow, DockingProgressEvent, GridBox,
-    InteractionKind, ScoreBreakdown, ScoringFunction,
+    InputPrepAudit, InteractionKind, ScoreBreakdown, ScoringFunction,
 };
 
 use super::batch::{
-    failed_item_result, finalize_batch_results, shift_ligand_to_box_center, skipped_item_result,
+    failed_item_result, finalize_batch_results, prepare_ligand_coordinates, skipped_item_result,
+    validate_ligand_explicit_h_for_engine,
 };
 use super::external::{
     clean_display_path, configure_kite_command, infer_kekule_bond_orders_from_3d,
-    run_command_with_timeout, write_ligand_kekule_sdf, TempDirGuard,
+    run_command_with_timeout, working_dir_io_error, write_ligand_kekule_sdf, TempDirGuard,
 };
 use super::prep::{
     covalent_radius, prepare_batch_ligand_inputs_from_snapshot, PreppedAtom, PreppedDockingInputs,
     PreppedReceptorSnapshot,
 };
-use crate::formats::kekulize_bond_orders;
+use crate::formats::{detect_stereo_defining_explicit_h, kekulize_bond_orders};
+use crate::sha256::sha256_hex;
 use crate::registry::{LoadedReceptorBundle, StoredLigand};
 use crate::{analyze_interactions_on_parsed, fnv1a32, CoreError, ParsedAtom, ParsedComplex, StudioCore};
 
@@ -599,10 +601,8 @@ pub fn write_vina_receptor_pdbqt(
     }
 
     out.push_str("END\n");
-    fs::write(path, out).map_err(|source| CoreError::Io {
-        path: path.display().to_string(),
-        source,
-    })
+    fs::write(path, out)
+        .map_err(|source| working_dir_io_error("Write staged receptor PDBQT", path, source))
 }
 
 fn is_edge_in_cycle(n: usize, adj: &[Vec<usize>], u: usize, v: usize) -> bool {
@@ -1521,10 +1521,8 @@ fn write_vina_config_txt(
         let clamped_seed = i32::try_from(seed).unwrap_or(i32::MAX);
         text.push_str(&format!("seed = {clamped_seed}\n"));
     }
-    fs::write(path, &text).map_err(|source| CoreError::Io {
-        path: path.display().to_string(),
-        source,
-    })?;
+    fs::write(path, &text)
+        .map_err(|source| working_dir_io_error("Write Vina config.txt", path, source))?;
     Ok(text)
 }
 
@@ -1801,6 +1799,14 @@ where
         &spec.grid_box,
     )?;
 
+    validate_ligand_explicit_h_for_engine(
+        spec.pipeline,
+        &spec.prep,
+        &target.mol_name,
+        target.explicit_h.len(),
+        &target.stereo_h_warnings,
+    )?;
+
     let temp_guard = TempDirGuard::create("kite_studio_vina")?;
     let rec_pdbqt = temp_guard.path.join("receptor.pdbqt");
     let lig_pdbqt = temp_guard.path.join("ligand.pdbqt");
@@ -1808,19 +1814,24 @@ where
     let out_pdbqt = temp_guard.path.join("poses.pdbqt");
 
     if let Some(ref payload) = spec.prepared_inputs.vina_receptor_pdbqt {
-        fs::write(&rec_pdbqt, &payload.content).map_err(|source| CoreError::Io {
-            path: rec_pdbqt.display().to_string(),
-            source,
+        fs::write(&rec_pdbqt, &payload.content).map_err(|source| {
+            working_dir_io_error("Write staged receptor PDBQT", &rec_pdbqt, source)
         })?;
     } else {
         write_vina_receptor_pdbqt(&rec_pdbqt, &target.inputs, target.complex.centroid)?;
     }
 
+    let empty_h: &[[f64; 3]] = &[];
+    let vina_explicit_h = if spec.prep.ligand.strip_explicit_h {
+        empty_h
+    } else {
+        target.explicit_h.as_slice()
+    };
+
     let heavy_order_opt: Option<Vec<usize>> =
         if let Some(ref payload) = spec.prepared_inputs.vina_ligand_pdbqt {
-            fs::write(&lig_pdbqt, &payload.content).map_err(|source| CoreError::Io {
-                path: lig_pdbqt.display().to_string(),
-                source,
+            fs::write(&lig_pdbqt, &payload.content).map_err(|source| {
+                working_dir_io_error("Write staged ligand PDBQT", &lig_pdbqt, source)
             })?;
             None
         } else {
@@ -1830,7 +1841,7 @@ where
                 prepped_atoms: &target.inputs.ligand_atoms,
                 bonds: &target.inputs.ligand_bonds,
                 explicit_orders: target.explicit_orders.as_deref(),
-                explicit_h: &target.explicit_h,
+                explicit_h: vina_explicit_h,
                 allow_torsions: spec.prep.ligand.allow_torsion_sampling,
                 centroid: target.complex.centroid,
             });
@@ -1843,12 +1854,57 @@ where
                     ),
                 });
             }
-            fs::write(&lig_pdbqt, &lig_gen.pdbqt_text).map_err(|source| CoreError::Io {
-                path: lig_pdbqt.display().to_string(),
-                source,
+            fs::write(&lig_pdbqt, &lig_gen.pdbqt_text).map_err(|source| {
+                working_dir_io_error("Write staged ligand PDBQT", &lig_pdbqt, source)
             })?;
             Some(lig_gen.heavy_index_order)
         };
+
+    let rec_staged_bytes = fs::read(&rec_pdbqt).unwrap_or_default();
+    let lig_staged_bytes = fs::read(&lig_pdbqt).unwrap_or_default();
+    let formal_charge_sum: i32 = target
+        .formal_charges
+        .as_ref()
+        .map(|c| c.iter().map(|&v| i32::from(v)).sum())
+        .unwrap_or(0);
+    let stereo_bonds_preserved = target
+        .bond_stereos
+        .as_ref()
+        .map(|s| s.iter().filter(|&&v| v != 0).count())
+        .unwrap_or(0);
+    let vina_prep_audit = InputPrepAudit {
+        receptor_sha256_in: target.receptor_sha256_in.clone(),
+        receptor_sha256_staged: sha256_hex(&rec_staged_bytes),
+        receptor_atoms_in: target.receptor_atoms_in,
+        receptor_atoms_staged: target.inputs.receptor_atoms.len(),
+        receptor_explicit_h_stripped: target.receptor_explicit_h_stripped,
+        ligand_sha256_in: target.ligand_sha256_in.clone(),
+        ligand_sha256_staged: sha256_hex(&lig_staged_bytes),
+        ligand_atoms_in: target.ligand_atoms_in,
+        ligand_heavy_atoms_in: target.ligand_heavy_atoms_in,
+        ligand_atoms_staged: target.complex.ligand_atoms.len(),
+        ligand_bonds_staged: target.inputs.ligand_bonds.len(),
+        ligand_stereo_bonds_preserved: stereo_bonds_preserved,
+        ligand_formal_charge_sum: formal_charge_sum,
+        ligand_dim_tag: target
+            .source_dim_code
+            .clone()
+            .unwrap_or_else(|| "3D".to_string()),
+        coordinate_mode: target.coordinate_mode,
+        coordinate_frame: target.coordinate_frame.clone(),
+        translation_vector_angstrom: target.translation_vector_angstrom,
+        explicit_h_in: target.explicit_h.len(),
+        explicit_h_stripped: spec.prep.ligand.strip_explicit_h && !target.explicit_h.is_empty(),
+        lossy_stereo_h_stripped: spec.prep.ligand.strip_explicit_h
+            && !target.stereo_h_warnings.is_empty()
+            && spec.prep.ligand.allow_lossy_stereo_h_strip,
+        affected_stereo_bonds: target
+            .stereo_h_warnings
+            .iter()
+            .map(|w| format!("{}: {}", w.bond_label, w.detail))
+            .collect(),
+        het_group_decisions: target.inputs.prep_report.het_group_decisions.clone(),
+    };
 
     let scoring_sf = if spec.scoring.scoring_function == ScoringFunction::Vinardo {
         ScoringFunction::Vinardo
@@ -2114,12 +2170,14 @@ where
         is_redocking,
         crystal_ligand_res,
         best_crystal_rmsd_angstrom,
+        input_prep_audit: Some(vina_prep_audit),
         ..Default::default()
     })
 }
 
 pub(crate) struct VinaBatchRunInput<'a> {
     pub(crate) core: &'a StudioCore,
+    pub(crate) session: &'a crate::ProjectSessionToken,
     pub(crate) bundle: &'a LoadedReceptorBundle,
     pub(crate) snapshot: &'a PreppedReceptorSnapshot,
     pub(crate) metals: &'a [ParsedAtom],
@@ -2149,6 +2207,7 @@ where
 {
     let VinaBatchRunInput {
         core,
+        session,
         bundle,
         snapshot,
         metals,
@@ -2214,20 +2273,35 @@ where
         spec.seed,
     )?;
 
-    let target_box_center = [
-        f64::from(spec.grid_box.center[0]) - bundle.complex.centroid[0],
-        f64::from(spec.grid_box.center[1]) - bundle.complex.centroid[1],
-        f64::from(spec.grid_box.center[2]) - bundle.complex.centroid[2],
-    ];
-
     let mut harvested: BTreeMap<usize, BatchLigandResult> = BTreeMap::new();
     let mut work_items: Vec<VinaPreparedItem<'_>> = Vec::with_capacity(total_ligands);
     let mut completed_ligands = 0usize;
     let mut failed_ligands = 0usize;
 
+    let empty_h: &[[f64; 3]] = &[];
     for (orig_idx, stored) in stored_ligands.iter().enumerate() {
         let t0 = Instant::now();
-        match shift_ligand_to_box_center(stored, target_box_center) {
+        let stereo_warnings = detect_stereo_defining_explicit_h(&stored.parsed);
+        if let Err(err) = validate_ligand_explicit_h_for_engine(
+            spec.pipeline,
+            &spec.prep,
+            &stored.item.name,
+            stored.parsed.explicit_h.len(),
+            &stereo_warnings,
+        ) {
+            failed_ligands += 1;
+            harvested.insert(
+                orig_idx,
+                failed_item_result(stored, t0.elapsed().as_millis() as u64, err.to_string(), None),
+            );
+            continue;
+        }
+        match prepare_ligand_coordinates(
+            stored,
+            bundle.complex.centroid,
+            &spec.grid_box,
+            spec.prep.ligand.coordinate_mode,
+        ) {
             Err(err_msg) => {
                 failed_ligands += 1;
                 harvested.insert(
@@ -2235,16 +2309,16 @@ where
                     failed_item_result(stored, t0.elapsed().as_millis() as u64, err_msg, None),
                 );
             }
-            Ok((shifted_atoms, shifted_h)) => {
+            Ok(placed) => {
                 let lig_inputs = prepare_batch_ligand_inputs_from_snapshot(
                     snapshot,
-                    &shifted_atoms,
+                    &placed.atoms_centered,
                     Some(&stored.parsed.bonds),
-                    &shifted_h,
+                    &placed.explicit_h_centered,
                     &spec.prep,
                 );
                 let mut lig_complex = bundle.complex.clone();
-                lig_complex.ligand_atoms = shifted_atoms;
+                lig_complex.ligand_atoms = placed.atoms_centered;
                 lig_complex.summary.ligand_atom_count = lig_complex.ligand_atoms.len();
                 lig_complex.summary.ligand_res = stored.item.name.clone();
 
@@ -2256,7 +2330,11 @@ where
                     prepped_atoms: &lig_inputs.ligand_atoms,
                     bonds: &lig_inputs.ligand_bonds,
                     explicit_orders,
-                    explicit_h: &shifted_h,
+                    explicit_h: if spec.prep.ligand.strip_explicit_h {
+                        empty_h
+                    } else {
+                        &placed.explicit_h_centered
+                    },
                     allow_torsions: spec.prep.ligand.allow_torsion_sampling,
                     centroid: bundle.complex.centroid,
                 });
@@ -2275,10 +2353,7 @@ where
                 let lig_pdbqt_path = temp_guard.path.join(format!("lig_{orig_idx}.pdbqt"));
                 let out_pdbqt_path = temp_guard.path.join(format!("out_{orig_idx}.pdbqt"));
                 fs::write(&lig_pdbqt_path, &lig_gen.pdbqt_text).map_err(|source| {
-                    CoreError::Io {
-                        path: lig_pdbqt_path.display().to_string(),
-                        source,
-                    }
+                    working_dir_io_error("Write staged batch ligand PDBQT", &lig_pdbqt_path, source)
                 })?;
                 work_items.push(VinaPreparedItem {
                     orig_idx,
@@ -2527,7 +2602,7 @@ where
         ..Default::default()
     };
 
-    core.batch_state().store_report(report.clone());
+    core.store_batch_report_for_session(session, report.clone())?;
     on_progress(BatchProgressEvent {
         batch_id: batch_id.to_string(),
         status: job_status,

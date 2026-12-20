@@ -10,6 +10,31 @@ use serde::{Deserialize, Serialize};
 
 use crate::docking::InteractionRow;
 
+/// Explicit ligand target selection mode for structural analysis requests (`KS-92`).
+///
+/// Backward compatibility: omitting this field (`None`, equivalent to [`LigandTargetMode::Auto`])
+/// preserves legacy API semantics where empty `ligand_id` + empty `centered_ligand_coords`
+/// resolves to the complex's bound crystal ligand when present, or apo otherwise.
+/// Passing [`LigandTargetMode::None`] (e.g., failed/0-pose batch row or cleared pose) or
+/// [`LigandTargetMode::Apo`] guarantees Rust NEVER silently falls back to `complex.ligand_atoms`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LigandTargetMode {
+    /// Legacy omitted default: `ligand_id`/`centered_ligand_coords` if present, else bound crystal, else apo.
+    #[default]
+    Auto,
+    /// Explicitly target the receptor's bound crystal ligand.
+    Crystal,
+    /// Explicitly target a docked/redocked pose (`centered_ligand_coords` required).
+    Pose,
+    /// Explicitly target a registered library ligand (`ligand_id` required).
+    Library,
+    /// Explicitly NO active ligand target (e.g., failed/0-pose batch row on a crystal-bearing receptor).
+    None,
+    /// Explicitly apo receptor (no ligand target).
+    Apo,
+}
+
 fn default_pocket_radius() -> f32 {
     5.0
 }
@@ -38,6 +63,8 @@ pub struct PointMutationRequest {
     pub ligand_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_target_mode: Option<LigandTargetMode>,
     /// If true, registers the mutated structure into the active `SessionRegistry` for 3D loading or redocking.
     #[serde(default)]
     pub register_mutant_complex: bool,
@@ -134,6 +161,8 @@ pub struct AlanineScanRequest {
     pub ligand_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_target_mode: Option<LigandTargetMode>,
     #[serde(default = "default_pocket_radius")]
     pub pocket_radius_angstrom: f32,
     #[serde(default = "default_scan_target_aa")]
@@ -146,6 +175,7 @@ impl Default for AlanineScanRequest {
             complex_id: String::new(),
             ligand_id: None,
             centered_ligand_coords: None,
+            ligand_target_mode: None,
             pocket_radius_angstrom: default_pocket_radius(),
             target_res_name: default_scan_target_aa(),
         }
@@ -219,6 +249,8 @@ pub struct PocketDiscoveryRequest {
     pub ligand_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_target_mode: Option<LigandTargetMode>,
 }
 
 impl Default for PocketDiscoveryRequest {
@@ -230,6 +262,7 @@ impl Default for PocketDiscoveryRequest {
             max_pockets: default_pocket_max_count(),
             ligand_id: None,
             centered_ligand_coords: None,
+            ligand_target_mode: None,
         }
     }
 }
@@ -379,6 +412,8 @@ pub struct MedChemAnalyzeRequest {
     pub ligand_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_target_mode: Option<LigandTargetMode>,
 }
 
 /// Parent ligand ADMET profile, current Vina score, and available 3D growth vectors.
@@ -402,6 +437,8 @@ pub struct RGroupMutateRequest {
     pub ligand_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_target_mode: Option<LigandTargetMode>,
     pub anchor_atom_index: usize,
     /// Substituent ID (e.g. `"F"`, `"Cl"`, `"Me"`, `"CF3"`, `"OH"`, `"OMe"`, `"NH2"`, `"CN"`, `"CONH2"`, `"COOH"`, `"SO2NH2"`, `"Et"`, `"iPr"`, `"cPr"`, `"Ph"`, `"Br"`), or `"ALL"` to sweep all 16.
     pub substituent_id: String,
@@ -516,6 +553,8 @@ pub struct PharmacophoreExtractRequest {
     pub ligand_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_target_mode: Option<LigandTargetMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub md_session_id: Option<String>,
     /// Minimum MD interaction occupancy (%) for dynamic pharmacophore features (default `50.0`).
@@ -689,9 +728,15 @@ pub struct DensityLoadRequest {
     /// Base64-encoded primary `.ccp4`/`.mrc` file bytes for `"local_ccp4"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map_base64: Option<String>,
+    /// Optional original filename (basename) of the uploaded primary `.ccp4`/`.mrc` map (`KS-22`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_filename: Option<String>,
     /// Optional base64-encoded `Fo-Fc` difference map bytes for `"local_ccp4"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_map_base64: Option<String>,
+    /// Optional original filename (basename) of the uploaded difference map (`KS-22`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_map_filename: Option<String>,
     /// Local filesystem path to primary `.ccp4`/`.mrc` map for `"local_path"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map_path: Option<String>,
@@ -708,6 +753,11 @@ pub struct DensityLoadRequest {
     pub ligand_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_target_mode: Option<LigandTargetMode>,
+    /// Optional human-readable label for the selected primary target (e.g., `"Crystal STI"`, `"Redocked Pose #9"`, KS-75).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_label: Option<String>,
     #[serde(default)]
     pub candidate_poses: Vec<DensityCandidatePose>,
 }
@@ -731,8 +781,25 @@ pub struct DensityContourRequest {
     pub ligand_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_target_mode: Option<LigandTargetMode>,
+    /// Optional human-readable label for the selected primary target (`KS-75`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_label: Option<String>,
     #[serde(default)]
     pub candidate_poses: Vec<DensityCandidatePose>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_map_status_loaded() -> String {
+    "loaded".to_string()
+}
+
+fn default_scoring_status_scored() -> String {
+    "scored".to_string()
 }
 
 /// Per-atom real-space density support metric (2Fo-Fc σ, Fo-Fc σ, local RSCC, and local density support proxy).
@@ -743,11 +810,14 @@ pub struct DensityAtomSupport {
     pub atom_name: String,
     pub elem: String,
     pub coords: [f32; 3],
-    pub sigma_2fofc: f32,
-    pub sigma_fofc: f32,
-    pub local_rscc: f32,
-    pub edia_score: f32,
-    /// `"strong"` | `"acceptable"` | `"weak"` | `"missing"` | `"clash"`.
+    /// Whether this atom falls inside the spatial extent of the primary density map (`KS-83`).
+    #[serde(default = "default_true")]
+    pub covered: bool,
+    pub sigma_2fofc: Option<f32>,
+    pub sigma_fofc: Option<f32>,
+    pub local_rscc: Option<f32>,
+    pub edia_score: Option<f32>,
+    /// `"strong"` | `"acceptable"` | `"weak"` | `"missing"` | `"clash"` | `"out_of_bounds"` | `"unscorable"`.
     pub status: String,
 }
 
@@ -769,13 +839,22 @@ pub struct DensityPoseScore {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub score_kcal_mol: Option<f32>,
-    pub rscc: f32,
-    pub rsr: f32,
-    pub mean_sigma_2fofc: f32,
-    pub min_atom_sigma: f32,
-    pub unsupported_atom_count: usize,
+    /// `"scored"` | `"unscorable"` | `"not_applicable"` (`KS-83`, `KS-84`).
+    #[serde(default = "default_scoring_status_scored")]
+    pub scoring_status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scoring_reason: Option<String>,
+    #[serde(default)]
+    pub covered_atom_count: usize,
+    #[serde(default)]
+    pub valid_sample_count: usize,
+    pub rscc: Option<f32>,
+    pub rsr: Option<f32>,
+    pub mean_sigma_2fofc: Option<f32>,
+    pub min_atom_sigma: Option<f32>,
+    pub unsupported_atom_count: Option<usize>,
     pub negative_diff_atoms: usize,
-    /// `"excellent"` | `"good"` | `"caution"` | `"poor"`.
+    /// `"excellent"` | `"good"` | `"caution"` | `"poor"` | `"unscorable"` | `"not_applicable"`.
     pub verdict: String,
 }
 
@@ -802,6 +881,24 @@ pub struct DensityValidationReport {
     pub complex_id: String,
     pub map_key: String,
     pub map_source: String,
+    /// Explicit map-loading status (`"loaded"`), decoupled from ligand scoring status (`KS-83`, `KS-84`).
+    #[serde(default = "default_map_status_loaded")]
+    pub map_status: String,
+    /// Structured ligand scoring status: `"scored"` | `"unscorable"` | `"not_applicable"` (`KS-83`, `KS-84`).
+    #[serde(default = "default_scoring_status_scored")]
+    pub scoring_status: String,
+    /// Machine-readable reason when unscorable or not applicable (`"out_of_bounds"` | `"zero_variance"` | `"insufficient_samples"` | `"no_active_ligand"` | `"partial_coverage"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scoring_reason: Option<String>,
+    /// Concise scientific explanation accompanying `scoring_status`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scoring_message: Option<String>,
+    /// Human-readable label identifying the exact ligand or pose scored as primary target (`KS-75`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_label: Option<String>,
+    /// Machine-readable target selection mode applied when building this report (`KS-92`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_target_mode: Option<LigandTargetMode>,
     pub has_diff_map: bool,
     pub grid_dims: [usize; 3],
     pub voxel_spacing_angstrom: [f32; 3],
@@ -810,14 +907,18 @@ pub struct DensityValidationReport {
     pub map_rms: f32,
     pub sigma_2fofc: f32,
     pub sigma_fofc: f32,
-    pub ligand_rscc: f32,
-    pub ligand_rsr: f32,
-    pub mean_edia: f32,
-    pub mean_sigma_2fofc: f32,
-    pub min_sigma_2fofc: f32,
-    pub unsupported_atom_count: usize,
+    pub ligand_rscc: Option<f32>,
+    pub ligand_rsr: Option<f32>,
+    pub mean_edia: Option<f32>,
+    pub mean_sigma_2fofc: Option<f32>,
+    pub min_sigma_2fofc: Option<f32>,
+    pub unsupported_atom_count: Option<usize>,
     pub total_heavy_atoms: usize,
-    /// `"excellent"` | `"good"` | `"caution"` | `"poor"`.
+    #[serde(default)]
+    pub covered_atom_count: usize,
+    #[serde(default)]
+    pub valid_sample_count: usize,
+    /// `"excellent"` | `"good"` | `"caution"` | `"poor"` | `"unscorable"` | `"not_applicable"`.
     pub verdict: String,
     pub verdict_summary: String,
     #[serde(default)]
@@ -838,20 +939,40 @@ pub struct DensityValidationReport {
 // Module 8 (v0.3.0): HydroSite — WaterMap-Grade GIST Pocket Water Thermodynamics
 // ============================================================================
 
-fn default_hydrosite_radius() -> f32 {
-    6.5
+/// Shared HydroSite parameter bounds enforced across Rust core, Tauri IPC, HTTP daemon, and UI (KS-63, KS-71).
+/// Stored in `f64` so JSON/JS (`Number`) and Rust share exact IEEE-754 double precision at every inclusive boundary.
+pub const HYDROSITE_RADIUS_MIN_A: f64 = 4.0;
+pub const HYDROSITE_RADIUS_MAX_A: f64 = 10.0;
+pub const HYDROSITE_RADIUS_DEFAULT_A: f64 = 6.5;
+
+pub const HYDROSITE_SPACING_MIN_A: f64 = 0.5;
+pub const HYDROSITE_SPACING_MAX_A: f64 = 1.25;
+pub const HYDROSITE_SPACING_DEFAULT_A: f64 = 0.75;
+
+pub const HYDROSITE_TEMP_MIN_K: f64 = 250.0;
+pub const HYDROSITE_TEMP_MAX_K: f64 = 350.0;
+pub const HYDROSITE_TEMP_DEFAULT_K: f64 = 300.0;
+
+pub const HYDROSITE_MAX_FRAMES_MIN: usize = 1;
+pub const HYDROSITE_MAX_FRAMES_MAX: usize = 5000;
+pub const HYDROSITE_MAX_FRAMES_DEFAULT: usize = 60;
+/// Internal MD-GIST per-run sampling cap (upper bound on analyzed frames; requested `max_frames` is never exceeded).
+pub const HYDROSITE_MD_SAMPLING_CAP: usize = 120;
+
+fn default_hydrosite_radius() -> f64 {
+    HYDROSITE_RADIUS_DEFAULT_A
 }
 
-fn default_hydrosite_spacing() -> f32 {
-    0.75
+fn default_hydrosite_spacing() -> f64 {
+    HYDROSITE_SPACING_DEFAULT_A
 }
 
 fn default_hydrosite_frames() -> usize {
-    60
+    HYDROSITE_MAX_FRAMES_DEFAULT
 }
 
-fn default_hydrosite_temp() -> f32 {
-    300.0
+fn default_hydrosite_temp() -> f64 {
+    HYDROSITE_TEMP_DEFAULT_K
 }
 
 fn default_true_flag() -> bool {
@@ -865,17 +986,22 @@ pub struct HydroSiteRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub md_session_id: Option<String>,
     #[serde(default = "default_hydrosite_radius")]
-    pub pocket_radius_angstrom: f32,
+    pub pocket_radius_angstrom: f64,
     #[serde(default = "default_hydrosite_spacing")]
-    pub grid_spacing_angstrom: f32,
+    pub grid_spacing_angstrom: f64,
     #[serde(default = "default_hydrosite_frames")]
     pub max_frames: usize,
     #[serde(default = "default_hydrosite_temp")]
-    pub temperature_k: f32,
+    pub temperature_k: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ligand_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_target_mode: Option<LigandTargetMode>,
+    /// Optional explicit world-coordinate pocket center in Å (useful for apo or custom cavities, KS-68).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub center_angstrom: Option<[f64; 3]>,
     #[serde(default = "default_true_flag")]
     pub include_rgroup_suggestions: bool,
 }
@@ -925,6 +1051,13 @@ pub struct HydroSiteReport {
     pub complex_id: String,
     /// `"md_gist"` | `"crystal_probe_grid"`.
     pub mode: String,
+    /// Requested analysis mode (`"md_gist"` when `md_session_id` was supplied, else `"crystal_probe_grid"`).
+    #[serde(default)]
+    pub requested_mode: String,
+    /// Explicit non-silent explanation whenever a valid open MD session lacked explicit solvent waters
+    /// and fell back to static crystal/probe scoring (`None` otherwise, KS-70).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_reason: Option<String>,
     /// `true` only when explicit-solvent MD frames were analyzed (`"md_gist"`); `false` for static probe mode.
     #[serde(default)]
     pub is_thermodynamic_estimate: bool,
@@ -933,11 +1066,36 @@ pub struct HydroSiteReport {
     #[serde(default)]
     pub scientific_disclaimer: String,
     pub frames_analyzed: usize,
+    /// Caller's requested `max_frames` upper bound (never exceeded by `frames_analyzed`, KS-69).
+    #[serde(default)]
+    pub requested_max_frames: usize,
+    /// Effective sampling cap applied to MD-GIST (`min(requested_max_frames, HYDROSITE_MD_SAMPLING_CAP)`).
+    #[serde(default)]
+    pub effective_max_frames: usize,
+    /// Exact 0-based trajectory frame indices sampled in `"md_gist"` mode (length equals `frames_analyzed`).
+    #[serde(default)]
+    pub sampled_frame_indices: Vec<usize>,
     pub waters_sampled: usize,
     pub crystal_waters_found: usize,
-    pub grid_spacing_angstrom: f32,
-    pub pocket_radius_angstrom: f32,
-    pub temperature_k: f32,
+    pub grid_spacing_angstrom: f64,
+    pub pocket_radius_angstrom: f64,
+    pub temperature_k: f64,
+    /// World-coordinate analysis center in Å actually used for the pocket sphere and grid (KS-68).
+    #[serde(default)]
+    pub analysis_center_angstrom: [f64; 3],
+    /// Provenance of `analysis_center_angstrom`: `"explicit_request"` | `"ligand_heavy_centroid"` |
+    /// `"apo_protein_centroid"` | `"apo_metal_centroid"`.
+    #[serde(default)]
+    pub center_source: String,
+    /// Cubic grid dimension along each axis covering the entire `[-R, +R]` pocket symmetrically (KS-67).
+    #[serde(default)]
+    pub grid_dim: usize,
+    /// World-coordinate minimum corner of the analysis grid in Å (KS-67).
+    #[serde(default)]
+    pub grid_origin_angstrom: [f64; 3],
+    /// World-coordinate maximum corner of the analysis grid in Å (KS-67).
+    #[serde(default)]
+    pub grid_max_angstrom: [f64; 3],
     pub unhappy_count: usize,
     pub happy_count: usize,
     pub neutral_count: usize,
@@ -966,6 +1124,8 @@ pub struct PoseStrainRequest {
     pub ligand_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_target_mode: Option<LigandTargetMode>,
     #[serde(default)]
     pub candidate_poses: Vec<DensityCandidatePose>,
 }
@@ -1035,6 +1195,8 @@ pub struct ProtonationSensitivityRequest {
     pub ligand_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_target_mode: Option<LigandTargetMode>,
     #[serde(default = "default_true_flag")]
     pub include_pocket_his: bool,
 }

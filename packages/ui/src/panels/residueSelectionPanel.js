@@ -30,20 +30,20 @@ export function renderResidueSelectionCardHtml({ escapeHtml } = {}) {
         <button type="button" class="kite-chip sm" id="btn-res-quick-clear" title="Clear persistent selection">Clear</button>
       </div>
 
-      <div class="kite-res-chips-tray" id="res-sel-chips-tray" aria-label="Selected residues">
-        <span class="kite-hint" style="margin:0;">Click residues in 3D or the Sequence Strip to keep them selected.</span>
+      <div class="kite-res-chips-tray" id="res-sel-chips-tray" aria-label="Selected 3D items">
+        <span class="kite-hint" style="margin:0;">Ctrl+Click or Shift+Drag (box) in 3D to select residues, ligands, or metals · Double-Click to focus · Right-Click for quick actions.</span>
       </div>
 
       <div class="kite-res-actions-grid">
-        <button type="button" class="kite-btn sm soft" id="btn-res-hide" disabled title="Hide selected residues from Cartoon, Surface, and Pocket Sticks">Hide Selected</button>
-        <button type="button" class="kite-btn sm soft" id="btn-res-show" disabled title="Restore selected residues if hidden">Show Selected</button>
-        <button type="button" class="kite-btn sm soft" id="btn-res-isolate" disabled title="Hide all other polymer residues (keep selected residues + ligand)">Isolate (+Ligand)</button>
-        <button type="button" class="kite-btn sm" id="btn-res-show-all" disabled title="Unhide all currently hidden residues">Show All (0)</button>
+        <button type="button" class="kite-btn sm soft" id="btn-res-hide" disabled title="Hide selected residues, ligands, or metals from 3D view">Hide Selected</button>
+        <button type="button" class="kite-btn sm soft" id="btn-res-show" disabled title="Restore selected items if hidden">Show Selected</button>
+        <button type="button" class="kite-btn sm soft" id="btn-res-isolate" disabled title="Hide all other polymer residues (keep selected items + ligand)">Isolate (+Ligand)</button>
+        <button type="button" class="kite-btn sm" id="btn-res-show-all" disabled title="Unhide all currently hidden items">Show All (0)</button>
 
         <button type="button" class="kite-btn sm" id="btn-res-sticks-on" disabled title="Display atomistic sticks for selected residues (works outside 5 Å)">Show Sticks</button>
         <button type="button" class="kite-btn sm" id="btn-res-sticks-off" disabled title="Hide sticks for selected pocket residues">Hide Sticks</button>
-        <button type="button" class="kite-btn sm" id="btn-res-pin-label" disabled title="Pin 3D residue labels onto selected residues">Pin Label</button>
-        <button type="button" class="kite-btn sm" id="btn-res-focus" disabled title="Focus Mol* camera onto selected residues">Focus</button>
+        <button type="button" class="kite-btn sm" id="btn-res-pin-label" disabled title="Pin 3D labels onto selected residues, ligands, or metals">Pin Label</button>
+        <button type="button" class="kite-btn sm" id="btn-res-focus" disabled title="Focus Mol* camera onto selected items">Focus</button>
       </div>
 
       <div class="kite-res-color-row">
@@ -140,7 +140,7 @@ export function createResidueSelectionController({
     if (!chipsTray) return;
     if (!hasSel) {
       chipsTray.innerHTML =
-        '<span class="kite-hint" style="margin:0;">Click residues in 3D or the Sequence Strip to keep them selected.</span>';
+        '<span class="kite-hint" style="margin:0;">Ctrl+Click or Shift+Drag (box) in 3D to select residues, ligands, or metals · Double-Click to focus · Right-Click for quick actions.</span>';
       return;
     }
 
@@ -153,6 +153,9 @@ export function createResidueSelectionController({
       const shortLabel = meta
         ? `${meta.chain}:${meta.res_name}${meta.res_seq}`
         : k;
+      const isLigand = meta?.source === 'ligand' || meta?.source === 'crystal-ligand';
+      const isMetal = meta?.source === 'metal';
+      const rolePrefix = isLigand ? 'Ligand ' : isMetal ? 'Ion ' : '';
       const isHidden = hiddenSet.has(k);
       const isSticks = sticksSet.has(k);
       const colHex = colorMap[k] || '';
@@ -160,16 +163,26 @@ export function createResidueSelectionController({
         ? `background:${esc(colHex)};`
         : isHidden
           ? 'background:#94a3b8;'
-          : isSticks
-            ? 'background:#0284c7;'
-            : '';
+          : isLigand
+            ? 'background:#d97706;'
+            : isMetal
+              ? 'background:#14b8a6;'
+              : isSticks
+                ? 'background:#0284c7;'
+                : '';
       const dotHtml = dotStyle ? `<i class="kite-res-chip-dot" style="${dotStyle}"></i>` : '';
-      return `<span class="kite-res-chip${isHidden ? ' is-hidden' : ''}" data-sel-chip="${esc(k)}">${dotHtml}<span>${esc(shortLabel)}</span><button type="button" class="kite-res-chip-x" data-deselect-key="${esc(k)}" aria-label="Remove ${esc(shortLabel)}" title="Deselect ${esc(shortLabel)}">&times;</button></span>`;
+      return `<span class="kite-res-chip${isHidden ? ' is-hidden' : ''}" data-sel-chip="${esc(k)}" title="${esc(rolePrefix)}${esc(shortLabel)} — Double-click to focus">${dotHtml}<span>${esc(shortLabel)}</span><button type="button" class="kite-res-chip-x" data-deselect-key="${esc(k)}" aria-label="Remove ${esc(shortLabel)}" title="Deselect ${esc(shortLabel)}">&times;</button></span>`;
     });
     if (extraCount > 0) {
       parts.push(`<span class="kite-mono-meta">+${extraCount} more</span>`);
     }
     chipsTray.innerHTML = parts.join('');
+    chipsTray.querySelectorAll('[data-sel-chip]').forEach((chip) => {
+      chip.addEventListener('dblclick', () => {
+        const k = chip.dataset.selChip;
+        if (k) onFocusSelected?.([k]);
+      });
+    });
     chipsTray.querySelectorAll('[data-deselect-key]').forEach((btn) => {
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation?.();

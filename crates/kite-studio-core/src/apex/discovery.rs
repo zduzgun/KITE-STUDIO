@@ -96,7 +96,7 @@ pub(crate) fn default_profiles_detail() -> Vec<ApexProfileDescriptor> {
         ApexProfileDescriptor {
             id: "hop".to_string(),
             label: "Hop (fast)".to_string(),
-            engines: vec!["kite3".to_string()],
+            engines: vec!["kite_ga".to_string()],
             is_default: false,
         },
         ApexProfileDescriptor {
@@ -109,8 +109,8 @@ pub(crate) fn default_profiles_detail() -> Vec<ApexProfileDescriptor> {
             id: "soar".to_string(),
             label: "Soar (deep)".to_string(),
             engines: vec![
-                "kite3".to_string(),
                 "qvina2".to_string(),
+                "gnina".to_string(),
                 "kite_ga".to_string(),
             ],
             is_default: false,

@@ -613,6 +613,8 @@ export function createCampaignWizardController({
   let ligandSets = [];
   /** @type {Map<string, Set<string>>} set_id -> Set<complex_id> */
   const setAssignments = new Map();
+  // Tracks ligand sets configured with `{ kind: 'all_targets' }` so newly added permanent targets stay in sync across Wizard & main panel (`KS-33`).
+  const allTargetsSetIds = new Set();
 
   // Pending inline import prompt state
   let pendingImport = null; // { setId, sourceKey, selectedComplexIds: Set<string>, ligandCount: number }
@@ -622,6 +624,7 @@ export function createCampaignWizardController({
   let resolveRevision = 0;
   let lastResolvedPlan = null;
   let busyLaunching = false;
+  let userClearedMatrix = false;
 
   function pruneStaleMembers() {
     const validTargets = new Set((getVisibleMultiTargets?.() || []).map((c) => c.id));
@@ -638,6 +641,7 @@ export function createCampaignWizardController({
         nextSets.push(ls);
       } else {
         setAssignments.delete(ls.set_id);
+        allTargetsSetIds.delete(ls.set_id);
       }
     }
     ligandSets = nextSets;
@@ -679,8 +683,27 @@ export function createCampaignWizardController({
       for (const cid of Array.from(tset)) {
         if (!validTargets.has(cid)) tset.delete(cid);
       }
-      if (tset.size === 0) setAssignments.delete(sid);
+      if (allTargetsSetIds.has(sid) && validTargets.size > 0) {
+        for (const cid of validTargets) tset.add(cid);
+      }
+      if (tset.size === 0) {
+        setAssignments.delete(sid);
+        allTargetsSetIds.delete(sid);
+      }
     }
+  }
+
+  function ensureDefaultWizardAssignments() {
+    pruneStaleMembers();
+    if (userClearedMatrix || hasAnyExplicitAssignment() || ligandSets.length === 0) return;
+    const visible = getVisibleMultiTargets?.() || [];
+    const selected = getSelectedTargetIds?.() || new Set();
+    const targetIds = visible.filter((c) => selected.has(c.id)).map((c) => c.id);
+    if (targetIds.length === 0) return;
+    for (const ls of ligandSets) {
+      setAssignments.set(ls.set_id, new Set(targetIds));
+    }
+    pushAssignmentsToWorkbench();
   }
 
   function hasAnyExplicitAssignment() {
@@ -787,7 +810,7 @@ export function createCampaignWizardController({
         });
       }
       const assigned = [];
-      if (useAssignments) {
+      if (useAssignments || wizardOpen || userClearedMatrix) {
         const seen = new Set();
         for (const ls of ligandSets) {
           if (setAssignments.get(ls.set_id)?.has(c.id)) {
@@ -1144,6 +1167,7 @@ export function createCampaignWizardController({
     if (editedName) lset.name = editedName;
 
     const chosen = new Set(pendingImport.selectedComplexIds);
+    userClearedMatrix = false;
     setAssignments.set(lset.set_id, chosen);
 
     if (importRememberChk?.checked && pendingImport.sourceKey) {
@@ -1566,8 +1590,17 @@ export function createCampaignWizardController({
         setAssignments.set(sid, tset);
       }
       const next = forceVal !== null ? forceVal : !tset.has(cid);
-      if (next) tset.add(cid);
-      else tset.delete(cid);
+      if (next) {
+        userClearedMatrix = false;
+        tset.add(cid);
+        const allVis = (getVisibleMultiTargets?.() || []).map((t) => t.id);
+        if (allVis.length > 0 && allVis.every((id) => tset.has(id))) {
+          allTargetsSetIds.add(sid);
+        }
+      } else {
+        tset.delete(cid);
+        allTargetsSetIds.delete(sid);
+      }
       pushAssignmentsToWorkbench();
       renderStep3Matrix();
       refreshResolvedPlan();
@@ -1591,8 +1624,13 @@ export function createCampaignWizardController({
         if (!sid) return;
         const cur = setAssignments.get(sid) || new Set();
         const allOn = targets.every((t) => cur.has(t.id));
-        if (allOn) setAssignments.delete(sid);
-        else setAssignments.set(sid, new Set(targets.map((t) => t.id)));
+        if (allOn) {
+          setAssignments.delete(sid);
+          allTargetsSetIds.delete(sid);
+        } else {
+          setAssignments.set(sid, new Set(targets.map((t) => t.id)));
+          allTargetsSetIds.add(sid);
+        }
         pushAssignmentsToWorkbench();
         renderStep3Matrix();
         refreshResolvedPlan();
@@ -1609,8 +1647,12 @@ export function createCampaignWizardController({
             tset = new Set();
             setAssignments.set(ls.set_id, tset);
           }
-          if (colAll) tset.delete(cid);
-          else tset.add(cid);
+          if (colAll) {
+            tset.delete(cid);
+            allTargetsSetIds.delete(ls.set_id);
+          } else {
+            tset.add(cid);
+          }
         }
         pushAssignmentsToWorkbench();
         renderStep3Matrix();
@@ -1749,6 +1791,7 @@ export function createCampaignWizardController({
 
   function setStep(step) {
     currentStep = Math.max(1, Math.min(4, Number(step) || 1));
+    ensureDefaultWizardAssignments();
     if (currentStep === 2) {
       const plan = lastResolvedPlan || computeLocalFallbackPlan();
       const reviewCount = (plan.targets || []).filter((t) => t.needs_review).length;
@@ -1761,6 +1804,7 @@ export function createCampaignWizardController({
   function openWizard(initialStep = 1) {
     if (!overlay) return;
     wizardOpen = true;
+    ensureDefaultWizardAssignments();
     preWizardInspectorWidth = getInspectorWidth?.() ?? 376;
     if (preWizardInspectorWidth < 460) {
       setInspectorWidth?.(Math.min(760, Math.max(460, preWizardInspectorWidth)));
@@ -1857,6 +1901,7 @@ export function createCampaignWizardController({
   });
 
   btnWizMapAll?.addEventListener('click', () => {
+    userClearedMatrix = false;
     pruneStaleMembers();
     const visible = getVisibleMultiTargets?.() || [];
     const selected = getSelectedTargetIds?.() || new Set();
@@ -1869,6 +1914,7 @@ export function createCampaignWizardController({
     refreshResolvedPlan();
   });
   btnWizMapClear?.addEventListener('click', () => {
+    userClearedMatrix = true;
     setAssignments.clear();
     pushAssignmentsToWorkbench();
     renderStep3Matrix();
@@ -1971,6 +2017,7 @@ export function createCampaignWizardController({
 
   function loadCampaignSpec(raw) {
     if (!raw || typeof raw !== 'object') return;
+    userClearedMatrix = false;
     campaignId = String(raw.campaign_id || `camp_${Date.now().toString(36)}`);
     campaignName = String(raw.name || '');
     proteinGroups = Array.isArray(raw.protein_groups)
@@ -1990,6 +2037,7 @@ export function createCampaignWizardController({
       }));
     }
     setAssignments.clear();
+    allTargetsSetIds.clear();
     const visibleIds = (getVisibleMultiTargets?.() || []).map((c) => c.id);
     const grpMap = new Map(proteinGroups.map((g) => [g.group_id, g.complex_ids]));
     for (const a of Array.isArray(raw.assignments) ? raw.assignments : []) {
@@ -2001,6 +2049,7 @@ export function createCampaignWizardController({
         setAssignments.set(sid, tset);
       }
       if (a.targets?.kind === 'all_targets') {
+        allTargetsSetIds.add(sid);
         for (const id of visibleIds) tset.add(id);
       } else if (a.targets?.kind === 'protein_group') {
         for (const id of grpMap.get(a.targets.group_id) || []) tset.add(id);
@@ -2030,6 +2079,12 @@ export function createCampaignWizardController({
     getLastResolvedPlan: () => lastResolvedPlan,
     refresh() {
       pruneStaleMembers();
+      if (hasAnyExplicitAssignment()) {
+        // Keep main workbench per-target ligand overrides strictly synchronized with Wizard assignments (`KS-33`).
+        pushAssignmentsToWorkbench();
+      } else if (wizardOpen) {
+        ensureDefaultWizardAssignments();
+      }
       if (pendingImport) renderImportAssignBar();
       if (wizardOpen) {
         renderCurrentStep();

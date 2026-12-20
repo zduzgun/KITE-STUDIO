@@ -207,6 +207,32 @@ export function createAffinityController({
   }
 
   async function evaluateAffinityBenchmark(opts = {}) {
+    // KS-48: Omitted `active_cutoff_pk` defaults to 7.0; explicit blank/null/non-finite values are rejected (never coerced to 0).
+    let activeCutoffPk = 7.0;
+    if (
+      Object.prototype.hasOwnProperty.call(opts, 'active_cutoff_pk') &&
+      opts.active_cutoff_pk !== undefined
+    ) {
+      const rawCutoff = opts.active_cutoff_pk;
+      if (rawCutoff === null || typeof rawCutoff === 'boolean') {
+        throw new Error(
+          'Invalid active_cutoff_pk: must be a finite number (empty/null values are not coerced to 0).'
+        );
+      }
+      if (typeof rawCutoff === 'string' && rawCutoff.trim() === '') {
+        throw new Error(
+          'Invalid active_cutoff_pk: blank value is not allowed (empty input is not coerced to 0).'
+        );
+      }
+      const parsedCutoff = Number(rawCutoff);
+      if (!Number.isFinite(parsedCutoff)) {
+        throw new Error(
+          `Invalid active_cutoff_pk: "${String(rawCutoff)}" is not a finite number.`
+        );
+      }
+      activeCutoffPk = parsedCutoff;
+    }
+
     const req = {
       batch_id: opts.batch_id ?? getBatchId?.() ?? null,
       run_ids: Array.isArray(opts.run_ids) ? opts.run_ids : [],
@@ -214,9 +240,12 @@ export function createAffinityController({
       experimental_sdf: opts.experimental_sdf ?? null,
       experimental_entries: Array.isArray(opts.experimental_entries) ? opts.experimental_entries : [],
       default_unit: opts.default_unit || 'pk',
-      active_cutoff_pk: Number.isFinite(Number(opts.active_cutoff_pk))
-        ? Number(opts.active_cutoff_pk)
-        : 7.0,
+      endpoint_family:
+        opts.endpoint_family != null && String(opts.endpoint_family).trim() !== ''
+          ? String(opts.endpoint_family).trim()
+          : null,
+      allow_mixed_endpoints: Boolean(opts.allow_mixed_endpoints),
+      active_cutoff_pk: activeCutoffPk,
     };
     return await bridge.evaluateAffinityBenchmark(req);
   }

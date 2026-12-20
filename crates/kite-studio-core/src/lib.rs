@@ -29,7 +29,7 @@ pub mod zip_archive;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -48,6 +48,7 @@ use kite_proto::{
     DensityLoadRequest, DensityValidationReport, DockingCapabilities, DockingJobResult,
     DockingJobSpec, DockingProgressEvent, FrameKind, GridBox, HydroSiteReport, HydroSiteRequest,
     InteractionDiagram2dReport, InteractionKind, InteractionRow, KiteErrorCode, LigandLibraryItem,
+    LigandTargetMode,
     MdAlignMode, MdAnalysisReport, MdAnalyzeRequest, MdBindingEnergyReport, MdBindingEnergyRequest,
     MdBindingScoreEngine, MdComparisonReport, MdComparisonRequest, MdCrypticPocketReport,
     MdCrypticPocketRequest, MdEnsembleExportReport, MdEnsembleExportRequest, MdExportKind,
@@ -69,7 +70,7 @@ use kite_proto::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use project::archive::ExternalReferencePolicy;
+pub use project::archive::{write_file_atomically, ExternalReferencePolicy};
 
 /// Canonical PDB atom identifier tuple `(model, chain, res_seq, ins_code, res_name, atom_name, alt_loc)`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -93,6 +94,9 @@ pub struct ParsedAtom {
     pub z: f32,
     pub elem: String,
     pub is_hetatm: bool,
+    /// Crystallographic isotropic B-factor or AlphaFold per-residue pLDDT (`0..100`) when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub b_factor: Option<f32>,
 }
 
 /// Secondary structure span extracted from PDB `HELIX` or `SHEET` records.
@@ -111,8 +115,118 @@ pub struct ParsedComplex {
     pub centroid: [f64; 3],
     pub protein_atoms: Vec<ParsedAtom>,
     pub ligand_atoms: Vec<ParsedAtom>,
+    /// Retained catalytic/structural metal ions (e.g. ZN, MG, FE, CU, CA, MN) in the same
+    /// ligand-centroid-centered coordinate frame as `protein_atoms` and `ligand_atoms` (KS-57).
+    /// Separate from `ligand_atoms` so docking ligand atom counts & scoring inputs stay untouched.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub metal_atoms: Vec<ParsedAtom>,
     pub helices: Vec<SecondaryStructureSpan>,
     pub sheets: Vec<SecondaryStructureSpan>,
+}
+
+/// Infers an accurate human-readable file format label from a filename/path or parser reason (KS-22).
+pub(crate) fn format_label_for_source(source: &str, reason: &str) -> &'static str {
+    let low_src = source.trim().to_ascii_lowercase();
+    let low_rsn = reason.trim().to_ascii_lowercase();
+
+    // Prioritize explicit file extension on the source/filename first.
+    if low_src.ends_with(".sdf") || low_src.ends_with(".sd") || (low_src.ends_with(".mol") && !low_src.ends_with(".mol2")) {
+        return "SDF ligand file";
+    }
+    if low_src.ends_with(".mol2") {
+        return "MOL2 ligand file";
+    }
+    if low_src.ends_with(".mmcif") || low_src.ends_with(".cif") {
+        return "mmCIF/CIF structure file";
+    }
+    if low_src.ends_with(".pdbqt") {
+        return "PDBQT structure file";
+    }
+    if low_src.ends_with(".gro") {
+        return "GRO topology file";
+    }
+    if low_src.ends_with(".xtc") {
+        return "XTC trajectory file";
+    }
+    if low_src.ends_with(".dcd") {
+        return "DCD trajectory file";
+    }
+    if low_src.ends_with(".ccp4") || low_src.ends_with(".mrc") || low_src.ends_with(".map") {
+        return "CCP4/MRC density map";
+    }
+    if low_src.ends_with(".kiteproj") {
+        return ".kiteproj project archive";
+    }
+    if low_src.ends_with(".pdb") || low_src.ends_with(".ent") {
+        return "PDB structure file";
+    }
+    if low_src.ends_with(".csv") || low_src.ends_with(".tsv") {
+        return "CSV/TSV table";
+    }
+    if low_src.ends_with(".json") || low_src.ends_with(".jsonl") {
+        return "JSON file";
+    }
+
+    // Secondary inference from parser diagnostic message.
+    if low_rsn.contains("ccp4") || low_rsn.contains("mrc") || low_rsn.contains("nsymbt") || low_rsn.contains("density") {
+        return "CCP4/MRC density map";
+    }
+    if low_rsn.contains("sdf") || low_rsn.contains("v2000") || low_rsn.contains("v3000") {
+        return "SDF ligand file";
+    }
+    if low_rsn.contains("mol2") || low_rsn.contains("tripos") {
+        return "MOL2 ligand file";
+    }
+    if low_rsn.contains("mmcif") || low_rsn.contains("cif") || low_rsn.contains("_atom_site") {
+        return "mmCIF/CIF structure file";
+    }
+    if low_rsn.contains("pdbqt") {
+        return "PDBQT structure file";
+    }
+    if low_rsn.contains("xtc") {
+        return "XTC trajectory file";
+    }
+    if low_rsn.contains("dcd") {
+        return "DCD trajectory file";
+    }
+    if low_rsn.contains("gro") {
+        return "GRO topology file";
+    }
+    if low_rsn.contains("kiteproj") {
+        return ".kiteproj project archive";
+    }
+    if low_rsn.contains("pdb") || low_rsn.contains("atom") || low_rsn.contains("hetatm") {
+        return "PDB structure file";
+    }
+
+    // 4-character alphanumeric PDB codes without extension (e.g. "2HYY")
+    if source.len() == 4 && source.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return "PDB structure";
+    }
+
+    "input file"
+}
+
+/// Extracts a safe display basename (preserving spaces & Unicode/Turkish characters) while
+/// stripping any directory prefix (`/` or `\`) and control characters so errors show the user's
+/// true filename without leaking full local paths (`KS-22`).
+pub(crate) fn safe_display_filename(raw: &str, fallback: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return fallback.to_string();
+    }
+    let last = trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(trimmed)
+        .trim();
+    let cleaned: String = last.chars().filter(|c| !c.is_control()).collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        fallback.to_string()
+    } else {
+        cleaned.to_string()
+    }
 }
 
 /// Errors returned by [`StudioCore`].
@@ -127,23 +241,53 @@ pub enum CoreError {
     #[error("complex {0:?} contains no ligand atoms")]
     NoLigandAtoms(String),
 
-    #[error("failed to read PDB fixture {path}: {source}")]
+    #[error(
+        "failed to read {} {:?}: {source}",
+        format_label_for_source(path, ""),
+        safe_display_filename(path, "file")
+    )]
     Io {
         path: String,
         #[source]
         source: std::io::Error,
     },
 
-    #[error("failed to parse PDB fixture {id:?}: {reason}")]
+    #[error("failed to parse {} {id:?}: {reason}", format_label_for_source(id, reason))]
     Parse { id: String, reason: String },
+
+    #[error("{operation} at {path:?} failed: {source}. {hint}")]
+    WorkingDirIo {
+        operation: String,
+        path: String,
+        hint: String,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("{message}")]
+    StereoDefiningHydrogenLoss {
+        ligand_name: String,
+        affected_bonds: Vec<String>,
+        message: String,
+    },
 
     #[error(
         "invalid centered ligand coordinates for {id:?}: expected {expected} floats ({atoms} atoms), got {actual}"
     )]
     InvalidLigandCoords {
         id: String,
+        field: &'static str,
         atoms: usize,
         expected: usize,
+        actual: usize,
+    },
+
+    #[error(
+        "No active ligand is available for {id:?}. Omit {field} or select a ligand before supplying coordinates (got {actual} floats)."
+    )]
+    NoActiveLigandForCoords {
+        id: String,
+        field: String,
         actual: usize,
     },
 
@@ -210,6 +354,15 @@ pub enum CoreError {
     #[error("UI revision conflict: {0}")]
     RevisionConflict(String),
 
+    #[error(
+        "project session changed while background operation {operation:?} was in flight (expected epoch {expected_epoch}, active epoch {current_epoch})"
+    )]
+    StaleProjectSession {
+        expected_epoch: u64,
+        current_epoch: u64,
+        operation: String,
+    },
+
     #[error("invalid .kiteproj project archive: {0}")]
     InvalidProjectArchive(String),
 
@@ -224,6 +377,12 @@ pub enum CoreError {
 
     #[error("campaign assignment references unresolved ligand set or protein group: {0}")]
     CampaignUnresolvedSet(String),
+
+    #[error("invalid density input ({field}): {reason}")]
+    InvalidDensityInput { field: String, reason: String },
+
+    #[error("density map {map_key:?} is not in cache — load or fetch the map first")]
+    DensityMapNotFound { map_key: String },
 }
 
 impl CoreError {
@@ -252,7 +411,7 @@ impl CoreError {
                 code: KiteErrorCode::IoError,
                 message: self.to_string(),
                 field: None,
-                detail: Some(path.clone()),
+                detail: Some(safe_display_filename(path, "file")),
             },
             Self::Parse { id, reason } => StructuredError {
                 code: KiteErrorCode::ParseError,
@@ -260,10 +419,16 @@ impl CoreError {
                 field: None,
                 detail: Some(format!("{id}: {reason}")),
             },
-            Self::InvalidLigandCoords { .. } => StructuredError {
+            Self::InvalidLigandCoords { field, .. } => StructuredError {
                 code: KiteErrorCode::InvalidLigandCoords,
                 message: self.to_string(),
-                field: Some("coords_centered".to_string()),
+                field: Some((*field).to_string()),
+                detail: None,
+            },
+            Self::NoActiveLigandForCoords { field, .. } => StructuredError {
+                code: KiteErrorCode::InvalidLigandCoords,
+                message: self.to_string(),
+                field: Some(field.clone()),
                 detail: None,
             },
             Self::InvalidGridBox(_) => StructuredError {
@@ -386,6 +551,18 @@ impl CoreError {
                 field: Some("expected_revision".to_string()),
                 detail: Some(detail.clone()),
             },
+            Self::StaleProjectSession {
+                expected_epoch,
+                current_epoch,
+                operation,
+            } => StructuredError {
+                code: KiteErrorCode::RevisionConflict,
+                message: self.to_string(),
+                field: Some("project_session_epoch".to_string()),
+                detail: Some(format!(
+                    "operation={operation}, expected_epoch={expected_epoch}, current_epoch={current_epoch}"
+                )),
+            },
             Self::InvalidProjectArchive(detail) => StructuredError {
                 code: KiteErrorCode::InvalidProjectArchive,
                 message: self.to_string(),
@@ -416,6 +593,44 @@ impl CoreError {
                 field: Some("campaign".to_string()),
                 detail: Some(detail.clone()),
             },
+            Self::WorkingDirIo {
+                operation,
+                path,
+                hint,
+                source,
+            } => StructuredError {
+                code: KiteErrorCode::WorkingDirError,
+                message: self.to_string(),
+                field: Some("working_dir".to_string()),
+                detail: Some(format!(
+                    "operation={operation}; path={path}; os_error={source}; remediation={hint}"
+                )),
+            },
+            Self::StereoDefiningHydrogenLoss {
+                ligand_name,
+                affected_bonds,
+                ..
+            } => StructuredError {
+                code: KiteErrorCode::StereoDefiningHLoss,
+                message: self.to_string(),
+                field: Some("prep.ligand.strip_explicit_h".to_string()),
+                detail: Some(format!(
+                    "ligand={ligand_name}; affected_bonds={}",
+                    affected_bonds.join("; ")
+                )),
+            },
+            Self::InvalidDensityInput { field, reason } => StructuredError {
+                code: KiteErrorCode::InvalidDensityInput,
+                message: self.to_string(),
+                field: Some(field.clone()),
+                detail: Some(reason.clone()),
+            },
+            Self::DensityMapNotFound { map_key } => StructuredError {
+                code: KiteErrorCode::DensityMapNotFound,
+                message: self.to_string(),
+                field: Some("map_key".to_string()),
+                detail: Some(map_key.clone()),
+            },
         }
     }
 }
@@ -429,8 +644,8 @@ fn map_md_error(err: MdError) -> CoreError {
     }
 }
 
-/// Decodes standard Base64 ASCII text (ignoring ASCII whitespace) into raw bytes.
-pub fn decode_base64_standard(input: &str) -> Result<Vec<u8>, CoreError> {
+/// Domain-agnostic standard RFC 4648 Base64 decoder (ignoring ASCII whitespace).
+pub fn decode_base64_bytes(input: &str) -> Result<Vec<u8>, String> {
     let clean: Vec<u8> = input
         .bytes()
         .filter(|b| !b.is_ascii_whitespace())
@@ -439,21 +654,16 @@ pub fn decode_base64_standard(input: &str) -> Result<Vec<u8>, CoreError> {
         return Ok(Vec::new());
     }
     if !clean.len().is_multiple_of(4) {
-        return Err(CoreError::InvalidMdInput(
-            "invalid base64 trajectory payload length".to_string(),
-        ));
+        return Err("invalid base64 payload length (must be a multiple of 4 non-whitespace characters)".to_string());
     }
-    let decode_char = |c: u8| -> Result<u8, CoreError> {
+    let decode_char = |c: u8| -> Result<u8, String> {
         match c {
             b'A'..=b'Z' => Ok(c - b'A'),
             b'a'..=b'z' => Ok(c - b'a' + 26),
             b'0'..=b'9' => Ok(c - b'0' + 52),
             b'+' => Ok(62),
             b'/' => Ok(63),
-            _ => Err(CoreError::InvalidMdInput(format!(
-                "invalid base64 character {:?}",
-                c as char
-            ))),
+            _ => Err(format!("invalid base64 character {:?}", c as char)),
         }
     };
     let mut out = Vec::with_capacity((clean.len() / 4) * 3);
@@ -464,14 +674,10 @@ pub fn decode_base64_standard(input: &str) -> Result<Vec<u8>, CoreError> {
         let pad2 = chunk[2] == b'=';
         let pad3 = chunk[3] == b'=';
         if (pad2 || pad3) && !is_last {
-            return Err(CoreError::InvalidMdInput(
-                "unexpected '=' padding in base64 payload".to_string(),
-            ));
+            return Err("unexpected '=' padding in base64 payload".to_string());
         }
         if pad2 && !pad3 {
-            return Err(CoreError::InvalidMdInput(
-                "malformed '=' padding in base64 payload".to_string(),
-            ));
+            return Err("malformed '=' padding in base64 payload".to_string());
         }
         let c = if pad2 { 0 } else { decode_char(chunk[2])? };
         let d = if pad3 { 0 } else { decode_char(chunk[3])? };
@@ -484,6 +690,17 @@ pub fn decode_base64_standard(input: &str) -> Result<Vec<u8>, CoreError> {
         }
     }
     Ok(out)
+}
+
+/// Decodes standard Base64 ASCII text (ignoring ASCII whitespace) into raw bytes for MD payloads.
+pub fn decode_base64_standard(input: &str) -> Result<Vec<u8>, CoreError> {
+    decode_base64_bytes(input).map_err(|reason| {
+        CoreError::InvalidMdInput(if reason.starts_with("invalid base64 payload length") {
+            "invalid base64 trajectory payload length".to_string()
+        } else {
+            reason
+        })
+    })
 }
 
 /// Encodes raw bytes using RFC 4648 standard Base64 (`+`, `/`, `=` padding).
@@ -609,6 +826,44 @@ pub fn sanitize_artifact_stem(raw: &str, fallback: &str, max_len: usize) -> Stri
     }
 }
 
+/// Internal project-session consistency state guarded by `StudioCore::project_session`.
+///
+/// Lock hierarchy invariant (deadlock-free): `project_session` is ALWAYS acquired before any
+/// inner state lock (`registry`, `runs`, `active_boxes`, `batch_state`, `md_sessions`,
+/// `provenance`, `density_cache`, `last_project_state`). Long CPU/GPU jobs NEVER hold
+/// `project_session` while computing; they capture a [`ProjectSessionToken`] at job acceptance
+/// and atomically validate + commit under a shared read guard when persisting results.
+#[derive(Debug)]
+pub(crate) struct ProjectSessionState {
+    pub(crate) epoch: u64,
+    pub(crate) cancel_flag: Arc<AtomicBool>,
+}
+
+/// Immutable token binding an accepted background job to the exact project session generation
+/// active when the job was accepted.
+#[derive(Debug, Clone)]
+pub struct ProjectSessionToken {
+    epoch: u64,
+    cancel_flag: Arc<AtomicBool>,
+}
+
+impl ProjectSessionToken {
+    /// Returns the monotonic project session generation (`>= 1`).
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// Returns `true` once a newer project load or workspace reset invalidated this session.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel_flag.load(Ordering::Relaxed)
+    }
+
+    /// Returns the cooperative cancellation flag flipped when this project session ends.
+    pub(crate) fn cancel_flag(&self) -> &AtomicBool {
+        &self.cancel_flag
+    }
+}
+
 /// Main engine coordinating PDB/mmCIF fixtures, session registry, batch docking, binary frames, and manifest reporting.
 #[derive(Debug, Clone)]
 pub struct StudioCore {
@@ -616,6 +871,7 @@ pub struct StudioCore {
     bundled_bin_dir: Option<PathBuf>,
     bundled_bridge_script: Option<PathBuf>,
     prefs_path: PathBuf,
+    pub(crate) project_session: Arc<RwLock<ProjectSessionState>>,
     registry: Arc<RwLock<registry::SessionRegistry>>,
     batch_state: Arc<apex::batch::BatchRuntimeState>,
     blender_state: Arc<blender::BlenderBridgeState>,
@@ -638,6 +894,10 @@ impl StudioCore {
             bundled_bin_dir: None,
             bundled_bridge_script: None,
             prefs_path: blender::default_user_prefs_path(),
+            project_session: Arc::new(RwLock::new(ProjectSessionState {
+                epoch: 1,
+                cancel_flag: Arc::new(AtomicBool::new(false)),
+            })),
             registry: Arc::new(RwLock::new(registry::SessionRegistry::new())),
             batch_state: Arc::new(apex::batch::BatchRuntimeState::new()),
             blender_state: Arc::new(blender::BlenderBridgeState::new()),
@@ -651,6 +911,100 @@ impl StudioCore {
             last_project_state: Arc::new(RwLock::new(None)),
             density_cache: Arc::new(RwLock::new(density::DensityMapCache::default())),
         }
+    }
+
+    /// Captures a [`ProjectSessionToken`] for the currently active project workspace.
+    /// Call synchronously when accepting any asynchronous or long-running job before queuing work.
+    pub fn capture_project_session(&self) -> ProjectSessionToken {
+        match self.project_session.read() {
+            Ok(guard) => ProjectSessionToken {
+                epoch: guard.epoch,
+                cancel_flag: Arc::clone(&guard.cancel_flag),
+            },
+            Err(poisoned) => {
+                let guard = poisoned.into_inner();
+                ProjectSessionToken {
+                    epoch: guard.epoch,
+                    cancel_flag: Arc::clone(&guard.cancel_flag),
+                }
+            }
+        }
+    }
+
+    /// Returns the monotonic generation counter of the currently active project workspace.
+    pub fn project_session_epoch(&self) -> u64 {
+        self.capture_project_session().epoch()
+    }
+
+    /// Returns `true` iff `session` still matches the currently active project workspace.
+    pub fn is_project_session_current(&self, session: &ProjectSessionToken) -> bool {
+        self.project_session
+            .read()
+            .map(|g| g.epoch == session.epoch)
+            .unwrap_or(false)
+    }
+
+    /// Verifies that `session` is still current, returning [`CoreError::StaleProjectSession`] if not.
+    pub(crate) fn ensure_project_session_current(
+        &self,
+        session: &ProjectSessionToken,
+        operation: &str,
+    ) -> Result<(), CoreError> {
+        let current = self.project_session_epoch();
+        if current != session.epoch {
+            return Err(CoreError::StaleProjectSession {
+                expected_epoch: session.epoch,
+                current_epoch: current,
+                operation: operation.to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Atomically resets the active project workspace to a clean empty session, advancing
+    /// `project_session_epoch` and invalidating any background jobs bound to the prior session.
+    pub fn reset_project_workspace(&self) -> Result<u64, CoreError> {
+        if self.batch_state.has_active_jobs() {
+            return Err(CoreError::InvalidProjectArchive(
+                "Cannot reset workspace while a batch screening job is actively running."
+                    .to_string(),
+            ));
+        }
+        let mut session_guard = self.project_session.write().map_err(|_| {
+            CoreError::InvalidProjectArchive("project session lock poisoned".to_string())
+        })?;
+        // Ensure registry lock is healthy before mutating any store.
+        let mut reg = self.registry.write().map_err(|_| {
+            CoreError::InvalidProjectArchive("session registry lock poisoned".to_string())
+        })?;
+        self.batch_state.replace_reports(Vec::new())?;
+        session_guard.cancel_flag.store(true, Ordering::SeqCst);
+        session_guard.epoch = session_guard.epoch.wrapping_add(1).max(1);
+        session_guard.cancel_flag = Arc::new(AtomicBool::new(false));
+        let new_epoch = session_guard.epoch;
+
+        reg.replace_from_snapshot(Vec::new(), Vec::new());
+        drop(reg);
+
+        if let Ok(mut guard) = self.runs.write() {
+            guard.clear();
+        }
+        if let Ok(mut guard) = self.active_boxes.write() {
+            guard.clear();
+        }
+        if let Ok(mut guard) = self.md_sessions.write() {
+            guard.clear();
+        }
+        if let Ok(mut guard) = self.provenance.write() {
+            guard.clear();
+        }
+        if let Ok(mut guard) = self.density_cache.write() {
+            guard.clear();
+        }
+        if let Ok(mut guard) = self.last_project_state.write() {
+            *guard = None;
+        }
+        Ok(new_epoch)
     }
 
     /// Configures an optional bundled executable resource directory (e.g. Tauri `resources/bin`).
@@ -701,6 +1055,16 @@ impl StudioCore {
         &self.batch_state
     }
 
+    /// Retired built-in fixture IDs that must never be auto-listed even if a stale
+    /// `.pdb` file remains in an older build or upgrade directory.
+    const RETIRED_BUILTIN_FIXTURES: &'static [&'static str] = &["1HSG"];
+
+    fn is_retired_builtin_fixture(id: &str) -> bool {
+        Self::RETIRED_BUILTIN_FIXTURES
+            .iter()
+            .any(|retired| retired.eq_ignore_ascii_case(id))
+    }
+
     fn list_fixture_complexes(&self) -> Vec<ComplexSummary> {
         let Ok(entries) = fs::read_dir(&self.fixtures_dir) else {
             return Vec::new();
@@ -718,6 +1082,9 @@ impl StudioCore {
                     return None;
                 }
                 let stem = path.file_stem()?.to_str()?.to_ascii_uppercase();
+                if Self::is_retired_builtin_fixture(&stem) {
+                    return None;
+                }
                 Some((stem, path))
             })
             .collect();
@@ -768,7 +1135,13 @@ impl StudioCore {
         let fnv1a_hex = format!("{:08x}", fnv1a32(&raw_bytes));
         let text = String::from_utf8_lossy(&raw_bytes);
         let complex = parse_pdb_text(&canonical_id, &text, fnv1a_hex)?;
-        let aux = formats::parse_pdb_aux_records(&text, &complex.summary.ligand_res, complex.centroid);
+        let primary_key = primary_ligand_instance_of(&complex);
+        let aux = formats::parse_pdb_aux_records_with_instance(
+            &text,
+            primary_key.as_ref(),
+            &complex.summary.ligand_res,
+            complex.centroid,
+        );
         Ok(registry::LoadedReceptorBundle {
             complex,
             aux,
@@ -785,7 +1158,9 @@ impl StudioCore {
     /// Loads complex `id` and encodes its parsed topology as a [`FrameKind::TopologyBytes`] binary frame.
     pub fn load_complex_frame(&self, id: &str, request_id: u64) -> Result<Vec<u8>, CoreError> {
         let complex = self.load_complex(id)?;
-        let element_count = (complex.protein_atoms.len() + complex.ligand_atoms.len()) as u32;
+        let element_count =
+            (complex.protein_atoms.len() + complex.ligand_atoms.len() + complex.metal_atoms.len())
+                as u32;
         let payload = serde_json::to_vec(&complex)?;
         Ok(encode_frame(
             FrameKind::TopologyBytes,
@@ -1038,8 +1413,23 @@ impl StudioCore {
         id: &str,
         prep: &PrepConfig,
     ) -> Result<ReceptorPrepReport, CoreError> {
+        self.inspect_receptor_prep_with_config_and_box(id, prep, None)
+    }
+
+    /// Inspects receptor and ligand preparation status under an explicit [`PrepConfig`] and optional active [`GridBox`].
+    pub fn inspect_receptor_prep_with_config_and_box(
+        &self,
+        id: &str,
+        prep: &PrepConfig,
+        grid_box: Option<&GridBox>,
+    ) -> Result<ReceptorPrepReport, CoreError> {
         let bundle = self.load_receptor_bundle(id)?;
-        apex::prep::inspect_receptor_prep_with_aux(&bundle.complex, &bundle.aux, prep)
+        apex::prep::inspect_receptor_prep_with_aux_and_box(
+            &bundle.complex,
+            &bundle.aux,
+            prep,
+            grid_box,
+        )
     }
 
     /// Computes a crystal-coordinate 3D docking grid box around the ligand (or active site / protein center for apo receptors).
@@ -1061,7 +1451,7 @@ impl StudioCore {
                     sum[2] += m.z + complex.centroid[2];
                 }
                 let span = (20.0_f32 + padding_angstrom).clamp(20.0, 40.0);
-                return Ok(GridBox {
+                let gbox = GridBox {
                     center: [
                         (sum[0] / n) as f32,
                         (sum[1] / n) as f32,
@@ -1069,7 +1459,9 @@ impl StudioCore {
                     ],
                     size: [span, span, span],
                     padding_angstrom,
-                });
+                };
+                self.set_cached_grid_box(&complex.summary.id, &gbox);
+                return Ok(gbox);
             }
             if !complex.protein_atoms.is_empty() {
                 let mut min_xyz = [f64::INFINITY; 3];
@@ -1096,7 +1488,7 @@ impl StudioCore {
                     ((max_xyz[1] - min_xyz[1]) * 0.4 + pad2).clamp(20.0, 40.0) as f32,
                     ((max_xyz[2] - min_xyz[2]) * 0.4 + pad2).clamp(20.0, 40.0) as f32,
                 ];
-                return Ok(GridBox {
+                let gbox = GridBox {
                     center: [
                         (sum[0] / n) as f32,
                         (sum[1] / n) as f32,
@@ -1104,7 +1496,9 @@ impl StudioCore {
                     ],
                     size,
                     padding_angstrom,
-                });
+                };
+                self.set_cached_grid_box(&complex.summary.id, &gbox);
+                return Ok(gbox);
             }
             return Err(CoreError::NoLigandAtoms(complex.summary.id));
         }
@@ -1137,11 +1531,13 @@ impl StudioCore {
             (max_xyz[2] - min_xyz[2] + pad2).max(12.0) as f32,
         ];
 
-        Ok(GridBox {
+        let gbox = GridBox {
             center,
             size,
             padding_angstrom,
-        })
+        };
+        self.set_cached_grid_box(&complex.summary.id, &gbox);
+        Ok(gbox)
     }
 
     /// Computes a whole-receptor blind docking grid box covering all heavy protein + metal/cofactor atoms plus padding.
@@ -1205,11 +1601,44 @@ impl StudioCore {
             (max_xyz[2] - min_xyz[2] + pad2).clamp(12.0, 200.0) as f32,
         ];
 
-        Ok(GridBox {
+        let gbox = GridBox {
             center,
             size,
             padding_angstrom,
-        })
+        };
+        self.set_cached_grid_box(&complex.summary.id, &gbox);
+        Ok(gbox)
+    }
+
+    /// Validates and persists an explicit (manual, pocket-derived, or auto) docking [`GridBox`]
+    /// into [`StudioCore`]'s canonical per-receptor box table so `.kiteproj` saves capture it (KS-17/KS-02).
+    pub fn set_grid_box(&self, id: &str, gbox: GridBox) -> Result<GridBox, CoreError> {
+        let clean_id = id.trim();
+        if clean_id.is_empty() {
+            return Err(CoreError::InvalidComplexId(id.to_string()));
+        }
+        validate_complex_id(clean_id)?;
+        if !gbox.center.iter().all(|v| v.is_finite()) {
+            return Err(CoreError::InvalidGridBox(
+                "grid box center coordinates must be finite".to_string(),
+            ));
+        }
+        if !gbox
+            .size
+            .iter()
+            .all(|v| v.is_finite() && *v > 0.0 && *v <= 300.0)
+        {
+            return Err(CoreError::InvalidGridBox(
+                "grid box dimensions must be finite and in (0, 300] Å".to_string(),
+            ));
+        }
+        if !gbox.padding_angstrom.is_finite() || gbox.padding_angstrom < 0.0 {
+            return Err(CoreError::InvalidGridBox(
+                "grid box padding_angstrom must be finite and non-negative".to_string(),
+            ));
+        }
+        self.set_cached_grid_box(clean_id, &gbox);
+        Ok(gbox)
     }
 
     /// Analyzes non-covalent interactions between receptor and crystal or custom centered ligand coordinates.
@@ -1228,48 +1657,34 @@ impl StudioCore {
         ligand_id: Option<&str>,
         centered_ligand_coords: Option<&[f32]>,
     ) -> Result<Vec<InteractionRow>, CoreError> {
+        self.analyze_ligand_interactions_with_mode(id, ligand_id, centered_ligand_coords, None)
+    }
+
+    /// Analyzes non-covalent interactions honoring an explicit [`LigandTargetMode`] (`KS-92`).
+    pub fn analyze_ligand_interactions_with_mode(
+        &self,
+        id: &str,
+        ligand_id: Option<&str>,
+        centered_ligand_coords: Option<&[f32]>,
+        target_mode: Option<LigandTargetMode>,
+    ) -> Result<Vec<InteractionRow>, CoreError> {
         let bundle = self.load_receptor_bundle(id)?;
         let mut complex = bundle.complex;
         let metals = formats::aux_metals_to_parsed_atoms(&bundle.aux);
 
-        if let Some(lid) = ligand_id.map(str::trim).filter(|s| !s.is_empty()) {
-            let stored = {
-                let reg = self.registry.read().map_err(|_| {
-                    CoreError::LigandNotFound(format!("session registry lock poisoned ({lid})"))
-                })?;
-                reg.get_ligand(lid)
-                    .cloned()
-                    .ok_or_else(|| CoreError::LigandNotFound(lid.to_string()))?
-            };
-            complex.ligand_atoms = stored.parsed.atoms;
-            for atom in &mut complex.ligand_atoms {
-                atom.x = (f64::from(atom.x) - complex.centroid[0]) as f32;
-                atom.y = (f64::from(atom.y) - complex.centroid[1]) as f32;
-                atom.z = (f64::from(atom.z) - complex.centroid[2]) as f32;
-            }
-        }
-
-        if complex.ligand_atoms.is_empty() {
+        let resolved = analysis::resolve_active_ligand_with_mode(
+            self,
+            &complex,
+            ligand_id,
+            centered_ligand_coords,
+            target_mode,
+        )?;
+        if resolved.is_empty() {
             return Err(CoreError::NoLigandAtoms(complex.summary.id));
         }
+        complex.ligand_atoms = resolved;
 
-        let expected = complex.ligand_atoms.len() * 3;
-        if let Some(coords) = centered_ligand_coords {
-            if coords.len() != expected || !coords.iter().all(|v| v.is_finite()) {
-                return Err(CoreError::InvalidLigandCoords {
-                    id: complex.summary.id,
-                    atoms: complex.ligand_atoms.len(),
-                    expected,
-                    actual: coords.len(),
-                });
-            }
-        }
-
-        Ok(analyze_interactions_on_parsed(
-            &complex,
-            &metals,
-            centered_ligand_coords,
-        ))
+        Ok(analyze_interactions_on_parsed(&complex, &metals, None))
     }
 
     /// Runs an in-silico point mutation with Dunbrack/Lovell rotamer packing and Vina empirical ΔΔG scoring.
@@ -1369,7 +1784,40 @@ impl StudioCore {
         &self,
         req: &DensityLoadRequest,
     ) -> Result<DensityValidationReport, CoreError> {
-        density::load_and_validate_density(self, req)
+        let session = self.capture_project_session();
+        self.load_and_validate_density_for_session(req, &session)
+    }
+
+    /// Session-bound variant of [`Self::load_and_validate_density`] that refuses to populate
+    /// `density_cache` if the project session changed while the map was loading.
+    pub fn load_and_validate_density_for_session(
+        &self,
+        req: &DensityLoadRequest,
+        session: &ProjectSessionToken,
+    ) -> Result<DensityValidationReport, CoreError> {
+        density::load_and_validate_density_for_session(self, req, session)
+    }
+
+    /// Atomically caches a validated density map set iff `session` still matches the active project.
+    pub(crate) fn store_density_cache_for_session(
+        &self,
+        session: &ProjectSessionToken,
+        set: density::CachedDensitySet,
+    ) -> Result<(), CoreError> {
+        let guard = self.project_session.read().map_err(|_| {
+            CoreError::InvalidProjectArchive("project session lock poisoned".to_string())
+        })?;
+        if guard.epoch != session.epoch {
+            return Err(CoreError::StaleProjectSession {
+                expected_epoch: session.epoch,
+                current_epoch: guard.epoch,
+                operation: "store_density_cache".to_string(),
+            });
+        }
+        if let Ok(mut cache) = self.density_cache.write() {
+            cache.insert(set);
+        }
+        Ok(())
     }
 
     /// Fast re-contour & pose re-evaluation against an already cached CCP4/MRC density set.
@@ -1423,10 +1871,87 @@ impl StudioCore {
         }
     }
 
-    pub(crate) fn store_docking_run(&self, spec: DockingJobSpec, mut result: DockingJobResult) -> DockingJobResult {
+    #[cfg(test)]
+    pub(crate) fn store_docking_run(&self, spec: DockingJobSpec, result: DockingJobResult) -> DockingJobResult {
+        let session = self.capture_project_session();
+        self.store_docking_run_for_session(&session, spec, result)
+            .expect("current project session token must commit")
+    }
+
+    /// Persists a batch of reconciled `(spec, result, has_real_3d)` docking runs atomically
+    /// bound to `session`. Each entry is validated under `project_session.read()` before write.
+    /// The optional `before_each_store` hook supports deterministic barrier testing without sleeps.
+    pub fn commit_docking_runs_for_session(
+        &self,
+        session: &ProjectSessionToken,
+        entries: Vec<(DockingJobSpec, DockingJobResult, bool)>,
+        mut before_each_store: Option<&mut dyn FnMut(usize)>,
+    ) -> Result<Vec<Option<u32>>, CoreError> {
+        self.ensure_project_session_current(session, "commit_docking_runs_for_session")?;
+        let mut run_ids = Vec::with_capacity(entries.len());
+        for (idx, (spec, dock_res, has_real_3d)) in entries.into_iter().enumerate() {
+            if let Some(ref mut hook) = before_each_store {
+                hook(idx);
+            }
+            if has_real_3d {
+                let stored = self.store_docking_run_for_session(session, spec, dock_res)?;
+                run_ids.push(Some(stored.run_id));
+            } else {
+                self.ensure_project_session_current(session, "commit_docking_runs_for_session")?;
+                run_ids.push(None);
+            }
+        }
+        Ok(run_ids)
+    }
+
+    /// Atomically validates `session` under `project_session.read()` and persists the docking run,
+    /// its cached GridBox, and its RunManifest into the active project's store.
+    ///
+    /// If another project was loaded or the workspace was reset since `session` was captured,
+    /// returns [`CoreError::StaleProjectSession`] without mutating `runs`, `active_boxes`, or
+    /// `run_counter`.
+    pub(crate) fn store_docking_run_for_session(
+        &self,
+        session: &ProjectSessionToken,
+        mut spec: DockingJobSpec,
+        mut result: DockingJobResult,
+    ) -> Result<DockingJobResult, CoreError> {
+        let session_guard = self.project_session.read().map_err(|_| {
+            CoreError::InvalidProjectArchive("project session lock poisoned".to_string())
+        })?;
+        if session_guard.epoch != session.epoch {
+            return Err(CoreError::StaleProjectSession {
+                expected_epoch: session.epoch,
+                current_epoch: session_guard.epoch,
+                operation: "store_docking_run".to_string(),
+            });
+        }
         let run_id = self.allocate_run_id();
         result.run_id = run_id;
-        self.set_cached_grid_box(&result.complex_id, &result.grid_box);
+        // KS-03a: Keep spec.search consistent with the actual engines executed by the CLI profile.
+        if spec.pipeline == kite_proto::ApexPipeline::Dock
+            && spec.profile != kite_proto::KiteProfile::Custom
+            && !result.active_engines.is_empty()
+        {
+            let has = |needle: &str| {
+                result
+                    .active_engines
+                    .iter()
+                    .any(|e| e.eq_ignore_ascii_case(needle))
+            };
+            spec.search = kite_proto::SearchComponentConfig {
+                kite3_grid_lbfgs: has("kite3"),
+                qvina_mc_bfgs: has("qvina2") || has("qvina"),
+                gnina_physics_search: has("gnina"),
+                kite_ga_chemplp: has("kite_ga") || has("kite-ga"),
+            };
+        }
+        if let Ok(mut box_guard) = self.active_boxes.write() {
+            box_guard.insert(
+                result.complex_id.trim().to_ascii_uppercase(),
+                result.grid_box.clone(),
+            );
+        }
         let run_manifest = project::manifest::build_run_manifest(self, run_id, &spec, &result);
         let entry = StoredDockingRun {
             run_id,
@@ -1445,7 +1970,8 @@ impl StudioCore {
                 }
             }
         }
-        result
+        drop(session_guard);
+        Ok(result)
     }
 
     /// Executes docking via the external `kite` (`KITE Apex`) or bundled AutoDock Vina CLI binary
@@ -1463,24 +1989,142 @@ impl StudioCore {
     where
         F: FnMut(DockingProgressEvent),
     {
-        let raw = apex::run_docking_job_with_progress_impl(self, spec.clone(), on_progress)?;
-        Ok(self.store_docking_run(spec, raw))
+        let session = self.capture_project_session();
+        self.run_docking_job_with_progress_for_session(spec, session, on_progress)
     }
 
-    /// Updates a stored docking run result in place after post-hoc Boltz-2 GPU rescoring.
-    pub(crate) fn replace_docking_run_result(&self, run_id: u32, updated: DockingJobResult) {
+    /// Session-bound docking execution: binds the run to `session` captured at command acceptance
+    /// so a project switch mid-docking cannot pollute the new project's `RunStore` or `active_boxes`.
+    pub fn run_docking_job_with_progress_for_session<F>(
+        &self,
+        spec: DockingJobSpec,
+        session: ProjectSessionToken,
+        mut on_progress: F,
+    ) -> Result<DockingJobResult, CoreError>
+    where
+        F: FnMut(DockingProgressEvent),
+    {
+        self.ensure_project_session_current(&session, "run_docking_job")?;
+        let raw = apex::run_docking_job_with_progress_impl(self, spec.clone(), |ev| {
+            if self.is_project_session_current(&session) {
+                on_progress(ev);
+            }
+        });
+        match raw {
+            Ok(res) => self.store_docking_run_for_session(&session, spec, res),
+            Err(err) => {
+                if !self.is_project_session_current(&session) {
+                    return Err(CoreError::StaleProjectSession {
+                        expected_epoch: session.epoch(),
+                        current_epoch: self.project_session_epoch(),
+                        operation: "run_docking_job".to_string(),
+                    });
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// Updates a stored docking run result in place after post-hoc Boltz-2 GPU rescoring,
+    /// refusing to mutate another project's store if the project session changed.
+    pub(crate) fn replace_docking_run_result_for_session(
+        &self,
+        session: &ProjectSessionToken,
+        run_id: u32,
+        updated: DockingJobResult,
+    ) -> Result<bool, CoreError> {
+        let session_guard = self.project_session.read().map_err(|_| {
+            CoreError::InvalidProjectArchive("project session lock poisoned".to_string())
+        })?;
+        if session_guard.epoch != session.epoch {
+            return Err(CoreError::StaleProjectSession {
+                expected_epoch: session.epoch,
+                current_epoch: session_guard.epoch,
+                operation: "replace_docking_run_result".to_string(),
+            });
+        }
         let updated_manifest = self.runs.read().ok().and_then(|g| {
             g.get(&run_id)
                 .map(|entry| project::manifest::build_run_manifest(self, run_id, &entry.spec, &updated))
         });
+        let mut replaced = false;
         if let Ok(mut guard) = self.runs.write() {
             if let Some(entry) = guard.get_mut(&run_id) {
                 entry.result = updated;
                 if let Some(m) = updated_manifest {
                     entry.run_manifest = m;
                 }
+                replaced = true;
             }
         }
+        drop(session_guard);
+        Ok(replaced)
+    }
+
+    /// Stores a completed single-target batch screening report atomically for `session`.
+    pub(crate) fn store_batch_report_for_session(
+        &self,
+        session: &ProjectSessionToken,
+        report: BatchDockingReport,
+    ) -> Result<(), CoreError> {
+        let session_guard = self.project_session.read().map_err(|_| {
+            CoreError::InvalidProjectArchive("project session lock poisoned".to_string())
+        })?;
+        if session_guard.epoch != session.epoch {
+            return Err(CoreError::StaleProjectSession {
+                expected_epoch: session.epoch,
+                current_epoch: session_guard.epoch,
+                operation: "store_batch_report".to_string(),
+            });
+        }
+        self.batch_state.store_report(report);
+        drop(session_guard);
+        Ok(())
+    }
+
+    /// Stores a completed multi-protein matrix report atomically for `session`.
+    pub(crate) fn store_matrix_report_for_session(
+        &self,
+        session: &ProjectSessionToken,
+        report: MultiProteinBatchReport,
+    ) -> Result<(), CoreError> {
+        let session_guard = self.project_session.read().map_err(|_| {
+            CoreError::InvalidProjectArchive("project session lock poisoned".to_string())
+        })?;
+        if session_guard.epoch != session.epoch {
+            return Err(CoreError::StaleProjectSession {
+                expected_epoch: session.epoch,
+                current_epoch: session_guard.epoch,
+                operation: "store_matrix_report".to_string(),
+            });
+        }
+        self.batch_state.store_matrix_report(report);
+        drop(session_guard);
+        Ok(())
+    }
+
+    /// Session-bound GridBox update: refuses to write if the project session changed.
+    pub fn set_cached_grid_box_for_session(
+        &self,
+        session: &ProjectSessionToken,
+        complex_id: &str,
+        gbox: &GridBox,
+    ) -> Result<(), CoreError> {
+        let session_guard = self.project_session.read().map_err(|_| {
+            CoreError::InvalidProjectArchive("project session lock poisoned".to_string())
+        })?;
+        if session_guard.epoch != session.epoch {
+            return Err(CoreError::StaleProjectSession {
+                expected_epoch: session.epoch,
+                current_epoch: session_guard.epoch,
+                operation: "set_cached_grid_box".to_string(),
+            });
+        }
+        if let Ok(mut guard) = self.active_boxes.write() {
+            guard.insert(complex_id.trim().to_ascii_uppercase(), gbox.clone());
+        }
+        drop(session_guard);
+        Ok(())
     }
 
     /// Retrieves a stored single-docking execution by `run_id`.
@@ -1598,6 +2242,72 @@ impl StudioCore {
         output_sha256: Option<String>,
         verification: Option<serde_json::Value>,
     ) -> ProvenanceEntry {
+        let session = self.capture_project_session();
+        self.append_provenance_for_session(
+            &session,
+            actor,
+            action,
+            params,
+            input_sha256,
+            output_sha256,
+            verification,
+        )
+        .unwrap_or_else(|_| ProvenanceEntry {
+            seq: 0,
+            timestamp_ms: current_epoch_ms(),
+            actor,
+            action: String::new(),
+            params: serde_json::Value::Null,
+            input_sha256: None,
+            output_sha256: None,
+            verification: None,
+        })
+    }
+
+    /// Session-bound provenance append: refuses to write into another project's ledger.
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_provenance_for_session(
+        &self,
+        session: &ProjectSessionToken,
+        actor: ProvenanceActor,
+        action: impl Into<String>,
+        params: serde_json::Value,
+        input_sha256: Option<String>,
+        output_sha256: Option<String>,
+        verification: Option<serde_json::Value>,
+    ) -> Result<ProvenanceEntry, CoreError> {
+        let session_guard = self.project_session.read().map_err(|_| {
+            CoreError::InvalidProjectArchive("project session lock poisoned".to_string())
+        })?;
+        if session_guard.epoch != session.epoch {
+            return Err(CoreError::StaleProjectSession {
+                expected_epoch: session.epoch,
+                current_epoch: session_guard.epoch,
+                operation: "append_provenance".to_string(),
+            });
+        }
+        let entry = self.append_provenance_unlocked(
+            actor,
+            action,
+            params,
+            input_sha256,
+            output_sha256,
+            verification,
+        );
+        drop(session_guard);
+        Ok(entry)
+    }
+
+    /// Internal provenance append used when caller ALREADY holds `project_session` read or write guard.
+    pub(crate) fn append_provenance_unlocked(
+        &self,
+        actor: ProvenanceActor,
+        action: impl Into<String>,
+        params: serde_json::Value,
+        input_sha256: Option<String>,
+        output_sha256: Option<String>,
+        verification: Option<serde_json::Value>,
+    ) -> ProvenanceEntry {
         let seq = self.prov_counter.fetch_add(1, Ordering::SeqCst);
         let entry = ProvenanceEntry {
             seq,
@@ -1679,7 +2389,8 @@ impl StudioCore {
         &self,
         req: kite_proto::ApexRescoreRequest,
     ) -> Result<kite_proto::ApexRescoreReport, CoreError> {
-        apex::commands::rescore::run_apex_rescore_with_cancel(self, req, None)
+        let session = self.capture_project_session();
+        self.run_apex_rescore_with_progress_for_session(req, session, None, |_| {})
     }
 
     /// Executes universal fixed-pose Boltz-2 GPU Affinity rescoring with external cancellation support.
@@ -1688,7 +2399,8 @@ impl StudioCore {
         req: kite_proto::ApexRescoreRequest,
         cancel_flag: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<kite_proto::ApexRescoreReport, CoreError> {
-        apex::commands::rescore::run_apex_rescore_with_cancel(self, req, cancel_flag)
+        let session = self.capture_project_session();
+        self.run_apex_rescore_with_progress_for_session(req, session, cancel_flag, |_| {})
     }
 
     /// Executes universal fixed-pose Boltz-2 GPU Affinity rescoring with live stage progress callbacks.
@@ -1700,7 +2412,28 @@ impl StudioCore {
     where
         F: FnMut(DockingProgressEvent),
     {
-        apex::commands::rescore::run_apex_rescore_with_progress(self, req, None, on_progress)
+        let session = self.capture_project_session();
+        self.run_apex_rescore_with_progress_for_session(req, session, None, on_progress)
+    }
+
+    /// Session-bound Boltz-2 GPU Affinity rescoring captured at command acceptance.
+    pub fn run_apex_rescore_with_progress_for_session<F>(
+        &self,
+        req: kite_proto::ApexRescoreRequest,
+        session: ProjectSessionToken,
+        cancel_flag: Option<&std::sync::atomic::AtomicBool>,
+        on_progress: F,
+    ) -> Result<kite_proto::ApexRescoreReport, CoreError>
+    where
+        F: FnMut(DockingProgressEvent),
+    {
+        apex::commands::rescore::run_apex_rescore_with_progress_for_session(
+            self,
+            req,
+            session,
+            cancel_flag,
+            on_progress,
+        )
     }
 
     /// Runs warm single-GPU universal multi-format fixed-pose rescoring (`score-batch` / `rescore`).
@@ -1708,7 +2441,8 @@ impl StudioCore {
         &self,
         req: kite_proto::UniversalScoreBatchRequest,
     ) -> Result<kite_proto::UniversalScoreBatchReport, CoreError> {
-        apex::commands::score_batch::run_universal_score_batch_impl(self, req)
+        let session = self.capture_project_session();
+        self.run_universal_score_batch_with_progress_for_session(req, session, |_| {})
     }
 
     /// Runs warm single-GPU universal multi-format fixed-pose rescoring with live progress callbacks.
@@ -1720,7 +2454,26 @@ impl StudioCore {
     where
         F: FnMut(DockingProgressEvent),
     {
-        apex::commands::score_batch::run_universal_score_batch_with_progress(self, req, on_progress)
+        let session = self.capture_project_session();
+        self.run_universal_score_batch_with_progress_for_session(req, session, on_progress)
+    }
+
+    /// Session-bound warm single-GPU `score-batch` bound at job acceptance (`KS-18`).
+    pub fn run_universal_score_batch_with_progress_for_session<F>(
+        &self,
+        req: kite_proto::UniversalScoreBatchRequest,
+        session: ProjectSessionToken,
+        on_progress: F,
+    ) -> Result<kite_proto::UniversalScoreBatchReport, CoreError>
+    where
+        F: FnMut(DockingProgressEvent),
+    {
+        apex::commands::score_batch::run_universal_score_batch_with_progress_for_session(
+            self,
+            req,
+            session,
+            on_progress,
+        )
     }
 
     /// Executes an external docking CLI (`vina`, `qvina2`, `smina`, `gnina`, `kite`, template)
@@ -1729,7 +2482,8 @@ impl StudioCore {
         &self,
         req: kite_proto::RunExternalDockerAffinityRequest,
     ) -> Result<kite_proto::RunExternalDockerAffinityReport, CoreError> {
-        apex::commands::docker_bridge::run_external_docker_affinity_impl(self, req)
+        let session = self.capture_project_session();
+        self.run_external_docker_affinity_with_progress_for_session(req, session, |_| {})
     }
 
     /// Runs `run-docker` + Boltz-2 GPU Affinity rescoring with live progress callbacks.
@@ -1741,9 +2495,24 @@ impl StudioCore {
     where
         F: FnMut(DockingProgressEvent),
     {
-        apex::commands::docker_bridge::run_external_docker_affinity_with_progress(
+        let session = self.capture_project_session();
+        self.run_external_docker_affinity_with_progress_for_session(req, session, on_progress)
+    }
+
+    /// Session-bound `run-docker` + Boltz-2 GPU Affinity rescoring.
+    pub fn run_external_docker_affinity_with_progress_for_session<F>(
+        &self,
+        req: kite_proto::RunExternalDockerAffinityRequest,
+        session: ProjectSessionToken,
+        on_progress: F,
+    ) -> Result<kite_proto::RunExternalDockerAffinityReport, CoreError>
+    where
+        F: FnMut(DockingProgressEvent),
+    {
+        apex::commands::docker_bridge::run_external_docker_affinity_with_progress_for_session(
             self,
             req,
+            session,
             on_progress,
         )
     }
@@ -1753,7 +2522,8 @@ impl StudioCore {
         &self,
         req: kite_proto::ApexSupportRequest,
     ) -> Result<kite_proto::ApexSupportReport, CoreError> {
-        apex::commands::apex_support::run_apex_support_impl(self, req)
+        let session = self.capture_project_session();
+        self.run_apex_support_with_progress_for_session(req, session, |_| {})
     }
 
     /// Runs standalone `kite2` RePaint AtomDiffusion pose generation with live progress callbacks.
@@ -1765,7 +2535,26 @@ impl StudioCore {
     where
         F: FnMut(DockingProgressEvent),
     {
-        apex::commands::apex_support::run_apex_support_with_progress(self, req, on_progress)
+        let session = self.capture_project_session();
+        self.run_apex_support_with_progress_for_session(req, session, on_progress)
+    }
+
+    /// Session-bound standalone `kite2` RePaint AtomDiffusion pose generation.
+    pub fn run_apex_support_with_progress_for_session<F>(
+        &self,
+        req: kite_proto::ApexSupportRequest,
+        session: ProjectSessionToken,
+        on_progress: F,
+    ) -> Result<kite_proto::ApexSupportReport, CoreError>
+    where
+        F: FnMut(DockingProgressEvent),
+    {
+        apex::commands::apex_support::run_apex_support_with_progress_for_session(
+            self,
+            req,
+            session,
+            on_progress,
+        )
     }
 
     /// Evaluates deterministic correlation, error, ROC-AUC, and enrichment metrics against experimental pK.
@@ -1805,8 +2594,19 @@ impl StudioCore {
         &self,
         req: UploadReceptorRequest,
     ) -> Result<UploadedReceptorResponse, CoreError> {
+        self.register_receptor_with_preferred_ligand(req, None)
+    }
+
+    /// Parses and registers a receptor while optionally designating a specific residue name as the
+    /// primary bound ligand (for example, evaluating a cofactor-as-ligand crystal structure).
+    pub fn register_receptor_with_preferred_ligand(
+        &self,
+        req: UploadReceptorRequest,
+        preferred_ligand_res: Option<&str>,
+    ) -> Result<UploadedReceptorResponse, CoreError> {
+        let display_filename = safe_display_filename(&req.filename, "structure file");
         let format = formats::detect_receptor_format(&req.filename, &req.content, req.format)?;
-        let stem = Path::new(&req.filename)
+        let stem = Path::new(&display_filename)
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("UPLOADED");
@@ -1827,14 +2627,27 @@ impl StudioCore {
 
         let allocated_id = {
             let reg = self.registry.read().map_err(|_| CoreError::Parse {
-                id: desired.clone(),
+                id: display_filename.clone(),
                 reason: "session registry lock poisoned".to_string(),
             })?;
             reg.allocate_unique_receptor_id(&desired, &reserved_fixtures)
         };
 
         let fnv1a_hex = formats::fnv1a_hex_bytes(req.content.as_bytes());
-        let (complex, aux) = formats::parse_receptor_text(&allocated_id, &req.content, format, fnv1a_hex)?;
+        let (complex, aux) = formats::parse_receptor_text_with_preferred(
+            &allocated_id,
+            &req.content,
+            format,
+            fnv1a_hex,
+            preferred_ligand_res,
+        )
+            .map_err(|err| match err {
+                CoreError::Parse { reason, .. } => CoreError::Parse {
+                    id: display_filename.clone(),
+                    reason,
+                },
+                other => other,
+            })?;
         let prep_report =
             apex::prep::inspect_receptor_prep_with_aux(&complex, &aux, &PrepConfig::default())?;
         let summary = complex.summary.clone();
@@ -1850,6 +2663,7 @@ impl StudioCore {
             format,
             raw_text: req.content,
             is_user_uploaded: true,
+            owner_session_id: None,
         });
 
         Ok(UploadedReceptorResponse {
@@ -1866,12 +2680,7 @@ impl StudioCore {
         req: UploadLigandsRequest,
     ) -> Result<UploadLigandsResponse, CoreError> {
         let format = formats::detect_ligand_format(&req.filename, &req.content, req.format)?;
-        let source_file = Path::new(&req.filename)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("library")
-            .to_string();
+        let source_file = safe_display_filename(&req.filename, "ligand file");
         let (parsed, skipped) = formats::parse_ligands_text(&source_file, &req.content, format)?;
         let mut reg = self.registry.write().map_err(|_| CoreError::Parse {
             id: source_file.clone(),
@@ -1914,7 +2723,21 @@ impl StudioCore {
     where
         F: FnMut(BatchProgressEvent) + Send,
     {
-        apex::batch::run_batch_docking_impl(self, spec, on_progress)
+        let session = self.capture_project_session();
+        self.run_batch_docking_for_session(spec, &session, on_progress)
+    }
+
+    /// Session-bound batch screening queue bound at command acceptance.
+    pub fn run_batch_docking_for_session<F>(
+        &self,
+        spec: BatchDockingSpec,
+        session: &ProjectSessionToken,
+        on_progress: F,
+    ) -> Result<BatchDockingReport, CoreError>
+    where
+        F: FnMut(BatchProgressEvent) + Send,
+    {
+        apex::batch::run_batch_docking_for_session_impl(self, spec, session, on_progress)
     }
 
     /// Runs Stage B warm-GPU Boltz-2 Affinity rescoring over the Top-N hits of a completed batch run.
@@ -1926,7 +2749,21 @@ impl StudioCore {
     where
         F: FnMut(BatchProgressEvent) + Send,
     {
-        apex::batch::run_batch_rescore_top_impl(self, req, on_progress)
+        let session = self.capture_project_session();
+        self.run_batch_rescore_top_for_session(req, &session, on_progress)
+    }
+
+    /// Session-bound Stage B batch Top-N rescoring.
+    pub fn run_batch_rescore_top_for_session<F>(
+        &self,
+        req: kite_proto::BatchRescoreTopRequest,
+        session: &ProjectSessionToken,
+        on_progress: F,
+    ) -> Result<BatchDockingReport, CoreError>
+    where
+        F: FnMut(BatchProgressEvent) + Send,
+    {
+        apex::batch::run_batch_rescore_top_for_session_impl(self, req, session, on_progress)
     }
 
     /// Signals cancellation for a running batch job (or all active batches if `batch_id` is `None`).
@@ -1951,6 +2788,22 @@ impl StudioCore {
         export::export_batch_report(&report, format)
     }
 
+    /// Exports a stored single docking / rescored run's poses & Boltz-2 affinity metrics
+    /// as `(filename, mime_type, raw_bytes)`.
+    pub fn export_run_affinity_results(
+        &self,
+        run_id: u32,
+        format: BatchExportFormat,
+    ) -> Result<(String, String, Vec<u8>), CoreError> {
+        let run = self
+            .get_docking_run(run_id)
+            .ok_or_else(|| CoreError::InvalidDockingConfig {
+                field: "run_id".to_string(),
+                reason: format!("docking run #{run_id} not found"),
+            })?;
+        export::export_run_affinity_report(&run, format)
+    }
+
     /// Deterministically resolves a multi-protein campaign specification into a preflight dry-run
     /// and execution plan (shared identically between UI dry-run preview and execution).
     pub fn resolve_campaign(
@@ -1970,7 +2823,26 @@ impl StudioCore {
     where
         F: FnMut(MultiProteinBatchProgressEvent) + Send,
     {
-        apex::batch::run_multi_protein_batch_docking_impl(self, spec, on_progress)
+        let session = self.capture_project_session();
+        self.run_multi_protein_batch_docking_for_session(spec, &session, on_progress)
+    }
+
+    /// Session-bound multi-protein selectivity matrix docking bound at command acceptance.
+    pub fn run_multi_protein_batch_docking_for_session<F>(
+        &self,
+        spec: MultiProteinBatchSpec,
+        session: &ProjectSessionToken,
+        on_progress: F,
+    ) -> Result<MultiProteinBatchReport, CoreError>
+    where
+        F: FnMut(MultiProteinBatchProgressEvent) + Send,
+    {
+        apex::batch::run_multi_protein_batch_docking_for_session_impl(
+            self,
+            spec,
+            session,
+            on_progress,
+        )
     }
 
     /// Retrieves a stored multi-protein matrix report by `matrix_id`.
@@ -2019,6 +2891,22 @@ impl StudioCore {
         analysis::extract_complex_sequence(self, id, ligand_id, centered_ligand_coords)
     }
 
+    pub fn get_complex_sequence_with_mode(
+        &self,
+        id: &str,
+        ligand_id: Option<&str>,
+        centered_ligand_coords: Option<&[f32]>,
+        target_mode: Option<LigandTargetMode>,
+    ) -> Result<ComplexSequenceReport, CoreError> {
+        analysis::extract_complex_sequence_with_mode(
+            self,
+            id,
+            ligand_id,
+            centered_ligand_coords,
+            target_mode,
+        )
+    }
+
     /// Computes a deterministic Euclidean distance (A) or vertex angle (deg) from resolved crystal atoms.
     pub fn measure_geometry(
         &self,
@@ -2043,6 +2931,22 @@ impl StudioCore {
         centered_ligand_coords: Option<&[f32]>,
     ) -> Result<InteractionDiagram2dReport, CoreError> {
         diagram2d::generate_interaction_diagram_2d(self, id, ligand_id, centered_ligand_coords)
+    }
+
+    pub fn generate_interaction_diagram_2d_with_mode(
+        &self,
+        id: &str,
+        ligand_id: Option<&str>,
+        centered_ligand_coords: Option<&[f32]>,
+        target_mode: Option<LigandTargetMode>,
+    ) -> Result<InteractionDiagram2dReport, CoreError> {
+        diagram2d::generate_interaction_diagram_2d_with_mode(
+            self,
+            id,
+            ligand_id,
+            centered_ligand_coords,
+            target_mode,
+        )
     }
 
     /// Serializes a deterministic 2D interaction diagram payload as JSON (used by CLI diagnostics).
@@ -2166,14 +3070,20 @@ impl StudioCore {
             .unwrap_or_default()
     }
 
-    /// Closes and releases an active MD session.
+    /// Closes and releases an active MD session along with any transient preview structures owned by it (`KS-33`/`KS-25`).
     pub fn close_md_session(&self, session_id: &str) -> Result<bool, CoreError> {
         let key = session_id.trim();
-        let mut guard = self
-            .md_sessions
-            .write()
-            .map_err(|_| CoreError::InvalidMdInput("MD session map lock poisoned".into()))?;
-        Ok(guard.remove(key).is_some())
+        let removed = {
+            let mut guard = self
+                .md_sessions
+                .write()
+                .map_err(|_| CoreError::InvalidMdInput("MD session map lock poisoned".into()))?;
+            guard.remove(key).is_some()
+        };
+        if let Ok(mut reg) = self.registry.write() {
+            reg.remove_transient_receptors_for_session(key);
+        }
+        Ok(removed)
     }
 
     /// Returns canonical solute PDB records matching streamed MD coordinate indices.
@@ -2202,9 +3112,35 @@ impl StudioCore {
         smooth_window: usize,
         request_id: u64,
     ) -> Result<Vec<u8>, CoreError> {
+        self.read_md_frame_smoothed_for_ref(
+            session_id,
+            frame_index,
+            align_mode,
+            smooth_window,
+            None,
+            request_id,
+        )
+    }
+
+    /// Reads one MD frame aligned to an optional explicit `reference_frame` (or session active ref) with ligand RMSD metadata (`KS-27`/`KS-28`).
+    pub fn read_md_frame_smoothed_for_ref(
+        &self,
+        session_id: &str,
+        frame_index: usize,
+        align_mode: MdAlignMode,
+        smooth_window: usize,
+        reference_frame: Option<usize>,
+        request_id: u64,
+    ) -> Result<Vec<u8>, CoreError> {
         let session = self.get_md_session(session_id)?;
         session
-            .read_frame_packet_smoothed(frame_index, align_mode, smooth_window, request_id)
+            .read_frame_packet_smoothed_for_ref(
+                frame_index,
+                align_mode,
+                smooth_window,
+                reference_frame,
+                request_id,
+            )
             .map_err(map_md_error)
     }
 
@@ -2237,10 +3173,11 @@ impl StudioCore {
         if req.engine == MdBindingScoreEngine::KiteApex {
             let mut scored_points = Vec::with_capacity(base.points.len());
             for mut pt in base.points {
-                let snap = self.snapshot_md_frame_to_complex(
+                let snap = self.snapshot_md_frame_to_complex_with_options(
                     &req.session_id,
                     pt.frame_index,
                     req.align_mode,
+                    true,
                 )?;
                 let score_res = self.run_apex_score(ApexScoreRequest {
                     complex_id: snap.id.clone(),
@@ -2248,7 +3185,7 @@ impl StudioCore {
                     ..Default::default()
                 });
                 if let Ok(mut reg) = self.registry.write() {
-                    reg.remove_receptor(&snap.id);
+                    reg.remove_transient_receptor(&snap.id);
                 }
                 let apex_rep = score_res?;
                 if let Some(first) = apex_rep.poses.first() {
@@ -2298,52 +3235,120 @@ impl StudioCore {
         compare_md_reports(&req).map_err(map_md_error)
     }
 
-    /// Exports cached (or freshly computed) MD analysis tables as `(filename, mime, bytes)`.
+    /// Exports a verified cached MD analysis table as `(filename, mime, bytes)`.
+    ///
+    /// **KS-39 policy:** Export NEVER silently runs a new default analysis or mutates the active
+    /// reference frame when no cached report exists (e.g. before analysis or after a failed/rejected
+    /// analysis). Callers must run a valid analysis first.
     pub fn export_md_csv(
         &self,
         session_id: &str,
         kind: MdExportKind,
     ) -> Result<(String, String, Vec<u8>), CoreError> {
+        self.export_md_csv_checked(session_id, kind, None)
+    }
+
+    /// Exports a verified cached MD analysis table, optionally asserting `expected_report_revision`
+    /// so UI/client exports cannot silently write a different report produced concurrently (`KS-39`).
+    pub fn export_md_csv_checked(
+        &self,
+        session_id: &str,
+        kind: MdExportKind,
+        expected_report_revision: Option<u64>,
+    ) -> Result<(String, String, Vec<u8>), CoreError> {
         let session = self.get_md_session(session_id)?;
-        let report = match session.last_report() {
-            Some(r) => r,
-            None => session
-                .analyze(&MdAnalyzeRequest {
-                    session_id: session.session_id.clone(),
-                    ..Default::default()
-                })
-                .map_err(map_md_error)?,
-        };
+        let report = session.last_report().ok_or_else(|| {
+            CoreError::InvalidMdInput(format!(
+                "no valid cached MD analysis report available for session '{session_id}' (run Trajectory Analytics before exporting; previous report may not exist or was invalidated by a failed/rejected analysis)"
+            ))
+        })?;
+        if let Some(expected_rev) = expected_report_revision {
+            if report.report_revision != Some(expected_rev) {
+                return Err(CoreError::InvalidMdInput(format!(
+                    "MD analysis report changed (expected revision {expected_rev}, active cached revision {:?}); refresh or re-run Trajectory Analytics before exporting",
+                    report.report_revision
+                )));
+            }
+        }
         if kind == MdExportKind::ClusterMedoidsPdb {
             return session
-                .export_cluster_medoids_pdb(report.align_mode, 5)
+                .export_cluster_medoids_pdb_for_report(&report, None, 5)
                 .map_err(map_md_error);
         }
         Ok(export_md_csv(&report, kind))
     }
 
-    /// Snapshots an MD frame as a canonical receptor complex registered in the main KITE session.
+    /// Snapshots an MD frame as a canonical permanent receptor complex registered in the main KITE session.
     pub fn snapshot_md_frame_to_complex(
         &self,
         session_id: &str,
         frame_index: usize,
         align_mode: MdAlignMode,
     ) -> Result<ComplexSummary, CoreError> {
+        self.snapshot_md_frame_to_complex_with_options(session_id, frame_index, align_mode, false)
+    }
+
+    /// Snapshots an MD frame either as a transient preview structure (`ephemeral = true`, isolated from docking targets & `.kiteproj` archives)
+    /// or as a permanent user-promoted receptor target (`ephemeral = false`) (`KS-33`).
+    pub fn snapshot_md_frame_to_complex_with_options(
+        &self,
+        session_id: &str,
+        frame_index: usize,
+        align_mode: MdAlignMode,
+        ephemeral: bool,
+    ) -> Result<ComplexSummary, CoreError> {
         let session = self.get_md_session(session_id)?;
         let pdb_text = session
             .snapshot_pdb(frame_index, align_mode)
             .map_err(map_md_error)?;
         let raw_id = format!("{}_f{}", session.session_id, frame_index);
-        let uploaded = self.register_receptor(UploadReceptorRequest {
-            filename: format!("{raw_id}.pdb"),
-            content: pdb_text,
-            id: Some(raw_id),
-            format: Some(ReceptorFormat::Pdb),
+        if !ephemeral {
+            let uploaded = self.register_receptor(UploadReceptorRequest {
+                filename: format!("{raw_id}.pdb"),
+                content: pdb_text,
+                id: Some(raw_id),
+                format: Some(ReceptorFormat::Pdb),
+            })?;
+            return Ok(uploaded.summary);
+        }
+
+        let preview_id = formats::sanitize_identifier(&raw_id, "MD_PREVIEW", 48).to_ascii_uppercase();
+        validate_complex_id(&preview_id)?;
+        let fnv1a_hex = formats::fnv1a_hex_bytes(pdb_text.as_bytes());
+        let (mut complex, aux) =
+            formats::parse_receptor_text(&preview_id, &pdb_text, ReceptorFormat::Pdb, fnv1a_hex)?;
+        complex.summary.is_ephemeral = true;
+        complex.summary.title = format!(
+            "{} · Frame {} (MD Preview)",
+            session.topology.title,
+            frame_index + 1
+        );
+        let summary = complex.summary.clone();
+        let mut reg = self.registry.write().map_err(|_| CoreError::Parse {
+            id: preview_id.clone(),
+            reason: "session registry lock poisoned".to_string(),
         })?;
-        Ok(uploaded.summary)
+        // Replace any previous transient preview belonging to this same MD session (prevents KS-25/KS-33 accumulation).
+        reg.remove_transient_receptors_for_session(&session.session_id);
+        reg.insert_transient_receptor(registry::StoredReceptor {
+            summary: summary.clone(),
+            complex,
+            aux,
+            format: ReceptorFormat::Pdb,
+            raw_text: pdb_text,
+            is_user_uploaded: false,
+            owner_session_id: Some(session.session_id.clone()),
+        });
+        Ok(summary)
     }
 
     fn resolve_pdb_path(&self, id: &str) -> Result<PathBuf, CoreError> {
+        if Self::is_retired_builtin_fixture(id) {
+            return Err(CoreError::ComplexNotFound {
+                id: id.to_string(),
+                dir: self.fixtures_dir.display().to_string(),
+            });
+        }
         let direct = self.fixtures_dir.join(format!("{id}.pdb"));
         if direct.is_file() {
             return Ok(direct);
@@ -2442,7 +3447,19 @@ fn is_solvent_or_buffer_res(res_name: &str) -> bool {
 }
 
 pub(crate) type PrimaryLigandCandidate<'a> = (u16, &'a str, i32, char, &'a str, &'a str, f64, f64, f64);
-type LigandInstanceKey = (u16, String, i32, char, String);
+pub(crate) type LigandInstanceKey = (u16, String, i32, char, String);
+
+pub(crate) fn primary_ligand_instance_of(complex: &ParsedComplex) -> Option<LigandInstanceKey> {
+    complex.ligand_atoms.first().map(|a| {
+        (
+            a.id.model,
+            a.id.chain.clone(),
+            a.id.res_seq,
+            a.id.ins_code,
+            a.id.res_name.to_ascii_uppercase(),
+        )
+    })
+}
 
 pub(crate) fn pick_primary_ligand_instance(
     protein_coords_by_model: &[(u16, f64, f64, f64)],
@@ -2455,25 +3472,39 @@ pub(crate) fn pick_primary_ligand_instance(
         .or_else(|| candidates.iter().map(|c| c.0).min())
         .unwrap_or(1);
 
+    let pref_upper = preferred_res
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty());
+
     let mut groups: BTreeMap<LigandInstanceKey, Vec<[f64; 3]>> = BTreeMap::new();
     for &(model, chain, res_seq, ins_code, res_name, elem, x, y, z) in candidates {
         if model != primary_model || elem == "H" || elem == "D" {
             continue;
         }
-        if is_solvent_or_buffer_res(res_name) || detect_cofactor_symbol(res_name, elem).is_some() {
-            continue;
-        }
-        if let Some(pref) = preferred_res {
-            if res_name != pref {
+        let res_upper = res_name.trim().to_ascii_uppercase();
+        if let Some(ref pref) = pref_upper {
+            if &res_upper != pref {
                 continue;
             }
+            if is_solvent_or_buffer_res(&res_upper)
+                || metal_residue_alias(&res_upper).is_some()
+                || canonical_metal_element(elem).is_some()
+                || unsupported_metal_residue_alias(&res_upper).is_some()
+            {
+                continue;
+            }
+        } else if is_solvent_or_buffer_res(&res_upper)
+            || detect_cofactor_symbol(&res_upper, elem).is_some()
+            || unsupported_metal_residue_alias(&res_upper).is_some()
+        {
+            continue;
         }
         groups
             .entry((model, chain.to_string(), res_seq, ins_code, res_name.to_string()))
             .or_default()
             .push([x, y, z]);
     }
-    if groups.is_empty() && preferred_res.is_some() {
+    if groups.is_empty() && pref_upper.is_some() {
         return pick_primary_ligand_instance(protein_coords_by_model, candidates, None);
     }
 
@@ -2562,6 +3593,16 @@ pub fn parse_pdb_file(id: &str, path: &Path) -> Result<ParsedComplex, CoreError>
 
 /// Parses PDB text into a [`ParsedComplex`] centered on its ligand centroid.
 pub fn parse_pdb_text(id: &str, pdb_text: &str, fnv1a_hex: String) -> Result<ParsedComplex, CoreError> {
+    parse_pdb_text_with_preferred(id, pdb_text, fnv1a_hex, None)
+}
+
+/// Parses PDB text into a [`ParsedComplex`] with an optional caller-designated primary ligand residue name.
+pub fn parse_pdb_text_with_preferred(
+    id: &str,
+    pdb_text: &str,
+    fnv1a_hex: String,
+    preferred_ligand_res: Option<&str>,
+) -> Result<ParsedComplex, CoreError> {
     let canonical_id = id.to_ascii_uppercase();
     let known = known_complex_metadata(&canonical_id);
 
@@ -2570,7 +3611,7 @@ pub fn parse_pdb_text(id: &str, pdb_text: &str, fnv1a_hex: String) -> Result<Par
     let mut helices: Vec<SecondaryStructureSpan> = Vec::new();
     let mut sheets: Vec<SecondaryStructureSpan> = Vec::new();
     let mut protein_atoms: Vec<ParsedAtom> = Vec::new();
-    let mut het_atoms: Vec<ParsedAtom> = Vec::new();
+    let mut het_atoms: Vec<(ParsedAtom, String)> = Vec::new();
     let mut chain_set: BTreeSet<String> = BTreeSet::new();
 
     for line in pdb_text.lines() {
@@ -2626,7 +3667,8 @@ pub fn parse_pdb_text(id: &str, pdb_text: &str, fnv1a_hex: String) -> Result<Par
                 }
 
                 let atom_name = slice_ascii(bytes, 12, 16).trim();
-                let elem = infer_element(slice_ascii(bytes, 76, 78), atom_name);
+                let raw_elem_col = slice_ascii(bytes, 76, 78).trim().to_ascii_uppercase();
+                let elem = infer_element(&raw_elem_col, atom_name);
                 if elem == "H" {
                     continue;
                 }
@@ -2670,6 +3712,12 @@ pub fn parse_pdb_text(id: &str, pdb_text: &str, fnv1a_hex: String) -> Result<Par
                         reason: format!("invalid Z coordinate in line: {line}"),
                     })?;
 
+                let b_factor = slice_ascii(bytes, 60, 66)
+                    .trim()
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|v| v.is_finite());
+
                 let is_hetatm = rec == "HETATM";
                 let parsed = ParsedAtom {
                     id: CanonicalAtomId {
@@ -2687,10 +3735,11 @@ pub fn parse_pdb_text(id: &str, pdb_text: &str, fnv1a_hex: String) -> Result<Par
                     z,
                     elem,
                     is_hetatm,
+                    b_factor,
                 };
 
                 if is_hetatm {
-                    het_atoms.push(parsed);
+                    het_atoms.push((parsed, raw_elem_col));
                 } else {
                     chain_set.insert(chain);
                     protein_atoms.push(parsed);
@@ -2706,14 +3755,20 @@ pub fn parse_pdb_text(id: &str, pdb_text: &str, fnv1a_hex: String) -> Result<Par
         .collect();
     let het_candidates: Vec<PrimaryLigandCandidate<'_>> = het_atoms
         .iter()
-        .map(|a| {
+        .map(|(a, raw_elem)| {
+            // KS-60: Use unified canonical metal resolution so element-blank FE2/CU1 ions are
+            // recognized as metals (never misclassified as primary organic ligands or F/C atoms).
+            let effective_elem = match resolve_het_metal_element(&a.id.res_name, &a.id.atom_name, raw_elem) {
+                HetMetalResolution::Metal(sym) => sym,
+                _ => a.elem.as_str(),
+            };
             (
                 a.id.model,
                 a.id.chain.as_str(),
                 a.id.res_seq,
                 a.id.ins_code,
                 a.id.res_name.as_str(),
-                a.elem.as_str(),
+                effective_elem,
                 f64::from(a.x),
                 f64::from(a.y),
                 f64::from(a.z),
@@ -2721,10 +3776,14 @@ pub fn parse_pdb_text(id: &str, pdb_text: &str, fnv1a_hex: String) -> Result<Par
         })
         .collect();
 
+    let effective_pref = preferred_ligand_res
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| known.map(|(lig, _)| lig));
     let primary_instance = pick_primary_ligand_instance(
         &protein_coords,
         &het_candidates,
-        known.map(|(lig, _)| lig),
+        effective_pref,
     );
     let ligand_res = primary_instance
         .as_ref()
@@ -2732,18 +3791,30 @@ pub fn parse_pdb_text(id: &str, pdb_text: &str, fnv1a_hex: String) -> Result<Par
         .or_else(|| known.map(|(lig, _)| lig.to_string()))
         .unwrap_or_default();
 
-    let mut ligand_atoms: Vec<ParsedAtom> = het_atoms
-        .into_iter()
-        .filter(|a| {
-            primary_instance.as_ref().is_some_and(|pk| {
-                a.id.model == pk.0
-                    && a.id.chain == pk.1
-                    && a.id.res_seq == pk.2
-                    && a.id.ins_code == pk.3
-                    && a.id.res_name == pk.4
-            })
-        })
-        .collect();
+    let mut ligand_atoms: Vec<ParsedAtom> = Vec::new();
+    let mut metal_atoms: Vec<ParsedAtom> = Vec::new();
+    for (mut a, raw_elem_col) in het_atoms {
+        let is_primary_ligand = primary_instance.as_ref().is_some_and(|pk| {
+            a.id.model == pk.0
+                && a.id.chain == pk.1
+                && a.id.res_seq == pk.2
+                && a.id.ins_code == pk.3
+                && a.id.res_name == pk.4
+        });
+        if is_primary_ligand {
+            ligand_atoms.push(a);
+            continue;
+        }
+        // KS-57 / KS-60: Preserve catalytic/structural metal ions (ZN/MG/FE/CU/CA/MN including
+        // PDB aliases FE2/CU1 and heme FE) using ONE unified Rust resolver across prep, PDB, mmCIF,
+        // and 3D topology. Explicit conflicting elements (e.g. FE2 with explicit 'C') are rejected.
+        if let HetMetalResolution::Metal(canonical_sym) =
+            resolve_het_metal_element(&a.id.res_name, &a.id.atom_name, &raw_elem_col)
+        {
+            a.elem = canonical_sym.to_string();
+            metal_atoms.push(a);
+        }
+    }
 
     let centroid = if !ligand_atoms.is_empty() {
         let mut sum = [0.0_f64; 3];
@@ -2768,6 +3839,11 @@ pub fn parse_pdb_text(id: &str, pdb_text: &str, fnv1a_hex: String) -> Result<Par
         atom.y = (f64::from(atom.y) - centroid[1]) as f32;
         atom.z = (f64::from(atom.z) - centroid[2]) as f32;
     }
+    for atom in &mut metal_atoms {
+        atom.x = (f64::from(atom.x) - centroid[0]) as f32;
+        atom.y = (f64::from(atom.y) - centroid[1]) as f32;
+        atom.z = (f64::from(atom.z) - centroid[2]) as f32;
+    }
 
     let title = if let Some((_, known_title)) = known {
         known_title.to_string()
@@ -2785,6 +3861,7 @@ pub fn parse_pdb_text(id: &str, pdb_text: &str, fnv1a_hex: String) -> Result<Par
         ligand_atom_count: ligand_atoms.len(),
         chain_ids: chain_set.into_iter().collect(),
         fnv1a_hex,
+        is_ephemeral: false,
     };
 
     Ok(ParsedComplex {
@@ -2792,24 +3869,314 @@ pub fn parse_pdb_text(id: &str, pdb_text: &str, fnv1a_hex: String) -> Result<Par
         centroid,
         protein_atoms,
         ligand_atoms,
+        metal_atoms,
         helices,
         sheets,
     })
 }
 
-fn is_metal_element(elem: &str) -> bool {
-    matches!(elem, "ZN" | "MG" | "FE" | "CU" | "CA" | "MN")
+/// Single canonical list of catalytic/structural metal elements supported across receptor prep,
+/// PDB/mmCIF parsers, 3D topology, interaction analysis, 2D diagram, HydroSite, and surface models (`C-05`).
+#[allow(dead_code)]
+pub(crate) const SUPPORTED_METAL_ELEMENTS: &[&str] =
+    &["ZN", "MG", "FE", "CU", "CA", "MN", "CO", "NI", "CD"];
+
+pub(crate) fn canonical_metal_element(elem: &str) -> Option<&'static str> {
+    match elem.trim().to_ascii_uppercase().as_str() {
+        "ZN" => Some("ZN"),
+        "MG" => Some("MG"),
+        "FE" => Some("FE"),
+        "CU" => Some("CU"),
+        "CA" => Some("CA"),
+        "MN" => Some("MN"),
+        "CO" => Some("CO"),
+        "NI" => Some("NI"),
+        "CD" => Some("CD"),
+        _ => None,
+    }
+}
+
+/// Maps standard wwPDB monatomic metal ion residue names (including oxidation-state aliases like
+/// `FE2`, `CU1`, `3CO`, `3NI`) to their canonical element symbol (`KS-60`, `C-05`).
+pub(crate) fn metal_residue_alias(res_name: &str) -> Option<&'static str> {
+    match res_name.trim().to_ascii_uppercase().as_str() {
+        "ZN" | "ZN2" => Some("ZN"),
+        "MG" => Some("MG"),
+        "FE" | "FE2" => Some("FE"),
+        "CU" | "CU1" => Some("CU"),
+        "CA" => Some("CA"),
+        "MN" | "MN3" => Some("MN"),
+        "CO" | "3CO" => Some("CO"),
+        "NI" | "3NI" => Some("NI"),
+        "CD" => Some("CD"),
+        _ => None,
+    }
+}
+
+/// Recognizes non-buffer monatomic metal elements outside [`SUPPORTED_METAL_ELEMENTS`] so KITE can
+/// surface a visible preparation warning instead of silently dropping coordination metadata (`C-05`).
+pub(crate) fn unsupported_metal_element(elem: &str) -> Option<&'static str> {
+    match elem.trim().to_ascii_uppercase().as_str() {
+        "PT" => Some("PT"),
+        "HG" => Some("HG"),
+        "AU" => Some("AU"),
+        "AG" => Some("AG"),
+        "PB" => Some("PB"),
+        "RU" => Some("RU"),
+        "OS" => Some("OS"),
+        "IR" => Some("IR"),
+        "RH" => Some("RH"),
+        "PD" => Some("PD"),
+        "MO" => Some("MO"),
+        "W" => Some("W"),
+        "V" => Some("V"),
+        "CR" => Some("CR"),
+        "BA" => Some("BA"),
+        "SR" => Some("SR"),
+        "GD" => Some("GD"),
+        "EU" => Some("EU"),
+        "TB" => Some("TB"),
+        "YB" => Some("YB"),
+        "LA" => Some("LA"),
+        "CE" => Some("CE"),
+        "SM" => Some("SM"),
+        "U" => Some("U"),
+        "TI" => Some("TI"),
+        "AL" => Some("AL"),
+        "GA" => Some("GA"),
+        "IN" => Some("IN"),
+        "SN" => Some("SN"),
+        "BI" => Some("BI"),
+        "SB" => Some("SB"),
+        "TL" => Some("TL"),
+        "CS" => Some("CS"),
+        "RB" => Some("RB"),
+        "LI" => Some("LI"),
+        _ => None,
+    }
+}
+
+/// Maps standalone wwPDB residue aliases for unsupported monatomic metal ions (`C-05`).
+pub(crate) fn unsupported_metal_residue_alias(res_name: &str) -> Option<&'static str> {
+    match res_name.trim().to_ascii_uppercase().as_str() {
+        "PT" | "PT4" => Some("PT"),
+        "HG" => Some("HG"),
+        "AU" | "AU3" => Some("AU"),
+        "AG" => Some("AG"),
+        "PB" => Some("PB"),
+        "RU" => Some("RU"),
+        "OS" | "OS4" => Some("OS"),
+        "IR" | "IR3" => Some("IR"),
+        "RH" | "RH3" => Some("RH"),
+        "PD" => Some("PD"),
+        "MO" | "4MO" | "6MO" => Some("MO"),
+        "W" => Some("W"),
+        "V" => Some("V"),
+        "CR" => Some("CR"),
+        "BA" => Some("BA"),
+        "SR" => Some("SR"),
+        "GD" | "GD3" => Some("GD"),
+        "EU" | "EU3" => Some("EU"),
+        "TB" => Some("TB"),
+        "YB" | "YB2" => Some("YB"),
+        "LA" => Some("LA"),
+        "CE" => Some("CE"),
+        "SM" => Some("SM"),
+        "U1" => Some("U"),
+        "TI" => Some("TI"),
+        "AL" => Some("AL"),
+        "GA" => Some("GA"),
+        "IN" => Some("IN"),
+        "SN" => Some("SN"),
+        "BI" => Some("BI"),
+        "SB" => Some("SB"),
+        "TL" => Some("TL"),
+        "CS" => Some("CS"),
+        "RB" => Some("RB"),
+        "LI" => Some("LI"),
+        _ => None,
+    }
+}
+
+/// Unified metal-ion resolution outcome shared across receptor prep, PDB, mmCIF, and 3D topology (`KS-60`, `C-05`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HetMetalResolution {
+    Metal(&'static str),
+    NotMetal,
+    UnsupportedMetal {
+        res_name: String,
+        atom_name: String,
+        element: &'static str,
+    },
+    Conflict {
+        res_name: String,
+        atom_name: String,
+        explicit_elem: String,
+        expected_metal: &'static str,
+    },
+}
+
+pub(crate) fn format_unsupported_metal_warning(
+    element: &str,
+    res_name: &str,
+    chain: &str,
+    res_seq: i32,
+) -> String {
+    format!(
+        "Unsupported metal ion {element} ({res_name} {chain}:{res_seq}) is outside the supported coordination metal set (ZN, MG, FE, CU, CA, MN, CO, NI, CD) — excluded from automatic metal coordination analysis."
+    )
+}
+
+/// Resolves whether a non-ligand `HETATM` record is a supported catalytic/structural metal ion (`KS-60`, `C-05`).
+///
+/// Rules:
+/// - Distinguishes blank/missing element column from an explicit conflicting element (`FE2` with `C`/`F` -> `Conflict`).
+/// - Recognizes standard wwPDB ion residue aliases (`ZN`, `MG`, `FE`, `FE2`, `CU`, `CU1`, `CA`, `MN`, `CO`, `3CO`, `NI`, `3NI`, `CD`)
+///   when element is matching OR blank with consistent atom name.
+/// - Recognizes central `FE` inside `HEM`/`HEC` without promoting non-Fe heme carbons/nitrogens.
+/// - Surfaces `UnsupportedMetal` for non-buffer heavy/transition metal ions (`PT`, `HG`, `AU`, `BA`, `SR`, `GD`, `RU`, etc.)
+///   so preparation reports a visible warning instead of silently dropping coordination sites.
+/// - Never promotes protein `ATOM` records (caller filters to HETATM), `CL`/`NA`/`K` salt ions, or arbitrary ligand atoms.
+pub(crate) fn resolve_het_metal_element(
+    res_name: &str,
+    atom_name: &str,
+    explicit_raw_elem: &str,
+) -> HetMetalResolution {
+    let res = res_name.trim().to_ascii_uppercase();
+    let atom = atom_name.trim().to_ascii_uppercase();
+    let raw_e = explicit_raw_elem.trim().to_ascii_uppercase();
+    let raw_e_effective = if raw_e == "X" { "" } else { raw_e.as_str() };
+
+    if matches!(res.as_str(), "HEM" | "HEC") {
+        if atom == "FE" {
+            if raw_e_effective.is_empty() || raw_e_effective == "FE" {
+                return HetMetalResolution::Metal("FE");
+            }
+            return HetMetalResolution::Conflict {
+                res_name: res,
+                atom_name: atom,
+                explicit_elem: raw_e_effective.to_string(),
+                expected_metal: "FE",
+            };
+        }
+        return if raw_e_effective == "FE" {
+            HetMetalResolution::Metal("FE")
+        } else {
+            HetMetalResolution::NotMetal
+        };
+    }
+
+    if let Some(expected) = metal_residue_alias(&res) {
+        if !raw_e_effective.is_empty() {
+            return if canonical_metal_element(raw_e_effective) == Some(expected) {
+                HetMetalResolution::Metal(expected)
+            } else {
+                HetMetalResolution::Conflict {
+                    res_name: res,
+                    atom_name: atom,
+                    explicit_elem: raw_e_effective.to_string(),
+                    expected_metal: expected,
+                }
+            };
+        }
+        // Blank element column: require atom name to be consistent with the metal ion or residue alias.
+        if atom == expected || atom == res {
+            return HetMetalResolution::Metal(expected);
+        }
+        return HetMetalResolution::Conflict {
+            res_name: res,
+            atom_name: atom,
+            explicit_elem: "<blank>".to_string(),
+            expected_metal: expected,
+        };
+    }
+
+    if let Some(sym) = canonical_metal_element(raw_e_effective) {
+        return HetMetalResolution::Metal(sym);
+    }
+
+    if let Some(unsup) = unsupported_metal_element(raw_e_effective) {
+        return HetMetalResolution::UnsupportedMetal {
+            res_name: res,
+            atom_name: atom,
+            element: unsup,
+        };
+    }
+    if raw_e_effective.is_empty() {
+        if let Some(unsup) = unsupported_metal_residue_alias(&res) {
+            if atom == unsup || atom == res {
+                return HetMetalResolution::UnsupportedMetal {
+                    res_name: res,
+                    atom_name: atom,
+                    element: unsup,
+                };
+            }
+        }
+    }
+
+    HetMetalResolution::NotMetal
+}
+
+/// Canonical biological organic cofactors (heme/porphyrins, nicotinamides, flavins, pyridoxal,
+/// thiamine, biotin, pterins, cobalamins, S-adenosyl/CoA, iron-sulfur clusters) preserved during
+/// receptor prep rather than misclassified as a disposable bound drug ligand (`T-6a`).
+pub(crate) fn canonical_organic_cofactor(res_name: &str) -> Option<&'static str> {
+    match res_name.trim().to_ascii_uppercase().as_str() {
+        "HEM" | "HEC" => Some("HEM"),
+        "HEA" => Some("HEA"),
+        "HEB" => Some("HEB"),
+        "HEO" => Some("HEO"),
+        "DHE" => Some("DHE"),
+        "NAD" => Some("NAD"),
+        "NAI" => Some("NAI"),
+        "NAJ" => Some("NAJ"),
+        "NAP" => Some("NAP"),
+        "NDP" => Some("NDP"),
+        "FAD" => Some("FAD"),
+        "FMN" => Some("FMN"),
+        "PLP" => Some("PLP"),
+        "PMP" => Some("PMP"),
+        "TPP" => Some("TPP"),
+        "TDP" => Some("TDP"),
+        "BTN" => Some("BTN"),
+        "SAM" => Some("SAM"),
+        "SAH" => Some("SAH"),
+        "COA" => Some("COA"),
+        "ACO" => Some("ACO"),
+        "BH4" => Some("BH4"),
+        "THB" => Some("THB"),
+        "THF" => Some("THF"),
+        "PQQ" => Some("PQQ"),
+        "MGD" => Some("MGD"),
+        "FES" => Some("FES"),
+        "SF4" => Some("SF4"),
+        "F3S" => Some("F3S"),
+        "CBL" => Some("CBL"),
+        "B12" => Some("B12"),
+        _ => None,
+    }
+}
+
+pub(crate) fn detect_cofactor_symbol_from_het(
+    res_name: &str,
+    atom_name: &str,
+    explicit_raw_elem: &str,
+) -> Option<&'static str> {
+    let res = res_name.trim().to_ascii_uppercase();
+    if let Some(cof) = canonical_organic_cofactor(&res) {
+        return Some(cof);
+    }
+    match resolve_het_metal_element(&res, atom_name, explicit_raw_elem) {
+        HetMetalResolution::Metal(sym) => Some(sym),
+        _ => None,
+    }
 }
 
 fn detect_cofactor_symbol<'a>(res_name: &'a str, raw_elem: &'a str) -> Option<&'a str> {
-    match res_name {
-        "ZN" | "MG" | "FE" | "CU" | "CA" | "MN" | "HEM" => Some(res_name),
-        "FE2" => Some("FE"),
-        "CU1" => Some("CU"),
-        "HEC" => Some("HEM"),
-        _ if is_metal_element(raw_elem) => Some(raw_elem),
-        _ => None,
+    if let Some(cof) = canonical_organic_cofactor(res_name) {
+        return Some(cof);
     }
+    metal_residue_alias(res_name).or_else(|| canonical_metal_element(raw_elem))
 }
 
 /// Inspects raw PDB text for crystallographic HOH waters and ZN/MG/FE/CU/CA/MN/HEM cofactors.
@@ -2854,21 +4221,10 @@ fn extract_centered_metal_atoms(
                 }
                 let atom_name = slice_ascii(bytes, 12, 16).trim();
                 let raw_elem = slice_ascii(bytes, 76, 78).trim().to_ascii_uppercase();
-                let elem = if !raw_elem.is_empty() {
-                    raw_elem
-                } else if is_metal_element(&res_name) {
-                    res_name.clone()
-                } else if matches!(res_name.as_str(), "HEM" | "HEC")
-                    && atom_name.eq_ignore_ascii_case("FE")
-                {
-                    "FE".to_string()
-                } else {
-                    continue;
+                let elem = match resolve_het_metal_element(&res_name, atom_name, &raw_elem) {
+                    HetMetalResolution::Metal(sym) => sym.to_string(),
+                    _ => continue,
                 };
-
-                if !is_metal_element(&elem) {
-                    continue;
-                }
 
                 let chain_raw = slice_ascii(bytes, 21, 22).trim();
                 let chain = if chain_raw.is_empty() {
@@ -2889,6 +4245,12 @@ fn extract_centered_metal_atoms(
                     continue;
                 };
 
+                let b_factor = slice_ascii(bytes, 60, 66)
+                    .trim()
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|v| v.is_finite());
+
                 metals.push(ParsedAtom {
                     id: CanonicalAtomId {
                         model: current_model,
@@ -2905,6 +4267,7 @@ fn extract_centered_metal_atoms(
                     z: (z - centroid[2]) as f32,
                     elem,
                     is_hetatm: true,
+                    b_factor,
                 });
             }
             _ => {}
@@ -2931,6 +4294,7 @@ pub fn analyze_interactions_text(
         if coords.len() != expected || !coords.iter().all(|v| v.is_finite()) {
             return Err(CoreError::InvalidLigandCoords {
                 id: complex.summary.id,
+                field: "centered_ligand_coords",
                 atoms: complex.ligand_atoms.len(),
                 expected,
                 actual: coords.len(),
@@ -4376,6 +5740,342 @@ mod tests {
     }
 
     #[test]
+    fn ks57_4dfr_topology_frame_preserves_calcium_b161_separately_from_mtx() {
+        let core = StudioCore::new(workspace_fixtures_dir());
+        let frame = core
+            .load_complex_frame("4dfr", 57)
+            .expect("4DFR frame should encode");
+        let (header, payload) = decode_frame(&frame).expect("frame should decode");
+        assert_eq!(header.kind, FrameKind::TopologyBytes);
+        let parsed: ParsedComplex =
+            serde_json::from_slice(payload).expect("topology JSON should decode");
+        assert_eq!(parsed.summary.id, "4DFR");
+        assert_eq!(parsed.protein_atoms.len(), 1262, "4DFR protein atoms must stay 1262");
+        assert_eq!(parsed.ligand_atoms.len(), 33, "4DFR MTX ligand atoms must stay 33");
+        // Verify CA B:161 (serial 2576) is present in serialized topology JSON as a metal atom!
+        let val: serde_json::Value = serde_json::from_slice(payload).unwrap();
+        let metals = val
+            .get("metal_atoms")
+            .and_then(|v| v.as_array())
+            .expect("KS-57: 4DFR topology payload MUST include metal_atoms array");
+        assert_eq!(metals.len(), 1, "KS-57: 4DFR must contain exactly 1 metal atom (CA B:161)");
+        assert_eq!(metals[0]["serial"], 2576);
+        assert_eq!(metals[0]["elem"], "CA");
+        assert_eq!(metals[0]["id"]["chain"], "B");
+        assert_eq!(metals[0]["id"]["res_seq"], 161);
+        assert_eq!(metals[0]["id"]["res_name"], "CA");
+        assert_eq!(header.element_count, 1262 + 33 + 1);
+        // Verify CL B:160 bulk counter-ion is NOT included in metal_atoms or ligand_atoms
+        assert!(
+            parsed
+                .metal_atoms
+                .iter()
+                .all(|a| !(a.id.res_name == "CL" && a.id.res_seq == 160)),
+            "KS-57: CL B:160 buffer counter-ion must stay excluded from metal_atoms"
+        );
+        // Verify 2HYY & 3HTB stay unaffected (0 metals)
+        for no_metal_id in ["2hyy", "3htb"] {
+            let f = core.load_complex_frame(no_metal_id, 58).unwrap();
+            let (_, p) = decode_frame(&f).unwrap();
+            let c: ParsedComplex = serde_json::from_slice(p).unwrap();
+            assert!(c.metal_atoms.is_empty(), "{no_metal_id} should have 0 metal_atoms");
+        }
+        // Verify mmCIF parser preserves metal_atoms (including alt_loc) and excludes CL counter-ions
+        let sample_cif = concat!(
+            "data_TEST_METAL\n",
+            "loop_\n",
+            "_atom_site.group_PDB\n",
+            "_atom_site.id\n",
+            "_atom_site.type_symbol\n",
+            "_atom_site.label_atom_id\n",
+            "_atom_site.label_alt_id\n",
+            "_atom_site.label_comp_id\n",
+            "_atom_site.auth_asym_id\n",
+            "_atom_site.auth_seq_id\n",
+            "_atom_site.Cartn_x\n",
+            "_atom_site.Cartn_y\n",
+            "_atom_site.Cartn_z\n",
+            "_atom_site.pdbx_PDB_model_num\n",
+            "ATOM 1 C CA . ALA A 10 10.0 20.0 30.0 1\n",
+            "HETATM 2 N N1 . LIG B 162 18.0 68.0 42.0 1\n",
+            "HETATM 3 CL CL . CL B 160 1.0 2.0 3.0 1\n",
+            "HETATM 4 CA CA A CA B 161 -0.163 59.862 58.649 1\n"
+        );
+        let (cif_complex, _) = formats::cif::parse_cif_text(
+            "TEST_METAL",
+            sample_cif,
+            "deadbeef".to_string(),
+        )
+        .expect("mmCIF with CA metal should parse");
+        assert_eq!(cif_complex.metal_atoms.len(), 1);
+        assert_eq!(cif_complex.metal_atoms[0].id.chain, "B");
+        assert_eq!(cif_complex.metal_atoms[0].id.res_seq, 161);
+        assert_eq!(cif_complex.metal_atoms[0].id.alt_loc, 'A');
+        assert_eq!(cif_complex.metal_atoms[0].elem, "CA");
+        assert!((cif_complex.metal_atoms[0].x - (-18.163)).abs() < 1e-3);
+
+        // Backwards compatibility: legacy JSON without `metal_atoms` field deserializes cleanly
+        let mut legacy_val: serde_json::Value = serde_json::to_value(&parsed).unwrap();
+        legacy_val.as_object_mut().unwrap().remove("metal_atoms");
+        let legacy_parsed: ParsedComplex =
+            serde_json::from_value(legacy_val).expect("legacy ParsedComplex without metal_atoms must deserialize");
+        assert!(legacy_parsed.metal_atoms.is_empty());
+    }
+
+    #[test]
+    fn ks60_element_blank_fe2_and_cu1_preserved_consistently_in_pdb_mmcif_prep_and_topology() {
+        let base_pdb = concat!(
+            "ATOM      1  N   ALA B  93       1.000   2.000   3.000  1.00 20.00           N  \n",
+            "ATOM      2  CA  ALA B  93       2.400   2.000   3.000  1.00 20.00           C  \n",
+            "ATOM      3  F   ALA B  93       3.000   2.000   3.000  1.00 20.00              \n",
+            "HETATM 2575 CL    CL B 160      28.190  68.250  51.411  1.00 31.90          CL  \n",
+            "HETATM 2577  N1  MTX B 162      18.000  68.000  42.000  1.00 20.00           N  \n",
+            "HETATM 2578  F1  MTX B 162      19.000  68.000  42.000  1.00 20.00              \n",
+            "HETATM 2579  C1  MTX B 162      20.000  68.000  42.000  1.00 20.00           C  \n",
+        );
+
+        let variants: &[(&str, &str, &str, &str)] = &[
+            (
+                "Fe_blank",
+                "HETATM 2576 FE   FE2 B 161      -0.163  59.862  58.649  1.00 25.90            \n",
+                "FE",
+                "FE2",
+            ),
+            (
+                "FeName_shifted_blank",
+                "HETATM 2576  FE  FE2 B 161      -0.163  59.862  58.649  1.00 25.90            \n",
+                "FE",
+                "FE2",
+            ),
+            (
+                "FeFull_explicit",
+                "HETATM 2576 FE   FE2 B 161      -0.163  59.862  58.649  1.00 25.90          FE\n",
+                "FE",
+                "FE2",
+            ),
+            (
+                "Cu_blank",
+                "HETATM 2576 CU   CU1 B 161      -0.163  59.862  58.649  1.00 25.90            \n",
+                "CU",
+                "CU1",
+            ),
+            (
+                "CuName_shifted_blank",
+                "HETATM 2576  CU  CU1 B 161      -0.163  59.862  58.649  1.00 25.90            \n",
+                "CU",
+                "CU1",
+            ),
+            (
+                "CuFull_explicit",
+                "HETATM 2576 CU   CU1 B 161      -0.163  59.862  58.649  1.00 25.90          CU\n",
+                "CU",
+                "CU1",
+            ),
+        ];
+
+        for (label, ion_line, want_elem, want_res) in variants {
+            let pdb = format!("{base_pdb}{ion_line}END\n");
+            let parsed = parse_pdb_text(label, &pdb, "deadbeef".to_string())
+                .unwrap_or_else(|e| panic!("KS-60 {label} must parse: {e}"));
+            assert_eq!(parsed.protein_atoms.len(), 3, "KS-60 {label} protein atoms unchanged");
+            assert_eq!(parsed.ligand_atoms.len(), 3, "KS-60 {label} ligand atoms unchanged");
+            assert_eq!(
+                parsed.metal_atoms.len(),
+                1,
+                "KS-60 {label} MUST preserve exactly 1 metal ion ({want_elem} B:161), got {:?}",
+                parsed.metal_atoms
+            );
+            let m = &parsed.metal_atoms[0];
+            assert_eq!(m.elem, *want_elem);
+            assert_eq!(m.id.res_name, *want_res);
+            assert_eq!(m.id.chain, "B");
+            assert_eq!(m.id.res_seq, 161);
+            assert_eq!(m.serial, 2576);
+            // World coordinate exact match against (-0.163, 59.862, 58.649)
+            let wx = f64::from(m.x) + parsed.centroid[0];
+            let wy = f64::from(m.y) + parsed.centroid[1];
+            let wz = f64::from(m.z) + parsed.centroid[2];
+            assert!((wx - (-0.163)).abs() < 1e-3 && (wy - 59.862).abs() < 1e-3 && (wz - 58.649).abs() < 1e-3);
+
+            // Prep report MUST agree with topology (metal_cofactors contains the metal label)
+            let prep = inspect_receptor_prep_text(label, &pdb, "deadbeef".to_string()).unwrap();
+            assert!(
+                prep.metal_cofactors.iter().any(|c| c == &format!("{want_elem} B:161")),
+                "KS-60 {label} prep metal_cofactors must contain {want_elem} B:161, got {:?}",
+                prep.metal_cofactors
+            );
+        }
+
+        // Negative: explicit conflicting element on FE2 (e.g. 'C') MUST NOT silently become FE metal
+        // AND must emit an explicit diagnostic warning in prep!
+        let conflict_pdb = format!(
+            "{base_pdb}HETATM 2576 FE   FE2 B 161      -0.163  59.862  58.649  1.00 25.90           C\nEND\n"
+        );
+        let pc = parse_pdb_text("FE_CONFLICT", &conflict_pdb, "deadbeef".to_string()).unwrap();
+        assert!(
+            pc.metal_atoms.is_empty(),
+            "KS-60 explicit conflicting element 'C' on FE2 must NOT be silently promoted to metal"
+        );
+        let prep_conflict = inspect_receptor_prep_text("FE_CONFLICT", &conflict_pdb, "deadbeef".to_string()).unwrap();
+        assert!(
+            prep_conflict.warnings.iter().any(|w| w.contains("Conflicting metal element") && w.contains("FE2")),
+            "KS-60 conflicting element must emit prep warning, got {:?}",
+            prep_conflict.warnings
+        );
+
+        // Negative: blank element on FE2 with non-metal atom name ('O1') MUST NOT become FE metal!
+        let bad_atom_pdb = format!(
+            "{base_pdb}HETATM 2576  O1  FE2 B 161      -0.163  59.862  58.649  1.00 25.90            \nEND\n"
+        );
+        let pba = parse_pdb_text("FE_BAD_ATOM", &bad_atom_pdb, "deadbeef".to_string()).unwrap();
+        assert!(pba.metal_atoms.is_empty());
+        let prep_ba = inspect_receptor_prep_text("FE_BAD_ATOM", &bad_atom_pdb, "deadbeef".to_string()).unwrap();
+        assert!(
+            prep_ba.warnings.iter().any(|w| w.contains("Ambiguous metal residue") && w.contains("FE2")),
+            "KS-60 ambiguous blank-element atom on FE2 must emit prep warning, got {:?}",
+            prep_ba.warnings
+        );
+
+        // Heme (HEM) negative/positive check: ONLY central FE is metal, NEVER CHA/NA/C1A/O1A!
+        let hem_pdb = concat!(
+            "ATOM      1  N   ALA B  93       1.000   2.000   3.000  1.00 20.00           N  \n",
+            "ATOM      2  CA  ALA B  93       2.400   2.000   3.000  1.00 20.00           C  \n",
+            "HETATM 2600 FE   HEM B 200      10.000  20.000  30.000  1.00 20.00            \n",
+            "HETATM 2601  CHA HEM B 200      11.000  20.000  30.000  1.00 20.00            \n",
+            "HETATM 2602  NA  HEM B 200      10.000  21.000  30.000  1.00 20.00            \n",
+            "HETATM 2603  O1A HEM B 200      10.000  20.000  31.000  1.00 20.00            \n",
+            "END\n"
+        );
+        let p_hem = parse_pdb_text("HEM_TEST", hem_pdb, "deadbeef".to_string()).unwrap();
+        assert_eq!(p_hem.metal_atoms.len(), 1, "HEM must keep ONLY central FE as metal, not CHA/NA/O1A");
+        assert_eq!(p_hem.metal_atoms[0].elem, "FE");
+        assert_eq!(p_hem.metal_atoms[0].serial, 2600);
+
+        // mmCIF with missing type_symbol ('.' and '?') on FE2 and CU1 plus conflicting 'C' on FE2 MUST match PDB semantics!
+        let cif_blank_elem = concat!(
+            "data_KS60_CIF\n",
+            "loop_\n",
+            "_atom_site.group_PDB\n",
+            "_atom_site.id\n",
+            "_atom_site.type_symbol\n",
+            "_atom_site.label_atom_id\n",
+            "_atom_site.label_alt_id\n",
+            "_atom_site.label_comp_id\n",
+            "_atom_site.auth_asym_id\n",
+            "_atom_site.auth_seq_id\n",
+            "_atom_site.Cartn_x\n",
+            "_atom_site.Cartn_y\n",
+            "_atom_site.Cartn_z\n",
+            "_atom_site.pdbx_PDB_model_num\n",
+            "ATOM 1 C CA . ALA B 93 2.4 2.0 3.0 1\n",
+            "HETATM 2 N N1 . MTX B 162 18.0 68.0 42.0 1\n",
+            "HETATM 2575 CL CL . CL B 160 28.19 68.25 51.411 1\n",
+            "HETATM 2576 . FE . FE2 B 161 -0.163 59.862 58.649 1\n",
+            "HETATM 2577 ? CU . CU1 B 163 1.000 60.000 59.000 1\n",
+            "HETATM 2578 C FE . FE2 B 164 2.000 61.000 60.000 1\n"
+        );
+        let (cif_c, cif_aux) = formats::cif::parse_cif_text("KS60_CIF", cif_blank_elem, "deadbeef".to_string()).unwrap();
+        assert_eq!(cif_c.metal_atoms.len(), 2, "KS-60 mmCIF missing type_symbol FE2 & CU1 preserved; CL & conflicting C excluded");
+        assert_eq!(cif_c.metal_atoms[0].elem, "FE");
+        assert_eq!(cif_c.metal_atoms[0].serial, 2576);
+        assert_eq!(cif_c.metal_atoms[1].elem, "CU");
+        assert_eq!(cif_c.metal_atoms[1].serial, 2577);
+        assert!(
+            cif_aux.metal_warnings.iter().any(|w| w.contains("Conflicting metal element") && w.contains("164")),
+            "KS-60 mmCIF conflicting element warning expected, got {:?}",
+            cif_aux.metal_warnings
+        );
+    }
+
+    #[test]
+    fn c05_unified_metal_list_co_ni_cd_and_unsupported_ion_warning() {
+        let core = StudioCore::new(workspace_fixtures_dir());
+        // Fixture containing CO, NI, CD coordinating a ligand N/O atom <= 2.4 A, plus unsupported PT ion
+        let pdb = "\
+ATOM      1  N   HIS A  10       0.000   0.000   0.000  1.00 20.00           N\n\
+ATOM      2  CA  HIS A  10       1.450   0.000   0.000  1.00 20.00           C\n\
+ATOM      3  C   HIS A  10       2.000   1.400   0.000  1.00 20.00           C\n\
+ATOM      4  O   HIS A  10       1.200   2.300   0.000  1.00 20.00           O\n\
+HETATM   10  N1  LIG A 200       5.000   0.000   0.000  1.00 20.00           N\n\
+HETATM   11  O1  LIG A 200       6.400   0.000   0.000  1.00 20.00           O\n\
+HETATM   12  C1  LIG A 200       5.700   1.200   0.000  1.00 20.00           C\n\
+HETATM   13  C2  LIG A 200       5.700  -1.200   0.000  1.00 20.00           C\n\
+HETATM   20 CO    CO A 301       5.000   0.000   2.100  1.00 20.00          CO\n\
+HETATM   21 NI    NI A 302       6.400   0.000   2.150  1.00 20.00          NI\n\
+HETATM   22 CD    CD A 303       5.000   0.000  -2.250  1.00 20.00          CD\n\
+HETATM   23 PT    PT A 304       9.000   0.000   0.000  1.00 20.00          PT\n\
+END\n";
+        core.register_receptor(kite_proto::UploadReceptorRequest {
+            filename: "c05_metals.pdb".to_string(),
+            content: pdb.to_string(),
+            format: Some(kite_proto::ReceptorFormat::Pdb),
+            id: Some("C05_METALS".to_string()),
+        })
+        .expect("register C05_METALS");
+
+        let complex = core.load_complex("C05_METALS").expect("load C05_METALS");
+        assert_eq!(complex.summary.ligand_res, "LIG");
+        let metal_elems: Vec<&str> = complex.metal_atoms.iter().map(|a| a.elem.as_str()).collect();
+        assert_eq!(metal_elems, vec!["CO", "NI", "CD"], "C-05: CO, NI, CD must be preserved in metal_atoms; PT excluded");
+
+        let prep = core
+            .inspect_receptor_prep("C05_METALS")
+            .expect("inspect prep C05_METALS");
+        assert!(prep.metal_cofactors.iter().any(|m| m.starts_with("CO A:301")), "prep metals: {:?}", prep.metal_cofactors);
+        assert!(prep.metal_cofactors.iter().any(|m| m.starts_with("NI A:302")), "prep metals: {:?}", prep.metal_cofactors);
+        assert!(prep.metal_cofactors.iter().any(|m| m.starts_with("CD A:303")), "prep metals: {:?}", prep.metal_cofactors);
+        assert!(
+            prep.warnings.iter().any(|w| w.contains("Unsupported metal ion PT") && w.contains("304")),
+            "C-05: unsupported PT ion must emit a visible prep warning, got {:?}",
+            prep.warnings
+        );
+
+        let inter = core
+            .analyze_interactions("C05_METALS", None)
+            .expect("analyze interactions C05_METALS");
+        let metal_rows: Vec<&str> = inter
+            .iter()
+            .filter(|r| r.kind == InteractionKind::MetalCoordination)
+            .map(|r| r.res_name.as_str())
+            .collect();
+        assert!(metal_rows.contains(&"CO"), "C-05: expected CO coordination contact, got {:?}", metal_rows);
+        assert!(metal_rows.contains(&"NI"), "C-05: expected NI coordination contact, got {:?}", metal_rows);
+        assert!(metal_rows.contains(&"CD"), "C-05: expected CD coordination contact, got {:?}", metal_rows);
+
+        // Same CO/NI/CD + unsupported HG check in mmCIF
+        let cif = concat!(
+            "data_C05_CIF\n",
+            "loop_\n",
+            "_atom_site.group_PDB\n",
+            "_atom_site.id\n",
+            "_atom_site.type_symbol\n",
+            "_atom_site.label_atom_id\n",
+            "_atom_site.label_alt_id\n",
+            "_atom_site.label_comp_id\n",
+            "_atom_site.auth_asym_id\n",
+            "_atom_site.auth_seq_id\n",
+            "_atom_site.Cartn_x\n",
+            "_atom_site.Cartn_y\n",
+            "_atom_site.Cartn_z\n",
+            "_atom_site.pdbx_PDB_model_num\n",
+            "ATOM 1 C CA . ALA A 1 0.0 0.0 0.0 1\n",
+            "HETATM 2 N N1 . LIG A 200 5.0 0.0 0.0 1\n",
+            "HETATM 3 CO CO . CO A 301 5.0 0.0 2.1 1\n",
+            "HETATM 4 NI NI . NI A 302 5.0 2.1 0.0 1\n",
+            "HETATM 5 CD CD . CD A 303 5.0 -2.1 0.0 1\n",
+            "HETATM 6 HG HG . HG A 305 9.0 0.0 0.0 1\n"
+        );
+        let (cif_c, cif_aux) = formats::cif::parse_cif_text("C05_CIF", cif, "c05cafebabe".to_string()).unwrap();
+        let cif_elems: Vec<&str> = cif_c.metal_atoms.iter().map(|a| a.elem.as_str()).collect();
+        assert_eq!(cif_elems, vec!["CO", "NI", "CD"]);
+        assert!(
+            cif_aux.metal_warnings.iter().any(|w| w.contains("Unsupported metal ion HG") && w.contains("305")),
+            "C-05 mmCIF unsupported HG warning expected, got {:?}",
+            cif_aux.metal_warnings
+        );
+    }
+
+    #[test]
     fn four_mib_bench_frame_decodes_cleanly() {
         let core = StudioCore::new(workspace_fixtures_dir());
         let size = 4 * 1024 * 1024;
@@ -4477,7 +6177,15 @@ mod tests {
         assert_eq!(prep_3htb.ligand_atoms, 10);
         assert_eq!(prep_3htb.water_count, 220);
         assert!(prep_3htb.metal_cofactors.is_empty());
-        assert!(prep_3htb.warnings[0].contains("Clean receptor confirmed"));
+        assert_eq!(prep_3htb.stripped_buffer_atoms, 14);
+        assert!(
+            prep_3htb
+                .warnings
+                .iter()
+                .any(|w| w.contains("buffer") && w.contains("PO4") && w.contains("BME")),
+            "3HTB contains PO4 and BME crystallization buffers and must disclose removal instead of claiming clean receptor: {:?}",
+            prep_3htb.warnings
+        );
 
         // Synthetic metalloenzyme with ATOM CA (alpha carbon, NOT calcium) + HETATM ZN & HEM + HOH
         let metal_pdb = "\
@@ -4868,6 +6576,7 @@ HETATM    2  RU1 LIG A 401      14.000  10.000  10.000  1.00 14.00          RU  
             z,
             elem: elem.to_string(),
             is_hetatm: true,
+            b_factor: None,
         }
     }
 
@@ -4940,5 +6649,191 @@ HETATM    2  RU1 LIG A 401      14.000  10.000  10.000  1.00 14.00          RU  
             compute_crystal_redocking_rmsd(&coords_ref, &flipped, &asym_atoms, &bonds);
         assert!((sym_asym - raw_asym).abs() < 1e-3);
         assert!(sym_asym > 1.5);
+    }
+
+    #[test]
+    fn retired_1hsg_builtin_fixture_is_never_listed_or_loaded_even_if_stale_file_exists() {
+        let tmp = std::env::temp_dir().join(format!(
+            "kite_retired_fixture_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("create temp fixtures dir");
+        let src_2hyy = workspace_fixtures_dir().join("2HYY.pdb");
+        fs::copy(&src_2hyy, tmp.join("2HYY.pdb")).expect("copy 2HYY");
+        fs::copy(&src_2hyy, tmp.join("1HSG.pdb")).expect("seed stale 1HSG");
+
+        let core = StudioCore::new(tmp.clone());
+        let ids: Vec<String> = core.list_complexes().into_iter().map(|c| c.id).collect();
+        assert_eq!(ids, vec!["2HYY".to_string()]);
+        assert!(
+            matches!(core.load_complex("1HSG"), Err(CoreError::ComplexNotFound { .. })),
+            "stale 1HSG.pdb in fixtures dir must never resolve as a built-in fixture"
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn ks22_corrupt_files_report_true_format_never_pdb_fixture() {
+        let cases: &[(&str, &str, &str)] = &[
+            ("broken.sdf", "corrupt V2000 atom block", "SDF ligand file"),
+            ("broken.mol2", "missing @<TRIPOS>ATOM section", "MOL2 ligand file"),
+            ("broken.cif", "malformed _atom_site loop", "mmCIF/CIF structure file"),
+            ("broken.mmcif", "truncated mmCIF header", "mmCIF/CIF structure file"),
+            ("broken.pdbqt", "invalid AutoDock atom type", "PDBQT structure file"),
+            ("broken.gro", "truncated GRO atom table", "GRO topology file"),
+            ("broken.xtc", "truncated XTC compressed frame", "XTC trajectory file"),
+            ("broken.dcd", "invalid DCD magic header", "DCD trajectory file"),
+            ("broken.ccp4", "invalid CCP4/MRC MAP header", "CCP4/MRC density map"),
+            ("broken.mrc", "invalid MRC grid dimensions", "CCP4/MRC density map"),
+            ("broken.kiteproj", "truncated ZIP end-of-central-directory", ".kiteproj project archive"),
+            ("broken.pdb", "zero ATOM records", "PDB structure file"),
+        ];
+
+        for &(filename, reason, expected_fmt) in cases {
+            let parse_msg = CoreError::Parse {
+                id: filename.to_string(),
+                reason: reason.to_string(),
+            }
+            .to_string();
+            assert!(
+                parse_msg.contains(expected_fmt),
+                "Parse error for {filename} should name '{expected_fmt}', got: {parse_msg}"
+            );
+            assert!(
+                parse_msg.contains(filename),
+                "Parse error for {filename} should include filename, got: {parse_msg}"
+            );
+            assert!(
+                !parse_msg.contains("PDB fixture"),
+                "Parse error for {filename} must never say 'PDB fixture': {parse_msg}"
+            );
+
+            let io_msg = CoreError::Io {
+                path: filename.to_string(),
+                source: std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "unexpected EOF"),
+            }
+            .to_string();
+            assert!(
+                io_msg.contains(expected_fmt),
+                "Io error for {filename} should name '{expected_fmt}', got: {io_msg}"
+            );
+            assert!(
+                !io_msg.contains("PDB fixture"),
+                "Io error for {filename} must never say 'PDB fixture': {io_msg}"
+            );
+        }
+
+        // Also test real StudioCore entrypoints on corrupt SDF, CIF, and CCP4 bytes
+        let core = StudioCore::new(workspace_fixtures_dir());
+        let sdf_err = core
+            .register_ligands(UploadLigandsRequest {
+                filename: "corrupt_ligs.sdf".to_string(),
+                content: "NOT_AN_SDF_AT_ALL\ngarbage".to_string(),
+                format: None,
+            })
+            .expect_err("corrupt SDF must fail");
+        let sdf_msg = sdf_err.to_string();
+        assert!(!sdf_msg.contains("PDB fixture"), "corrupt SDF error: {sdf_msg}");
+        assert!(sdf_msg.contains("SDF") || sdf_msg.contains("corrupt_ligs.sdf"), "corrupt SDF error: {sdf_msg}");
+
+        // KS-22 Tur 4: original safe basenames (never canonical "BAD", never hardcoded "uploaded.ccp4",
+        // never leaking full local directory paths; preserving spaces and Turkish Unicode characters).
+        let pdb_err = core
+            .register_receptor(UploadReceptorRequest {
+                filename: "C:\\Users\\secret_user\\Desktop\\bad.pdb".to_string(),
+                content: "REMARK no atoms here\n".to_string(),
+                id: None,
+                format: None,
+            })
+            .expect_err("corrupt PDB must fail");
+        let pdb_msg = pdb_err.to_string();
+        assert!(!pdb_msg.contains("PDB fixture"), "corrupt PDB error: {pdb_msg}");
+        assert!(pdb_msg.contains("\"bad.pdb\""), "must preserve original bad.pdb: {pdb_msg}");
+        assert!(!pdb_msg.contains("\"BAD\""), "must not show canonical BAD instead of bad.pdb: {pdb_msg}");
+        assert!(!pdb_msg.contains("secret_user"), "must not leak full local path: {pdb_msg}");
+
+        let tr_pdb_err = core
+            .register_receptor(UploadReceptorRequest {
+                filename: "bozuk yapı (ğüşıöç).pdb".to_string(),
+                content: "REMARK empty\n".to_string(),
+                id: None,
+                format: None,
+            })
+            .expect_err("Turkish-named corrupt PDB must fail");
+        assert!(tr_pdb_err.to_string().contains("bozuk yapı (ğüşıöç).pdb"));
+
+        let xtc_io_msg = CoreError::Io {
+            path: "C:/Users/secret_user/tur4/bad.xtc".to_string(),
+            source: std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "failed to fill whole buffer"),
+        }
+        .to_string();
+        assert!(xtc_io_msg.contains("XTC trajectory file"));
+        assert!(xtc_io_msg.contains("\"bad.xtc\""));
+        assert!(!xtc_io_msg.contains("secret_user"));
+
+        let cif_err = core
+            .register_receptor(UploadReceptorRequest {
+                filename: "corrupt_rec.cif".to_string(),
+                content: "data_bad\nnot_a_valid_cif".to_string(),
+                id: Some("BAD_CIF".to_string()),
+                format: Some(ReceptorFormat::Mmcif),
+            })
+            .expect_err("corrupt CIF must fail");
+        let cif_msg = cif_err.to_string();
+        assert!(!cif_msg.contains("PDB fixture"), "corrupt CIF error: {cif_msg}");
+        assert!(cif_msg.contains("mmCIF") && cif_msg.contains("corrupt_rec.cif"), "corrupt CIF error: {cif_msg}");
+
+        let ccp4_err = core
+            .load_and_validate_density(&DensityLoadRequest {
+                complex_id: "2HYY".to_string(),
+                source_kind: "local_ccp4".to_string(),
+                pdb_id: None,
+                map_base64: Some("bm90X2FfY2NwNF9tYXA=".to_string()),
+                map_filename: Some("C:\\temp\\invalid.ccp4".to_string()),
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: None,
+                diff_map_path: None,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.0,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: Vec::new(),
+                ligand_target_mode: None,
+            })
+            .expect_err("corrupt CCP4 must fail");
+        let ccp4_msg = ccp4_err.to_string();
+        assert!(!ccp4_msg.contains("PDB fixture"), "corrupt CCP4 error: {ccp4_msg}");
+        assert!(ccp4_msg.contains("\"invalid.ccp4\""), "must show invalid.ccp4, got: {ccp4_msg}");
+        assert!(!ccp4_msg.contains("uploaded.ccp4"), "must not hardcode uploaded.ccp4: {ccp4_msg}");
+        assert!(!ccp4_msg.contains("C:\\temp"), "must not leak full path: {ccp4_msg}");
+
+        // Empty filename falls back to honest generic label (never fake "uploaded.ccp4")
+        let ccp4_anon = core
+            .load_and_validate_density(&DensityLoadRequest {
+                complex_id: "2HYY".to_string(),
+                source_kind: "local_ccp4".to_string(),
+                pdb_id: None,
+                map_base64: Some("bm90X2FfY2NwNF9tYXA=".to_string()),
+                map_filename: None,
+                diff_map_base64: None,
+                diff_map_filename: None,
+                map_path: None,
+                diff_map_path: None,
+                sigma_2fofc: 1.0,
+                sigma_fofc: 3.0,
+                pocket_radius_angstrom: 5.0,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                target_label: None,
+                candidate_poses: Vec::new(),
+                ligand_target_mode: None,
+            })
+            .expect_err("anonymous corrupt CCP4 must fail");
+        let anon_msg = ccp4_anon.to_string();
+        assert!(anon_msg.contains("uploaded CCP4/MRC map") && !anon_msg.contains("uploaded.ccp4"), "{anon_msg}");
     }
 }

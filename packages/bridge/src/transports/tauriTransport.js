@@ -156,9 +156,13 @@ export class TauriTransport {
     return decodeTopologyPayload(id, buf, roundTripMs);
   }
 
-  async getReceptorPrep(id, prepConfig = null) {
+  async getReceptorPrep(id, prepConfig = null, gridBox = null) {
     if (prepConfig !== null && prepConfig !== undefined) {
-      return this._invoke('inspect_receptor_prep_with_config', { id, prep: prepConfig });
+      const payload = { id, prep: prepConfig };
+      if (gridBox && Array.isArray(gridBox.center) && Array.isArray(gridBox.size)) {
+        payload.gridBox = gridBox;
+      }
+      return this._invoke('inspect_receptor_prep_with_config', payload);
     }
     return this._invoke('inspect_receptor_prep', { id });
   }
@@ -171,31 +175,41 @@ export class TauriTransport {
     return this._invoke('whole_receptor_grid_box', { id, paddingAngstrom: padding });
   }
 
-  async analyzeInteractions(id, centeredCoords = null, ligandId = null) {
+  async setGridBox(id, gridBox) {
+    return this._invoke('set_grid_box', { id, gridBox });
+  }
+
+  async analyzeInteractions(id, centeredCoords = null, ligandId = null, options = null) {
+    const ligandTargetMode = options?.ligandTargetMode ?? options?.ligand_target_mode ?? null;
     return this._invoke('analyze_interactions', {
       id,
       centeredLigandCoords: normalizeCoordsArg(centeredCoords),
       ligandId: ligandId ?? null,
+      ligandTargetMode,
     });
   }
 
   async getComplexSequence(id, options = {}) {
     const ligandId = options?.ligandId ?? options?.ligand_id ?? null;
     const centeredCoords = options?.centeredCoords ?? options?.centeredLigandCoords ?? null;
+    const ligandTargetMode = options?.ligandTargetMode ?? options?.ligand_target_mode ?? null;
     return this._invoke('get_complex_sequence', {
       id,
       ligandId: ligandId ?? null,
       centeredLigandCoords: normalizeCoordsArg(centeredCoords),
+      ligandTargetMode,
     });
   }
 
   async getInteractionDiagram2d(id, options = {}) {
     const ligandId = options?.ligandId ?? options?.ligand_id ?? null;
     const centeredCoords = options?.centeredCoords ?? options?.centeredLigandCoords ?? null;
+    const ligandTargetMode = options?.ligandTargetMode ?? options?.ligand_target_mode ?? null;
     return this._invoke('get_interaction_diagram_2d', {
       id,
       ligandId: ligandId ?? null,
       centeredLigandCoords: normalizeCoordsArg(centeredCoords),
+      ligandTargetMode,
     });
   }
 
@@ -472,14 +486,25 @@ export class TauriTransport {
     return this._invoke('md_get_topology_pdb', { sessionId: String(sessionId || '') });
   }
 
-  async getMdFrame(sessionId, frameIndex = 0, alignMode = MdAlignMode.Ca, smoothWindow = 0) {
+  async getMdFrame(
+    sessionId,
+    frameIndex = 0,
+    alignMode = MdAlignMode.Ca,
+    smoothWindow = 0,
+    referenceFrame = null
+  ) {
     const requestId = nextRequestId();
     const smooth = Math.max(0, Math.min(15, Math.trunc(Number(smoothWindow) || 0)));
+    const refOpt =
+      referenceFrame !== null && referenceFrame !== undefined && Number.isFinite(Number(referenceFrame))
+        ? Math.max(0, Math.trunc(Number(referenceFrame)))
+        : null;
     const buf = await this._invoke('md_get_frame', {
       sessionId: String(sessionId || ''),
       frameIndex: Number(frameIndex) || 0,
       alignMode: String(alignMode || MdAlignMode.Ca),
       smoothWindow: smooth,
+      referenceFrame: refOpt,
       requestId: Number(requestId),
     });
     return decodeTrajectoryFrame(buf, { verifyChecksum: true });
@@ -508,12 +533,20 @@ export class TauriTransport {
     return this._invoke('md_compare_reports', { req: req || {} });
   }
 
-  async exportMdCsv(sessionId, kind = MdExportKind.TimeSeries) {
+  async exportMdCsv(sessionId, kind = MdExportKind.TimeSeries, opts = null) {
     const k = Object.values(MdExportKind).includes(kind) ? kind : MdExportKind.TimeSeries;
-    const raw = await this._invoke('md_export_csv', {
+    const expectedRev =
+      opts?.expectedReportRevision != null && Number.isFinite(Number(opts.expectedReportRevision))
+        ? Math.max(0, Math.trunc(Number(opts.expectedReportRevision)))
+        : null;
+    const payload = {
       sessionId: String(sessionId || ''),
       kind: k,
-    });
+    };
+    if (expectedRev !== null) {
+      payload.expectedReportRevision = expectedRev;
+    }
+    const raw = await this._invoke('md_export_csv', payload);
     const isPdb = k === MdExportKind.ClusterMedoidsPdb;
     return {
       filename: isPdb ? `${sessionId}_cluster_medoids.pdb` : `${sessionId}_${k}.csv`,
@@ -522,11 +555,12 @@ export class TauriTransport {
     };
   }
 
-  async snapshotMdFrameToComplex(sessionId, frameIndex = 0, alignMode = MdAlignMode.Ca) {
+  async snapshotMdFrameToComplex(sessionId, frameIndex = 0, alignMode = MdAlignMode.Ca, opts = {}) {
     return this._invoke('md_snapshot_to_complex', {
       sessionId: String(sessionId || ''),
       frameIndex: Number(frameIndex) || 0,
       alignMode: String(alignMode || MdAlignMode.Ca),
+      ephemeral: Boolean(opts?.ephemeral),
     });
   }
 
@@ -616,6 +650,22 @@ export class TauriTransport {
     const raw = await this._invoke('export_batch_results', { batchId, format: fmt });
     return {
       filename: exportFilename(batchId, fmt),
+      mimeType: exportMimeType(fmt),
+      bytes: toUint8Array(raw),
+    };
+  }
+
+  async exportRunAffinityResults(runId, format = BatchExportFormat.AffinityCsv) {
+    const fmt = normalizeExportFormat(format);
+    const idNum = Number(runId);
+    const raw = await this._invoke('export_run_affinity_results', {
+      runId: idNum,
+      format: fmt,
+    });
+    const pad = String(Math.max(0, Math.trunc(idNum))).padStart(4, '0');
+    const ext = fmt === BatchExportFormat.Xlsx ? 'xlsx' : 'csv';
+    return {
+      filename: `run_${pad}_affinity.${ext}`,
       mimeType: exportMimeType(fmt),
       bytes: toUint8Array(raw),
     };

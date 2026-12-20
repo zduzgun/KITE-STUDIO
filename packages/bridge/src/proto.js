@@ -7,6 +7,7 @@ export const MESH_FLAG_HAS_VERTEX_SASA = 1;
 export const TRAJECTORY_FRAME_HEADER_BYTES = 32;
 export const TRAJECTORY_FLAG_HAS_BOX = 1;
 export const TRAJECTORY_FLAG_ALIGNED_TO_REF = 2;
+export const TRAJECTORY_FLAG_HAS_EXT_METRICS = 4;
 
 export const FrameKind = Object.freeze({
   TopologyBytes: 1,
@@ -373,7 +374,9 @@ export function encodeTrajectoryFrame({
   timePs = 0,
   alignedToRef = false,
   rmsdAngstrom = null,
+  ligandRmsdAngstrom = undefined,
   rgAngstrom = null,
+  referenceFrame = undefined,
   boxAngstrom = null,
   coords,
 }) {
@@ -383,11 +386,14 @@ export function encodeTrajectoryFrame({
   }
   const atomCount = len / 3;
   const hasBox = Boolean(boxAngstrom && boxAngstrom.length === 9);
+  const hasExt = referenceFrame !== undefined || ligandRmsdAngstrom !== undefined;
   const flags =
     (hasBox ? TRAJECTORY_FLAG_HAS_BOX : 0) |
-    (alignedToRef ? TRAJECTORY_FLAG_ALIGNED_TO_REF : 0);
+    (alignedToRef ? TRAJECTORY_FLAG_ALIGNED_TO_REF : 0) |
+    (hasExt ? TRAJECTORY_FLAG_HAS_EXT_METRICS : 0);
   const boxBytes = hasBox ? 36 : 0;
-  const payload = new Uint8Array(TRAJECTORY_FRAME_HEADER_BYTES + boxBytes + len * 4);
+  const extBytes = hasExt ? 8 : 0;
+  const payload = new Uint8Array(TRAJECTORY_FRAME_HEADER_BYTES + boxBytes + extBytes + len * 4);
   const dv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
 
   dv.setUint32(0, frameIndex >>> 0, true);
@@ -415,6 +421,19 @@ export function encodeTrajectoryFrame({
   if (hasBox) {
     for (let i = 0; i < 9; i++) dv.setFloat32(off + i * 4, Number(boxAngstrom[i]) || 0, true);
     off += 36;
+  }
+  if (hasExt) {
+    dv.setUint32(off, (Number(referenceFrame) || 0) >>> 0, true);
+    dv.setFloat32(
+      off + 4,
+      ligandRmsdAngstrom !== null &&
+        ligandRmsdAngstrom !== undefined &&
+        Number.isFinite(Number(ligandRmsdAngstrom))
+        ? Number(ligandRmsdAngstrom)
+        : Number.NaN,
+      true
+    );
+    off += 8;
   }
   for (let i = 0; i < len; i++) {
     dv.setFloat32(off + i * 4, coords[i], true);
@@ -453,11 +472,13 @@ export function decodeTrajectoryFrame(frameBytes, { verifyChecksum = true } = {}
   const rawRmsd = payloadView.getFloat32(24, true);
   const rawRg = payloadView.getFloat32(28, true);
 
-  const hasBox = (flags & TRAJECTORY_FLAG_HAS_BOX) !== 0;
-  const alignedToRef = (flags & TRAJECTORY_FLAG_ALIGNED_TO_REF) !== 0;
+  const hasBox = (flags & TRAJECTORY_FLAG_HAS_BOX) != 0;
+  const alignedToRef = (flags & TRAJECTORY_FLAG_ALIGNED_TO_REF) != 0;
+  const hasExt = (flags & TRAJECTORY_FLAG_HAS_EXT_METRICS) != 0;
   const boxBytes = hasBox ? 36 : 0;
+  const extBytes = hasExt ? 8 : 0;
   const coordCount = atomCount * 3;
-  const expectedLen = TRAJECTORY_FRAME_HEADER_BYTES + boxBytes + coordCount * 4;
+  const expectedLen = TRAJECTORY_FRAME_HEADER_BYTES + boxBytes + extBytes + coordCount * 4;
   if (payloadBytes.byteLength !== expectedLen) {
     throw new Error(
       `TrajectoryFrame payload length mismatch: got ${payloadBytes.byteLength}, expected ${expectedLen}`
@@ -477,6 +498,14 @@ export function decodeTrajectoryFrame(frameBytes, { verifyChecksum = true } = {}
   let off = TRAJECTORY_FRAME_HEADER_BYTES;
   const boxAngstrom = hasBox ? readF32Slice(off, 9) : null;
   if (hasBox) off += 36;
+  let referenceFrame = 0;
+  let ligandRmsdAngstrom = null;
+  if (hasExt) {
+    referenceFrame = payloadView.getUint32(off, true);
+    const rawLigRmsd = payloadView.getFloat32(off + 4, true);
+    ligandRmsdAngstrom = Number.isFinite(rawLigRmsd) ? rawLigRmsd : null;
+    off += 8;
+  }
   const coords = readF32Slice(off, coordCount);
 
   return {
@@ -488,7 +517,9 @@ export function decodeTrajectoryFrame(frameBytes, { verifyChecksum = true } = {}
     atomCount,
     flags,
     alignedToRef,
+    referenceFrame,
     rmsdAngstrom: Number.isFinite(rawRmsd) ? rawRmsd : null,
+    ligandRmsdAngstrom,
     rgAngstrom: Number.isFinite(rawRg) ? rawRg : null,
     boxAngstrom,
     coords,

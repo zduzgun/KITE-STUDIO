@@ -30,7 +30,7 @@ export function renderTrustShieldCardHtml() {
       </summary>
       <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px">
         <div class="kite-muted" style="font-size:11px;line-height:1.4">
-          Zero-GPL physical triage gate: audit MMFF-inspired <strong>torsion / clash strain</strong> in 3D and test empirical <strong>assay-pH protonation &amp; tautomer</strong> rank-flip sensitivity (pending MMFF94s/SAMPL6 benchmark).
+          Zero-GPL physical triage gate: <strong>MMFF-inspired conformational strain heuristic</strong> (not comparable to force-field energies; scales with ligand rotatable-bond count) and empirical <strong>assay-pH protonation &amp; tautomer</strong> sensitivity.
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#f1f5f9;padding:3px;border-radius:6px">
@@ -59,6 +59,13 @@ export function renderTrustShieldCardHtml() {
           </label>
           <div id="trust-ph-results" style="display:flex;flex-direction:column;gap:6px"></div>
         </div>
+
+        <details id="trust-shield-validation-details" class="kite-details" style="margin-top:2px;">
+          <summary>Validation &amp; limits (prior audit)</summary>
+          <div class="kite-muted" style="font-size:10px;line-height:1.4;margin-top:4px;overflow-wrap:anywhere;">
+            Prior independent audit (19.12.2026; benchmark reference, not a force-field energy or per-pose error bar): MMFF-inspired size-sensitive heuristic whose total strain correlates with rotatable-bond count (<strong>Spearman &rho; = 0.84</strong>, held-out n = 100; median 1.85 vs RDKit MMFF 28.7 kcal/mol) and cannot be directly compared to force-field energies. Decoy sensitivity (n = 100): clashed 100/100, twisted 61/100. Assay-pH protonation is empirical with no independent experimental pKa benchmark claimed. Source: <code>docs/08_SCIENTIFIC_VALIDATION_REPORT.md</code> &amp; Claude beta audit (<code>beta_pb</code>).
+          </div>
+        </details>
       </div>
     </details>
   `;
@@ -245,6 +252,8 @@ export function createTrustShieldController({
 
   let lastStrain = null;
   let lastPh = null;
+  let strainRev = 0;
+  let phRev = 0;
 
   function switchSubTab(mode) {
     const isStrain = mode === 'strain';
@@ -268,12 +277,31 @@ export function createTrustShieldController({
     if (phValEl) phValEl.textContent = Number(phSlider.value).toFixed(1);
   });
 
+  let ligandTargetGuard = null;
+
+  function renderGuardNotice(hostEl) {
+    if (!hostEl || !ligandTargetGuard?.blocked) return;
+    const cryBtn = ligandTargetGuard.canSelectCrystal
+      ? `<div style="margin-top:5px"><button type="button" class="kite-btn sm soft kite-switch-crystal-btn">Switch to ${esc(ligandTargetGuard.crystalLabel || 'Crystal Ligand')}</button></div>`
+      : '';
+    hostEl.innerHTML = `<div role="status" style="color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;padding:6px 8px;font-size:11px;line-height:1.45">${esc(ligandTargetGuard.reason || 'Select a valid pose or Crystal ligand before running Trust Shield.')}${cryBtn}</div>`;
+    hostEl.querySelector('.kite-switch-crystal-btn')?.addEventListener('click', () => {
+      ligandTargetGuard?.onSelectCrystal?.();
+    });
+  }
+
   runStrainBtn?.addEventListener('click', async () => {
+    if (ligandTargetGuard?.blocked) {
+      renderGuardNotice(strainResultsEl);
+      onToast?.(ligandTargetGuard.reason || 'Select a valid pose first.', 'warn');
+      return;
+    }
     const complexId = getComplexId?.();
     if (!complexId) {
       onToast?.('Load a protein-ligand complex before checking pose strain.', 'warn');
       return;
     }
+    const reqRev = ++strainRev;
     if (badgeEl) badgeEl.textContent = 'Checking…';
     if (runStrainBtn) runStrainBtn.disabled = true;
     try {
@@ -282,6 +310,7 @@ export function createTrustShieldController({
         complex_id: complexId,
         candidate_poses: candidatePoses,
       });
+      if (reqRev !== strainRev) return;
       lastStrain = report;
       const st = strainBadgeStyle(report.trust_badge);
       if (badgeEl) badgeEl.textContent = `${Number(report.total_strain_kcal_mol).toFixed(1)} kcal · ${st.label}`;
@@ -289,13 +318,14 @@ export function createTrustShieldController({
       onToggleStrainOverlay?.(report.torsions || []);
       onToast?.(`Trust Shield: ${Number(report.total_strain_kcal_mol).toFixed(2)} kcal/mol strain (${st.label}) in ${report.compute_ms} ms.`, 'info');
     } catch (err) {
+      if (reqRev !== strainRev) return;
       if (badgeEl) badgeEl.textContent = 'Error';
       if (strainResultsEl) {
         strainResultsEl.innerHTML = `<div style="color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;padding:6px 8px;font-size:11px">${esc(err?.message || String(err))}</div>`;
       }
       onToast?.(`Pose strain failed: ${err?.message || err}`, 'error');
     } finally {
-      if (runStrainBtn) runStrainBtn.disabled = false;
+      if (reqRev === strainRev && runStrainBtn) runStrainBtn.disabled = Boolean(ligandTargetGuard?.blocked);
     }
   });
 
@@ -304,11 +334,17 @@ export function createTrustShieldController({
   });
 
   runPhBtn?.addEventListener('click', async () => {
+    if (ligandTargetGuard?.blocked) {
+      renderGuardNotice(phResultsEl);
+      onToast?.(ligandTargetGuard.reason || 'Select a valid pose first.', 'warn');
+      return;
+    }
     const complexId = getComplexId?.();
     if (!complexId) {
       onToast?.('Load a protein-ligand complex before running the pH matrix.', 'warn');
       return;
     }
+    const reqRev = ++phRev;
     if (badgeEl) badgeEl.textContent = 'Scanning pH…';
     if (runPhBtn) runPhBtn.disabled = true;
     try {
@@ -317,29 +353,61 @@ export function createTrustShieldController({
         assay_ph: Number(phSlider?.value ?? 7.4),
         include_pocket_his: Boolean(includeHisCb?.checked ?? true),
       });
+      if (reqRev !== phRev) return;
       lastPh = report;
       const rs = riskStyle(report.rank_flip_risk);
       if (badgeEl) badgeEl.textContent = `pH ${Number(report.assay_ph).toFixed(1)} · ${rs.label}`;
       if (phResultsEl) phResultsEl.innerHTML = renderProtonationReportHtml(report);
       onToast?.(`pH ${Number(report.assay_ph).toFixed(1)} Matrix: max swing ${Number(report.max_score_swing_kcal_mol).toFixed(2)} kcal/mol (${rs.label}).`, 'info');
     } catch (err) {
+      if (reqRev !== phRev) return;
       if (badgeEl) badgeEl.textContent = 'Error';
       if (phResultsEl) {
         phResultsEl.innerHTML = `<div style="color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;padding:6px 8px;font-size:11px">${esc(err?.message || String(err))}</div>`;
       }
       onToast?.(`pH sensitivity failed: ${err?.message || err}`, 'error');
     } finally {
-      if (runPhBtn) runPhBtn.disabled = false;
+      if (reqRev === phRev && runPhBtn) runPhBtn.disabled = Boolean(ligandTargetGuard?.blocked);
     }
   });
 
   return {
     reset() {
+      strainRev += 1;
+      phRev += 1;
+      const blocked = Boolean(ligandTargetGuard?.blocked);
+      if (runStrainBtn) runStrainBtn.disabled = blocked;
+      if (runPhBtn) runPhBtn.disabled = blocked;
       lastStrain = null;
       lastPh = null;
-      if (badgeEl) badgeEl.textContent = 'Ready';
+      if (badgeEl) badgeEl.textContent = blocked ? 'No Pose' : 'Ready';
       if (strainResultsEl) strainResultsEl.innerHTML = '';
       if (phResultsEl) phResultsEl.innerHTML = '';
+      if (blocked) {
+        renderGuardNotice(strainResultsEl);
+        renderGuardNotice(phResultsEl);
+      }
+      onToggleStrainOverlay?.([]);
+    },
+    setLigandTargetGuard(guard = null) {
+      ligandTargetGuard = guard?.blocked ? { ...guard } : null;
+      const blocked = Boolean(ligandTargetGuard);
+      if (runStrainBtn) runStrainBtn.disabled = blocked;
+      if (runPhBtn) runPhBtn.disabled = blocked;
+      if (blocked) {
+        strainRev += 1;
+        phRev += 1;
+        lastStrain = null;
+        lastPh = null;
+        if (badgeEl) badgeEl.textContent = 'No Pose';
+        renderGuardNotice(strainResultsEl);
+        renderGuardNotice(phResultsEl);
+        onToggleStrainOverlay?.([]);
+      } else {
+        if (badgeEl && badgeEl.textContent === 'No Pose') badgeEl.textContent = 'Ready';
+        if (strainResultsEl && strainResultsEl.querySelector('[role="status"]')) strainResultsEl.innerHTML = '';
+        if (phResultsEl && phResultsEl.querySelector('[role="status"]')) phResultsEl.innerHTML = '';
+      }
     },
     getLastStrainReport() {
       return lastStrain;

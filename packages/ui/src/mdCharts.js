@@ -39,6 +39,26 @@ function fmtNum(val, digits = 2) {
   return n.toFixed(digits);
 }
 
+export function resolveMdEmptyMessage({
+  report = null,
+  emptyState = null,
+  zeroMessage = 'No data in this MD report.',
+  loadedHint = 'compute metrics',
+  unloadedHint = 'run trajectory analytics',
+} = {}) {
+  if (report) return zeroMessage;
+  if (emptyState?.error) {
+    return `Trajectory analysis failed: ${String(emptyState.error)}`;
+  }
+  if (emptyState?.busy) {
+    return 'Running trajectory analytics...';
+  }
+  if (emptyState?.hasSession) {
+    return `Trajectory loaded. Click Run Trajectory Analytics to ${loadedHint}.`;
+  }
+  return `Load a topology and trajectory to ${unloadedHint}.`;
+}
+
 function renderEmptyChartSvg({ title, message, width = 760, height = 188, kind = 'empty' }) {
   const w = clampDim(width, 760, 240);
   const h = clampDim(height, 188, 120);
@@ -194,7 +214,13 @@ export function renderMdRmsdChartSvg(report, opts = {}) {
   if (!frames.length) {
     return renderEmptyChartSvg({
       title: 'Backbone & Ligand RMSD (Å)',
-      message: 'Open a trajectory and run Trajectory Analytics to plot RMSD.',
+      message: resolveMdEmptyMessage({
+        report,
+        emptyState: opts.emptyState,
+        zeroMessage: 'No trajectory frames available in this MD report.',
+        loadedHint: 'plot Backbone & Ligand RMSD',
+        unloadedHint: 'plot RMSD',
+      }),
       width,
       height,
       kind: 'rmsd',
@@ -297,7 +323,13 @@ export function renderMdRmsfChartSvg(report, opts = {}) {
   if (!rmsf.length) {
     return renderEmptyChartSvg({
       title: 'Per-Residue Cα RMSF (Å)',
-      message: 'No Cα RMSF profile available in this MD report.',
+      message: resolveMdEmptyMessage({
+        report,
+        emptyState: opts.emptyState,
+        zeroMessage: 'No Cα RMSF profile available in this MD report.',
+        loadedHint: 'compute per-residue Cα RMSF',
+        unloadedHint: 'plot Cα RMSF',
+      }),
       width,
       height,
       kind: 'rmsf',
@@ -381,7 +413,13 @@ export function renderMdRgSasaChartSvg(report, opts = {}) {
   if (!frames.length) {
     return renderEmptyChartSvg({
       title: 'Radius of Gyration & SASA',
-      message: 'Open a trajectory and run Trajectory Analytics to plot Rg & SASA.',
+      message: resolveMdEmptyMessage({
+        report,
+        emptyState: opts.emptyState,
+        zeroMessage: 'No Rg or SASA frames available in this MD report.',
+        loadedHint: 'plot Rg & SASA',
+        unloadedHint: 'plot Rg & SASA',
+      }),
       width,
       height,
       kind: 'rg_sasa',
@@ -537,7 +575,13 @@ export function renderMdContactsChartSvg(report, opts = {}) {
   if (!visibleRows.length) {
     return renderEmptyChartSvg({
       title: 'H-Bond & Metal Coordination Occupancy (%)',
-      message: 'No persistent polar H-bonds or metal coordination donors detected.',
+      message: resolveMdEmptyMessage({
+        report,
+        emptyState: opts.emptyState,
+        zeroMessage: 'No persistent polar H-bonds or metal coordination donors detected.',
+        loadedHint: 'compute H-bond and metal coordination occupancy',
+        unloadedHint: 'inspect H-bonds and metal coordination',
+      }),
       width,
       height,
       kind: 'contacts',
@@ -722,7 +766,7 @@ export function renderMdSidChartSvg(report, opts = {}) {
 
   if (!residues.length || !frames.length) {
     // Gracefully fall back to classic H-bond/metal summary if no ligand timeline exists (e.g. apo MD)
-    return renderMdContactsChartSvg(report, { width, height });
+    return renderMdContactsChartSvg(report, { width, height, emptyState: opts.emptyState });
   }
 
   const visible = residues.slice(0, 10);

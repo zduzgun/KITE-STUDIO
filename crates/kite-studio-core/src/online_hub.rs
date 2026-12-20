@@ -58,54 +58,89 @@ pub(crate) fn https_get_bytes_allowlisted(
 
     let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
     let max_size_str = max_bytes.to_string();
-    let timeout_str = timeout_secs.max(5).to_string();
-    let mut cmd = Command::new(curl_bin);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let output = cmd
-        .args([
-            "--proto",
-            "=https",
-            "--tlsv1.2",
-            "--location",
-            "--max-redirs",
-            "3",
-            "--max-filesize",
-            &max_size_str,
-            "--max-time",
-            &timeout_str,
-            "--silent",
-            "--show-error",
-            "--fail",
-            "--user-agent",
-            "KITE-Studio/0.3.0 (Scientific Molecular Workbench)",
-            url,
-        ])
-        .output()
-        .map_err(|e| CoreError::Io {
-            path: url.to_string(),
-            source: e,
-        })?;
+    let is_binary_map = url.ends_with(".ccp4") || url.ends_with(".mrc") || url.ends_with(".map");
+    let max_attempts: usize = if max_bytes >= 1_000_000 && timeout_secs >= 25 {
+        4
+    } else {
+        1
+    };
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(CoreError::ExternalBinaryFailed {
-            message: format!("Online fetch failed for {url}"),
-            detail: if stderr.is_empty() { None } else { Some(stderr) },
-        });
+    let mut last_stderr = String::new();
+    for attempt in 0..max_attempts {
+        let is_final_attempt = attempt + 1 >= max_attempts;
+        let attempt_timeout = if is_final_attempt {
+            timeout_secs.max(5)
+        } else {
+            timeout_secs.clamp(12, 22)
+        };
+        let timeout_str = attempt_timeout.to_string();
+
+        let mut cmd = Command::new(curl_bin);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        cmd.args(["--proto", "=https", "--tlsv1.2", "--connect-timeout", "10"]);
+        if is_binary_map {
+            // Avoid Windows Schannel HTTP/2 flow-control stalls on large EBI/PDBe CCP4 binary maps.
+            cmd.arg("--http1.1");
+        } else {
+            cmd.arg("--compressed");
+        }
+        if !is_final_attempt {
+            // Detect stalled EBI/CDN sockets (~3–8 KB/s) quickly and reconnect on a fresh TCP stream.
+            cmd.args(["--speed-limit", "16384", "--speed-time", "6"]);
+        }
+        let output = cmd
+            .args([
+                "--location",
+                "--max-redirs",
+                "3",
+                "--max-filesize",
+                &max_size_str,
+                "--max-time",
+                &timeout_str,
+                "--silent",
+                "--show-error",
+                "--fail",
+                "--user-agent",
+                "KITE-Studio/0.3.1 (Scientific Molecular Workbench)",
+                url,
+            ])
+            .output()
+            .map_err(|e| CoreError::Io {
+                path: url.to_string(),
+                source: e,
+            })?;
+
+        if output.status.success() {
+            if output.stdout.len() > max_bytes {
+                return Err(CoreError::InvalidMeasurement(format!(
+                    "downloaded payload ({} bytes) exceeded limit ({max_bytes} bytes)",
+                    output.stdout.len()
+                )));
+            }
+            return Ok(output.stdout);
+        }
+
+        last_stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let exit_code = output.status.code().unwrap_or(-1);
+        // Retry only on transient stall/network exit codes (28=timeout/slow, 18=partial, 35=TLS, 52=empty, 56=recv).
+        let transient = matches!(exit_code, 18 | 28 | 35 | 52 | 56);
+        if is_final_attempt || !transient {
+            break;
+        }
     }
 
-    if output.stdout.len() > max_bytes {
-        return Err(CoreError::InvalidMeasurement(format!(
-            "downloaded payload ({} bytes) exceeded limit ({max_bytes} bytes)",
-            output.stdout.len()
-        )));
-    }
-
-    Ok(output.stdout)
+    Err(CoreError::ExternalBinaryFailed {
+        message: format!("Online fetch failed for {url}"),
+        detail: if last_stderr.is_empty() {
+            None
+        } else {
+            Some(last_stderr)
+        },
+    })
 }
 
 /// Fetches UTF-8 text from one of the strictly allowlisted scientific HTTPS origins via `curl`.
@@ -115,6 +150,139 @@ fn https_get_allowlisted(url: &str) -> Result<String, CoreError> {
         id: url.to_string(),
         reason: format!("non-UTF-8 response: {e}"),
     })
+}
+
+fn extract_structure_title(content: &str, format: ReceptorFormat, fallback: &str) -> String {
+    match format {
+        ReceptorFormat::Pdb => {
+            let mut parts = Vec::new();
+            for line in content.lines() {
+                if let Some(rest) = line.strip_prefix("TITLE") {
+                    // PDB TITLE columns 11..80 (skip optional continuation number in cols 9..10)
+                    let trimmed = if rest.len() >= 5 {
+                        rest[5..].trim()
+                    } else {
+                        rest.trim()
+                    };
+                    if !trimmed.is_empty() {
+                        parts.push(trimmed);
+                    }
+                } else if !parts.is_empty() {
+                    break;
+                }
+            }
+            if !parts.is_empty() {
+                return parts.join(" ");
+            }
+        }
+        ReceptorFormat::Mmcif => {
+            let mut lines = content.lines().peekable();
+            while let Some(line) = lines.next() {
+                let t = line.trim();
+                if let Some(rest) = t.strip_prefix("_struct.title") {
+                    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                        continue;
+                    }
+                    let inline = rest.trim().trim_matches('\'').trim_matches('"').trim();
+                    if !inline.is_empty() && inline != "?" && inline != "." {
+                        return inline.to_string();
+                    }
+                    if let Some(next_line) = lines.next() {
+                        let nt = next_line.trim();
+                        if let Some(semi) = nt.strip_prefix(';') {
+                            let mut block = Vec::new();
+                            if !semi.trim().is_empty() {
+                                block.push(semi.trim().to_string());
+                            }
+                            for bl in lines.by_ref() {
+                                if bl.starts_with(';') {
+                                    break;
+                                }
+                                let bt = bl.trim();
+                                if !bt.is_empty() {
+                                    block.push(bt.to_string());
+                                }
+                            }
+                            let joined = block.join(" ");
+                            if !joined.is_empty() {
+                                return joined;
+                            }
+                        } else {
+                            let clean = nt.trim_matches('\'').trim_matches('"').trim();
+                            if !clean.is_empty() && clean != "?" && clean != "." {
+                                return clean.to_string();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fallback.to_string()
+}
+
+/// Infers whether a free-text PubChem query is a CID, SMILES, or compound name.
+pub(crate) fn classify_pubchem_query_kind(raw_kind: &str, query: &str) -> &'static str {
+    let q = query.trim();
+    match raw_kind.trim().to_ascii_lowercase().as_str() {
+        "cid" => "cid",
+        "smiles" => "smiles",
+        "name" => "name",
+        _ => {
+            if !q.is_empty() && q.bytes().all(|b| b.is_ascii_digit()) {
+                "cid"
+            } else if !q.is_empty()
+                && !q.chars().any(char::is_whitespace)
+                && !q.starts_with("(+)-")
+                && !q.starts_with("(-)-")
+                && !q.starts_with("(±)-")
+                && !q.starts_with("(R)-")
+                && !q.starts_with("(S)-")
+                && !q.starts_with("N-(")
+                && !q.starts_with("2-(")
+                && (q.contains('=')
+                    || q.contains('#')
+                    || q.contains('[')
+                    || q.contains('@')
+                    || (q.contains('(') && q.contains(')') && q.chars().any(|c| matches!(c, 'c' | 'C' | 'N' | 'O')) && !q.contains('-'))
+                    || (q.contains('c') && q.contains('1')))
+            {
+                "smiles"
+            } else {
+                "name"
+            }
+        }
+    }
+}
+
+/// Builds the official PubChem PUG REST SDF URL; uses `?smiles=` query parameter for SMILES
+/// so stereochemical `/` / `\` and triple-bond `#` characters never trigger HTTP 400 path errors.
+pub(crate) fn build_pubchem_sdf_url(kind: &str, query: &str, record_3d: bool) -> String {
+    let enc = percent_encode_component(query);
+    if kind == "smiles" {
+        if record_3d {
+            format!("https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/SDF?smiles={enc}&record_type=3d")
+        } else {
+            format!("https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/SDF?smiles={enc}")
+        }
+    } else if record_3d {
+        format!("https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/{kind}/{enc}/SDF?record_type=3d")
+    } else {
+        format!("https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/{kind}/{enc}/SDF")
+    }
+}
+
+/// Extracts the largest organic parent fragment from a salt/mixture SMILES (e.g. `drug.Cl` -> `drug`).
+pub(crate) fn desalt_smiles_parent(smiles: &str) -> Option<&str> {
+    if !smiles.contains('.') {
+        return None;
+    }
+    let best = smiles
+        .split('.')
+        .map(str::trim)
+        .filter(|frag| !frag.is_empty())
+        .max_by_key(|frag| frag.len())?;
+    (best.len() < smiles.trim().len()).then_some(best)
 }
 
 /// Fetches a protein structure from RCSB PDB (`7L10`) or AlphaFold DB (`P00519`) and registers it in `SessionRegistry`.
@@ -158,12 +326,7 @@ pub fn fetch_online_structure(
                     )
                 }
             };
-            let title = content
-                .lines()
-                .find(|l| l.starts_with("TITLE"))
-                .map(|l| l.trim_start_matches("TITLE").trim().to_string())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| format!("RCSB PDB {pdb_id}"));
+            let title = extract_structure_title(&content, format, &format!("RCSB PDB {pdb_id}"));
 
             let uploaded = core.register_receptor(UploadReceptorRequest {
                 filename,
@@ -200,17 +363,25 @@ pub fn fetch_online_structure(
                     id: acc.clone(),
                     reason: format!("invalid AlphaFold API JSON: {e}"),
                 })?;
-            let entry = meta_json
-                .as_array()
-                .and_then(|arr| arr.first())
-                .unwrap_or(&meta_json);
+            let entry = if let Some(arr) = meta_json.as_array() {
+                arr.first().ok_or_else(|| CoreError::ExternalBinaryFailed {
+                    message: format!("UniProt accession {acc:?} was not found in AlphaFold DB"),
+                    detail: None,
+                })?
+            } else {
+                &meta_json
+            };
             let pdb_url = entry
                 .get("pdbUrl")
                 .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
                 .map(str::to_string);
             let cif_url = entry
                 .get("cifUrl")
                 .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
                 .map(str::to_string);
             let uniprot_desc = entry
                 .get("uniprotDescription")
@@ -221,17 +392,30 @@ pub fn fetch_online_structure(
                 .and_then(|v| v.as_str())
                 .unwrap_or(&acc);
 
-            let (content, format, filename, source_url) = if let Some(u) = pdb_url {
-                let text = https_get_allowlisted(&u)?;
-                (text, ReceptorFormat::Pdb, format!("AF_{acc}.pdb"), u)
-            } else if let Some(u) = cif_url {
-                let text = https_get_allowlisted(&u)?;
-                (text, ReceptorFormat::Mmcif, format!("AF_{acc}.cif"), u)
-            } else {
-                return Err(CoreError::ExternalBinaryFailed {
-                    message: format!("AlphaFold DB returned no downloadable structure for {acc}"),
-                    detail: None,
-                });
+            let (content, format, filename, source_url) = match (pdb_url, cif_url) {
+                (Some(pu), Some(cu)) => match https_get_allowlisted(&pu) {
+                    Ok(text) if text.contains("ATOM  ") => {
+                        (text, ReceptorFormat::Pdb, format!("AF_{acc}.pdb"), pu)
+                    }
+                    _ => {
+                        let text = https_get_allowlisted(&cu)?;
+                        (text, ReceptorFormat::Mmcif, format!("AF_{acc}.cif"), cu)
+                    }
+                },
+                (Some(pu), None) => {
+                    let text = https_get_allowlisted(&pu)?;
+                    (text, ReceptorFormat::Pdb, format!("AF_{acc}.pdb"), pu)
+                }
+                (None, Some(cu)) => {
+                    let text = https_get_allowlisted(&cu)?;
+                    (text, ReceptorFormat::Mmcif, format!("AF_{acc}.cif"), cu)
+                }
+                (None, None) => {
+                    return Err(CoreError::ExternalBinaryFailed {
+                        message: format!("AlphaFold DB returned no downloadable structure for {acc}"),
+                        detail: None,
+                    });
+                }
             };
 
             let desired_id = format!("AF_{acc}");
@@ -271,38 +455,68 @@ pub fn fetch_online_ligand(
         ));
     }
 
-    let kind = match req.query_kind.trim().to_ascii_lowercase().as_str() {
-        "cid" => "cid",
-        "smiles" => "smiles",
-        "name" => "name",
-        _ => {
-            if q.bytes().all(|b| b.is_ascii_digit()) {
-                "cid"
-            } else if q.contains('=')
-                || q.contains('#')
-                || q.contains('(')
-                || q.contains('[')
-                || (q.contains('c') && q.contains('1'))
-            {
-                "smiles"
-            } else {
-                "name"
-            }
+    let raw_kind = req.query_kind.trim().to_ascii_lowercase();
+    let is_auto = !matches!(raw_kind.as_str(), "cid" | "smiles" | "name");
+    let kind = classify_pubchem_query_kind(&raw_kind, q);
+
+    let try_fetch_sdf = |k: &str, query_str: &str, record_3d: bool| -> Result<(String, String), CoreError> {
+        let url = build_pubchem_sdf_url(k, query_str, record_3d);
+        let txt = https_get_allowlisted(&url)?;
+        if txt.contains("V2000") || txt.contains("V3000") {
+            Ok((txt, url))
+        } else {
+            Err(CoreError::Parse {
+                id: query_str.to_string(),
+                reason: "PubChem response did not contain a V2000/V3000 SDF block".to_string(),
+            })
         }
     };
 
-    let enc = percent_encode_component(q);
-    let url_3d = format!(
-        "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/{kind}/{enc}/SDF?record_type=3d"
-    );
-    let url_2d = format!("https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/{kind}/{enc}/SDF");
-
-    let (mut sdf_text, is_3d, used_url) = match https_get_allowlisted(&url_3d) {
-        Ok(txt) if txt.contains("V2000") || txt.contains("V3000") => (txt, true, url_3d),
-        _ => {
-            let txt = https_get_allowlisted(&url_2d)?;
-            (txt, false, url_2d)
+    // 1) Prefer 3D conformer; for salt SMILES (e.g. ChEMBL `.Cl` salts), try desalted parent 3D
+    //    before ever falling back to flat 2D coordinates!
+    let mut fetched: Option<(String, bool, String)> = None;
+    if let Ok((txt, u)) = try_fetch_sdf(kind, q, true) {
+        fetched = Some((txt, true, u));
+    } else if kind == "smiles" {
+        if let Some(parent) = desalt_smiles_parent(q) {
+            if let Ok((txt, u)) = try_fetch_sdf("smiles", parent, true) {
+                fetched = Some((txt, true, u));
+            }
         }
+    }
+
+    // 2) If `auto` guessed `smiles` on a chemical name like `(2R)-...` and 3D failed, try `name` 3D first.
+    if fetched.is_none() && is_auto && kind == "smiles" {
+        if let Ok((txt, u)) = try_fetch_sdf("name", q, true) {
+            fetched = Some((txt, true, u));
+        }
+    }
+
+    // 3) Last resort: 2D SDF fallback (desalted parent for salt SMILES when available, then primary kind / auto-name).
+    let (mut sdf_text, is_3d, used_url) = if let Some(ok) = fetched {
+        ok
+    } else if kind == "smiles" {
+        if let Some(parent) = desalt_smiles_parent(q) {
+            match try_fetch_sdf("smiles", parent, false) {
+                Ok((txt, u)) => (txt, false, u),
+                Err(_) => {
+                    let (txt, u) = try_fetch_sdf(kind, q, false)?;
+                    (txt, false, u)
+                }
+            }
+        } else {
+            match try_fetch_sdf(kind, q, false) {
+                Ok((txt, u)) => (txt, false, u),
+                Err(e) if is_auto => {
+                    let (txt, u) = try_fetch_sdf("name", q, false).map_err(|_| e)?;
+                    (txt, false, u)
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    } else {
+        let (txt, u) = try_fetch_sdf(kind, q, false)?;
+        (txt, false, u)
     };
 
     // Replace numeric PubChem title line with human-friendly label when requested
@@ -359,7 +573,9 @@ pub fn search_chembl_target_actives(
         && q[6..].bytes().all(|b| b.is_ascii_digit())
     {
         let tid = q.to_ascii_uppercase();
-        let t_url = format!("https://www.ebi.ac.uk/chembl/api/data/target/{tid}.json");
+        let t_url = format!(
+            "https://www.ebi.ac.uk/chembl/api/data/target/{tid}.json?only=target_chembl_id,pref_name,organism,target_type"
+        );
         let t_txt = https_get_allowlisted(&t_url)?;
         let tj: serde_json::Value = serde_json::from_str(&t_txt).unwrap_or_default();
         (
@@ -374,8 +590,9 @@ pub fn search_chembl_target_actives(
                 .to_string(),
         )
     } else {
+        // Use ChEMBL `only=` projection so responses stay ~2.5 KB instead of 270+ KB of PDB/GO xrefs.
         let search_url = format!(
-            "https://www.ebi.ac.uk/chembl/api/data/target/search.json?q={}&limit=5",
+            "https://www.ebi.ac.uk/chembl/api/data/target/search.json?q={}&limit=15&only=target_chembl_id,pref_name,organism,target_type",
             percent_encode_component(q)
         );
         let txt = https_get_allowlisted(&search_url)?;
@@ -429,8 +646,8 @@ pub fn search_chembl_target_actives(
     }
 
     let act_url = format!(
-        "https://www.ebi.ac.uk/chembl/api/data/activity.json?target_chembl_id={target_chembl_id}&standard_type__in=IC50,Ki,Kd&pchembl_value__gte=6.0&limit={}",
-        limit * 3
+        "https://www.ebi.ac.uk/chembl/api/data/activity.json?target_chembl_id={target_chembl_id}&standard_type__in=IC50,Ki,Kd&pchembl_value__gte=6.0&standard_relation=%3D&order_by=-pchembl_value&limit={}&only=molecule_chembl_id,molecule_pref_name,canonical_smiles,standard_type,standard_value,standard_units,pchembl_value",
+        limit * 4
     );
     let act_txt = https_get_allowlisted(&act_url)?;
     let act_json: serde_json::Value =
@@ -467,14 +684,24 @@ pub fn search_chembl_target_actives(
                 .and_then(|v| v.as_str())
                 .unwrap_or("IC50")
                 .to_string();
-            let sval = item
-                .get("standard_value")
-                .and_then(|v| v.as_str().and_then(|s| s.parse::<f32>().ok()).or_else(|| v.as_f64().map(|x| x as f32)))
-                .unwrap_or(0.0);
             let pchembl = item
                 .get("pchembl_value")
                 .and_then(|v| v.as_str().and_then(|s| s.parse::<f32>().ok()).or_else(|| v.as_f64().map(|x| x as f32)))
                 .unwrap_or(6.0);
+            let sunits = item
+                .get("standard_units")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let raw_sval = item
+                .get("standard_value")
+                .and_then(|v| v.as_str().and_then(|s| s.parse::<f32>().ok()).or_else(|| v.as_f64().map(|x| x as f32)));
+            let sval = match (raw_sval, sunits) {
+                (Some(v), u) if u.eq_ignore_ascii_case("nM") && v.is_finite() && v > 0.0 => v,
+                (Some(v), u) if (u.eq_ignore_ascii_case("uM") || u == "µM") && v.is_finite() && v > 0.0 => v * 1000.0,
+                (Some(v), u) if u.eq_ignore_ascii_case("pM") && v.is_finite() && v > 0.0 => v * 0.001,
+                _ => 10_f32.powf(9.0 - pchembl),
+            };
             compounds.push(ChemblCompoundRow {
                 molecule_chembl_id: mid.to_string(),
                 pref_name,
@@ -513,5 +740,83 @@ mod tests {
         assert!(err2.is_err());
         let err3 = https_get_allowlisted("file:///etc/passwd");
         assert!(err3.is_err());
+    }
+
+    #[test]
+    fn pubchem_url_builder_query_classifier_desalt_and_cif_title() {
+        // SMILES containing `/` and `#` must use query param `?smiles=` (never path segment!)
+        let url_slash = build_pubchem_sdf_url("smiles", "C/C=C/C#N", true);
+        assert_eq!(
+            url_slash,
+            "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/SDF?smiles=C%2FC%3DC%2FC%23N&record_type=3d"
+        );
+        let url_name = build_pubchem_sdf_url("name", "Imatinib", true);
+        assert_eq!(
+            url_name,
+            "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/Imatinib/SDF?record_type=3d"
+        );
+
+        // Auto-classification must not misclassify stereochemical/parenthesized drug names as SMILES
+        assert_eq!(classify_pubchem_query_kind("auto", "5291"), "cid");
+        assert_eq!(classify_pubchem_query_kind("auto", "Imatinib"), "name");
+        assert_eq!(classify_pubchem_query_kind("auto", "(+)-catechin"), "name");
+        assert_eq!(classify_pubchem_query_kind("auto", "N-(4-hydroxyphenyl)acetamide"), "name");
+        assert_eq!(classify_pubchem_query_kind("auto", "Vitamin B12"), "name");
+        assert_eq!(classify_pubchem_query_kind("auto", "CC(=O)Oc1ccccc1C(=O)O"), "smiles");
+        assert_eq!(classify_pubchem_query_kind("auto", "C/C=C/C"), "smiles");
+
+        // Desalting extracts largest parent fragment from ChEMBL salt SMILES
+        assert_eq!(desalt_smiles_parent("COc1ccc(C#C)cc1.Cl"), Some("COc1ccc(C#C)cc1"));
+        assert_eq!(desalt_smiles_parent("CCO"), None);
+
+        // mmCIF _struct.title extraction
+        let cif = "data_7L10\n_struct.title 'SARS-CoV-2 Mpro complex'\n";
+        assert_eq!(
+            extract_structure_title(cif, ReceptorFormat::Mmcif, "fallback"),
+            "SARS-CoV-2 Mpro complex"
+        );
+        let cif_semi = "data_7L10\n_struct.title\n;Multi-line\ncryo-EM title\n;\n";
+        assert_eq!(
+            extract_structure_title(cif_semi, ReceptorFormat::Mmcif, "fallback"),
+            "Multi-line cryo-EM title"
+        );
+    }
+
+    #[test]
+    fn pdb_and_mmcif_preserve_atom_b_factor_for_alphafold_plddt() {
+        let pdb = "\
+ATOM      1  CA  MET A   1       0.000   0.000   0.000  1.00 35.34           C
+ATOM      2  CA  ASN A  62       3.800   0.000   0.000  1.00 96.94           C
+END
+";
+        let parsed_pdb =
+            crate::parse_pdb_text("AF_TEST", pdb, "00000000".to_string()).expect("parse pdb");
+        assert_eq!(parsed_pdb.protein_atoms.len(), 2);
+        assert!((parsed_pdb.protein_atoms[0].b_factor.unwrap() - 35.34).abs() < 0.01);
+        assert!((parsed_pdb.protein_atoms[1].b_factor.unwrap() - 96.94).abs() < 0.01);
+
+        let cif = "\
+data_AF_TEST
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_seq_id
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.B_iso_or_equiv
+ATOM 1 C CA MET A 1 0.000 0.000 0.000 41.25
+ATOM 2 C CA ASN A 62 3.800 0.000 0.000 98.10
+";
+        let (parsed_cif, _) =
+            crate::formats::cif::parse_cif_text("AF_CIF", cif, "00000000".to_string())
+                .expect("parse cif");
+        assert_eq!(parsed_cif.protein_atoms.len(), 2);
+        assert!((parsed_cif.protein_atoms[0].b_factor.unwrap() - 41.25).abs() < 0.01);
+        assert!((parsed_cif.protein_atoms[1].b_factor.unwrap() - 98.10).abs() < 0.01);
     }
 }

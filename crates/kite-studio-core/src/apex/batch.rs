@@ -12,7 +12,7 @@ use kite_proto::{
     AffinityConfig, AffinityMode, AffinityMsaMode, ApexBinaryTier, ApexPipeline,
     BatchDockingReport, BatchDockingSpec, BatchItemStatus, BatchJobStatus, BatchLigandResult,
     BatchProgressEvent, BatchRescoreTopRequest, ComputeDevice, DockingJobResult, DockingJobSpec,
-    GridBox, KiteProfile, LigandLibraryItem, MultiProteinBatchProgressEvent,
+    GridBox, KiteProfile, LigandCoordinateMode, LigandLibraryItem, MultiProteinBatchProgressEvent,
     MultiProteinBatchReport, MultiProteinBatchSpec, MultiProteinMatrixCell,
     MultiProteinMatrixRow, MultiProteinTargetReport, MultiProteinTargetSpec, PocketFormat,
     PoseOrigin, PrepConfig,
@@ -36,10 +36,11 @@ use crate::apex::prep::{
 };
 use crate::apex::validate_docking_spec;
 use crate::apex::writers::{
-    stage_msa_inputs, write_auto_receptor_pdbqt, write_filtered_receptor_pdb,
-    write_ligand_kekule_sdf, write_multi_pose_kekule_sdf, write_pocket_file, TempDirGuard,
+    stage_msa_inputs, working_dir_io_error, write_auto_receptor_pdbqt, write_filtered_receptor_pdb,
+    write_ligand_kekule_sdf, write_ligand_kekule_sdf_with_meta, write_multi_pose_kekule_sdf,
+    write_pocket_file, SdfWriteMeta, TempDirGuard,
 };
-use crate::formats::aux_metals_to_parsed_atoms;
+use crate::formats::{aux_metals_to_parsed_atoms, detect_stereo_defining_explicit_h, StereoDefiningHWarning};
 use crate::registry::StoredLigand;
 use crate::runtime::process::{acquire_gpu_permit, kill_and_reap_child, JobObjectGuard};
 use crate::{fnv1a32, validate_complex_id, CoreError, ParsedAtom, StudioCore};
@@ -389,6 +390,12 @@ impl BatchRuntimeState {
         if let Ok(mut art_guard) = self.stage_a_artifacts.write() {
             art_guard.clear();
         }
+        if let Ok(mut mat_guard) = self.matrix_reports.write() {
+            mat_guard.clear();
+        }
+        if let Ok(mut mat_order) = self.matrix_order.lock() {
+            mat_order.clear();
+        }
         if let Ok(mut order) = self.report_order.lock() {
             order.clear();
             for rep in incoming.into_iter().take(MAX_STORED_BATCH_REPORTS) {
@@ -498,6 +505,164 @@ fn allocate_batch_case_id(
         cand = format!("{}_{}", &stem[..stem.len().min(40)], suffix);
         suffix += 1;
     }
+}
+
+/// Result of applying [`LigandCoordinateMode`] to a library ligand (`T-6b`).
+pub(crate) struct PreparedLigandPlacement {
+    pub(crate) atoms_centered: Vec<ParsedAtom>,
+    pub(crate) explicit_h_centered: Vec<[f64; 3]>,
+    pub(crate) exact_world_coords: Vec<[f64; 3]>,
+    pub(crate) translation_vector_angstrom: [f64; 3],
+    pub(crate) coordinate_frame: String,
+}
+
+/// Validates explicit-H handling and stereo-defining-H protection before invoking any docking worker (`T-4 / R-6`).
+pub(crate) fn validate_ligand_explicit_h_for_engine(
+    pipeline: ApexPipeline,
+    prep: &PrepConfig,
+    mol_name: &str,
+    explicit_h_count: usize,
+    stereo_warnings: &[StereoDefiningHWarning],
+) -> Result<(), CoreError> {
+    let is_external_apex = matches!(
+        pipeline,
+        ApexPipeline::Dock | ApexPipeline::DockNative | ApexPipeline::GninaOriginal
+    );
+    if is_external_apex && !prep.ligand.strip_explicit_h && explicit_h_count > 0 {
+        return Err(CoreError::InvalidDockingConfig {
+            field: "prep.ligand.strip_explicit_h".to_string(),
+            reason: format!(
+                "KITE Apex requires a heavy-atom SDF ligand and rejects explicit hydrogens ({explicit_h_count} explicit H present in {mol_name:?}). Enable 'Strip H' (or switch to AutoDock Vina, which retains polar H in PDBQT) to proceed."
+            ),
+        });
+    }
+    if prep.ligand.strip_explicit_h
+        && !stereo_warnings.is_empty()
+        && !prep.ligand.allow_lossy_stereo_h_strip
+    {
+        let affected_bonds: Vec<String> = stereo_warnings.iter().map(|w| w.bond_label.clone()).collect();
+        let details: Vec<String> = stereo_warnings.iter().map(|w| w.detail.clone()).collect();
+        let engine_note = if is_external_apex {
+            "KITE Apex requires a heavy-atom SDF and cannot accept explicit hydrogens."
+        } else {
+            "Disable 'Strip H' to preserve polar hydrogens in AutoDock Vina, or explicitly confirm lossy stereo H stripping."
+        };
+        return Err(CoreError::StereoDefiningHydrogenLoss {
+            ligand_name: mol_name.to_string(),
+            affected_bonds: affected_bonds.clone(),
+            message: format!(
+                "Blocked before docking {mol_name:?}: stripping explicit hydrogens removes stereo-defining H on [{}]. {} {engine_note} Cancel to preserve stereochemistry, or explicitly confirm 'Allow lossy stereo-H strip' to proceed (recorded in RunManifest).",
+                affected_bonds.join(", "),
+                details.join(" ")
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Positions a library ligand according to [`LigandCoordinateMode`] without silently mutating valid coordinates (`T-6b`).
+pub(crate) fn prepare_ligand_coordinates(
+    stored: &StoredLigand,
+    complex_centroid: [f64; 3],
+    grid_box: &GridBox,
+    mode: LigandCoordinateMode,
+) -> Result<PreparedLigandPlacement, String> {
+    if stored.parsed.atoms.is_empty() {
+        return Err("Ligand contains no heavy atoms".to_string());
+    }
+    let world_in: Vec<[f64; 3]> = if stored.parsed.raw_coords.len() == stored.parsed.atoms.len() {
+        stored.parsed.raw_coords.clone()
+    } else {
+        stored
+            .parsed
+            .atoms
+            .iter()
+            .map(|a| [f64::from(a.x), f64::from(a.y), f64::from(a.z)])
+            .collect()
+    };
+    if !world_in.iter().all(|p| p.iter().all(|v| v.is_finite())) {
+        return Err("Ligand contains non-finite 3D coordinates".to_string());
+    }
+
+    let n = world_in.len() as f64;
+    let mut sum = [0.0_f64; 3];
+    for p in &world_in {
+        sum[0] += p[0];
+        sum[1] += p[1];
+        sum[2] += p[2];
+    }
+    let centroid_world = [sum[0] / n, sum[1] / n, sum[2] / n];
+    let box_center = [
+        f64::from(grid_box.center[0]),
+        f64::from(grid_box.center[1]),
+        f64::from(grid_box.center[2]),
+    ];
+    let box_half = [
+        0.5 * f64::from(grid_box.size[0]),
+        0.5 * f64::from(grid_box.size[1]),
+        0.5 * f64::from(grid_box.size[2]),
+    ];
+
+    let should_shift = match mode {
+        LigandCoordinateMode::PreserveOriginal => false,
+        LigandCoordinateMode::CenterInGridBox => true,
+        LigandCoordinateMode::AutoCenterIfOutsideBox => {
+            (centroid_world[0] - box_center[0]).abs() > box_half[0]
+                || (centroid_world[1] - box_center[1]).abs() > box_half[1]
+                || (centroid_world[2] - box_center[2]).abs() > box_half[2]
+        }
+    };
+
+    let shift = if should_shift {
+        [
+            box_center[0] - centroid_world[0],
+            box_center[1] - centroid_world[1],
+            box_center[2] - centroid_world[2],
+        ]
+    } else {
+        [0.0, 0.0, 0.0]
+    };
+    let coordinate_frame = if should_shift {
+        "grid_box_centered".to_string()
+    } else {
+        "original_input".to_string()
+    };
+
+    let mut exact_world_coords = Vec::with_capacity(world_in.len());
+    let mut atoms_centered = Vec::with_capacity(world_in.len());
+    for (idx, atom) in stored.parsed.atoms.iter().enumerate() {
+        let wx = world_in[idx][0] + shift[0];
+        let wy = world_in[idx][1] + shift[1];
+        let wz = world_in[idx][2] + shift[2];
+        exact_world_coords.push([wx, wy, wz]);
+        let mut cloned = atom.clone();
+        cloned.x = (wx - complex_centroid[0]) as f32;
+        cloned.y = (wy - complex_centroid[1]) as f32;
+        cloned.z = (wz - complex_centroid[2]) as f32;
+        atoms_centered.push(cloned);
+    }
+
+    let explicit_h_centered = stored
+        .parsed
+        .explicit_h
+        .iter()
+        .filter(|coords| coords.iter().all(|v| v.is_finite()))
+        .map(|&[hx, hy, hz]| {
+            [
+                hx + shift[0] - complex_centroid[0],
+                hy + shift[1] - complex_centroid[1],
+                hz + shift[2] - complex_centroid[2],
+            ]
+        })
+        .collect();
+
+    Ok(PreparedLigandPlacement {
+        atoms_centered,
+        explicit_h_centered,
+        exact_world_coords,
+        translation_vector_angstrom: shift,
+        coordinate_frame,
+    })
 }
 
 pub(crate) fn shift_ligand_to_box_center(
@@ -747,10 +912,11 @@ impl Drop for IdempotencyReserveGuard<'_> {
 
 fn finalize_stage_a_with_optional_stage_b<F>(
     core: &StudioCore,
+    session: &crate::ProjectSessionToken,
     mut stage_a_report: BatchDockingReport,
     spec: &BatchDockingSpec,
     mut on_progress: F,
-) -> BatchDockingReport
+) -> Result<BatchDockingReport, CoreError>
 where
     F: FnMut(BatchProgressEvent) + Send,
 {
@@ -760,8 +926,9 @@ where
             let top_n = aff_cfg
                 .top_n_ligands
                 .unwrap_or_else(|| (stage_a_report.completed_ligands.max(1)) as u32);
-            match run_batch_rescore_top_with_prep(
+            match run_batch_rescore_top_with_prep_for_session(
                 core,
+                session,
                 BatchRescoreTopRequest {
                     batch_id: stage_a_report.batch_id.clone(),
                     top_n_ligands: top_n,
@@ -771,15 +938,16 @@ where
                 &spec.prep,
                 &mut on_progress,
             ) {
-                Ok(rescored) => return rescored,
+                Ok(rescored) => return Ok(rescored),
+                Err(err @ CoreError::StaleProjectSession { .. }) => return Err(err),
                 Err(err) => {
                     stage_a_report.boltz2_error = Some(err.to_string());
-                    core.batch_state().store_report(stage_a_report.clone());
+                    core.store_batch_report_for_session(session, stage_a_report.clone())?;
                 }
             }
         }
     }
-    stage_a_report
+    Ok(stage_a_report)
 }
 
 /// Determines whether a batch job must execute per-ligand `kite` CLI invocations instead of
@@ -865,11 +1033,25 @@ pub(crate) fn build_per_case_batch_cli_args(
 pub fn run_batch_docking_impl<F>(
     core: &StudioCore,
     spec: BatchDockingSpec,
+    on_progress: F,
+) -> Result<BatchDockingReport, CoreError>
+where
+    F: FnMut(BatchProgressEvent) + Send,
+{
+    let session = core.capture_project_session();
+    run_batch_docking_for_session_impl(core, spec, &session, on_progress)
+}
+
+pub(crate) fn run_batch_docking_for_session_impl<F>(
+    core: &StudioCore,
+    spec: BatchDockingSpec,
+    session: &crate::ProjectSessionToken,
     mut on_progress: F,
 ) -> Result<BatchDockingReport, CoreError>
 where
     F: FnMut(BatchProgressEvent) + Send,
 {
+    core.ensure_project_session_current(session, "run_batch_docking")?;
     let batch_start = Instant::now();
     validate_complex_id(&spec.complex_id)?;
     let bundle = core.load_receptor_bundle(&spec.complex_id)?;
@@ -981,6 +1163,7 @@ where
         let stage_a_report = crate::apex::vina::run_vina_batch_docking(
             crate::apex::vina::VinaBatchRunInput {
                 core,
+                session,
                 bundle: &bundle,
                 snapshot: &snapshot,
                 metals: &metals,
@@ -993,12 +1176,13 @@ where
             &mut on_progress,
         )?;
         idem_guard.committed = true;
-        return Ok(finalize_stage_a_with_optional_stage_b(
+        return finalize_stage_a_with_optional_stage_b(
             core,
+            session,
             stage_a_report,
             &spec,
             on_progress,
-        ));
+        );
     }
 
     let cli_mode = match spec.pipeline {
@@ -1080,12 +1264,6 @@ where
         .unwrap_or("box.json")
         .to_string();
 
-    let target_box_center = [
-        f64::from(spec.grid_box.center[0]) - bundle.complex.centroid[0],
-        f64::from(spec.grid_box.center[1]) - bundle.complex.centroid[1],
-        f64::from(spec.grid_box.center[2]) - bundle.complex.centroid[2],
-    ];
-
     let total_ligands = stored_ligands.len();
     let mut pre_failed: BTreeMap<usize, BatchLigandResult> = BTreeMap::new();
     let mut prepared_cases: Vec<(usize, PreparedCase<'_>)> = Vec::new();
@@ -1105,7 +1283,31 @@ where
 
     for (orig_idx, stored_lig) in stored_ligands.iter().enumerate() {
         let lig_t0 = Instant::now();
-        match shift_ligand_to_box_center(stored_lig, target_box_center) {
+        let stereo_warnings = detect_stereo_defining_explicit_h(&stored_lig.parsed);
+        if let Err(err) = validate_ligand_explicit_h_for_engine(
+            spec.pipeline,
+            &spec.prep,
+            &stored_lig.item.name,
+            stored_lig.parsed.explicit_h.len(),
+            &stereo_warnings,
+        ) {
+            pre_failed.insert(
+                orig_idx,
+                failed_item_result(
+                    stored_lig,
+                    lig_t0.elapsed().as_millis() as u64,
+                    err.to_string(),
+                    None,
+                ),
+            );
+            continue;
+        }
+        match prepare_ligand_coordinates(
+            stored_lig,
+            bundle.complex.centroid,
+            &spec.grid_box,
+            spec.prep.ligand.coordinate_mode,
+        ) {
             Err(err_msg) => {
                 pre_failed.insert(
                     orig_idx,
@@ -1117,12 +1319,12 @@ where
                     ),
                 );
             }
-            Ok((shifted_atoms, shifted_h)) => {
+            Ok(placed) => {
                 let lig_inputs = prepare_batch_ligand_inputs_from_snapshot(
                     &snapshot,
-                    &shifted_atoms,
+                    &placed.atoms_centered,
                     Some(&stored_lig.parsed.bonds),
-                    &shifted_h,
+                    &placed.explicit_h_centered,
                     &spec.prep,
                 );
                 let case_id = allocate_batch_case_id(
@@ -1133,14 +1335,14 @@ where
                 let lig_filename = format!("{case_id}.sdf");
                 let lig_path = temp_guard.path.join(&lig_filename);
                 let mut lig_complex = bundle.complex.clone();
-                lig_complex.ligand_atoms = shifted_atoms;
+                lig_complex.ligand_atoms = placed.atoms_centered;
                 lig_complex.summary.ligand_atom_count = lig_complex.ligand_atoms.len();
                 lig_complex.summary.ligand_res = stored_lig.item.name.clone();
 
                 let explicit_orders = (!stored_lig.parsed.bond_orders.is_empty())
                     .then_some(stored_lig.parsed.bond_orders.as_slice());
 
-                write_ligand_kekule_sdf(
+                write_ligand_kekule_sdf_with_meta(
                     &lig_path,
                     &stored_lig.item.name,
                     &lig_complex.ligand_atoms,
@@ -1148,6 +1350,17 @@ where
                     explicit_orders,
                     bundle.complex.centroid,
                     None,
+                    SdfWriteMeta {
+                        bond_stereos: (!stored_lig.parsed.bond_stereos.is_empty())
+                            .then_some(stored_lig.parsed.bond_stereos.as_slice()),
+                        formal_charges: (!stored_lig.parsed.formal_charges.is_empty())
+                            .then_some(stored_lig.parsed.formal_charges.as_slice()),
+                        atom_parities: (!stored_lig.parsed.atom_parities.is_empty())
+                            .then_some(stored_lig.parsed.atom_parities.as_slice()),
+                        raw_coords_exact: Some(&placed.exact_world_coords),
+                        source_dim_code: (!stored_lig.parsed.source_dim_code.is_empty())
+                            .then_some(stored_lig.parsed.source_dim_code.as_str()),
+                    },
                 )?;
 
                 entry_metas.push(CaseEntryMeta {
@@ -1174,9 +1387,8 @@ where
     // Consume entry_metas safely into prepared_cases after writing manifest.json.
     let manifest_path = temp_guard.path.join("manifest.json");
     let manifest_json = serde_json::to_string_pretty(&manifest_rows)?;
-    fs::write(&manifest_path, manifest_json).map_err(|source| CoreError::Io {
-        path: manifest_path.display().to_string(),
-        source,
+    fs::write(&manifest_path, manifest_json).map_err(|source| {
+        working_dir_io_error("Write batch manifest.json", &manifest_path, source)
     })?;
 
     for meta in entry_metas {
@@ -1216,10 +1428,8 @@ where
 
     let use_per_case_runner = should_use_per_case_batch_runner(&spec);
     if !prepared_cases.is_empty() && use_per_case_runner {
-        fs::create_dir_all(&out_dir).map_err(|source| CoreError::Io {
-            path: out_dir.display().to_string(),
-            source,
-        })?;
+        fs::create_dir_all(&out_dir)
+            .map_err(|source| working_dir_io_error("Create batch output directory", &out_dir, source))?;
         let deadline = Instant::now() + Duration::from_secs(spec.execution.timeout_secs.max(1));
         for (idx, (orig_idx, case)) in prepared_cases.iter().enumerate() {
             if cancel_flag.load(Ordering::Relaxed) || Instant::now() >= deadline {
@@ -1720,19 +1930,21 @@ where
         ..Default::default()
     };
 
+    core.ensure_project_session_current(session, "run_batch_docking")?;
     core.batch_state()
         .store_stage_a_artifacts(&batch_id, stage_a_artifacts_by_ligand);
-    core.batch_state().store_report(report.clone());
+    core.store_batch_report_for_session(session, report.clone())?;
     idem_guard.committed = true;
 
     if spec.affinity.as_ref().is_some_and(|a| a.enabled) && !was_cancelled && completed_ligands > 0
     {
-        return Ok(finalize_stage_a_with_optional_stage_b(
+        return finalize_stage_a_with_optional_stage_b(
             core,
+            session,
             report,
             &spec,
             on_progress,
-        ));
+        );
     }
 
     on_progress(BatchProgressEvent {
@@ -1776,6 +1988,7 @@ fn validate_affinity_config(cfg: &AffinityConfig) -> Result<(), CoreError> {
 }
 
 /// Executes Stage B warm-GPU Boltz-2 Affinity rescoring across the Top-N hits of a stored batch report.
+#[allow(dead_code)]
 pub(crate) fn run_batch_rescore_top_impl<F>(
     core: &StudioCore,
     req: BatchRescoreTopRequest,
@@ -1784,15 +1997,30 @@ pub(crate) fn run_batch_rescore_top_impl<F>(
 where
     F: FnMut(BatchProgressEvent) + Send,
 {
+    let session = core.capture_project_session();
+    run_batch_rescore_top_for_session_impl(core, req, &session, on_progress)
+}
+
+pub(crate) fn run_batch_rescore_top_for_session_impl<F>(
+    core: &StudioCore,
+    req: BatchRescoreTopRequest,
+    session: &crate::ProjectSessionToken,
+    on_progress: F,
+) -> Result<BatchDockingReport, CoreError>
+where
+    F: FnMut(BatchProgressEvent) + Send,
+{
+    core.ensure_project_session_current(session, "run_batch_rescore_top")?;
     let prep = core
         .get_batch_report(&req.batch_id)
         .map(|r| r.prep)
         .unwrap_or_default();
-    run_batch_rescore_top_with_prep(core, req, &prep, on_progress)
+    run_batch_rescore_top_with_prep_for_session(core, session, req, &prep, on_progress)
 }
 
-pub(crate) fn run_batch_rescore_top_with_prep<F>(
+pub(crate) fn run_batch_rescore_top_with_prep_for_session<F>(
     core: &StudioCore,
+    session: &crate::ProjectSessionToken,
     req: BatchRescoreTopRequest,
     prep: &PrepConfig,
     mut on_progress: F,
@@ -1800,6 +2028,7 @@ pub(crate) fn run_batch_rescore_top_with_prep<F>(
 where
     F: FnMut(BatchProgressEvent) + Send,
 {
+    core.ensure_project_session_current(session, "run_batch_rescore_top")?;
     validate_affinity_config(&req.affinity)?;
     let mut report = core.get_batch_report(&req.batch_id)?;
     let top_n = req.top_n_ligands.max(1) as usize;
@@ -1927,10 +2156,8 @@ where
         let row = &report.results[result_idx];
         let case_id = allocate_batch_case_id(&row.ligand_id, order, &mut used_case_ids);
         let case_dir = temp_guard.path.join(&case_id);
-        fs::create_dir_all(&case_dir).map_err(|source| CoreError::Io {
-            path: case_dir.display().to_string(),
-            source,
-        })?;
+        fs::create_dir_all(&case_dir)
+            .map_err(|source| working_dir_io_error("Create batch rescore case directory", &case_dir, source))?;
 
         let (ref_atoms, explicit_orders, lig_inputs) =
             if let Some(stored) = registry_snapshot.get(&row.ligand_id) {
@@ -1992,10 +2219,8 @@ where
             .and_then(|a| a.hybrid_candidates_sdf.as_deref())
         {
             let hyb_path = case_dir.join("hybrid_candidates.sdf");
-            fs::write(&hyb_path, hyb_sdf).map_err(|source| CoreError::Io {
-                path: hyb_path.display().to_string(),
-                source,
-            })?;
+            fs::write(&hyb_path, hyb_sdf)
+                .map_err(|source| working_dir_io_error("Write staged hybrid_candidates.sdf", &hyb_path, source))?;
         }
 
         let ranked_poses_json: Vec<serde_json::Value> = row
@@ -2141,10 +2366,7 @@ where
                 })
                 .collect();
             fs::write(&manifest_path, serde_json::to_string_pretty(&items)?).map_err(|source| {
-                CoreError::Io {
-                    path: manifest_path.display().to_string(),
-                    source,
-                }
+                working_dir_io_error("Write score-batch manifest", &manifest_path, source)
             })?;
             args.push("score-batch".to_string());
             super::commands::rescore::append_affinity_msa_and_featurizer_flags(
@@ -2179,10 +2401,7 @@ where
                 })
                 .collect();
             fs::write(&manifest_path, serde_json::to_string_pretty(&items)?).map_err(|source| {
-                CoreError::Io {
-                    path: manifest_path.display().to_string(),
-                    source,
-                }
+                working_dir_io_error("Write rescore-batch manifest", &manifest_path, source)
             })?;
             args.push("rescore-batch".to_string());
             args.push("--affinity-mode".to_string());
@@ -2451,7 +2670,7 @@ where
         .elapsed_ms
         .saturating_add(stage_start.elapsed().as_millis() as u64);
 
-    core.batch_state().store_report(report.clone());
+    core.store_batch_report_for_session(session, report.clone())?;
     on_progress(BatchProgressEvent {
         batch_id: report.batch_id.clone(),
         status: report.status,
@@ -2720,14 +2939,29 @@ pub(crate) fn build_selectivity_matrix_rows(
 
 /// Executes multi-protein (`M × N`) selectivity matrix docking where each target protein is docked
 /// inside its own resolved binding pocket (`custom`, crystal `auto`, or `blind`).
+#[allow(dead_code)]
 pub(crate) fn run_multi_protein_batch_docking_impl<F>(
     core: &StudioCore,
     spec: MultiProteinBatchSpec,
+    on_progress: F,
+) -> Result<MultiProteinBatchReport, CoreError>
+where
+    F: FnMut(MultiProteinBatchProgressEvent) + Send,
+{
+    let session = core.capture_project_session();
+    run_multi_protein_batch_docking_for_session_impl(core, spec, &session, on_progress)
+}
+
+pub(crate) fn run_multi_protein_batch_docking_for_session_impl<F>(
+    core: &StudioCore,
+    spec: MultiProteinBatchSpec,
+    session: &crate::ProjectSessionToken,
     mut on_progress: F,
 ) -> Result<MultiProteinBatchReport, CoreError>
 where
     F: FnMut(MultiProteinBatchProgressEvent) + Send,
 {
+    core.ensure_project_session_current(session, "run_multi_protein_batch_docking")?;
     // When a declarative CampaignSpec is attached, run the single canonical resolver first so
     // dry-run preflight and actual execution are guaranteed 100% identical.
     let mut campaign_sha256: Option<String> = None;
@@ -2899,7 +3133,7 @@ where
         let target_cid_ref = target.complex_id.as_str();
         let prior_completed = completed_pairs_acc;
         let prior_failed = failed_pairs_acc;
-        let inner_res = run_batch_docking_impl(core, inner_spec, |ev| {
+        let inner_res = run_batch_docking_for_session_impl(core, inner_spec, session, |ev| {
             batch_state_ref.set_matrix_active_inner(matrix_id_ref, Some(ev.batch_id.clone()));
             if cancel_flag.load(Ordering::Relaxed) {
                 batch_state_ref.request_cancel(Some(&ev.batch_id));
@@ -3010,7 +3244,7 @@ where
         campaign_snapshot,
     };
 
-    core.batch_state.store_matrix_report(report.clone());
+    core.store_matrix_report_for_session(session, report.clone())?;
     on_progress(MultiProteinBatchProgressEvent {
         matrix_id,
         status,
@@ -3086,10 +3320,18 @@ mod tests {
                     z: -50.0,
                     elem: "C".to_string(),
                     is_hetatm: true,
+                    b_factor: None,
                 }],
                 bonds: Vec::new(),
                 bond_orders: Vec::new(),
+                bond_stereos: Vec::new(),
+                formal_charges: Vec::new(),
+                atom_parities: Vec::new(),
                 explicit_h: Vec::new(),
+                explicit_h_bonds: Vec::new(),
+                raw_coords: vec![[100.0, 200.0, -50.0]],
+                source_dim_code: String::new(),
+                raw_source_text: String::new(),
                 total_atom_count: 1,
                 rotatable_bonds: 0,
                 molecular_weight: 12.0,
@@ -3554,5 +3796,97 @@ END\n";
         assert_eq!(l3_row.selectivity_delta_kcal, None);
         assert_eq!(l3_row.cells[0].status, BatchItemStatus::Skipped);
         assert_eq!(l3_row.cells[1].status, BatchItemStatus::Completed);
+    }
+
+    #[test]
+    fn t6b_prepare_ligand_coordinates_respects_preserve_center_and_auto_modes() {
+        let sdf = "\
+SHIFT_TEST
+     RDKit          3D
+
+  2  1  0  0  0  0  0  0  0  0999 V2000
+   -1.0000   -2.0000    3.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.0000    0.0000    1.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  2  0  0  0  0
+M  END
+$$$$
+";
+        let (ligs, _) = crate::formats::sdf::parse_sdf_library("shift.sdf", sdf).unwrap();
+        let parsed = ligs.into_iter().next().unwrap();
+        let stored = StoredLigand {
+            item: LigandLibraryItem {
+                ligand_id: "shift".to_string(),
+                name: parsed.name.clone(),
+                source_file: "shift.sdf".to_string(),
+                format: kite_proto::LigandFormat::Sdf,
+                heavy_atom_count: parsed.atoms.len(),
+                total_atom_count: parsed.total_atom_count,
+                rotatable_bonds: 0,
+                molecular_weight: parsed.molecular_weight,
+                formula: parsed.formula.clone(),
+                has_3d_coords: true,
+                fnv1a_hex: parsed.fnv1a_hex.clone(),
+                properties: BTreeMap::new(),
+                atoms: Vec::new(),
+                bonds: Vec::new(),
+            },
+            parsed,
+        };
+        let box_far = GridBox {
+            center: [13.0, 16.0, -10.0],
+            size: [20.0, 20.0, 20.0],
+            padding_angstrom: 4.0,
+        };
+        let box_near = GridBox {
+            center: [0.0, -1.0, 2.0],
+            size: [20.0, 20.0, 20.0],
+            padding_angstrom: 4.0,
+        };
+
+        // 1. PreserveOriginal (default): zero shift, exact world coords
+        let p_orig = prepare_ligand_coordinates(
+            &stored,
+            [0.0, 0.0, 0.0],
+            &box_far,
+            LigandCoordinateMode::PreserveOriginal,
+        )
+        .unwrap();
+        assert_eq!(p_orig.translation_vector_angstrom, [0.0, 0.0, 0.0]);
+        assert_eq!(p_orig.coordinate_frame, "original_input");
+        assert!((p_orig.exact_world_coords[0][0] - (-1.0)).abs() < 1e-9);
+        assert!((p_orig.exact_world_coords[1][2] - 1.0).abs() < 1e-9);
+
+        // 2. CenterInGridBox: shifts centroid (0, -1, 2) -> (13, 16, -10), shift = (+13, +17, -12)
+        let p_ctr = prepare_ligand_coordinates(
+            &stored,
+            [0.0, 0.0, 0.0],
+            &box_far,
+            LigandCoordinateMode::CenterInGridBox,
+        )
+        .unwrap();
+        assert_eq!(p_ctr.coordinate_frame, "grid_box_centered");
+        assert!((p_ctr.translation_vector_angstrom[0] - 13.0).abs() < 1e-9);
+        assert!((p_ctr.translation_vector_angstrom[1] - 17.0).abs() < 1e-9);
+        assert!((p_ctr.translation_vector_angstrom[2] - (-12.0)).abs() < 1e-9);
+        assert!((p_ctr.exact_world_coords[0][0] - 12.0).abs() < 1e-9);
+
+        // 3. AutoCenterIfOutsideBox: shifts when outside box_far, preserves when inside box_near
+        let p_auto_out = prepare_ligand_coordinates(
+            &stored,
+            [0.0, 0.0, 0.0],
+            &box_far,
+            LigandCoordinateMode::AutoCenterIfOutsideBox,
+        )
+        .unwrap();
+        assert_eq!(p_auto_out.coordinate_frame, "grid_box_centered");
+        let p_auto_in = prepare_ligand_coordinates(
+            &stored,
+            [0.0, 0.0, 0.0],
+            &box_near,
+            LigandCoordinateMode::AutoCenterIfOutsideBox,
+        )
+        .unwrap();
+        assert_eq!(p_auto_in.coordinate_frame, "original_input");
+        assert_eq!(p_auto_in.translation_vector_angstrom, [0.0, 0.0, 0.0]);
     }
 }

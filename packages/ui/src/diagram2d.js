@@ -254,7 +254,7 @@ function cpkGradientId(prefix, elem) {
   if (e === 'N') return `${prefix}-cn`;
   if (e === 'S' || e === 'P') return `${prefix}-cs`;
   if (e === 'F' || e === 'CL' || e === 'BR' || e === 'I') return `${prefix}-ch`;
-  if (e === 'ZN' || e === 'MG' || e === 'FE' || e === 'MN' || e === 'CA' || e === 'CU') {
+  if (e === 'ZN' || e === 'MG' || e === 'FE' || e === 'MN' || e === 'CA' || e === 'CU' || e === 'CO' || e === 'NI' || e === 'CD') {
     return `${prefix}-cm`;
   }
   return `${prefix}-so`;
@@ -266,7 +266,7 @@ function cpkFlatColor(theme, elem) {
   if (e === 'N') return theme.cpkN[2];
   if (e === 'S' || e === 'P') return theme.cpkS[2];
   if (e === 'F' || e === 'CL' || e === 'BR' || e === 'I') return theme.cpkHal[2];
-  if (e === 'ZN' || e === 'MG' || e === 'FE' || e === 'MN' || e === 'CA' || e === 'CU') {
+  if (e === 'ZN' || e === 'MG' || e === 'FE' || e === 'MN' || e === 'CA' || e === 'CU' || e === 'CO' || e === 'NI' || e === 'CD') {
     return theme.cpkM[2];
   }
   return theme.sc;

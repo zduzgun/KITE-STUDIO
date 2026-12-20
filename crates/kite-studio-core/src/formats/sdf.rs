@@ -7,7 +7,7 @@ use kite_proto::LigandFormat;
 
 use super::{
     compute_formula_and_mw, fnv1a_hex_bytes, has_non_planar_3d_coords, normalize_element_symbol,
-    sanitize_identifier, ParsedLigand,
+    sanitize_identifier, ExplicitHBond, ParsedLigand,
 };
 use crate::{CanonicalAtomId, CoreError, ParsedAtom};
 
@@ -16,6 +16,20 @@ struct RawSdfAtom {
     y: f64,
     z: f64,
     elem: String,
+    formal_charge: i8,
+    parity: u8,
+}
+
+fn decode_v2000_atom_charge(code: u8) -> i8 {
+    match code {
+        1 => 3,
+        2 => 2,
+        3 => 1,
+        5 => -1,
+        6 => -2,
+        7 => -3,
+        _ => 0,
+    }
 }
 
 fn parse_v2000_counts(line: &str) -> Result<(usize, usize), String> {
@@ -59,11 +73,21 @@ fn parse_v2000_atom_line(line: &str, idx: usize) -> Result<RawSdfAtom, String> {
                 if !x.is_finite() || !y.is_finite() || !z.is_finite() {
                     return Err(format!("non-finite coordinates at V2000 atom {}", idx + 1));
                 }
+                let chg_code = line
+                    .get(36..39)
+                    .and_then(|s| s.trim().parse::<u8>().ok())
+                    .unwrap_or(0);
+                let parity = line
+                    .get(39..42)
+                    .and_then(|s| s.trim().parse::<u8>().ok())
+                    .unwrap_or(0);
                 return Ok(RawSdfAtom {
                     x,
                     y,
                     z,
                     elem: normalize_element_symbol(raw_elem),
+                    formal_charge: decode_v2000_atom_charge(chg_code),
+                    parity,
                 });
             }
         }
@@ -89,15 +113,29 @@ fn parse_v2000_atom_line(line: &str, idx: usize) -> Result<RawSdfAtom, String> {
     if raw_elem.is_empty() {
         return Err(format!("missing element symbol at V2000 atom {}", idx + 1));
     }
+    let chg_code = parts
+        .get(5)
+        .and_then(|s| s.parse::<u8>().ok())
+        .unwrap_or(0);
+    let parity = parts
+        .get(6)
+        .and_then(|s| s.parse::<u8>().ok())
+        .unwrap_or(0);
     Ok(RawSdfAtom {
         x,
         y,
         z,
         elem: normalize_element_symbol(raw_elem),
+        formal_charge: decode_v2000_atom_charge(chg_code),
+        parity,
     })
 }
 
-fn parse_v2000_bond_line(line: &str, atom_count: usize, idx: usize) -> Result<(usize, usize, u8), String> {
+fn parse_v2000_bond_line(
+    line: &str,
+    atom_count: usize,
+    idx: usize,
+) -> Result<(usize, usize, u8, u8), String> {
     let parsed = if let (Some(s1), Some(s2)) = (line.get(0..3), line.get(3..6)) {
         match (s1.trim().parse::<usize>(), s2.trim().parse::<usize>()) {
             (Ok(a1), Ok(a2)) => Some((
@@ -106,6 +144,9 @@ fn parse_v2000_bond_line(line: &str, atom_count: usize, idx: usize) -> Result<(u
                 line.get(6..9)
                     .and_then(|s| s.trim().parse::<u8>().ok())
                     .unwrap_or(1),
+                line.get(9..12)
+                    .and_then(|s| s.trim().parse::<u8>().ok())
+                    .unwrap_or(0),
             )),
             _ => None,
         }
@@ -113,8 +154,8 @@ fn parse_v2000_bond_line(line: &str, atom_count: usize, idx: usize) -> Result<(u
         None
     };
 
-    let (a1, a2, order) = if let Some(triple) = parsed {
-        triple
+    let (a1, a2, order, stereo) = if let Some(quad) = parsed {
+        quad
     } else {
         let mut parts = line.split_whitespace();
         let a1 = parts
@@ -129,7 +170,11 @@ fn parse_v2000_bond_line(line: &str, atom_count: usize, idx: usize) -> Result<(u
             .next()
             .and_then(|s| s.parse::<u8>().ok())
             .unwrap_or(1);
-        (a1, a2, order)
+        let stereo = parts
+            .next()
+            .and_then(|s| s.parse::<u8>().ok())
+            .unwrap_or(0);
+        (a1, a2, order, stereo)
     };
 
     if a1 == 0 || a1 > atom_count || a2 == 0 || a2 > atom_count {
@@ -142,10 +187,14 @@ fn parse_v2000_bond_line(line: &str, atom_count: usize, idx: usize) -> Result<(u
         1..=4 => order,
         _ => 1,
     };
-    Ok((a1 - 1, a2 - 1, clean_order))
+    let clean_stereo = match stereo {
+        0 | 1 | 3 | 4 | 6 => stereo,
+        _ => 0,
+    };
+    Ok((a1 - 1, a2 - 1, clean_order, clean_stereo))
 }
 
-type ParsedSdfBlock = (Vec<RawSdfAtom>, Vec<(usize, usize, u8)>, usize);
+type ParsedSdfBlock = (Vec<RawSdfAtom>, Vec<(usize, usize, u8, u8)>, usize);
 
 fn parse_v2000_block(lines: &[&str]) -> Result<ParsedSdfBlock, String> {
     let (atom_count, bond_count) = parse_v2000_counts(lines[3])?;
@@ -170,11 +219,35 @@ fn parse_v2000_block(lines: &[&str]) -> Result<ParsedSdfBlock, String> {
         raw_bonds.push(parse_v2000_bond_line(lines[4 + atom_count + i], atom_count, i)?);
     }
 
+    let mut seen_m_chg = false;
     let mut prop_start = needed;
     while prop_start < lines.len() {
         let t = lines[prop_start].trim_start();
         if t.starts_with('>') {
             break;
+        }
+        if let Some(rest) = t.strip_prefix("M  CHG") {
+            if !seen_m_chg {
+                seen_m_chg = true;
+                for a in &mut raw_atoms {
+                    a.formal_charge = 0;
+                }
+            }
+            let nums: Vec<i32> = rest
+                .split_whitespace()
+                .filter_map(|tok| tok.parse::<i32>().ok())
+                .collect();
+            if let Some(&count) = nums.first() {
+                let pairs = count.max(0) as usize;
+                for k in 0..pairs {
+                    if let (Some(&atom_idx_1), Some(&chg_val)) = (nums.get(1 + k * 2), nums.get(2 + k * 2)) {
+                        if atom_idx_1 >= 1 && (atom_idx_1 as usize) <= raw_atoms.len() {
+                            raw_atoms[(atom_idx_1 - 1) as usize].formal_charge =
+                                chg_val.clamp(-15, 15) as i8;
+                        }
+                    }
+                }
+            }
         }
         if t.starts_with("M  END") {
             prop_start += 1;
@@ -219,7 +292,7 @@ fn parse_v3000_block(lines: &[&str]) -> Result<ParsedSdfBlock, String> {
     let mut in_bond = false;
     let mut raw_atoms: Vec<RawSdfAtom> = Vec::new();
     let mut id_to_orig: BTreeMap<i64, usize> = BTreeMap::new();
-    let mut raw_bonds: Vec<(usize, usize, u8)> = Vec::new();
+    let mut raw_bonds: Vec<(usize, usize, u8, u8)> = Vec::new();
 
     for stmt in &logical_lines {
         let s = stmt.trim();
@@ -273,11 +346,26 @@ fn parse_v3000_block(lines: &[&str]) -> Result<ParsedSdfBlock, String> {
             if id_to_orig.insert(atom_id, orig_idx).is_some() {
                 return Err(format!("duplicate V3000 atom ID {atom_id}"));
             }
+            let mut formal_charge: i8 = 0;
+            let mut parity: u8 = 0;
+            for tok in parts.iter().skip(5) {
+                if let Some(v) = tok.strip_prefix("CHG=") {
+                    if let Ok(c) = v.parse::<i32>() {
+                        formal_charge = c.clamp(-15, 15) as i8;
+                    }
+                } else if let Some(v) = tok.strip_prefix("CFG=") {
+                    if let Ok(p) = v.parse::<u8>() {
+                        parity = p;
+                    }
+                }
+            }
             raw_atoms.push(RawSdfAtom {
                 x,
                 y,
                 z,
                 elem: normalize_element_symbol(raw_elem),
+                formal_charge,
+                parity,
             });
         } else if in_bond {
             let parts: Vec<&str> = s.split_whitespace().collect();
@@ -301,7 +389,18 @@ fn parse_v3000_block(lines: &[&str]) -> Result<ParsedSdfBlock, String> {
             let Some(&v) = id_to_orig.get(&a2_id) else {
                 return Err(format!("V3000 bond references unknown atom ID {a2_id}"));
             };
-            raw_bonds.push((u, v, clean_order));
+            let mut stereo = 0u8;
+            for tok in parts.iter().skip(4) {
+                if let Some(cfg) = tok.strip_prefix("CFG=") {
+                    stereo = match cfg {
+                        "1" => 1,
+                        "2" => if clean_order == 2 { 3 } else { 4 },
+                        "3" => 6,
+                        _ => 0,
+                    };
+                }
+            }
+            raw_bonds.push((u, v, clean_order, stereo));
         }
     }
 
@@ -349,22 +448,31 @@ fn parse_sd_properties(lines: &[&str]) -> BTreeMap<String, String> {
     props
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_parsed_ligand_from_raw(
     name: String,
     format: LigandFormat,
     raw_atoms: Vec<RawSdfAtom>,
-    raw_bonds: Vec<(usize, usize, u8)>,
+    raw_bonds: Vec<(usize, usize, u8, u8)>,
     properties: BTreeMap<String, String>,
+    source_dim_code: String,
+    raw_source_text: String,
     fnv1a_hex: String,
 ) -> Result<ParsedLigand, String> {
     let mut orig_to_heavy: Vec<Option<usize>> = Vec::with_capacity(raw_atoms.len());
+    let mut orig_h_coords: BTreeMap<usize, [f64; 3]> = BTreeMap::new();
     let mut atoms: Vec<ParsedAtom> = Vec::new();
+    let mut raw_coords: Vec<[f64; 3]> = Vec::new();
+    let mut formal_charges: Vec<i8> = Vec::new();
+    let mut atom_parities: Vec<u8> = Vec::new();
     let mut explicit_h: Vec<[f64; 3]> = Vec::new();
     let mut elem_counters: BTreeMap<String, usize> = BTreeMap::new();
 
-    for raw in raw_atoms {
+    for (orig_idx, raw) in raw_atoms.into_iter().enumerate() {
         if raw.elem == "H" || raw.elem == "D" {
-            explicit_h.push([raw.x, raw.y, raw.z]);
+            let hc = [raw.x, raw.y, raw.z];
+            explicit_h.push(hc);
+            orig_h_coords.insert(orig_idx, hc);
             orig_to_heavy.push(None);
         } else {
             let count = elem_counters.entry(raw.elem.clone()).or_insert(0);
@@ -387,7 +495,11 @@ fn build_parsed_ligand_from_raw(
                 z: raw.z as f32,
                 elem: raw.elem,
                 is_hetatm: true,
+                b_factor: None,
             });
+            raw_coords.push([raw.x, raw.y, raw.z]);
+            formal_charges.push(raw.formal_charge);
+            atom_parities.push(raw.parity);
             orig_to_heavy.push(Some(heavy_idx));
         }
     }
@@ -396,30 +508,67 @@ fn build_parsed_ligand_from_raw(
         return Err("ligand contains no heavy atoms".to_string());
     }
 
-    let mut bond_map: BTreeMap<(usize, usize), u8> = BTreeMap::new();
-    for (a1, a2, ord) in raw_bonds {
-        if let (Some(u), Some(v)) = (
-            orig_to_heavy.get(a1).copied().flatten(),
-            orig_to_heavy.get(a2).copied().flatten(),
-        ) {
-            if u != v {
+    // Preserve bond order AND original (u, v) direction (critical for V2000 wedged/hashed stereo bonds!)
+    let mut seen_pair: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    let mut directed_bonds: Vec<(usize, usize)> = Vec::new();
+    let mut directed_orders: Vec<u8> = Vec::new();
+    let mut directed_stereos: Vec<u8> = Vec::new();
+    let mut explicit_h_bonds: Vec<ExplicitHBond> = Vec::new();
+
+    for (a1, a2, ord, stereo) in raw_bonds {
+        let h1 = orig_to_heavy.get(a1).copied().flatten();
+        let h2 = orig_to_heavy.get(a2).copied().flatten();
+        match (h1, h2) {
+            (Some(u), Some(v)) if u != v => {
                 let key = (u.min(v), u.max(v));
-                bond_map
-                    .entry(key)
-                    .and_modify(|prev| *prev = (*prev).max(ord))
-                    .or_insert(ord);
+                if let Some(&pos) = seen_pair.get(&key) {
+                    if ord > directed_orders[pos] {
+                        directed_orders[pos] = ord;
+                    }
+                    if stereo != 0 && directed_stereos[pos] == 0 {
+                        directed_bonds[pos] = (u, v);
+                        directed_stereos[pos] = stereo;
+                    }
+                } else {
+                    let pos = directed_bonds.len();
+                    seen_pair.insert(key, pos);
+                    directed_bonds.push((u, v));
+                    directed_orders.push(ord);
+                    directed_stereos.push(stereo);
+                }
             }
+            (Some(heavy_idx), None) => {
+                if let Some(&hc) = orig_h_coords.get(&a2) {
+                    explicit_h_bonds.push(ExplicitHBond {
+                        heavy_idx,
+                        h_coords: hc,
+                        bond_stereo: stereo,
+                        orig_h_index: a2,
+                    });
+                }
+            }
+            (None, Some(heavy_idx)) => {
+                if let Some(&hc) = orig_h_coords.get(&a1) {
+                    explicit_h_bonds.push(ExplicitHBond {
+                        heavy_idx,
+                        h_coords: hc,
+                        bond_stereo: stereo,
+                        orig_h_index: a1,
+                    });
+                }
+            }
+            _ => {}
         }
     }
 
-    let (bonds, raw_orders): (Vec<(usize, usize)>, Vec<u8>) = if bond_map.is_empty() && atoms.len() > 1
-    {
-        let inferred = crate::apex::prep::build_ligand_bonds(&atoms);
-        let len = inferred.len();
-        (inferred, vec![1u8; len])
-    } else {
-        bond_map.into_iter().unzip()
-    };
+    let (bonds, raw_orders, bond_stereos): (Vec<(usize, usize)>, Vec<u8>, Vec<u8>) =
+        if directed_bonds.is_empty() && atoms.len() > 1 {
+            let inferred = crate::apex::prep::build_ligand_bonds(&atoms);
+            let len = inferred.len();
+            (inferred, vec![1u8; len], vec![0u8; len])
+        } else {
+            (directed_bonds, directed_orders, directed_stereos)
+        };
     let bond_orders = super::kekulize_bond_orders(&atoms, &bonds, &raw_orders);
 
     let rotatable_bonds = crate::apex::prep::count_rotatable_bonds(&atoms, &bonds);
@@ -433,7 +582,14 @@ fn build_parsed_ligand_from_raw(
         atoms,
         bonds,
         bond_orders,
+        bond_stereos,
+        formal_charges,
+        atom_parities,
         explicit_h,
+        explicit_h_bonds,
+        raw_coords,
+        source_dim_code,
+        raw_source_text,
         total_atom_count,
         rotatable_bonds,
         molecular_weight,
@@ -463,6 +619,13 @@ fn parse_single_sdf_record(
         raw_name.to_string()
     };
 
+    let source_dim_code = lines
+        .get(1)
+        .and_then(|l| l.get(20..22))
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| s == "2D" || s == "3D")
+        .unwrap_or_default();
+
     let is_v3000 = lines[3].to_ascii_uppercase().contains("V3000");
     let (raw_atoms, raw_bonds, prop_start) = if is_v3000 {
         parse_v3000_block(lines)?
@@ -476,8 +639,9 @@ fn parse_single_sdf_record(
         BTreeMap::new()
     };
 
-    let record_text = lines.join("\n");
-    let fnv1a_hex = fnv1a_hex_bytes(record_text.as_bytes());
+    let mut record_text = lines.join("\n");
+    record_text.push_str("\n$$$$\n");
+    let fnv1a_hex = fnv1a_hex_bytes(lines.join("\n").as_bytes());
 
     build_parsed_ligand_from_raw(
         name,
@@ -485,6 +649,8 @@ fn parse_single_sdf_record(
         raw_atoms,
         raw_bonds,
         properties,
+        source_dim_code,
+        record_text,
         fnv1a_hex,
     )
 }

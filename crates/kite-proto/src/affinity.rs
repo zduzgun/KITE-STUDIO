@@ -680,12 +680,15 @@ pub struct ApexSupportReport {
 pub enum ExperimentalActivityUnit {
     #[default]
     Pk,
+    Pm,
     KiNm,
     KdNm,
     Ic50Nm,
     KiUm,
     KdUm,
     Ic50Um,
+    Mm,
+    Molar,
     DeltaGKcalMol,
 }
 
@@ -717,6 +720,13 @@ pub struct AffinityValidationRequest {
     pub active_cutoff_pk: f64,
     #[serde(default)]
     pub paired_common_only: bool,
+    /// Optional assay endpoint family filter (e.g. `ki`, `kd`, `ic50`, `ec50`, `ac50`, `gi50`, `deltag`, `pchembl`).
+    /// When `None` (default), heterogeneous endpoint families across SDF records are rejected unless `allow_mixed_endpoints` is explicitly set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_family: Option<String>,
+    /// Explicit user opt-in to merge heterogeneous experimental endpoint families (e.g. `pKi` + `IC50`) in one benchmark (`KS-40`).
+    #[serde(default)]
+    pub allow_mixed_endpoints: bool,
 }
 
 impl Default for AffinityValidationRequest {
@@ -730,6 +740,8 @@ impl Default for AffinityValidationRequest {
             default_unit: ExperimentalActivityUnit::Pk,
             active_cutoff_pk: default_active_cutoff_pk(),
             paired_common_only: false,
+            endpoint_family: None,
+            allow_mixed_endpoints: false,
         }
     }
 }
@@ -815,6 +827,8 @@ pub struct AffinityValidationPoint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_engine: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pose_format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub msa_source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub n_msa: Option<u32>,
@@ -837,6 +851,22 @@ pub struct AffinityValidationReport {
     pub duplicate_compound_ids: Vec<String>,
     #[serde(default)]
     pub common_n_matched: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_value_column: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_unit_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_endpoint_family: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub detected_endpoint_families: Vec<String>,
+    #[serde(default)]
+    pub skipped_rows_count: usize,
+    #[serde(default)]
+    pub censored_rows_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_row_samples: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     #[serde(default)]
     pub methods: Vec<AffinityMethodStats>,
     #[serde(default)]

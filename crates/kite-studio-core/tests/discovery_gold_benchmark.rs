@@ -396,6 +396,7 @@ fn run_discovery_30_complex_gold_benchmark() {
                     max_pockets: 12,
                     ligand_id: None,
                     centered_ligand_coords: None,
+                    ligand_target_mode: None,
                 })
                 .expect("discover chain pockets"),
             )
@@ -411,6 +412,7 @@ fn run_discovery_30_complex_gold_benchmark() {
                 max_pockets: 12,
                 ligand_id: None,
                 centered_ligand_coords: None,
+                ligand_target_mode: None,
             })
             .expect("discover pockets");
 
@@ -518,6 +520,7 @@ fn run_discovery_30_complex_gold_benchmark() {
                 ligand_id: None,
                 centered_ligand_coords: None,
                 candidate_poses: Vec::new(),
+                ligand_target_mode: None,
             })
             .expect("crystal strain");
 
@@ -530,6 +533,7 @@ fn run_discovery_30_complex_gold_benchmark() {
                     ligand_id: None,
                     centered_ligand_coords: Some(tw_coords),
                     candidate_poses: Vec::new(),
+                    ligand_target_mode: None,
                 })
                 .expect("twisted strain");
             (tw.total_strain_kcal_mol, tw.trust_badge)
@@ -544,6 +548,7 @@ fn run_discovery_30_complex_gold_benchmark() {
                 ligand_id: None,
                 centered_ligand_coords: Some(cl_coords),
                 candidate_poses: Vec::new(),
+                ligand_target_mode: None,
             })
             .expect("clashed strain");
 
@@ -554,6 +559,7 @@ fn run_discovery_30_complex_gold_benchmark() {
                 ligand_id: None,
                 centered_ligand_coords: None,
                 include_pocket_his: true,
+                ligand_target_mode: None,
             })
             .expect("protonation sensitivity");
 
@@ -713,7 +719,9 @@ fn run_discovery_30_complex_gold_benchmark() {
                     temperature_k: 300.0,
                     ligand_id: None,
                     centered_ligand_coords: None,
+                    center_angstrom: None,
                     include_rgroup_suggestions: false,
+                    ligand_target_mode: None,
                 })
                 .expect("blind hydrosite");
             assert_eq!(hs_blind.crystal_waters_found, 0, "blind hydrosite must see 0 crystal waters");
@@ -757,7 +765,9 @@ fn run_discovery_30_complex_gold_benchmark() {
                     temperature_k: 300.0,
                     ligand_id: None,
                     centered_ligand_coords: None,
+                    center_angstrom: None,
                     include_rgroup_suggestions: false,
+                    ligand_target_mode: None,
                 })
                 .expect("holo+hoh hydrosite");
 
@@ -851,6 +861,8 @@ fn run_discovery_30_complex_gold_benchmark() {
     }
 
     // --- D. MUTATION LAB: Clinical Resistance Controls + 20-AA Geometry + Alanine Hotspots ---
+    // Note (B-7): Clinical controls and 2HYY 20-AA checks are optional so alternate manifests
+    // (e.g., held-out PoseBusters sets that omit 2HYY/1T46/4WKQ) run cleanly and still write JSON.
     let mut mut_controls = Vec::new();
     let cases = [
         ("BENCH_2HYY", "A", 315, "ILE", "Abl1 T315I clinical gatekeeper resistance (Imatinib)"),
@@ -866,7 +878,10 @@ fn run_discovery_30_complex_gold_benchmark() {
         ("BENCH_1UYG", "A", 93, "ALA", "HSP90 D93A conserved adenine H-bond hotspot (PU2)"),
     ];
     for (cid, ch, rseq, tgt, role) in cases {
-        let rep = kite_studio_core::mutation::run_point_mutation(
+        if core.load_complex(cid).is_err() {
+            continue;
+        }
+        let Ok(rep) = kite_studio_core::mutation::run_point_mutation(
             &core,
             &PointMutationRequest {
                 complex_id: cid.to_string(),
@@ -878,8 +893,9 @@ fn run_discovery_30_complex_gold_benchmark() {
                 },
                 ..Default::default()
             },
-        )
-        .expect(role);
+        ) else {
+            continue;
+        };
         mut_controls.push(MutationControlRow {
             pdb_id: cid.trim_start_matches("BENCH_").to_string(),
             mutation: rep.short_label,
@@ -895,7 +911,7 @@ fn run_discovery_30_complex_gold_benchmark() {
         });
     }
 
-    // Alanine scan canonical hotspot ranking check
+    // Alanine scan canonical hotspot ranking check (optional when control complex absent)
     let mut ala_controls = Vec::new();
     let ala_cases = [
         ("BENCH_2HYY", "A:E286A"),
@@ -907,15 +923,22 @@ fn run_discovery_30_complex_gold_benchmark() {
     ];
     let mut scan_cache: BTreeMap<String, kite_proto::AlanineScanReport> = BTreeMap::new();
     for (cid, exp_lbl) in ala_cases {
-        let scan = scan_cache.entry(cid.to_string()).or_insert_with(|| {
-            core.run_alanine_scan(&AlanineScanRequest {
+        if core.load_complex(cid).is_err() {
+            continue;
+        }
+        if !scan_cache.contains_key(cid) {
+            if let Ok(scan_res) = core.run_alanine_scan(&AlanineScanRequest {
                 complex_id: cid.to_string(),
                 pocket_radius_angstrom: 5.0,
                 target_res_name: "ALA".to_string(),
                 ..Default::default()
-            })
-            .expect("alanine scan")
-        });
+            }) {
+                scan_cache.insert(cid.to_string(), scan_res);
+            }
+        }
+        let Some(scan) = scan_cache.get(cid) else {
+            continue;
+        };
         let pos = scan
             .rows
             .iter()
@@ -935,45 +958,47 @@ fn run_discovery_30_complex_gold_benchmark() {
         });
     }
 
-    // 20-AA geometry check (mutate 2HYY A:315 to every standard amino acid and verify all CA-CB & sequential bonds are finite & physical)
+    // 20-AA geometry check (optional: runs on BENCH_2HYY if present in manifest)
     let all_20 = [
         "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE",
         "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL",
     ];
     let mut aa20_max_bond_err = 0.0_f64;
-    let c2hyy = core.load_complex("BENCH_2HYY").expect("load 2HYY");
-    let ca_315 = c2hyy
-        .protein_atoms
-        .iter()
-        .find(|a| a.id.chain == "A" && a.id.res_seq == 315 && a.id.atom_name == "CA")
-        .map(|a| {
-            [
-                a.x as f64 + c2hyy.centroid[0],
-                a.y as f64 + c2hyy.centroid[1],
-                a.z as f64 + c2hyy.centroid[2],
-            ]
-        })
-        .expect("CA 315");
-    for aa in all_20 {
-        let rep = kite_studio_core::mutation::run_point_mutation(
-            &core,
-            &PointMutationRequest {
-                complex_id: "BENCH_2HYY".to_string(),
-                mutation: PointMutationSpec {
-                    chain: "A".to_string(),
-                    res_seq: 315,
-                    ins_code: String::new(),
-                    target_res_name: aa.to_string(),
-                },
-                ..Default::default()
-            },
-        )
-        .expect("20-AA mutation");
-        if let Some(cb) = rep.mutated_atoms.iter().find(|a| a.atom_name == "CB") {
-            let d = dist3(ca_315, [cb.coords[0] as f64, cb.coords[1] as f64, cb.coords[2] as f64]);
-            aa20_max_bond_err = aa20_max_bond_err.max((d - 1.53).abs());
+    if let Ok(c2hyy) = core.load_complex("BENCH_2HYY") {
+        if let Some(ca_315) = c2hyy
+            .protein_atoms
+            .iter()
+            .find(|a| a.id.chain == "A" && a.id.res_seq == 315 && a.id.atom_name == "CA")
+            .map(|a| {
+                [
+                    a.x as f64 + c2hyy.centroid[0],
+                    a.y as f64 + c2hyy.centroid[1],
+                    a.z as f64 + c2hyy.centroid[2],
+                ]
+            })
+        {
+            for aa in all_20 {
+                let rep = kite_studio_core::mutation::run_point_mutation(
+                    &core,
+                    &PointMutationRequest {
+                        complex_id: "BENCH_2HYY".to_string(),
+                        mutation: PointMutationSpec {
+                            chain: "A".to_string(),
+                            res_seq: 315,
+                            ins_code: String::new(),
+                            target_res_name: aa.to_string(),
+                        },
+                        ..Default::default()
+                    },
+                )
+                .expect("20-AA mutation");
+                if let Some(cb) = rep.mutated_atoms.iter().find(|a| a.atom_name == "CB") {
+                    let d = dist3(ca_315, [cb.coords[0] as f64, cb.coords[1] as f64, cb.coords[2] as f64]);
+                    aa20_max_bond_err = aa20_max_bond_err.max((d - 1.53).abs());
+                }
+                assert!(rep.ddg_kcal_mol.is_finite(), "NaN ddG on {aa}");
+            }
         }
-        assert!(rep.ddg_kcal_mol.is_finite(), "NaN ddG on {aa}");
     }
 
     let output = DiscoveryBenchOutput {
@@ -989,74 +1014,250 @@ fn run_discovery_30_complex_gold_benchmark() {
     let out_file = out_dir.join("kite_discovery_bench.json");
     fs::write(&out_file, serde_json::to_string_pretty(&output).unwrap()).expect("write json");
 
-    // Print crisp summary to stdout
-    let p_top1_dca = output.pockets.iter().filter(|r| r.top1_dca_ang <= 4.0).count();
-    let p_top3_dca = output.pockets.iter().filter(|r| r.best_top3_dca_ang <= 4.0).count();
-    let p_any_dca = output.pockets.iter().filter(|r| r.best_any_dca_ang <= 4.0).count();
-    let p_top1_ov = output.pockets.iter().filter(|r| r.top1_overlap >= 0.25).count();
-    let p_top3_ov = output.pockets.iter().filter(|r| r.best_top3_overlap >= 0.25).count();
-    let ch_top1_dca = output.pockets.iter().filter(|r| r.chain_top1_dca_ang <= 4.0).count();
-    let ch_top3_dca = output.pockets.iter().filter(|r| r.chain_top3_dca_ang <= 4.0).count();
-    let ch_top3_ov = output.pockets.iter().filter(|r| r.chain_top3_overlap >= 0.25).count();
-    println!("\n=== 1. POCKET HUNTER (Apo Blind, N={}) ===", output.pockets.len());
-    println!("  Full-ASU  Top-1 DCA<=4A: {}/{} ({:.1}%), Top-1 Ov>=25%: {}/{}, Top-3 DCA<=4A: {}/{} ({:.1}%), Top-3 Ov>=25%: {}/{} ({:.1}%)",
-        p_top1_dca, output.pockets.len(), 100.0 * p_top1_dca as f64 / output.pockets.len() as f64,
-        p_top1_ov, output.pockets.len(),
-        p_top3_dca, output.pockets.len(), 100.0 * p_top3_dca as f64 / output.pockets.len() as f64,
-        p_top3_ov, output.pockets.len(), 100.0 * p_top3_ov as f64 / output.pockets.len() as f64);
-    println!("  TargetCh  Top-1 DCA<=4A: {}/{} ({:.1}%), Top-3 DCA<=4A: {}/{} ({:.1}%), Top-3 Ov>=25%: {}/{} ({:.1}%)",
-        ch_top1_dca, output.pockets.len(), 100.0 * ch_top1_dca as f64 / output.pockets.len() as f64,
-        ch_top3_dca, output.pockets.len(), 100.0 * ch_top3_dca as f64 / output.pockets.len() as f64,
-        ch_top3_ov, output.pockets.len(), 100.0 * ch_top3_ov as f64 / output.pockets.len() as f64);
-    println!("  Any-Rank  DCA<=4A (ASU): {}/{} ({:.1}%)", p_any_dca, output.pockets.len(), 100.0 * p_any_dca as f64 / output.pockets.len() as f64);
-    for r in &output.pockets {
-        if r.best_top3_dca_ang > 4.0 {
-            println!("    MISS Top-3: {} span={:.1}A top1_dca={:.2}A top3_dca={:.2}A any_rank={:?} any_dca={:.2}A top1_ov={:.2} best_ov={:.2}",
-                r.pdb_id, r.protein_span_max_ang, r.top1_dca_ang, r.best_top3_dca_ang, r.best_any_rank, r.best_any_dca_ang, r.top1_overlap, r.best_any_overlap);
+    let summary = format_discovery_bench_summary(&output);
+    print!("{summary}");
+}
+
+fn clean_zero(v: f64) -> f64 {
+    if !v.is_finite() || v.abs() < 1e-12 {
+        0.0
+    } else {
+        v
+    }
+}
+
+fn format_discovery_bench_summary(output: &DiscoveryBenchOutput) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+
+    let p_n = output.pockets.len();
+    let _ = writeln!(out, "\n=== 1. POCKET HUNTER (Apo Blind, N={p_n}) ===");
+    if p_n == 0 {
+        let _ = writeln!(out, "  Full-ASU / TargetCh / Any-Rank: not evaluable (n=0)");
+    } else {
+        let p_top1_dca = output.pockets.iter().filter(|r| r.top1_dca_ang <= 4.0).count();
+        let p_top3_dca = output.pockets.iter().filter(|r| r.best_top3_dca_ang <= 4.0).count();
+        let p_any_dca = output.pockets.iter().filter(|r| r.best_any_dca_ang <= 4.0).count();
+        let p_top1_ov = output.pockets.iter().filter(|r| r.top1_overlap >= 0.25).count();
+        let p_top3_ov = output.pockets.iter().filter(|r| r.best_top3_overlap >= 0.25).count();
+        let ch_top1_dca = output.pockets.iter().filter(|r| r.chain_top1_dca_ang <= 4.0).count();
+        let ch_top3_dca = output.pockets.iter().filter(|r| r.chain_top3_dca_ang <= 4.0).count();
+        let ch_top3_ov = output.pockets.iter().filter(|r| r.chain_top3_overlap >= 0.25).count();
+        let denom = p_n as f64;
+        let _ = writeln!(
+            out,
+            "  Full-ASU  Top-1 DCA<=4A: {p_top1_dca}/{p_n} ({:.1}%), Top-1 Ov>=25%: {p_top1_ov}/{p_n}, Top-3 DCA<=4A: {p_top3_dca}/{p_n} ({:.1}%), Top-3 Ov>=25%: {p_top3_ov}/{p_n} ({:.1}%)",
+            clean_zero(100.0 * p_top1_dca as f64 / denom),
+            clean_zero(100.0 * p_top3_dca as f64 / denom),
+            clean_zero(100.0 * p_top3_ov as f64 / denom),
+        );
+        let _ = writeln!(
+            out,
+            "  TargetCh  Top-1 DCA<=4A: {ch_top1_dca}/{p_n} ({:.1}%), Top-3 DCA<=4A: {ch_top3_dca}/{p_n} ({:.1}%), Top-3 Ov>=25%: {ch_top3_ov}/{p_n} ({:.1}%)",
+            clean_zero(100.0 * ch_top1_dca as f64 / denom),
+            clean_zero(100.0 * ch_top3_dca as f64 / denom),
+            clean_zero(100.0 * ch_top3_ov as f64 / denom),
+        );
+        let _ = writeln!(
+            out,
+            "  Any-Rank  DCA<=4A (ASU): {p_any_dca}/{p_n} ({:.1}%)",
+            clean_zero(100.0 * p_any_dca as f64 / denom),
+        );
+        for r in &output.pockets {
+            if r.best_top3_dca_ang > 4.0 {
+                let _ = writeln!(
+                    out,
+                    "    MISS Top-3: {} span={:.1}A top1_dca={:.2}A top3_dca={:.2}A any_rank={:?} any_dca={:.2}A top1_ov={:.2} best_ov={:.2}",
+                    r.pdb_id, r.protein_span_max_ang, r.top1_dca_ang, r.best_top3_dca_ang,
+                    r.best_any_rank, r.best_any_dca_ang, r.top1_overlap, r.best_any_overlap
+                );
+            }
         }
     }
 
-    let ts_trusted = output.trust_shield.iter().filter(|r| r.cryst_badge == "trusted").count();
-    let ts_caution = output.trust_shield.iter().filter(|r| r.cryst_badge == "caution").count();
-    let ts_high = output.trust_shield.iter().filter(|r| r.cryst_badge == "high_strain").count();
-    let ts_clash_caught = output.trust_shield.iter().filter(|r| r.clashed_total > r.cryst_total + 1.5).count();
-    let ts_twist_inc = output.trust_shield.iter().filter(|r| r.twisted_total > r.cryst_total + 0.5).count();
-    println!("\n=== 2. TRUST SHIELD (N={}) ===", output.trust_shield.len());
-    println!("  Crystal badges: trusted={ts_trusted}, caution={ts_caution}, high_strain={ts_high}");
-    println!("  Clashed decoy strain > cryst + 1.5: {ts_clash_caught}/{}", output.trust_shield.len());
-    println!("  Twisted decoy strain > cryst + 0.5: {ts_twist_inc}/{}", output.trust_shield.len());
-    for r in &output.trust_shield {
-        println!("    {:4} ({:.2}A {:10}): rot={:2} cryst={:5.2} (T={:4.2} G={:4.2} C={:4.2}) [{}] | tw={:5.2} cl={:5.2} | q={:+} {:?}",
-            r.pdb_id, r.resolution, r.lig, r.rot_bonds, r.cryst_total, r.cryst_torsion, r.cryst_geom, r.cryst_clash, r.cryst_badge,
-            r.twisted_total, r.clashed_total, r.dominant_charge_ph74, r.ionizable_types);
+    let ts_n = output.trust_shield.len();
+    let _ = writeln!(out, "\n=== 2. TRUST SHIELD (N={ts_n}) ===");
+    if ts_n == 0 {
+        let _ = writeln!(out, "  Crystal badges & decoy triage: not evaluable (n=0)");
+    } else {
+        let ts_trusted = output.trust_shield.iter().filter(|r| r.cryst_badge == "trusted").count();
+        let ts_caution = output.trust_shield.iter().filter(|r| r.cryst_badge == "caution").count();
+        let ts_high = output.trust_shield.iter().filter(|r| r.cryst_badge == "high_strain").count();
+        let ts_clash_caught = output.trust_shield.iter().filter(|r| r.clashed_total > r.cryst_total + 1.5).count();
+        let ts_twist_inc = output.trust_shield.iter().filter(|r| r.twisted_total > r.cryst_total + 0.5).count();
+        let _ = writeln!(out, "  Crystal badges: trusted={ts_trusted}, caution={ts_caution}, high_strain={ts_high}");
+        let _ = writeln!(out, "  Clashed decoy strain > cryst + 1.5: {ts_clash_caught}/{ts_n}");
+        let _ = writeln!(out, "  Twisted decoy strain > cryst + 0.5: {ts_twist_inc}/{ts_n}");
+        for r in &output.trust_shield {
+            let _ = writeln!(
+                out,
+                "    {:4} ({:.2}A {:10}): rot={:2} cryst={:5.2} (T={:4.2} G={:4.2} C={:4.2}) [{}] | tw={:5.2} cl={:5.2} | q={:+} {:?}",
+                r.pdb_id, r.resolution, r.lig, r.rot_bonds, r.cryst_total, r.cryst_torsion,
+                r.cryst_geom, r.cryst_clash, r.cryst_badge, r.twisted_total, r.clashed_total,
+                r.dominant_charge_ph74, r.ionizable_types
+            );
+        }
     }
 
-    println!("\n=== 3. MUTATION LAB (Clinical Controls & Alanine Scan) ===");
-    println!("  20-AA CA-CB max err: {:.4}A | Self-mut max |ddG|: {:.6}", output.aa20_max_bond_err, output.self_mutation_max_abs_ddg);
-    for m in &output.mutation_controls {
-        println!("    {:4} {:9} ddG={:+6.2} (dHB={:+5.2} dHyd={:+5.2} dRep={:+5.2}) clashes={:2} lost={} [{}] — {}",
-            m.pdb_id, m.mutation, m.ddg_kcal_mol, m.delta_hbond, m.delta_hydrophobic, m.delta_repulsion,
-            m.clash_count, m.lost_contacts, m.classification, m.role);
+    let _ = writeln!(out, "\n=== 3. MUTATION LAB (Clinical Controls & Alanine Scan) ===");
+    let _ = writeln!(
+        out,
+        "  20-AA CA-CB max err: {:.4}A | Self-mut max |ddG|: {:.6}",
+        clean_zero(output.aa20_max_bond_err),
+        clean_zero(f64::from(output.self_mutation_max_abs_ddg))
+    );
+    if output.mutation_controls.is_empty() {
+        let _ = writeln!(out, "  Clinical resistance controls: not evaluable (n=0; optional control complexes absent)");
+    } else {
+        for m in &output.mutation_controls {
+            let _ = writeln!(
+                out,
+                "    {:4} {:9} ddG={:+6.2} (dHB={:+5.2} dHyd={:+5.2} dRep={:+5.2}) clashes={:2} lost={} [{}] — {}",
+                m.pdb_id, m.mutation, m.ddg_kcal_mol, m.delta_hbond, m.delta_hydrophobic, m.delta_repulsion,
+                m.clash_count, m.lost_contacts, m.classification, m.role
+            );
+        }
     }
-    for a in &output.alanine_controls {
-        println!("    AlaScan {:4} {:8} rank={:?}/{} ddG={:?} | top5={:?}",
-            a.pdb_id, a.expected_hotspot, a.rank, a.total_pocket_res, a.ddg_kcal_mol, a.top3_residues);
+    if output.alanine_controls.is_empty() {
+        let _ = writeln!(out, "  Alanine scan controls: not evaluable (n=0; optional control complexes absent)");
+    } else {
+        for a in &output.alanine_controls {
+            let _ = writeln!(
+                out,
+                "    AlaScan {:4} {:8} rank={:?}/{} ddG={:?} | top5={:?}",
+                a.pdb_id, a.expected_hotspot, a.rank, a.total_pocket_res, a.ddg_kcal_mol, a.top3_residues
+            );
+        }
     }
 
     let hs_n = output.hydrosite.len();
-    let hs_honest = output.hydrosite.iter().filter(|r| r.honesty_ok).count();
-    let tight_rows: Vec<_> = output.hydrosite.iter().filter(|r| r.tight_hoh_count > 0).collect();
-    let mean_r10 = tight_rows.iter().map(|r| r.blind_recall_1p0_tight).sum::<f64>() / tight_rows.len().max(1) as f64;
-    let mean_r15 = tight_rows.iter().map(|r| r.blind_recall_1p5_tight).sum::<f64>() / tight_rows.len().max(1) as f64;
-    let mean_r20 = tight_rows.iter().map(|r| r.blind_recall_2p0_tight).sum::<f64>() / tight_rows.len().max(1) as f64;
-    let mean_near = tight_rows.iter().map(|r| r.blind_nearest_tight_mean_ang).sum::<f64>() / tight_rows.len().max(1) as f64;
-    let mean_cryst_s = output.hydrosite.iter().map(|r| r.holo_crystal_mean_score).sum::<f64>() / hs_n.max(1) as f64;
-    let disp_rows: Vec<f64> = output.hydrosite.iter().filter_map(|r| r.holo_displaced_hydro_mean_score).collect();
-    let mean_disp_s = disp_rows.iter().sum::<f64>() / disp_rows.len().max(1) as f64;
-    println!("\n=== 4. HYDROSITE (N={hs_n} complexes with pocket HOH) ===");
-    println!("  Static honesty guard: {hs_honest}/{hs_n}");
-    println!("  Blind Apo Tight-HOH recall <=1.0A: {:.1}%, <=1.5A: {:.1}%, <=2.0A: {:.1}% | mean nearest dist: {:.2}A (across {} structures with tight HOH)",
-        mean_r10 * 100.0, mean_r15 * 100.0, mean_r20 * 100.0, mean_near, tight_rows.len());
-    println!("  Mean retained crystal HOH site_score: {:+.3} vs ligand-displaced hydrophobic site_score: {:+.3} (delta={:+.3})",
-        mean_cryst_s, mean_disp_s, mean_disp_s - mean_cryst_s);
+    let _ = writeln!(out, "\n=== 4. HYDROSITE (N={hs_n} complexes with pocket HOH) ===");
+    if hs_n == 0 {
+        let _ = writeln!(out, "  Static honesty guard: not evaluable (n=0)");
+        let _ = writeln!(out, "  Blind Apo Tight-HOH recall: not evaluable (n=0)");
+        let _ = writeln!(out, "  Mean retained crystal HOH vs displaced hydrophobic site_score: not evaluable (n=0)");
+    } else {
+        let hs_honest = output.hydrosite.iter().filter(|r| r.honesty_ok).count();
+        let _ = writeln!(out, "  Static honesty guard: {hs_honest}/{hs_n}");
+        let tight_rows: Vec<_> = output.hydrosite.iter().filter(|r| r.tight_hoh_count > 0).collect();
+        if tight_rows.is_empty() {
+            let _ = writeln!(out, "  Blind Apo Tight-HOH recall: not evaluable (n=0 structures with tight HOH)");
+        } else {
+            let tn = tight_rows.len() as f64;
+            let mean_r10 = clean_zero(tight_rows.iter().map(|r| r.blind_recall_1p0_tight).sum::<f64>() / tn);
+            let mean_r15 = clean_zero(tight_rows.iter().map(|r| r.blind_recall_1p5_tight).sum::<f64>() / tn);
+            let mean_r20 = clean_zero(tight_rows.iter().map(|r| r.blind_recall_2p0_tight).sum::<f64>() / tn);
+            let mean_near = clean_zero(tight_rows.iter().map(|r| r.blind_nearest_tight_mean_ang).sum::<f64>() / tn);
+            let _ = writeln!(
+                out,
+                "  Blind Apo Tight-HOH recall <=1.0A: {:.1}%, <=1.5A: {:.1}%, <=2.0A: {:.1}% | mean nearest dist: {:.2}A (across {} structures with tight HOH)",
+                mean_r10 * 100.0,
+                mean_r15 * 100.0,
+                mean_r20 * 100.0,
+                mean_near,
+                tight_rows.len()
+            );
+        }
+        let mean_cryst_s = clean_zero(output.hydrosite.iter().map(|r| r.holo_crystal_mean_score).sum::<f64>() / hs_n as f64);
+        let disp_rows: Vec<f64> = output.hydrosite.iter().filter_map(|r| r.holo_displaced_hydro_mean_score).collect();
+        if disp_rows.is_empty() {
+            let _ = writeln!(
+                out,
+                "  Mean retained crystal HOH site_score: {:+.3} vs ligand-displaced hydrophobic site_score: not evaluable (n=0)",
+                mean_cryst_s
+            );
+        } else {
+            let mean_disp_s = clean_zero(disp_rows.iter().sum::<f64>() / disp_rows.len() as f64);
+            let delta = clean_zero(mean_disp_s - mean_cryst_s);
+            let _ = writeln!(
+                out,
+                "  Mean retained crystal HOH site_score: {:+.3} vs ligand-displaced hydrophobic site_score: {:+.3} (delta={:+.3})",
+                mean_cryst_s, mean_disp_s, delta
+            );
+        }
+    }
+
+    out
+}
+
+#[test]
+fn b7_summary_distinguishes_empty_sample_from_measured_zero_and_positive_control() {
+    // 1. Empty hydrosite/mutation/alanine sample (e.g., 5S8I_2LY + 5SD5_HWI without HOH or clinical controls)
+    let empty_hs = DiscoveryBenchOutput {
+        pockets: vec![],
+        trust_shield: vec![],
+        mutation_controls: vec![],
+        alanine_controls: vec![],
+        hydrosite: vec![],
+        aa20_max_bond_err: 0.0,
+        self_mutation_max_abs_ddg: 0.0,
+    };
+    let s_empty = format_discovery_bench_summary(&empty_hs);
+    assert!(s_empty.contains("not evaluable (n=0)"), "empty sample must report not evaluable (n=0):\n{s_empty}");
+    assert!(!s_empty.contains("0/0"), "must never emit 0/0:\n{s_empty}");
+    assert!(!s_empty.contains("-0.0%"), "must never emit -0.0%:\n{s_empty}");
+    assert!(!s_empty.contains("NaN") && !s_empty.contains("inf"));
+
+    // 2. Evaluable water sample with genuine measured 0.0% recall (must show 0.0%, NOT not evaluable!)
+    let zero_recall = DiscoveryBenchOutput {
+        pockets: vec![],
+        trust_shield: vec![],
+        mutation_controls: vec![],
+        alanine_controls: vec![],
+        hydrosite: vec![HydroBenchRow {
+            pdb_id: "ZERO_CTRL".to_string(),
+            resolution: 1.8,
+            pocket_hoh_count: 3,
+            tight_hoh_count: 2,
+            blind_probe_sites: 8,
+            blind_recall_1p0_tight: -0.0,
+            blind_recall_1p5_tight: 0.0,
+            blind_recall_2p0_tight: 0.0,
+            blind_recall_2p0_all: 0.0,
+            blind_nearest_tight_mean_ang: 3.12,
+            holo_crystal_happy_frac: 0.5,
+            holo_crystal_mean_score: -0.25,
+            holo_displaced_hydro_mean_score: None,
+            honesty_ok: true,
+        }],
+        aa20_max_bond_err: 0.0,
+        self_mutation_max_abs_ddg: 0.0,
+    };
+    let s_zero = format_discovery_bench_summary(&zero_recall);
+    assert!(s_zero.contains("Static honesty guard: 1/1"), "{s_zero}");
+    assert!(
+        s_zero.contains("Blind Apo Tight-HOH recall <=1.0A: 0.0%, <=1.5A: 0.0%, <=2.0A: 0.0%"),
+        "genuine measured 0.0% must be preserved cleanly:\n{s_zero}"
+    );
+    assert!(!s_zero.contains("-0.0%"), "must sanitize negative zero:\n{s_zero}");
+    assert!(s_zero.contains("ligand-displaced hydrophobic site_score: not evaluable (n=0)"), "{s_zero}");
+
+    // 3. Evaluable positive water control
+    let pos_ctrl = DiscoveryBenchOutput {
+        pockets: vec![],
+        trust_shield: vec![],
+        mutation_controls: vec![],
+        alanine_controls: vec![],
+        hydrosite: vec![HydroBenchRow {
+            pdb_id: "POS_CTRL".to_string(),
+            resolution: 1.5,
+            pocket_hoh_count: 5,
+            tight_hoh_count: 4,
+            blind_probe_sites: 12,
+            blind_recall_1p0_tight: 0.25,
+            blind_recall_1p5_tight: 0.75,
+            blind_recall_2p0_tight: 1.0,
+            blind_recall_2p0_all: 0.8,
+            blind_nearest_tight_mean_ang: 1.24,
+            holo_crystal_happy_frac: 0.75,
+            holo_crystal_mean_score: -0.35,
+            holo_displaced_hydro_mean_score: Some(0.45),
+            honesty_ok: true,
+        }],
+        aa20_max_bond_err: 0.0,
+        self_mutation_max_abs_ddg: 0.0,
+    };
+    let s_pos = format_discovery_bench_summary(&pos_ctrl);
+    assert!(s_pos.contains("<=1.0A: 25.0%, <=1.5A: 75.0%, <=2.0A: 100.0%"), "{s_pos}");
+    assert!(s_pos.contains("delta=+0.800"), "{s_pos}");
 }

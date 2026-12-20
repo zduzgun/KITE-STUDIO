@@ -48,15 +48,30 @@ export class KiteBridge {
     return this.transport.loadComplexPdb(id);
   }
 
+  _putRawPdbCache(key, text) {
+    if (this._rawPdbCache.has(key)) {
+      this._rawPdbCache.delete(key);
+    }
+    this._rawPdbCache.set(key, text);
+    while (this._rawPdbCache.size > 16) {
+      const oldestKey = this._rawPdbCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this._rawPdbCache.delete(oldestKey);
+    }
+  }
+
   async loadRawPdbText(id) {
     const key = String(id).toUpperCase();
     if (this._rawPdbCache.has(key)) {
-      return this._rawPdbCache.get(key);
+      const cached = this._rawPdbCache.get(key);
+      this._rawPdbCache.delete(key);
+      this._rawPdbCache.set(key, cached);
+      return cached;
     }
     if (typeof this.transport.getRawPdbText === 'function') {
       const local = await this.transport.getRawPdbText(id);
       if (local) {
-        this._rawPdbCache.set(key, local);
+        this._putRawPdbCache(key, local);
         return local;
       }
     }
@@ -66,7 +81,7 @@ export class KiteBridge {
       throw new Error(`Failed to fetch raw PDB asset ${file} (${resp.status})`);
     }
     const text = await resp.text();
-    this._rawPdbCache.set(key, text);
+    this._putRawPdbCache(key, text);
     return text;
   }
 
@@ -90,8 +105,8 @@ export class KiteBridge {
     return this.transport.clearLigands();
   }
 
-  getReceptorPrep(id, prepConfig = null) {
-    return this.transport.getReceptorPrep(id, prepConfig);
+  getReceptorPrep(id, prepConfig = null, gridBox = null) {
+    return this.transport.getReceptorPrep(id, prepConfig, gridBox);
   }
 
   autoGridBox(id, padding = 4.0) {
@@ -102,8 +117,12 @@ export class KiteBridge {
     return this.transport.wholeReceptorGridBox(id, padding);
   }
 
-  analyzeInteractions(id, centeredCoords = null, ligandId = null) {
-    return this.transport.analyzeInteractions(id, centeredCoords, ligandId);
+  setGridBox(id, gridBox) {
+    return this.transport.setGridBox?.(id, gridBox) ?? Promise.resolve(gridBox);
+  }
+
+  analyzeInteractions(id, centeredCoords = null, ligandId = null, options = null) {
+    return this.transport.analyzeInteractions(id, centeredCoords, ligandId, options);
   }
 
   getComplexSequence(id, options = {}) {
@@ -380,8 +399,8 @@ export class KiteBridge {
     return this.transport.getMdTopologyPdb(sessionId);
   }
 
-  getMdFrame(sessionId, frameIndex = 0, alignMode = MdAlignMode.Ca, smoothWindow = 0) {
-    return this.transport.getMdFrame(sessionId, frameIndex, alignMode, smoothWindow);
+  getMdFrame(sessionId, frameIndex = 0, alignMode = MdAlignMode.Ca, smoothWindow = 0, referenceFrame = null) {
+    return this.transport.getMdFrame(sessionId, frameIndex, alignMode, smoothWindow, referenceFrame);
   }
 
   analyzeMdTrajectory(req) {
@@ -404,12 +423,12 @@ export class KiteBridge {
     return this.transport.compareMdReports(req);
   }
 
-  exportMdCsv(sessionId, kind = MdExportKind.TimeSeries) {
-    return this.transport.exportMdCsv(sessionId, kind);
+  exportMdCsv(sessionId, kind = MdExportKind.TimeSeries, opts = null) {
+    return this.transport.exportMdCsv(sessionId, kind, opts);
   }
 
-  snapshotMdFrameToComplex(sessionId, frameIndex = 0, alignMode = MdAlignMode.Ca) {
-    return this.transport.snapshotMdFrameToComplex(sessionId, frameIndex, alignMode);
+  snapshotMdFrameToComplex(sessionId, frameIndex = 0, alignMode = MdAlignMode.Ca, opts = {}) {
+    return this.transport.snapshotMdFrameToComplex(sessionId, frameIndex, alignMode, opts);
   }
 
   runDockingJob(spec, options = {}) {
@@ -434,6 +453,15 @@ export class KiteBridge {
 
   exportBatchResults(batchId, format = BatchExportFormat.Csv) {
     return this.transport.exportBatchResults(batchId, format);
+  }
+
+  exportRunAffinityResults(runId, format = BatchExportFormat.AffinityCsv) {
+    if (typeof this.transport.exportRunAffinityResults === 'function') {
+      return this.transport.exportRunAffinityResults(runId, format);
+    }
+    return Promise.reject(
+      new Error('Single-run affinity CSV/XLSX export is not supported by this transport.')
+    );
   }
 
   resolveCampaign(spec) {

@@ -3,15 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use kite_proto::{
-    CofactorRetention, FlexibleSideChainMode, GridBox, MetalRetention, PrepConfig, ProtonationMode,
-    ReceptorPrepReport, WaterRetention,
+    CofactorRetention, FlexibleSideChainMode, GridBox, MetalRetention, PrepConfig,
+    PrepHetGroupDecision, ProtonationMode, ReceptorPrepReport, WaterRetention,
 };
 
-use crate::formats::{aux_metals_to_parsed_atoms, ReceptorAuxData};
-use crate::{
-    byte_char_or_space, detect_cofactor_symbol, is_metal_element, is_solvent_or_buffer_res,
-    slice_ascii, CoreError, ParsedAtom, ParsedComplex,
-};
+use crate::formats::{aux_metals_to_parsed_atoms, parse_pdb_aux_records_with_instance, ReceptorAuxData};
+use crate::{primary_ligand_instance_of, CoreError, ParsedAtom, ParsedComplex};
 
 /// Typed atom ready for KITE Apex pocket scoring and grid construction.
 #[derive(Debug, Clone)]
@@ -26,6 +23,7 @@ pub struct PreppedAtom {
     pub is_acceptor: bool,
     pub is_hydrophobic: bool,
     pub is_metal: bool,
+    pub is_hetatm: bool,
     pub metal_coordinating: bool,
     pub residue_key: (String, i32, char),
     pub atom_name: String,
@@ -59,39 +57,6 @@ pub struct PreppedDockingInputs {
     pub receptor_atoms: Vec<PreppedAtom>,
     pub flexible_hinges: Vec<FlexibleSideChainHinge>,
     pub prep_report: ReceptorPrepReport,
-}
-
-#[derive(Debug, Clone)]
-struct RawWaterAtom {
-    model: u16,
-    chain: String,
-    res_seq: i32,
-    ins_code: char,
-    x: f64,
-    y: f64,
-    z: f64,
-    atom_name: String,
-}
-
-#[derive(Debug, Clone)]
-struct RawHetAtom {
-    chain: String,
-    res_seq: i32,
-    ins_code: char,
-    res_name: String,
-    atom_name: String,
-    elem: String,
-    x: f64,
-    y: f64,
-    z: f64,
-}
-
-struct RawAuxRecords {
-    waters: Vec<RawWaterAtom>,
-    cofactor_atoms: Vec<RawHetAtom>,
-    metal_atoms: Vec<RawHetAtom>,
-    metal_cofactor_labels: Vec<String>,
-    explicit_ligand_h: Vec<[f64; 3]>,
 }
 
 pub fn covalent_radius(elem: &str) -> f64 {
@@ -128,6 +93,9 @@ pub fn vdw_radius(elem: &str) -> f64 {
         "CU" => 1.40,
         "CA" => 1.74,
         "MN" => 1.40,
+        "CO" => 1.52,
+        "NI" => 1.63,
+        "CD" => 1.58,
         _ => 1.80,
     }
 }
@@ -145,148 +113,6 @@ fn electronegativity(elem: &str) -> f64 {
         "BR" => 2.96,
         "I" => 2.66,
         _ => 2.50,
-    }
-}
-
-fn parse_raw_aux_records(
-    pdb_text: &str,
-    ligand_res: &str,
-    centroid: [f64; 3],
-) -> RawAuxRecords {
-    let mut current_model: u16 = 1;
-    let mut waters = Vec::new();
-    let mut cofactor_atoms = Vec::new();
-    let mut metal_atoms = Vec::new();
-    let mut cofactors_map: BTreeMap<(String, i32, String), String> = BTreeMap::new();
-    let mut explicit_ligand_h = Vec::new();
-
-    for line in pdb_text.lines() {
-        let bytes = line.as_bytes();
-        let rec = slice_ascii(bytes, 0, 6).trim();
-        match rec {
-            "MODEL" => {
-                if let Ok(m) = slice_ascii(bytes, 6, 14).trim().parse::<u16>() {
-                    current_model = m;
-                }
-            }
-            "HETATM" => {
-                let alt_loc = byte_char_or_space(bytes, 16);
-                if alt_loc != ' ' && alt_loc != 'A' {
-                    continue;
-                }
-                let atom_name = slice_ascii(bytes, 12, 16).trim().to_string();
-                let res_name = slice_ascii(bytes, 17, 20).trim().to_ascii_uppercase();
-                let chain_raw = slice_ascii(bytes, 21, 22).trim();
-                let chain = if chain_raw.is_empty() {
-                    "A".to_string()
-                } else {
-                    chain_raw.to_string()
-                };
-                let Ok(res_seq) = slice_ascii(bytes, 22, 26).trim().parse::<i32>() else {
-                    continue;
-                };
-                let ins_code = byte_char_or_space(bytes, 26);
-                let (Ok(rx), Ok(ry), Ok(rz)) = (
-                    slice_ascii(bytes, 30, 38).trim().parse::<f64>(),
-                    slice_ascii(bytes, 38, 46).trim().parse::<f64>(),
-                    slice_ascii(bytes, 46, 54).trim().parse::<f64>(),
-                ) else {
-                    continue;
-                };
-                let x = rx - centroid[0];
-                let y = ry - centroid[1];
-                let z = rz - centroid[2];
-
-                let raw_elem = slice_ascii(bytes, 76, 78).trim().to_ascii_uppercase();
-                let elem = if !raw_elem.is_empty() {
-                    raw_elem
-                } else {
-                    atom_name
-                        .chars()
-                        .find(|c| c.is_ascii_alphabetic())
-                        .map(|c| c.to_ascii_uppercase().to_string())
-                        .unwrap_or_else(|| "C".to_string())
-                };
-
-                if res_name == ligand_res {
-                    if elem == "H" || elem == "D" {
-                        explicit_ligand_h.push([x, y, z]);
-                    }
-                    continue;
-                }
-
-                if matches!(res_name.as_str(), "HOH" | "WAT" | "DOD") {
-                    if elem != "H" && elem != "D" {
-                        waters.push(RawWaterAtom {
-                            model: current_model,
-                            chain,
-                            res_seq,
-                            ins_code,
-                            x,
-                            y,
-                            z,
-                            atom_name,
-                        });
-                    }
-                    continue;
-                }
-
-                if let Some(sym) = detect_cofactor_symbol(&res_name, &elem) {
-                    let label = format!("{sym} {chain}:{res_seq}");
-                    cofactors_map.insert((chain.clone(), res_seq, sym.to_string()), label);
-                }
-
-                if elem == "H" || elem == "D" {
-                    continue;
-                }
-
-                let is_metal = is_metal_element(&elem)
-                    || is_metal_element(&res_name)
-                    || (matches!(res_name.as_str(), "HEM" | "HEC")
-                        && atom_name.eq_ignore_ascii_case("FE"));
-
-                let norm_elem = if is_metal && !is_metal_element(&elem) {
-                    if matches!(res_name.as_str(), "HEM" | "HEC" | "FE2") {
-                        "FE".to_string()
-                    } else if res_name == "CU1" {
-                        "CU".to_string()
-                    } else {
-                        res_name.clone()
-                    }
-                } else {
-                    elem
-                };
-
-                let rec_atom = RawHetAtom {
-                    chain,
-                    res_seq,
-                    ins_code,
-                    res_name: res_name.clone(),
-                    atom_name,
-                    elem: norm_elem,
-                    x,
-                    y,
-                    z,
-                };
-
-                if is_metal {
-                    metal_atoms.push(rec_atom);
-                } else if matches!(res_name.as_str(), "HEM" | "HEC")
-                    || !is_solvent_or_buffer_res(&res_name)
-                {
-                    cofactor_atoms.push(rec_atom);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    RawAuxRecords {
-        waters,
-        cofactor_atoms,
-        metal_atoms,
-        metal_cofactor_labels: cofactors_map.into_values().collect(),
-        explicit_ligand_h,
     }
 }
 
@@ -449,6 +275,7 @@ fn type_protein_atom(atom: &ParsedAtom, mode: ProtonationMode) -> PreppedAtom {
         is_acceptor,
         is_hydrophobic,
         is_metal: false,
+        is_hetatm: false,
         metal_coordinating: false,
         residue_key: (atom.id.chain.clone(), atom.id.res_seq, atom.id.ins_code),
         atom_name: atom.id.atom_name.clone(),
@@ -762,6 +589,7 @@ fn prepare_ligand_atoms(
             is_acceptor: acceptors[i],
             is_hydrophobic: hydrophobics[i],
             is_metal: false,
+            is_hetatm: true,
             metal_coordinating: false,
             residue_key: (atom.id.chain.clone(), atom.id.res_seq, atom.id.ins_code),
             atom_name: atom.id.atom_name.clone(),
@@ -830,61 +658,6 @@ pub struct PreppedReceptorSnapshot {
     pub base_report: ReceptorPrepReport,
 }
 
-fn aux_from_raw(raw: RawAuxRecords) -> ReceptorAuxData {
-    ReceptorAuxData {
-        waters: raw
-            .waters
-            .into_iter()
-            .map(|w| crate::formats::AuxWaterAtom {
-                model: w.model,
-                chain: w.chain,
-                res_seq: w.res_seq,
-                ins_code: w.ins_code,
-                x: w.x,
-                y: w.y,
-                z: w.z,
-                atom_name: w.atom_name,
-            })
-            .collect(),
-        cofactor_atoms: raw
-            .cofactor_atoms
-            .into_iter()
-            .map(|c| crate::formats::AuxHetAtom {
-                model: 1,
-                chain: c.chain,
-                res_seq: c.res_seq,
-                ins_code: c.ins_code,
-                serial: 0,
-                res_name: c.res_name,
-                atom_name: c.atom_name,
-                elem: c.elem,
-                x: c.x,
-                y: c.y,
-                z: c.z,
-            })
-            .collect(),
-        metal_atoms: raw
-            .metal_atoms
-            .into_iter()
-            .map(|m| crate::formats::AuxHetAtom {
-                model: 1,
-                chain: m.chain,
-                res_seq: m.res_seq,
-                ins_code: m.ins_code,
-                serial: 0,
-                res_name: m.res_name,
-                atom_name: m.atom_name,
-                elem: m.elem,
-                x: m.x,
-                y: m.y,
-                z: m.z,
-            })
-            .collect(),
-        metal_cofactor_labels: raw.metal_cofactor_labels,
-        explicit_ligand_h: raw.explicit_ligand_h,
-    }
-}
-
 pub fn inspect_receptor_prep_with_config_text(
     id: &str,
     pdb_text: &str,
@@ -902,8 +675,18 @@ pub fn inspect_receptor_prep_with_aux(
     aux: &ReceptorAuxData,
     prep: &PrepConfig,
 ) -> Result<ReceptorPrepReport, CoreError> {
-    let box_hint = default_ligand_box(complex);
-    let prepped = prepare_docking_inputs_from_parts(complex, aux, None, None, None, &box_hint, prep)?;
+    inspect_receptor_prep_with_aux_and_box(complex, aux, prep, None)
+}
+
+pub fn inspect_receptor_prep_with_aux_and_box(
+    complex: &ParsedComplex,
+    aux: &ReceptorAuxData,
+    prep: &PrepConfig,
+    grid_box: Option<&GridBox>,
+) -> Result<ReceptorPrepReport, CoreError> {
+    let owned_default = default_ligand_box(complex);
+    let box_hint = grid_box.unwrap_or(&owned_default);
+    let prepped = prepare_docking_inputs_from_parts(complex, aux, None, None, None, box_hint, prep)?;
     Ok(prepped.prep_report)
 }
 
@@ -913,11 +696,13 @@ pub fn prepare_docking_inputs(
     grid_box: &GridBox,
     prep: &PrepConfig,
 ) -> Result<PreppedDockingInputs, CoreError> {
-    let aux = aux_from_raw(parse_raw_aux_records(
+    let primary_key = primary_ligand_instance_of(complex);
+    let aux = parse_pdb_aux_records_with_instance(
         pdb_text,
+        primary_key.as_ref(),
         &complex.summary.ligand_res,
         complex.centroid,
-    ));
+    );
     prepare_docking_inputs_from_parts(complex, &aux, None, None, None, grid_box, prep)
 }
 
@@ -963,6 +748,7 @@ pub fn prepare_receptor_snapshot(
                     is_acceptor: false,
                     is_hydrophobic: false,
                     is_metal: true,
+                    is_hetatm: true,
                     metal_coordinating: false,
                     residue_key: (m.chain.clone(), m.res_seq, m.ins_code),
                     atom_name: m.atom_name.clone(),
@@ -982,6 +768,7 @@ pub fn prepare_receptor_snapshot(
                     is_acceptor: false,
                     is_hydrophobic: false,
                     is_metal: true,
+                    is_hetatm: true,
                     metal_coordinating: true,
                     residue_key: (m.chain.clone(), m.res_seq, m.ins_code),
                     atom_name: m.atom_name.clone(),
@@ -991,31 +778,52 @@ pub fn prepare_receptor_snapshot(
         }
     }
 
-    // Cofactors (non-metal HETATM cofactors)
-    let mut pocket_cofactor_res: BTreeSet<(String, i32, String)> = BTreeSet::new();
+    // Cofactors & non-buffer HETATMs keyed by full residue instance (model, chain, res_seq, ins_code, res_name)
+    let mut pocket_cofactor_res: BTreeSet<(u16, String, i32, char, String)> = BTreeSet::new();
     for c in &aux.cofactor_atoms {
         if point_in_expanded_box([c.x, c.y, c.z], box_center, half, 6.0) {
-            pocket_cofactor_res.insert((c.chain.clone(), c.res_seq, c.res_name.clone()));
+            pocket_cofactor_res.insert((
+                c.model,
+                c.chain.clone(),
+                c.res_seq,
+                c.ins_code,
+                c.res_name.clone(),
+            ));
         }
     }
 
     let mut retained_cofactors_set: BTreeSet<String> = BTreeSet::new();
     if prep.metal_retention != MetalRetention::StripAll {
         for m in &aux.metal_atoms {
-            retained_cofactors_set.insert(format!("{} {}:{}", m.res_name, m.chain, m.res_seq));
+            let ins_s = if m.ins_code == ' ' {
+                String::new()
+            } else {
+                m.ins_code.to_string()
+            };
+            retained_cofactors_set.insert(format!("{} {}:{}{ins_s}", m.res_name, m.chain, m.res_seq));
         }
     }
 
     for c in &aux.cofactor_atoms {
+        let key = (
+            c.model,
+            c.chain.clone(),
+            c.res_seq,
+            c.ins_code,
+            c.res_name.clone(),
+        );
         let keep = match prep.cofactor_retention {
             CofactorRetention::RetainAll => true,
-            CofactorRetention::RetainPocketOnly => {
-                pocket_cofactor_res.contains(&(c.chain.clone(), c.res_seq, c.res_name.clone()))
-            }
+            CofactorRetention::RetainPocketOnly => pocket_cofactor_res.contains(&key),
             CofactorRetention::StripAll => false,
         };
         if keep {
-            retained_cofactors_set.insert(format!("{} {}:{}", c.res_name, c.chain, c.res_seq));
+            let ins_s = if c.ins_code == ' ' {
+                String::new()
+            } else {
+                c.ins_code.to_string()
+            };
+            retained_cofactors_set.insert(format!("{} {}:{}{ins_s}", c.res_name, c.chain, c.res_seq));
             let is_polar = matches!(c.elem.as_str(), "N" | "O" | "S");
             receptor_atoms.push(PreppedAtom {
                 x: c.x,
@@ -1028,6 +836,7 @@ pub fn prepare_receptor_snapshot(
                 is_acceptor: is_polar,
                 is_hydrophobic: c.elem == "C",
                 is_metal: false,
+                is_hetatm: true,
                 metal_coordinating: false,
                 residue_key: (c.chain.clone(), c.res_seq, c.ins_code),
                 atom_name: c.atom_name.clone(),
@@ -1068,6 +877,7 @@ pub fn prepare_receptor_snapshot(
                 is_acceptor: true,
                 is_hydrophobic: false,
                 is_metal: false,
+                is_hetatm: true,
                 metal_coordinating: false,
                 residue_key: (w.chain.clone(), w.res_seq, w.ins_code),
                 atom_name: w.atom_name.clone(),
@@ -1158,32 +968,239 @@ pub fn prepare_receptor_snapshot(
         }
     }
 
+    // Build complete pre-run HETATM group decision ledger (T-6a)
+    let mut het_group_decisions: Vec<PrepHetGroupDecision> = Vec::new();
+    let mut stripped_buffer_atoms: usize = 0;
+    let mut stripped_buffer_labels: Vec<String> = Vec::new();
+    let mut other_het_labels: Vec<String> = Vec::new();
+
+    for grp in &aux.het_groups {
+        let key = (
+            grp.model,
+            grp.chain.clone(),
+            grp.res_seq,
+            grp.ins_code,
+            grp.res_name.clone(),
+        );
+        let ins_str = if grp.ins_code == ' ' {
+            String::new()
+        } else {
+            grp.ins_code.to_string()
+        };
+        let label = format!("{} {}:{}{ins_str} ({})", grp.res_name, grp.chain, grp.res_seq, grp.atom_count);
+
+        let (action, reason) = match grp.role.as_str() {
+            "cofactor" => match prep.cofactor_retention {
+                CofactorRetention::RetainAll => (
+                    "retained".to_string(),
+                    "Retained in receptor (Cofactor policy: Retain All)".to_string(),
+                ),
+                CofactorRetention::RetainPocketOnly => {
+                    if pocket_cofactor_res.contains(&key) {
+                        (
+                            "retained".to_string(),
+                            "Retained in receptor (within 6 Å of docking box under Pocket Only policy)".to_string(),
+                        )
+                    } else {
+                        (
+                            "removed".to_string(),
+                            "Removed (outside 6 Å of docking box under Pocket Only policy)".to_string(),
+                        )
+                    }
+                }
+                CofactorRetention::StripAll => (
+                    "removed".to_string(),
+                    "Removed by user Cofactor policy (Strip All)".to_string(),
+                ),
+            },
+            "other_hetatm" => {
+                other_het_labels.push(label.clone());
+                match prep.cofactor_retention {
+                    CofactorRetention::RetainAll => (
+                        "retained".to_string(),
+                        "Non-buffer HETATM retained under Cofactor policy (Retain All) — review if unintended".to_string(),
+                    ),
+                    CofactorRetention::RetainPocketOnly => {
+                        if pocket_cofactor_res.contains(&key) {
+                            (
+                                "retained".to_string(),
+                                "Non-buffer HETATM retained (within 6 Å of docking box under Pocket Only policy)".to_string(),
+                            )
+                        } else {
+                            (
+                                "removed".to_string(),
+                                "Non-buffer HETATM removed (outside 6 Å of docking box under Pocket Only policy)".to_string(),
+                            )
+                        }
+                    }
+                    CofactorRetention::StripAll => (
+                        "removed".to_string(),
+                        "Non-buffer HETATM removed by Cofactor policy (Strip All)".to_string(),
+                    ),
+                }
+            }
+            "metal" => match prep.metal_retention {
+                MetalRetention::RetainAndCoordinate => (
+                    "retained".to_string(),
+                    "Retained in receptor with coordination typing (Retain & Coordinate)".to_string(),
+                ),
+                MetalRetention::RetainPassive => (
+                    "retained".to_string(),
+                    "Retained in receptor as passive steric ion (Retain Passive)".to_string(),
+                ),
+                MetalRetention::StripAll => (
+                    "removed".to_string(),
+                    "Removed by user Metal policy (Strip All)".to_string(),
+                ),
+            },
+            "unsupported_metal" => match prep.cofactor_retention {
+                CofactorRetention::RetainAll => (
+                    "retained".to_string(),
+                    "Retained as non-coordinating HETATM; excluded from automatic metal coordination".to_string(),
+                ),
+                CofactorRetention::RetainPocketOnly => {
+                    if pocket_cofactor_res.contains(&key) {
+                        (
+                            "retained".to_string(),
+                            "Retained in pocket as non-coordinating HETATM; excluded from metal coordination".to_string(),
+                        )
+                    } else {
+                        (
+                            "removed".to_string(),
+                            "Outside pocket (Pocket Only policy); excluded from metal coordination".to_string(),
+                        )
+                    }
+                }
+                CofactorRetention::StripAll => (
+                    "removed".to_string(),
+                    "Removed by Cofactor policy (Strip All); excluded from metal coordination".to_string(),
+                ),
+            },
+            "bound_ligand" => (
+                "extracted_as_ligand".to_string(),
+                "Identified as receptor bound ligand (excluded from receptor atoms; replaced if an external library ligand is selected)".to_string(),
+            ),
+            "solvent_buffer" => {
+                stripped_buffer_atoms += grp.atom_count;
+                stripped_buffer_labels.push(label);
+                (
+                    "removed".to_string(),
+                    "Stripped as crystallographic solvent/buffer/excipient".to_string(),
+                )
+            }
+            _ => (
+                "removed".to_string(),
+                "Excluded during receptor preparation".to_string(),
+            ),
+        };
+
+        het_group_decisions.push(PrepHetGroupDecision {
+            model: grp.model,
+            chain: grp.chain.clone(),
+            res_seq: grp.res_seq,
+            ins_code: ins_str,
+            res_name: grp.res_name.clone(),
+            atom_count: grp.atom_count,
+            role: grp.role.clone(),
+            action,
+            reason,
+        });
+    }
+
     let water_count = unique_water_residues.len();
     let retained_waters = retained_water_residues.len();
+    if water_count > 0 {
+        let (w_action, w_reason) = match prep.water_retention {
+            WaterRetention::StripBulk => (
+                "removed".to_string(),
+                format!("All {water_count} crystallographic HOH water(s) stripped (Strip Bulk)"),
+            ),
+            WaterRetention::RetainAll => (
+                "retained".to_string(),
+                format!("All {retained_waters}/{water_count} crystallographic HOH water(s) retained (Retain All)"),
+            ),
+            WaterRetention::RetainBridging => {
+                let act = if retained_waters == 0 {
+                    "removed"
+                } else if retained_waters == water_count {
+                    "retained"
+                } else {
+                    "partially_retained"
+                };
+                (
+                    act.to_string(),
+                    format!("Retained {retained_waters}/{water_count} bridging HOH water(s) within 3.5 Å of ligand/metal"),
+                )
+            }
+        };
+        het_group_decisions.push(PrepHetGroupDecision {
+            model: 1,
+            chain: "*".to_string(),
+            res_seq: 0,
+            ins_code: String::new(),
+            res_name: "HOH".to_string(),
+            atom_count: water_count,
+            role: "water".to_string(),
+            action: w_action,
+            reason: w_reason,
+        });
+    }
+
     let metal_cofactors = aux.metal_cofactor_labels.clone();
+    for mw in &aux.metal_warnings {
+        warnings.push(mw.clone());
+    }
     let retained_cofactors: Vec<String> = retained_cofactors_set.into_iter().collect();
     let flexible_residues: Vec<String> = flexible_hinges.iter().map(|h| h.label.clone()).collect();
 
     if !metal_cofactors.is_empty() {
         warnings.push(format!(
-            "Cofactor preservation required: detected {} metal/heme cofactor(s) ({}) — preserve active-site coordination sphere and formal charges during receptor prep.",
+            "Cofactor preservation required: detected {} metal/organic cofactor(s) ({}) — retained in receptor: {}.",
             metal_cofactors.len(),
-            metal_cofactors.join(", ")
+            metal_cofactors.join(", "),
+            if retained_cofactors.is_empty() {
+                "none (stripped by current policy)".to_string()
+            } else {
+                retained_cofactors.join(", ")
+            }
         ));
         if water_count > 0 {
             warnings.push(format!(
-                "{water_count} crystallographic HOH water(s) present; inspect metal-bridging waters before stripping bulk solvent."
+                "{water_count} crystallographic HOH water(s) present ({retained_waters} retained); inspect metal/cofactor-bridging waters before stripping bulk solvent."
             ));
         }
+    } else if !other_het_labels.is_empty() {
+        warnings.push(format!(
+            "Additional non-buffer HETATM group(s) detected ({}) — review Cofactors policy before docking.",
+            other_het_labels.join(", ")
+        ));
+    } else if !stripped_buffer_labels.is_empty() {
+        warnings.push(format!(
+            "No catalytic metals or biological cofactors detected; {} buffer/excipient group(s) ({stripped_buffer_atoms} atoms) flagged for removal.",
+            stripped_buffer_labels.len()
+        ));
     } else if water_count > 0 {
         warnings.push(format!(
-            "Clean receptor confirmed: no metal/heme cofactors detected ({water_count} crystallographic HOH waters flagged for standard stripping)."
+            "Clean receptor confirmed: no metal/organic cofactors detected ({water_count} crystallographic HOH waters flagged for standard stripping)."
         ));
     } else {
         warnings.push(
-            "Clean receptor confirmed: no metal/heme cofactors or crystallographic waters detected."
+            "Clean receptor confirmed: no metal/organic cofactors, crystallographic waters, or buffers detected."
                 .to_string(),
         );
+    }
+
+    if !stripped_buffer_labels.is_empty() {
+        warnings.push(format!(
+            "Stripped crystallographic solvent/buffer group(s) ({stripped_buffer_atoms} atoms): {}.",
+            stripped_buffer_labels.join(", ")
+        ));
+    }
+    if aux.receptor_explicit_h_count > 0 {
+        warnings.push(format!(
+            "Stripped {} explicit hydrogen record(s) from receptor coordinates during heavy-atom staging.",
+            aux.receptor_explicit_h_count
+        ));
     }
 
     let mut unsupported_rec_elems: BTreeMap<String, usize> = BTreeMap::new();
@@ -1216,6 +1233,8 @@ pub fn prepare_receptor_snapshot(
         protonation_mode: prep.protonation_mode,
         flexible_residues,
         ligand_rotatable_bonds: 0,
+        stripped_buffer_atoms,
+        het_group_decisions,
     };
 
     Ok(PreppedReceptorSnapshot {
@@ -1290,11 +1309,21 @@ pub fn prepare_docking_inputs_from_parts(
     let snapshot = prepare_receptor_snapshot(complex, aux, grid_box, prep)?;
     let lig_slice = ligand_atoms_override.unwrap_or(&complex.ligand_atoms);
     let h_slice = explicit_ligand_h_override.unwrap_or(&aux.explicit_ligand_h);
-    Ok(prepare_batch_ligand_inputs_from_snapshot(
+    let mut inputs = prepare_batch_ligand_inputs_from_snapshot(
         &snapshot,
         lig_slice,
         ligand_bonds_override,
         h_slice,
         prep,
-    ))
+    );
+    if ligand_atoms_override.is_some() {
+        for dec in &mut inputs.prep_report.het_group_decisions {
+            if dec.role == "bound_ligand" {
+                dec.action = "removed".to_string();
+                dec.reason =
+                    "Replaced by selected external library ligand for docking".to_string();
+            }
+        }
+    }
+    Ok(inputs)
 }

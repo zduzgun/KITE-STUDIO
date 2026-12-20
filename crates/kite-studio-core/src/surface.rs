@@ -33,8 +33,12 @@ pub fn vdw_radius(elem: &str) -> f32 {
         "ZN" => 1.39,
         "MG" => 1.73,
         "FE" => 1.56,
+        "CU" => 1.40,
         "CA" => 1.97,
         "MN" => 1.61,
+        "CO" => 1.52,
+        "NI" => 1.63,
+        "CD" => 1.58,
         _ => 1.70,
     }
 }
@@ -98,8 +102,10 @@ fn compute_ligand_vertex_polarity(
 /// AMBER ff14SB / PARSE partial atomic charge (elementary charge e) for standard residues & metals.
 fn protein_atom_partial_charge(atom: &ParsedAtom, is_metal: bool) -> f32 {
     if is_metal {
+        if crate::canonical_metal_element(&atom.elem).is_some() {
+            return 2.0;
+        }
         return match atom.elem.trim().to_ascii_uppercase().as_str() {
-            "ZN" | "MG" | "CA" | "MN" | "FE" | "CU" | "CO" | "NI" => 2.0,
             "NA" | "K" => 1.0,
             "CL" => -1.0,
             _ => 1.5,
@@ -1565,11 +1571,12 @@ pub fn compute_molecular_surface_for_core(
         .centered_ligand_coords
         .as_ref()
         .map(|coords| coords.iter().flat_map(|c| c.iter().copied()).collect());
-    let active_lig_atoms = analysis::resolve_active_ligand(
+    let active_lig_atoms = analysis::resolve_active_ligand_with_mode(
         core,
         &complex,
         req.ligand_id.as_deref(),
         flat_lig_coords.as_deref(),
+        req.ligand_target_mode,
     )?;
 
     let raw_probe = if req.probe_radius.is_finite() {

@@ -21,6 +21,7 @@ import {
   KiteErrorCode,
   KiteProfile,
   KiteStudioError,
+  LigandCoordinateMode,
   LigandFormat,
   MdAlignMode,
   MdExportKind,
@@ -29,6 +30,7 @@ import {
   MeasurementKind,
   MetalRetention,
   PROFILE_ENGINE_PRESETS,
+  PROFILE_GENERATOR_NAMES,
   PocketFormat,
   ProtonationMode,
   ReceptorFormat,
@@ -40,6 +42,9 @@ import {
   applyProfilePreset,
   createDefaultDockingConfig,
   createDefaultPrepConfig,
+  enginesToSearchConfig,
+  formatPoseScoreSummary,
+  getNativeScoreUnitMeta,
   normalizeAffinityConfig,
   normalizeBatchDockingSpec,
   normalizeBridgeError,
@@ -49,6 +54,7 @@ import {
   normalizeMolecularSurfaceRequest,
   normalizeMultiProteinBatchSpec,
   normalizeSuperposeRequest,
+  pipelineSupportsUserSeed,
   validateBatchDockingSpecClient,
   validateDockingSpecClient,
   validateMeasureGeometryRequestClient,
@@ -71,6 +77,8 @@ test('defaults and PROFILE_ENGINE_PRESETS match M1 contract', () => {
     strip_explicit_h: true,
     assign_partial_charges: true,
     allow_torsion_sampling: true,
+    coordinate_mode: LigandCoordinateMode.PreserveOriginal,
+    allow_lossy_stereo_h_strip: false,
   });
 
   const cfg = createDefaultDockingConfig();
@@ -106,10 +114,10 @@ test('defaults and PROFILE_ENGINE_PRESETS match M1 contract', () => {
   assert.equal(ApexScoreMode.Score, 'score');
 
   assert.deepEqual(PROFILE_ENGINE_PRESETS[KiteProfile.Hop], {
-    kite3_grid_lbfgs: true,
+    kite3_grid_lbfgs: false,
     qvina_mc_bfgs: false,
     gnina_physics_search: false,
-    kite_ga_chemplp: false,
+    kite_ga_chemplp: true,
   });
   assert.deepEqual(PROFILE_ENGINE_PRESETS[KiteProfile.Cruise], {
     kite3_grid_lbfgs: false,
@@ -118,9 +126,9 @@ test('defaults and PROFILE_ENGINE_PRESETS match M1 contract', () => {
     kite_ga_chemplp: true,
   });
   assert.deepEqual(PROFILE_ENGINE_PRESETS[KiteProfile.Soar], {
-    kite3_grid_lbfgs: true,
+    kite3_grid_lbfgs: false,
     qvina_mc_bfgs: true,
-    gnina_physics_search: false,
+    gnina_physics_search: true,
     kite_ga_chemplp: true,
   });
   assert.deepEqual(PROFILE_ENGINE_PRESETS[KiteProfile.Apex], {
@@ -998,25 +1006,124 @@ test('normalizeSuperposeRequest, validateSuperposeRequestClient, and StaticFallb
   const mdReq = normalizeMdAnalyzeRequest({
     sessionId: 'md_1',
     alignMode: 'BACKBONE',
-    referenceFrame: -3,
-    stride: 0,
-    startFrame: 2,
-    endFrame: 1,
+    referenceFrame: 242,
+    stride: 2,
+    startFrame: 200,
+    endFrame: 300,
     computeSasa: false,
-    sasaMaxSamples: 9999,
-    hbondCutoffAngstrom: 10.0,
-    metalCutoffAngstrom: 0.2,
+    sasaMaxSamples: 500,
+    hbondCutoffAngstrom: 6.0,
+    metalCutoffAngstrom: 1.8,
+    clusterCutoffAngstrom: 0.2,
+    felTemperatureK: 298,
   });
   assert.equal(mdReq.session_id, 'md_1');
   assert.equal(mdReq.align_mode, MdAlignMode.Backbone);
-  assert.equal(mdReq.reference_frame, 0);
-  assert.equal(mdReq.stride, 1);
-  assert.equal(mdReq.start_frame, 2);
-  assert.equal(mdReq.end_frame, 3);
+  assert.equal(mdReq.reference_frame, 242);
+  assert.equal(mdReq.stride, 2);
+  assert.equal(mdReq.start_frame, 200);
+  assert.equal(mdReq.end_frame, 300);
   assert.equal(mdReq.compute_sasa, false);
   assert.equal(mdReq.sasa_max_samples, 500);
   assert.equal(mdReq.hbond_cutoff_angstrom, 6.0);
   assert.equal(mdReq.metal_cutoff_angstrom, 1.8);
+  assert.equal(mdReq.cluster_cutoff_angstrom, 0.2);
+  assert.equal(mdReq.fel_temperature_k, 298);
+
+  // KS-36: lower/upper inclusive bounds and omitted legacy fields pass without clamping
+  const mdLegacy = normalizeMdAnalyzeRequest({ sessionId: 'md_1' });
+  assert.equal(mdLegacy.hbond_cutoff_angstrom, 3.5);
+  assert.equal(mdLegacy.metal_cutoff_angstrom, 2.8);
+  assert.equal(mdLegacy.cluster_cutoff_angstrom, 1.5);
+  assert.equal(mdLegacy.fel_temperature_k, 300);
+  assert.equal(mdLegacy.sasa_max_samples, 80);
+
+  const mdUpper = normalizeMdAnalyzeRequest({
+    sessionId: 'md_1',
+    hbondCutoffAngstrom: 6.0,
+    metalCutoffAngstrom: 4.5,
+    felTemperatureK: 1000,
+    clusterCutoffAngstrom: 10.0,
+    sasaMaxSamples: 500,
+  });
+  assert.equal(mdUpper.fel_temperature_k, 1000);
+  assert.equal(mdUpper.cluster_cutoff_angstrom, 10.0);
+
+  const mdLower = normalizeMdAnalyzeRequest({
+    sessionId: 'md_1',
+    hbondCutoffAngstrom: 2.0,
+    metalCutoffAngstrom: 1.8,
+    felTemperatureK: 50,
+    clusterCutoffAngstrom: 0.2,
+    sasaMaxSamples: 5,
+  });
+  assert.equal(mdLower.fel_temperature_k, 50);
+  assert.equal(mdLower.sasa_max_samples, 5);
+
+  // KS-29 & KS-36: invalid ranges, stride, cutoffs, temperature, SASA, blank, fractional, NaN/Infinity MUST reject cleanly
+  for (const bad of [
+    { sessionId: 'md_1', referenceFrame: -3 },
+    { sessionId: 'md_1', stride: 0 },
+    { sessionId: 'md_1', stride: 1.5 },
+    { sessionId: 'md_1', startFrame: 300, endFrame: 200 },
+    { sessionId: 'md_1', startFrame: 0, endFrame: 0 },
+    { sessionId: 'md_1', startFrame: -1, endFrame: 10 },
+    { sessionId: 'md_1', startFrame: 2.5, endFrame: 10 },
+    { sessionId: 'md_1', hbondCutoffAngstrom: -1 },
+    { sessionId: 'md_1', hbondCutoffAngstrom: 1.99 },
+    { sessionId: 'md_1', hbondCutoffAngstrom: 6.01 },
+    { sessionId: 'md_1', hbondCutoffAngstrom: '' },
+    { sessionId: 'md_1', hbondCutoffAngstrom: Number.NaN },
+    { sessionId: 'md_1', metalCutoffAngstrom: -2 },
+    { sessionId: 'md_1', metalCutoffAngstrom: 1.79 },
+    { sessionId: 'md_1', metalCutoffAngstrom: 4.51 },
+    { sessionId: 'md_1', metalCutoffAngstrom: Number.POSITIVE_INFINITY },
+    { sessionId: 'md_1', felTemperatureK: -5 },
+    { sessionId: 'md_1', felTemperatureK: 0 },
+    { sessionId: 'md_1', felTemperatureK: 49.9 },
+    { sessionId: 'md_1', felTemperatureK: 1000.1 },
+    { sessionId: 'md_1', felTemperatureK: '' },
+    { sessionId: 'md_1', clusterCutoffAngstrom: -3 },
+    { sessionId: 'md_1', clusterCutoffAngstrom: 0.19 },
+    { sessionId: 'md_1', clusterCutoffAngstrom: 10.01 },
+    { sessionId: 'md_1', sasaMaxSamples: -4 },
+    { sessionId: 'md_1', sasaMaxSamples: 0 },
+    { sessionId: 'md_1', sasaMaxSamples: 4 },
+    { sessionId: 'md_1', sasaMaxSamples: 501 },
+    { sessionId: 'md_1', sasaMaxSamples: 12.5 },
+    { sessionId: 'md_1', sasaMaxSamples: '' },
+    { sessionId: 'md_1', sasaMaxSamples: true },
+  ]) {
+    assert.throws(
+      () => normalizeMdAnalyzeRequest(bad),
+      (err) => err instanceof KiteStudioError && err.code === KiteErrorCode.InvalidMdInput,
+      `Expected InvalidMdInput for ${JSON.stringify(bad)}`
+    );
+  }
+  assert.throws(
+    () =>
+      normalizeMdAnalyzeRequest({
+        sessionId: 'md_1',
+        hbondCutoffAngstrom: -1,
+        metalCutoffAngstrom: -2,
+        felTemperatureK: -5,
+        clusterCutoffAngstrom: -3,
+        sasaMaxSamples: -4,
+      }),
+    (err) =>
+      err instanceof KiteStudioError &&
+      err.code === KiteErrorCode.InvalidMdInput &&
+      Array.isArray(err.fieldErrors) &&
+      err.fieldErrors.length === 5
+  );
+  assert.throws(
+    () => normalizeMdAnalyzeRequest({ sessionId: 'md_1', referenceFrame: 5000 }, { totalFrames: 1001 }),
+    (err) => err instanceof KiteStudioError && err.code === KiteErrorCode.InvalidMdInput
+  );
+  assert.throws(
+    () => normalizeMdAnalyzeRequest({ sessionId: 'md_1', startFrame: 1250, endFrame: 2000 }, { totalFrames: 1001 }),
+    (err) => err instanceof KiteStudioError && err.code === KiteErrorCode.InvalidMdInput
+  );
 
   assert.equal(await bridge.pickMdFile('topology'), null);
   assert.deepEqual(await bridge.listMdSessions(), []);
@@ -1255,8 +1362,11 @@ test('Faz 4.1 bridge project enums, StaticFallbackTransport audit, and WsTranspo
   ]);
   assert.deepEqual(Object.values(ReproducibilityGrade), [
     'exact_deterministic',
+    'cpu_seeded',
+    'mixed_cpu_gpu_seeded',
     'gpu_stochastic_seeded',
     'external_unpinned',
+    'unknown_device_seeded',
   ]);
 
   const staticBridge = new KiteBridge();
@@ -1528,4 +1638,50 @@ test('normalizeMultiProteinBatchSpec, client validation, and StaticFallbackTrans
   assert.equal(campPlan.total_pairs, 2);
   assert.equal(campPlan.duplicate_assignments_removed, 1);
   assert.deepEqual(campPlan.unused_set_ids, ['s_unused']);
+});
+
+test('KS-03a/KS-03b/KS-05 canonical profile engines, seed capability, and honest score provenance helpers', () => {
+  assert.deepEqual(PROFILE_GENERATOR_NAMES[KiteProfile.Hop], ['kite_ga']);
+  assert.deepEqual(PROFILE_GENERATOR_NAMES[KiteProfile.Cruise], ['qvina2', 'kite_ga']);
+  assert.deepEqual(PROFILE_GENERATOR_NAMES[KiteProfile.Soar], ['qvina2', 'gnina', 'kite_ga']);
+  assert.deepEqual(PROFILE_GENERATOR_NAMES[KiteProfile.Apex], ['kite3', 'qvina2', 'gnina', 'kite_ga']);
+  assert.deepEqual(PROFILE_GENERATOR_NAMES[KiteProfile.ApexPlus], ['kite3', 'qvina2', 'gnina', 'kite_ga', 'kite2']);
+
+  for (const prof of [KiteProfile.Hop, KiteProfile.Cruise, KiteProfile.Soar, KiteProfile.Apex, KiteProfile.ApexPlus]) {
+    assert.deepEqual(
+      enginesToSearchConfig(PROFILE_GENERATOR_NAMES[prof]),
+      PROFILE_ENGINE_PRESETS[prof],
+      `PROFILE_GENERATOR_NAMES and PROFILE_ENGINE_PRESETS must stay synchronized for ${prof}`
+    );
+  }
+
+  assert.equal(pipelineSupportsUserSeed(ApexPipeline.AutoDockVina), true);
+  assert.equal(pipelineSupportsUserSeed(ApexPipeline.Dock), false);
+  assert.equal(pipelineSupportsUserSeed(ApexPipeline.DockNative), false);
+  assert.equal(pipelineSupportsUserSeed(ApexPipeline.GninaOriginal), false);
+
+  const gaMeta = getNativeScoreUnitMeta('kite_ga', ApexPipeline.Dock);
+  assert.equal(gaMeta.label, 'Native (ChemPLP)');
+  assert.equal(gaMeta.unit, '', 'kite_ga ChemPLP must NOT append kcal/mol');
+
+  const vinaMeta = getNativeScoreUnitMeta('vina', ApexPipeline.AutoDockVina);
+  assert.equal(vinaMeta.unit, 'kcal/mol');
+
+  const unknownMeta = getNativeScoreUnitMeta('custom_scorer', ApexPipeline.Dock);
+  assert.equal(unknownMeta.unit, '', 'unknown native scorer must NOT fabricate kcal/mol');
+
+  const apexSummary = formatPoseScoreSummary(
+    { pose_id: 1, source_engine: 'kite_ga', cnn_score: 0.855, cnn_affinity_pk: 8.4315, native_score: -79.49, affinity_kcal: -11.5 },
+    { pipeline: ApexPipeline.Dock }
+  );
+  assert.match(apexSummary.compactPill, /CNN 0\.855/);
+  assert.match(apexSummary.compactPill, /pK 8\.43/);
+  assert.match(apexSummary.compactPill, /ΔG_CNN -11\.50 kcal\/mol/);
+  assert.equal(apexSummary.nativeMeta.unit, '');
+
+  const vinaSummary = formatPoseScoreSummary(
+    { pose_id: 1, source_engine: 'vina', native_score: -8.4, affinity_kcal: -8.4 },
+    { pipeline: ApexPipeline.AutoDockVina }
+  );
+  assert.equal(vinaSummary.compactPill, 'Vina -8.40 kcal/mol');
 });

@@ -42,6 +42,10 @@ pub enum KiteErrorCode {
     CampaignEmptyTarget,
     CampaignApoBlindUnconfirmed,
     CampaignUnresolvedSet,
+    WorkingDirError,
+    StereoDefiningHLoss,
+    InvalidDensityInput,
+    DensityMapNotFound,
 }
 
 impl KiteErrorCode {
@@ -83,6 +87,10 @@ impl KiteErrorCode {
             Self::CampaignEmptyTarget => "CAMPAIGN_EMPTY_TARGET",
             Self::CampaignApoBlindUnconfirmed => "CAMPAIGN_APO_BLIND_UNCONFIRMED",
             Self::CampaignUnresolvedSet => "CAMPAIGN_UNRESOLVED_SET",
+            Self::WorkingDirError => "WORKING_DIR_ERROR",
+            Self::StereoDefiningHLoss => "STEREO_DEFINING_H_LOSS",
+            Self::InvalidDensityInput => "INVALID_DENSITY_INPUT",
+            Self::DensityMapNotFound => "DENSITY_MAP_NOT_FOUND",
         }
     }
 }
@@ -157,6 +165,8 @@ mod tests {
             (KiteErrorCode::ApprovalDenied, "APPROVAL_DENIED"),
             (KiteErrorCode::ApprovalExpired, "APPROVAL_EXPIRED"),
             (KiteErrorCode::PolicyDenied, "POLICY_DENIED"),
+            (KiteErrorCode::InvalidDensityInput, "INVALID_DENSITY_INPUT"),
+            (KiteErrorCode::DensityMapNotFound, "DENSITY_MAP_NOT_FOUND"),
         ] {
             assert_eq!(code.as_str(), expected);
             let encoded = serde_json::to_string(&code).expect("serialize error code");

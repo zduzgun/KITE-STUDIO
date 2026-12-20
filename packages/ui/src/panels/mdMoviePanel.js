@@ -296,8 +296,11 @@ export function attachMdMoviePanel(mount, { onRenderMdMovie, onCancelMdMovie, on
 
   function setProgress(state = {}) {
     rendering = Boolean(state.active);
+    const keepVisible = Boolean(
+      state.active || state.done || state.error || state.cancelled || state.saveCancelled || state.encodedOnly
+    );
     if (progressWrap) {
-      progressWrap.style.display = state.active || state.done || state.error ? '' : 'none';
+      progressWrap.style.display = keepVisible ? '' : 'none';
     }
     const pct = Math.max(0, Math.min(100, Math.round(Number(state.percent ?? 0))));
     if (progressFill) {
@@ -316,17 +319,26 @@ export function attachMdMoviePanel(mount, { onRenderMdMovie, onCancelMdMovie, on
     }
     if (badgeEl) {
       if (state.active) {
-        badgeEl.textContent = `${pct}%`;
+        badgeEl.textContent = state.stageBadge || `${pct}%`;
         badgeEl.className = 'kite-badge accent';
       } else if (state.error) {
-        badgeEl.textContent = 'Error';
+        badgeEl.textContent = state.errorBadge || 'Failed';
+        badgeEl.className = 'kite-badge err';
+      } else if (state.saveCancelled) {
+        badgeEl.textContent = 'Save Cancelled';
         badgeEl.className = 'kite-badge warn';
       } else if (state.cancelled) {
         badgeEl.textContent = 'Cancelled';
         badgeEl.className = 'kite-badge';
-      } else if (state.done) {
+      } else if (state.encodedOnly) {
+        badgeEl.textContent = state.savedLabel || 'Encoded (Not Saved)';
+        badgeEl.className = 'kite-badge accent';
+      } else if (state.done && state.saved === true) {
         badgeEl.textContent = state.savedLabel || 'Saved';
         badgeEl.className = 'kite-badge ok';
+      } else if (state.done) {
+        badgeEl.textContent = state.savedLabel || 'Encoding Complete';
+        badgeEl.className = 'kite-badge accent';
       } else {
         badgeEl.textContent = totalFrames > 0 ? 'Ready' : 'Standby';
         badgeEl.className = `kite-badge ${totalFrames > 0 ? 'ok' : ''}`;

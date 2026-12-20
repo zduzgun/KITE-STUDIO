@@ -5,10 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use kite_proto::ComplexSummary;
 
-use super::{AuxHetAtom, AuxWaterAtom, ReceptorAuxData};
+use super::{AuxHetAtom, AuxHetGroupSummary, AuxWaterAtom, ReceptorAuxData};
 use crate::{
-    detect_cofactor_symbol, is_metal_element, is_solvent_or_buffer_res, CanonicalAtomId,
-    CoreError, ParsedAtom, ParsedComplex, SecondaryStructureSpan,
+    canonical_organic_cofactor, detect_cofactor_symbol_from_het, is_solvent_or_buffer_res,
+    metal_residue_alias, resolve_het_metal_element, CanonicalAtomId, CoreError, HetMetalResolution,
+    ParsedAtom, ParsedComplex, SecondaryStructureSpan,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,6 +188,7 @@ struct AtomSiteCols {
     cartn_x: Option<usize>,
     cartn_y: Option<usize>,
     cartn_z: Option<usize>,
+    b_iso_or_equiv: Option<usize>,
     model_num: Option<usize>,
 }
 
@@ -211,6 +213,7 @@ impl AtomSiteCols {
                 "_atom_site.cartn_x" => cols.cartn_x = Some(idx),
                 "_atom_site.cartn_y" => cols.cartn_y = Some(idx),
                 "_atom_site.cartn_z" => cols.cartn_z = Some(idx),
+                "_atom_site.b_iso_or_equiv" => cols.b_iso_or_equiv = Some(idx),
                 "_atom_site.pdbx_pdb_model_num" => cols.model_num = Some(idx),
                 _ => {}
             }
@@ -295,10 +298,12 @@ struct RawAtomRecord {
     alt_loc: char,
     serial: i32,
     elem: String,
+    explicit_elem: String,
     is_hetatm: bool,
     x: f64,
     y: f64,
     z: f64,
+    b_factor: Option<f32>,
 }
 
 fn cif_value_opt<'a>(row: &'a [Cow<'_, str>], col: Option<usize>) -> Option<&'a str> {
@@ -336,8 +341,13 @@ fn infer_cif_element(type_symbol: Option<&str>, atom_name: &str, is_hetatm: bool
             return up;
         }
     }
-    if is_hetatm && is_metal_element(res_name) {
-        return res_name.to_string();
+    if is_hetatm {
+        if let Some(sym) = metal_residue_alias(res_name) {
+            let up_atom = atom_name.trim().to_ascii_uppercase();
+            if up_atom == sym || up_atom == res_name.trim().to_ascii_uppercase() {
+                return sym.to_string();
+            }
+        }
     }
     for ch in atom_name.chars() {
         if ch.is_ascii_alphabetic() {
@@ -383,12 +393,12 @@ fn parse_atom_site_row(
         .unwrap_or("UNK")
         .to_ascii_uppercase();
 
-    let elem = infer_cif_element(
-        cif_value_opt(row, cols.type_symbol),
-        &atom_name,
-        is_hetatm,
-        &res_name,
-    );
+    let raw_type_sym = cif_value_opt(row, cols.type_symbol);
+    let explicit_elem = raw_type_sym
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty() && s != "X")
+        .unwrap_or_default();
+    let elem = infer_cif_element(raw_type_sym, &atom_name, is_hetatm, &res_name);
 
     let chain = cif_value_opt(row, cols.auth_asym_id)
         .or_else(|| cif_value_opt(row, cols.label_asym_id))
@@ -449,6 +459,11 @@ fn parse_atom_site_row(
             reason: format!("invalid Cartn_z coordinate at _atom_site row {row_num}"),
         })?;
 
+    let b_factor = cif_value_opt(row, cols.b_iso_or_equiv)
+        .and_then(parse_cif_float)
+        .map(|v| v as f32)
+        .filter(|v| v.is_finite());
+
     Ok(Some(RawAtomRecord {
         model,
         chain,
@@ -459,10 +474,12 @@ fn parse_atom_site_row(
         alt_loc,
         serial,
         elem,
+        explicit_elem,
         is_hetatm,
         x,
         y,
         z,
+        b_factor,
     }))
 }
 
@@ -487,6 +504,16 @@ pub fn parse_cif_text(
     cif_text: &str,
     fnv1a_hex: String,
 ) -> Result<(ParsedComplex, ReceptorAuxData), CoreError> {
+    parse_cif_text_with_preferred(id, cif_text, fnv1a_hex, None)
+}
+
+/// Parses mmCIF receptor text with an optional caller-designated primary ligand residue name.
+pub fn parse_cif_text_with_preferred(
+    id: &str,
+    cif_text: &str,
+    fnv1a_hex: String,
+    preferred_ligand_res: Option<&str>,
+) -> Result<(ParsedComplex, ReceptorAuxData), CoreError> {
     let canonical_id = id.to_ascii_uppercase();
     let mut lexer = CifLexer::new(cif_text);
 
@@ -501,6 +528,7 @@ pub fn parse_cif_text(
     let mut single_kv: BTreeMap<String, String> = BTreeMap::new();
     let mut missing_nonwater_seq: BTreeMap<(u16, String, String), i32> = BTreeMap::new();
     let mut atom_row_counter = 0usize;
+    let mut receptor_explicit_h_count = 0usize;
     let mut seen_atom_site = false;
 
     while let Some(tok) = lexer.next_token() {
@@ -621,6 +649,8 @@ pub fn parse_cif_text(
                                 } else if rec.elem != "H" && rec.elem != "D" {
                                     chain_set.insert(rec.chain.clone());
                                     raw_protein.push(rec);
+                                } else {
+                                    receptor_explicit_h_count += 1;
                                 }
                             }
                         }
@@ -785,7 +815,8 @@ pub fn parse_cif_text(
             )
         })
         .collect();
-    let primary_instance = crate::pick_primary_ligand_instance(&protein_coords, &het_candidates, None);
+    let primary_instance =
+        crate::pick_primary_ligand_instance(&protein_coords, &het_candidates, preferred_ligand_res);
     let ligand_res = primary_instance
         .as_ref()
         .map(|pk| pk.4.clone())
@@ -796,28 +827,37 @@ pub fn parse_cif_text(
     let mut raw_waters: Vec<AuxWaterAtom> = Vec::new();
     let mut raw_cofactors: Vec<AuxHetAtom> = Vec::new();
     let mut raw_metals: Vec<AuxHetAtom> = Vec::new();
-    let mut cofactors_map: BTreeMap<(String, i32, String), String> = BTreeMap::new();
+    let mut raw_metal_records: Vec<RawAtomRecord> = Vec::new();
+    let mut cofactors_map: BTreeMap<crate::LigandInstanceKey, String> = BTreeMap::new();
+    let mut metal_warnings: Vec<String> = Vec::new();
+    let mut het_group_map: BTreeMap<crate::LigandInstanceKey, (usize, String)> = BTreeMap::new();
 
     for rec in raw_het {
-        if let Some(ref pk) = primary_instance {
-            if rec.res_name == pk.4 {
-                let same_instance = rec.model == pk.0
-                    && rec.chain == pk.1
-                    && rec.res_seq == pk.2
-                    && rec.ins_code == pk.3;
-                if rec.elem == "H" || rec.elem == "D" {
-                    if same_instance {
-                        raw_explicit_h.push([rec.x, rec.y, rec.z]);
-                    }
-                } else if same_instance {
-                    raw_ligand.push(rec);
-                }
-                continue;
+        let is_primary_ligand = primary_instance.as_ref().is_some_and(|pk| {
+            rec.model == pk.0
+                && rec.chain == pk.1
+                && rec.res_seq == pk.2
+                && rec.ins_code == pk.3
+                && rec.res_name == pk.4
+        });
+        if is_primary_ligand {
+            if rec.elem == "H" || rec.elem == "D" {
+                raw_explicit_h.push([rec.x, rec.y, rec.z]);
+            } else {
+                let key = (rec.model, rec.chain.clone(), rec.res_seq, rec.ins_code, rec.res_name.clone());
+                let entry = het_group_map
+                    .entry(key)
+                    .or_insert_with(|| (0, "bound_ligand".to_string()));
+                entry.0 += 1;
+                raw_ligand.push(rec);
             }
+            continue;
         }
 
         if matches!(rec.res_name.as_str(), "HOH" | "WAT" | "DOD") {
-            if rec.elem != "H" && rec.elem != "D" {
+            if rec.elem == "H" || rec.elem == "D" {
+                receptor_explicit_h_count += 1;
+            } else {
                 raw_waters.push(AuxWaterAtom {
                     model: rec.model,
                     chain: rec.chain,
@@ -832,49 +872,111 @@ pub fn parse_cif_text(
             continue;
         }
 
-        if let Some(sym) = detect_cofactor_symbol(&rec.res_name, &rec.elem) {
-            let label = format!("{sym} {}:{}", rec.chain, rec.res_seq);
-            cofactors_map.insert((rec.chain.clone(), rec.res_seq, sym.to_string()), label);
-        }
-
         if rec.elem == "H" || rec.elem == "D" {
+            receptor_explicit_h_count += 1;
             continue;
         }
 
-        let is_metal = is_metal_element(&rec.elem)
-            || is_metal_element(&rec.res_name)
-            || (matches!(rec.res_name.as_str(), "HEM" | "HEC")
-                && rec.atom_name.eq_ignore_ascii_case("FE"));
-
-        let norm_elem = if is_metal && !is_metal_element(&rec.elem) {
-            if matches!(rec.res_name.as_str(), "HEM" | "HEC" | "FE2") {
-                "FE".to_string()
-            } else if rec.res_name == "CU1" {
-                "CU".to_string()
+        if let Some(sym) =
+            detect_cofactor_symbol_from_het(&rec.res_name, &rec.atom_name, &rec.explicit_elem)
+        {
+            let ins_suffix = if rec.ins_code == ' ' {
+                String::new()
             } else {
-                rec.res_name.clone()
+                rec.ins_code.to_string()
+            };
+            let label = format!("{sym} {}:{}{ins_suffix}", rec.chain, rec.res_seq);
+            cofactors_map.insert(
+                (rec.model, rec.chain.clone(), rec.res_seq, rec.ins_code, sym.to_string()),
+                label,
+            );
+        }
+
+        let mut is_unsupported_metal = false;
+        let (is_metal, norm_elem) = match resolve_het_metal_element(
+            &rec.res_name,
+            &rec.atom_name,
+            &rec.explicit_elem,
+        ) {
+            HetMetalResolution::Metal(sym) => (true, sym.to_string()),
+            HetMetalResolution::UnsupportedMetal { element, .. } => {
+                is_unsupported_metal = true;
+                let msg = crate::format_unsupported_metal_warning(
+                    element,
+                    &rec.res_name,
+                    &rec.chain,
+                    rec.res_seq,
+                );
+                if !metal_warnings.contains(&msg) {
+                    metal_warnings.push(msg);
+                }
+                (false, rec.elem.clone())
             }
-        } else {
-            rec.elem
+            HetMetalResolution::Conflict {
+                res_name: rn,
+                atom_name: an,
+                explicit_elem: ex,
+                expected_metal,
+            } => {
+                let msg = if ex.is_empty() || ex == "<blank>" {
+                    format!(
+                        "Ambiguous metal residue {rn} {}:{} atom '{an}' (blank element; expected {expected_metal}) — excluded from metal ions.",
+                        rec.chain, rec.res_seq
+                    )
+                } else {
+                    format!(
+                        "Conflicting metal element on {rn} {}:{} atom '{an}' (explicit element '{ex}' disagrees with {expected_metal}) — excluded from metal ions.",
+                        rec.chain, rec.res_seq
+                    )
+                };
+                if !metal_warnings.contains(&msg) {
+                    metal_warnings.push(msg);
+                }
+                (false, rec.elem.clone())
+            }
+            HetMetalResolution::NotMetal => (false, rec.elem.clone()),
         };
+
+        let role = if is_metal && canonical_organic_cofactor(&rec.res_name).is_none() {
+            "metal"
+        } else if canonical_organic_cofactor(&rec.res_name).is_some() {
+            "cofactor"
+        } else if is_unsupported_metal {
+            "unsupported_metal"
+        } else if is_solvent_or_buffer_res(&rec.res_name) {
+            "solvent_buffer"
+        } else {
+            "other_hetatm"
+        };
+        let grp_key = (rec.model, rec.chain.clone(), rec.res_seq, rec.ins_code, rec.res_name.clone());
+        let grp_entry = het_group_map
+            .entry(grp_key)
+            .or_insert_with(|| (0, role.to_string()));
+        grp_entry.0 += 1;
+        if role == "cofactor" {
+            grp_entry.1 = "cofactor".to_string();
+        }
 
         let aux_atom = AuxHetAtom {
             model: rec.model,
-            chain: rec.chain,
+            chain: rec.chain.clone(),
             res_seq: rec.res_seq,
             ins_code: rec.ins_code,
             serial: rec.serial,
             res_name: rec.res_name.clone(),
-            atom_name: rec.atom_name,
-            elem: norm_elem,
+            atom_name: rec.atom_name.clone(),
+            elem: norm_elem.clone(),
             x: rec.x,
             y: rec.y,
             z: rec.z,
         };
 
         if is_metal {
+            let mut metal_rec = rec;
+            metal_rec.elem = norm_elem;
+            raw_metal_records.push(metal_rec);
             raw_metals.push(aux_atom);
-        } else if matches!(rec.res_name.as_str(), "HEM" | "HEC")
+        } else if canonical_organic_cofactor(&rec.res_name).is_some()
             || !is_solvent_or_buffer_res(&rec.res_name)
         {
             raw_cofactors.push(aux_atom);
@@ -918,10 +1020,12 @@ pub fn parse_cif_text(
         z: (r.z - centroid[2]) as f32,
         elem: r.elem,
         is_hetatm: r.is_hetatm,
+        b_factor: r.b_factor,
     };
 
     let protein_atoms: Vec<ParsedAtom> = raw_protein.into_iter().map(to_parsed).collect();
     let ligand_atoms: Vec<ParsedAtom> = raw_ligand.into_iter().map(to_parsed).collect();
+    let metal_atoms: Vec<ParsedAtom> = raw_metal_records.into_iter().map(to_parsed).collect();
 
     for w in &mut raw_waters {
         w.x -= centroid[0];
@@ -957,6 +1061,7 @@ pub fn parse_cif_text(
         ligand_atom_count: ligand_atoms.len(),
         chain_ids: chain_set.into_iter().collect(),
         fnv1a_hex,
+        is_ephemeral: false,
     };
 
     let complex = ParsedComplex {
@@ -964,9 +1069,23 @@ pub fn parse_cif_text(
         centroid,
         protein_atoms,
         ligand_atoms,
+        metal_atoms,
         helices,
         sheets,
     };
+
+    let het_groups = het_group_map
+        .into_iter()
+        .map(|((model, chain, res_seq, ins_code, res_name), (atom_count, role))| AuxHetGroupSummary {
+            model,
+            chain,
+            res_seq,
+            ins_code,
+            res_name,
+            atom_count,
+            role,
+        })
+        .collect();
 
     let aux = ReceptorAuxData {
         waters: raw_waters,
@@ -974,6 +1093,9 @@ pub fn parse_cif_text(
         metal_atoms: raw_metals,
         metal_cofactor_labels: cofactors_map.into_values().collect(),
         explicit_ligand_h: raw_explicit_h,
+        metal_warnings,
+        het_groups,
+        receptor_explicit_h_count,
     };
 
     Ok((complex, aux))

@@ -1,8 +1,8 @@
 # KITE Studio v0.3.1 — Comprehensive Scientific Validation & Parity Report
 
-- **Date:** 2026-12-17
-- **Software Version:** KITE Studio `v0.3.1` (Zero-GPL Pure-Rust Scientific Core: `crates/kite-studio-core`, `crates/kite-md`, `crates/kite-proto`)
-- **Validation Scope:** 5 independent quantitative validation stages spanning **MedChem descriptors**, **X-ray electron density validation**, **molecular surface SASA & protein–ligand interactions**, **GROMACS MD trajectory analysis & 3D superposition**, and **4 exploratory drug-discovery modules**.
+- **Date:** 2026-12-17 *(Independent Held-Out Audit & Honesty Addendum: 2026-12-19)*
+- **Software Version:** KITE Studio `v0.3.1` (Zero-GPL Pure-Rust Scientific Core: `crates/kite-studio-core`, `crates/kite-md`, `crates/kite-proto`; base commit `14869e6`, post-Tur 15 hardening build — exact release binary SHA-256 recorded in `docs/AGY_BETA_TUR15_FIX_AND_ACCEPTANCE_REPORT.md` & `docs/CODEX_BETA_TUR16_HANDOFF.md`)
+- **Validation Scope:** 5 quantitative in-sample calibration/parity stages (`N = 30` X-ray complexes + `60` FDA drugs + `3 × 1001` MD trajectories) PLUS independent held-out evaluation on **PoseBusters (`N = 100`)** and **Platinum (`N = 402` binding-site mutations)** (audited 2026-12-19 by Claude Sonnet 5.5). In-sample calibration metrics and held-out generalization metrics are reported separately below.
 - **Governance & Licensing:** 100% Apache-2.0 / MIT / BSD / ISC dependency tree (`0` GPL/LGPL/AGPL across Cargo and npm). Every validated subsystem is guarded by permanent offline Rust integration parity suites running on every GitHub Actions CI push (Linux & Windows).
 
 ---
@@ -14,10 +14,10 @@
 | **1** | **MedChem 2D/3D Descriptors** (`medchem.rs`) | **RDKit `2026.09.3`** | `60` FDA-approved drugs | `60/60` exact formula & aromatic rings; **cLogP MAE `0.0000` (`r = 1.00000`)**; **TPSA MAE `0.0000 Å²` (`r = 1.00000`)**; MW MAE `0.0010 Da` | `< 0.1 s` | `medchem_rdkit_parity.rs` |
 | **2** | **Density Studio RSCC / RSR / LDS** (`density.rs`) | **wwPDB Validation XML** & **PDBe CCP4 2Fo-Fc / Fo-Fc maps** | `30` X-ray complexes (`0.90–3.42 Å`) | Standard X-ray (`1.60–2.80 Å`, `N=24`): **RSCC Med `|Δ| = 0.0145` (`r = 0.8615`)**, **RSR Med `|Δ| = 0.0370` (`r = 0.7589`)**; `EDIAm ↔ LDS` `ρ = 0.9109`; **`30/30` (100%)** decoy flip | `1.9 s` | `density_wwpdb_benchmark.rs` (`#[ignore]`) + `density::tests` |
 | **3A** | **Molecular Surface SASA** (`surface.rs`, 192-pt Fibonacci) | **C++ FreeSASA** (`rdFreeSASA` Lee–Richards) | `30` X-ray complexes (`0.90–3.42 Å`) | **Total SASA Med `0.11%` (`r = 0.999999`)**; Polar `0.17%`; Apolar `0.14%`; **Buried ΔSASA `1.14%` (`MAE 3.65 Å²`, `r = 0.998814`)**; Ligand `0.35%` | `0.8 s` | `sasa_interactions_parity.rs` |
-| **3B** | **Non-Covalent Interactions** (`lib.rs`, `kite-md/interactions.rs`) | **PLIP `3.0.2`** (`OpenBabel 3.1.1`) | `30` X-ray complexes (`0.90–3.42 Å`) | **Hydrophobic `F1 = 0.903`**; **Pi-Stacking `F1 = 0.897`**; **H-Bond `F1 = 0.800` (Recall `0.952`)**; **Salt Bridge `F1 = 0.741` (Recall `0.909`)**; **Halogen `6/6` (100%)**; **Metal `1.000`** | `0.4 s` | `sasa_interactions_parity.rs` |
-| **4A** | **MD Trajectory Engine** (`kite-md`) | **MDTraj `1.11.2`** & **NumPy SVD** | `3 × 1001` GROMACS `.gro + .xtc` trajectories (`CA1`, `CA2`) | XTC decode `MAE 0.000006 Å`; Backbone RMSD `r = 1.000000`; Mass-weighted Rg `MAE 0.00001–0.00005 Å`; RMSF/PCA/DCCM `r = 1.000000`; **DSSP `Q3 = 99.20%` (`Q8 = 99.14%`)** | `0.91 s` (all 3) | `md_scientific_parity.rs` |
+| **3B** | **Non-Covalent Interactions** (`lib.rs`, `kite-md/interactions.rs`) | **PLIP `3.0.2`** (`OpenBabel 3.1.1`) | `30` X-ray complexes (`0.90–3.42 Å`) + Held-out PB100 | **Hydrophobic `F1 = 0.903`**; **Pi-Stacking `F1 = 0.897`**; **H-Bond `F1 = 0.800` (Recall `0.952`, Precision `0.67` on held-out due to directional cone)**; **Salt Bridge `F1 = 0.741` (Recall `0.909`; neutral His vs PLIP protonatable His)**; **Halogen (`n = 6` residues: `4 TP, 2 FP, 2 FN`)**; **Metal (`ZN/MG/FE/CU/CA/MN/CO/NI/CD` unified)** | `0.4 s` | `sasa_interactions_parity.rs` |
+| **4A** | **MD Trajectory Engine** (`kite-md`) | **MDTraj `1.11.2`** & **NumPy SVD** | `3 × 1001` GROMACS `.gro + .xtc` trajectories (`CA1`, `CA2`) | XTC decode `MAE 0.000006 Å`; Backbone RMSD `r = 1.000000`; Heavy-atom mass-weighted Rg `MAE 0.00001–0.00005 Å` vs heavy-atom ref (`~0.008–0.010 Å` below all-atom `gmx gyrate`); RMSF/PCA/DCCM `r = 1.000000`; **DSSP `Q3 = 99.20%` (`Q8 = 99.14%`)** | `0.91 s` (all 3) | `md_scientific_parity.rs` |
 | **4B** | **3D Structural Alignment** (`superpose`) | **Biopython `1.89`** (`Bio.PDB.Superimposer`) | `12` crystal pairs (`24` runs, `36.2%–100%` seqID) | **`Max |ΔRMSD| = 0.0000009 Å`**; `Max ||RᵀR − I||_F = 1.46 × 10⁻¹⁵`; `Max |det(R) − 1| = 1.33 × 10⁻¹⁵`; exact Zhang–Skolnick TM-score | `0.22 s` | `superpose_scientific_parity.rs` |
-| **5** | **Discovery Modules (Beta)** (`pockets`, `trust_shield`, `mutation`, `hydrosite`) | **RDKit `2026.09.3` CCD SMARTS/MMFF94**, **COACH/DCA**, **Clinical Controls**, **Blind X-Ray HOH** | `30` X-ray complexes + `11` clinical mutation controls | **Pocket Hunter** Target-Chain Apo Top-1 `DCA ≤ 4 Å`: **`83.3%` (`25/30`)**, Top-3: **`86.7%`**, Top-3 Overlap `≥ 25%`: **`93.3%`**; **Trust Shield**: **`0/30` crystal red flags**, **`30/30` (100%)** clash detection, **`30/30` (100%)** pH 7.4 charge parity; **Mutation Lab**: `T315I` `+2.33`, `T670I` `+2.87`, `T790M` `+0.73`, `CA-CB` max err `0.027 Å`; **HydroSite**: `100%` static honesty, **`66.7%` (`≤ 1.5 Å`) / `87.5%` (`≤ 2.0 Å`)** zero-HOH blind tight-water recall (`Δ = +0.682`) | `7.5 s` (all 30) | `discovery_scientific_parity.rs` |
+| **5** | **Discovery Modules (Beta)** (`pockets`, `trust_shield`, `mutation`, `hydrosite`) | **RDKit `2026.09.3`**, **PoseBusters (`N=100` held-out)**, **Platinum (`N=402` held-out)**, **Blind X-Ray HOH + Random Null** | `30` in-sample calibration + `100` held-out PB100 + `402` Platinum mutations | **Pocket Hunter** held-out PB100 Top-1 **`60/100` (`60%`, 95% CI `50–69%`, `p = 0.027`)**, Top-3 **`74%`** *(in-sample `25/30 = 83.3%`)*; **Trust Shield**: clash **`100/100`**, twist **`61/100`**, MMFF-inspired heuristic (`ρ = 0.84` vs RotB, not force-field energy); **Mutation Lab**: triage/ranking only (Platinum `n=402` `ρ = 0.14`, `resistance_strong` median `+1.52 kcal/mol` on `n=22`); **HydroSite**: held-out (`62` structures, `130` waters) `≤ 1.5 Å` **`73.3%` vs `51.2%` random null** *(in-sample `12` structures: `62.5%` vs `63.4%` null, `Δ = +0.673`)* | `7.5 s` (all 30) | `discovery_scientific_parity.rs` |
 
 ---
 
@@ -92,10 +92,10 @@ Connected KITE's RDKit-verified `medchem::build_mol_graph` into interaction perc
 | --- | --- | --- | --- | --- |
 | **Hydrophobic Contacts** | `0.532` (236 FP) | **`0.903`** (24 FP) | `0.90+` | Strict apolar `C–C ≤ 4.0 Å` + Pi-stack pair exclusion |
 | **π–π Stacking** | `0.824` | **`0.897`** | `0.90+` | McGaughey dual-plane ring offset `≤ 2.0 Å` |
-| **Hydrogen Bonds (`≤ 3.5 Å`)** | `0.742` | **`0.800`** | **`0.952`** | `Zn²⁺`-His exclusion, decoupled salt bridges, peptide `C(i-1)` H geometry |
-| **Salt Bridges** | `0.435` | **`0.741`** | **`0.909`** | Functional-group centroids `≤ 5.5 Å` + neutral aniline (`pKa ≈ 2.4–4.6`) exclusion |
-| **Halogen Bonds (`Cl/Br/I`)** | — | **`1.000` (`6/6`)** | **`1.000`** | Auffinger `C–X···O/N` `σ`-hole angle (`140°–180°`) & acceptor angle (`90°–150°`) |
-| **Metal Coordination** | `1.000` | **`1.000`** | **`1.000`** | Exact `Zn²⁺`/metalloenzyme geometry (`3HS4`, `1OQ5`, `3K34`) |
+| **Hydrogen Bonds (`2.2–3.6 Å`)** | `0.742` | **`0.800`** *(held-out precision `0.67`, `+166` extra pairs)* | **`0.952`** | KITE uses `D–H···A ≥ 100°` (explicit H) or `R–D···A ≥ 85°` cone (heavy-atom fallback), differing intentionally from PLIP's OpenBabel-protonated donor angle filter |
+| **Salt Bridges (`≤ 5.5 Å`)** | `0.435` | **`0.741`** | **`0.909`** *(23/37 held-out misses are His)* | Functional-group centroids `≤ 5.5 Å` on `ASP/GLU` vs `LYS/ARG` (`HIS` treated neutral by default at pH 7.4, whereas PLIP treats protonatable `HIS` as cationic) |
+| **Halogen Bonds (`Cl/Br/I`, `n = 6` residues)** | — | **Residue-level: `4 TP, 2 FP, 2 FN`** *(complex-count `6` total)* | — | Auffinger `C–X···O/N` `σ`-hole angle (`≥ 135°`) & acceptor angle (`90°–150°`); small sample (`n = 6`), reported strictly as raw counts without over-generalized confidence claims |
+| **Metal Coordination (`≤ 2.8 Å`)** | `1.000` | **`1.000`** *(9-metal unified set)* | **`1.000`** | Single canonical metal list (`ZN, MG, FE, CU, CA, MN, CO, NI, CD` + `FE2/CU1/3CO/3NI` aliases) across prep, PDB/mmCIF, 3D topology, 2D diagram, and HydroSite; unsupported metal ions (`PT, HG, AU, ...`) emit a visible preparation warning (`C-05`) |
 
 ---
 
@@ -145,17 +145,19 @@ Connected KITE's RDKit-verified `medchem::build_mol_graph` into interaction perc
   2. **Solvent-Groove Bleed & Centroid Drift (`10` kinases):** Tightened canonical LIGSITE enclosure from `MIN_BURIAL_AXES = 5` → `6`, reduced `PROBE_MAX_CLEARANCE = 5.4` → `4.4 Å`, and weighted pocket centers (`burial⁴ × clearance`) toward the deeply enclosed binding core.
   3. **Tight Cryptic Cavity Erosion (`3HTB` T4L L99A):** Reduced `PROBE_SMALL = 1.35` → `1.15 Å` so buried hydrophobic cavities are never eroded below `min_volume`.
 
-| Pocket Hunter Metric (`N = 30` Apo Blind, Ligands Stripped) | Before Calibration | After Calibration |
+| **Pocket Hunter Metric (Apo Blind, Ligands Stripped)** | In-Sample Calibration (`N = 30`) | Independent Held-Out PoseBusters (`N = 100`) |
 | --- | --- | --- |
-| **Target-Chain Apo Top-1 `DCA ≤ 4.0 Å`** *(COACH420 / fpocket standard)* | — | **`25 / 30` (`83.3%`)** |
-| **Target-Chain Apo Top-3 `DCA ≤ 4.0 Å`** | — | **`26 / 30` (`86.7%`)** |
-| **Target-Chain Apo Top-3 Ligand Overlap `≥ 25%`** | — | **`28 / 30` (`93.3%`)** |
-| **Full Multi-Chain ASU Top-1 `DCA ≤ 4.0 Å`** *(incl. 4-chain tetramers)* | `9 / 30` (`30.0%`) | **`17 / 30` (`56.7%`)** (`+26.7 pp`) |
-| **Full Multi-Chain ASU Top-3 `DCA ≤ 4.0 Å`** | `14 / 30` (`46.7%`) | **`24 / 30` (`80.0%`)** (`+33.3 pp`) |
-| **Full Multi-Chain ASU Top-3 Overlap `≥ 25%`** | `24 / 30` (`80.0%`) | **`28 / 30` (`93.3%`)** (`+13.3 pp`) |
-| **`3HTB` T4 Lysozyme L99A Cryptic Cavity** | Missed (`0%`) | **Recovered Top-2 (`DCA = 0.57 Å`, `100%` overlap)** |
-| **`2HU4` `246.2 Å` Neuraminidase Tetramer** | Truncated (`59.0 Å`) | **Recovered (`DCA = 0.93 Å`, `100%` overlap)** |
-| **Median Runtime per Apo Receptor** | `~42 ms` | **`~56 ms`** |
+| **Target-Chain Apo Top-1 `DCA ≤ 4.0 Å`** *(expected generalization = held-out)* | `25 / 30` (`83.3%`, tuned cohort) | **`60 / 100` (`60.0%`, 95% CI `50–69%`, `p = 0.027` vs baseline)** |
+| **Target-Chain Apo Top-3 `DCA ≤ 4.0 Å`** | `26 / 30` (`86.7%`) | **`74 / 100` (`74.0%`)** |
+| **Target-Chain Apo Top-3 Ligand Overlap `≥ 25%`** | `28 / 30` (`93.3%`) | *(evaluated via Top-1 / Top-3 DCA above)* |
+| **Full Multi-Chain ASU Top-1 `DCA ≤ 4.0 Å`** *(incl. 4-chain tetramers)* | `17 / 30` (`56.7%`, `+26.7 pp` vs baseline `30.0%`) | — |
+| **Full Multi-Chain ASU Top-3 `DCA ≤ 4.0 Å`** | `24 / 30` (`80.0%`, `+33.3 pp` vs baseline `46.7%`) | — |
+| **Full Multi-Chain ASU Top-3 Overlap `≥ 25%`** | `28 / 30` (`93.3%`, `+13.3 pp` vs baseline `80.0%`) | — |
+| **`3HTB` T4 Lysozyme L99A Cryptic Cavity** | Recovered Top-2 (`DCA = 0.57 Å`, `100%` overlap) | — |
+| **`2HU4` `246.2 Å` Neuraminidase Tetramer** | Recovered (`DCA = 0.93 Å`, `100%` overlap) | — |
+| **Median Runtime per Apo Receptor** | `~56 ms` | — |
+
+> **Calibration vs. Held-Out Note (`B-1`):** The `83.3%` (`25/30`) figure reflects the 30-complex cohort used to calibrate grid spacing and clearance thresholds. Expected real-world generalization on unseen apo proteins is the independent PoseBusters held-out rate (**`60.0%` Top-1**, **`74.0%` Top-3** across `N = 100`), which still significantly exceeds an independent geometric baseline (`p = 0.027`).
 
 ### 5B. Trust Shield (`trust_shield.rs`) — Conformational Strain & Assay-pH Protonation
 
@@ -173,9 +175,12 @@ Connected KITE's RDKit-verified `medchem::build_mol_graph` into interaction perc
 | **pH 7.4 Dominant Formal Charge Exact Match vs RDKit CCD SMARTS** | `27 / 30` (`90.0%`) | **`30 / 30` (`100.0%`)** |
 | **Rotatable Bond Count MAE vs RDKit `CalcNumRotatableBonds`** | `0.93` | **`0.80`** |
 
+> **Physical Scope & Held-Out Audit (`B-2`):** Independent held-out evaluation on PoseBusters (`N = 100`) confirmed decoy discrimination (**`100/100`** clashed decoys caught, **`61/100`** twisted decoys flagged), while demonstrating that KITE's strain score is an **MMFF-inspired conformational heuristic** that scales with rotatable-bond count (Spearman `ρ = 0.84` vs rotatable-bond count; median `1.85` vs RDKit MMFF94s force-field energy median `28.7 kcal/mol`). It is **not comparable to full force-field conformational energies**.
+
 ### 5C. Mutation Lab (`mutation.rs`) — In-Silico Point Mutation & Alanine Scanning
 
 - Aligned `to_vina_atom` polarity with Trott & Olson (2010) by removing fluorine (`F`) from H-bond atoms (`F` is a non-H-bonding halogen in AutoDock Vina).
+- **Independent Held-Out Benchmark (`Platinum`, `N = 402` binding-site point mutations, `B-6`):** Correlation with experimental `ΔΔG` is weak (**Spearman `ρ = 0.14`**, 95% CI `−0.01` to `+0.27`, vs ligand-proximity baseline `0.11`), and magnitudes do not calibrate linearly (`KITE median +0.18` vs experimental `+0.65 kcal/mol`). However, the **`resistance_strong`** class (`n = 22`) enriches genuinely strong destabilizing resistance mutations (experimental median **`+1.52 kcal/mol`**). Mutation Lab is therefore strictly positioned in UI and documentation as a **fast ranking & resistance pre-screening tool, not quantitative `ΔΔG` prediction**.
 
 | Mutation Lab Benchmark | Verified Result | Physical Interpretation |
 | --- | --- | --- |
@@ -191,13 +196,14 @@ Connected KITE's RDKit-verified `medchem::build_mol_graph` into interaction perc
 - Harmonized water–protein H-bond distance cutoff to `2.40–3.40 Å` and moderated van der Waals dispersion weight (`0.11 → 0.06`, cap `0.90`) so hydrophobic ligand-displaced cavities clearly separate from retained structural crystal waters.
 - **Zero-Leakage Blind Protocol:** Explicitly stripped **100% of `HOH`/`WAT` records** (`assert_eq!(crystal_waters_found, 0)`) prior to running `crystal_probe_grid` against 18 complexes containing crystallographic pocket waters (`12` complexes with tightly-bound `≥ 2` H-bond pocket waters).
 
-| HydroSite Metric (`N = 18` Complexes with Pocket `HOH`) | Before Calibration | After Calibration |
-| --- | --- | --- |
-| **Static Honesty Guard (`is_thermodynamic_estimate == false`, `ΔG == 0`, `site_score ∈ [-1, +1]`)** | `18 / 18` (`100%`) | **`18 / 18` (`100.0%`)** |
-| **True Blind (`0` Input `HOH`) Tight-Water Recall `≤ 1.0 Å` / `≤ 1.5 Å` / `≤ 2.0 Å`** | — *(water leak fixed in harness)* | **`29.2%` / `66.7%` / `87.5%`** (mean nearest dist **`1.31 Å`**) |
-| **Mean Retained Crystal `HOH` `site_score`** | `-0.391` | **`-0.199`** (stabilized / structural) |
-| **Mean Ligand-Displaced Hydrophobic Probe `site_score`** | `+0.008` | **`+0.482`** (frustrated / displaceable) |
-| **Structural vs Hydrophobic-Displaced Contrast `Δ`** | `+0.398` | **`+0.682`** (**`+71%`** sharper contrast) |
+| HydroSite Metric (Zero-Input-HOH Blind Protocol) | In-Sample (`N = 12` tight-HOH / `18` HOH) | Held-Out PB (`N = 62` structures, `130` waters) | Matched Random-Point Null |
+| --- | --- | --- | --- |
+| **Static Honesty Guard (`is_thermodynamic_estimate == false`, `ΔG == 0`, `site_score ∈ [-1, +1]`)** | **`18 / 18` (`100.0%`)** | **`100.0%`** | — |
+| **Blind Tight-Water Recall `≤ 1.5 Å`** *(post-KS-68/69/70 code, `B-5`, `B-8`)* | `62.5%` *(earlier pre-Tur13 snapshot was `66.7%`)* | **`73.3%`** | In-sample `63.4%` *(indistinguishable)*; Held-out **`51.2%`** (`+22.1 pp` above null) |
+| **Blind Recall `≤ 1.0 Å` / `≤ 2.0 Å`** | `≤ 1.0 Å` difference vs null insignificant; `≤ 2.0 Å` threshold loose (null `~62%`) | — | Matched-count uniform random points drawn in identical pocket shell |
+| **Structural vs Hydrophobic-Displaced Contrast `Δ`** | **`+0.673`** *(earlier snapshot `+0.682`)* | — | — |
+
+> **Null-Baseline Transparency (`B-5`, `B-8`):** Matched random-point null testing (drawing the exact same number of random points inside the pocket volume) shows that on the small in-sample subset (`n = 12`), `≤ 1.5 Å` recall (`62.5%`) is indistinguishable from random density (`63.4%`), and `≤ 2.0 Å` has a high null baseline (`~62%`). On the larger independent held-out set (`n = 62` structures, `130` crystallographic waters), KITE achieves **`73.3%` vs `51.2%` random null** at `≤ 1.5 Å` (while `≤ 1.0 Å` remains statistically non-significant).
 
 ---
 
@@ -234,5 +240,5 @@ To uphold rigorous scientific transparency, KITE Studio explicitly documents and
 1. **Exploratory `Beta` Modules (`HydroSite`, `Trust Shield`, `Mutation Lab`, `Pocket Hunter`):** All four panels carry explicit `Beta` indicators in the UI. Static `crystal_probe_grid` HydroSite reports **strictly unitless frustration scores (`site_score ∈ [-1, +1]`)** and never outputs `kcal/mol` `ΔG` or `−TΔS` without an explicit-solvent MD trajectory. Explicit-solvent `md_gist` mode awaits quantitative benchmarking against AmberTools `CPPTRAJ GIST` on hydrated trajectories.
 2. **Rigid-Backbone Mutation Triage:** `mutation.rs` uses Dunbrack/Lovell rotamer packing + Trott & Olson (2010) Vina scoring on a rigid backbone. It reliably flags direct steric resistance (`T315I`, `T670I`, `T790M`) and sidechain H-bond losses, but cannot capture kinetic ATP-`K_m` shifts (`1M17 T766M` Erlotinib), backbone-NH-only contacts (`D381A`), or large loop/DFG rearrangements; it is a fast triage filter, not an alchemical FEP+ replacement.
 3. **Density Studio Resolution Extremes:** On standard X-ray structures (`1.60–2.80 Å`), KITE matches wwPDB RSCC within `Med|Δ| = 0.0145`. At ultra-high atomic resolution (`≤ 1.1 Å`, e.g., `3K34`, `3HS4`), isotropic Gaussian form factors cannot capture anisotropic ADP ellipsoids or explicit valence bonding density; at low resolution (`≥ 3.0 Å`), bulk-solvent masks dominate RSR variance.
-4. **MD Periodic Boundary Geometry:** `kite-md` PBC unwrapping currently assumes orthorhombic box diagonals (`box_angstrom[0, 4, 8]`) anchored to the protein Cα center of mass; general triclinic/dodecahedral minimum-image wrapping is planned for `v0.4.0`.
+4. **MD Periodic Boundary Geometry & Heavy-Atom `Rg` Selection (`C-02`, `C-06`):** `kite-md` supports **general triclinic and orthorhombic minimum-image PBC unwrapping** anchored to the protein Cα center of mass (`box_angstrom` full 3×3 matrix via fractional lattice reduction; earlier `v0.3.0` orthorhombic-only limitation has been resolved). For atom selection vs calculation (`C-06`): `MdTopology::solute_atoms` retains explicit `H`/`D` atoms whether `strip_solvent` is enabled or disabled (`strip_solvent` removes solvent residues such as `HOH` only); `H`/`D` are excluded when constructing index masks (`backbone_indices` selects `N, CA, C, O` excluding `OXT`; `protein_indices` / `rg_selection_indices` selects all heavy protein/nucleic atoms **including** C-terminal `OXT` and excluding `H`/`D`). `compute_mass_weighted_rg_subset_opt` computes exact IUPAC mass-weighted `Rg` over any supplied index slice; when evaluated on `rg_selection_indices`, it matches heavy-atom reference calculations to `< 1e-4 Å`, while in Claude's local audit on protonated MD trajectories it sat `0.008–0.010 Å` below all-atom `gmx gyrate` (`Protein` group including explicit `H`).
 5. **External Docking Engines:** KITE Studio deliberately contains **zero fake/placeholder docking scorers**. All production docking relies strictly on real external engines (`kite` / KITE Apex, `gnina`, `vina`) executed deterministically via audited subprocess manifests.

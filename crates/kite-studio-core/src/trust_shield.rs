@@ -23,7 +23,7 @@ use kite_proto::{
     TorsionDiagnostic,
 };
 
-use crate::analysis::resolve_active_ligand;
+use crate::analysis::resolve_active_ligand_with_mode;
 use crate::medchem::{build_mol_graph, MolGraph};
 use crate::mutation::score_vina_empirical;
 use crate::surface::vdw_radius;
@@ -604,11 +604,12 @@ pub fn analyze_pose_strain(
 ) -> Result<PoseStrainReport, CoreError> {
     let t0 = Instant::now();
     let complex = core.load_complex(&req.complex_id)?;
-    let lig_atoms = resolve_active_ligand(
+    let lig_atoms = resolve_active_ligand_with_mode(
         core,
         &complex,
         req.ligand_id.as_deref(),
         req.centered_ligand_coords.as_deref(),
+        req.ligand_target_mode,
     )?;
     if lig_atoms.is_empty() {
         return Err(CoreError::NoLigandAtoms(req.complex_id.clone()));
@@ -1231,11 +1232,12 @@ pub fn analyze_protonation_sensitivity(
     let t0 = Instant::now();
     let bundle = core.load_receptor_bundle(&req.complex_id)?;
     let complex = &bundle.complex;
-    let lig_atoms = resolve_active_ligand(
+    let lig_atoms = resolve_active_ligand_with_mode(
         core,
         complex,
         req.ligand_id.as_deref(),
         req.centered_ligand_coords.as_deref(),
+        req.ligand_target_mode,
     )?;
     if lig_atoms.is_empty() {
         return Err(CoreError::NoLigandAtoms(req.complex_id.clone()));
@@ -1276,6 +1278,7 @@ pub fn analyze_protonation_sensitivity(
             z: m.z as f32,
             elem: m.elem.clone(),
             is_hetatm: true,
+            b_factor: None,
         })
         .collect();
 
@@ -1553,6 +1556,7 @@ mod tests {
             z,
             elem: "C".to_string(),
             is_hetatm: true,
+            b_factor: None,
         };
         // Anti-staggered butane (physical C-C = 1.53 Å, ∠CCC = 111°, dihedral = 180°)
         let relaxed = vec![
@@ -1593,6 +1597,7 @@ mod tests {
                 ligand_id: None,
                 centered_ligand_coords: None,
                 candidate_poses: Vec::new(),
+                ligand_target_mode: None,
             },
         )
         .expect("pose strain on 2HYY");
@@ -1606,6 +1611,7 @@ mod tests {
                 ligand_id: None,
                 centered_ligand_coords: None,
                 include_pocket_his: true,
+                ligand_target_mode: None,
             },
         )
         .expect("protonation sensitivity on 2HYY");

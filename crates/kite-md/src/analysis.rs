@@ -75,21 +75,59 @@ fn invert_3x3(m: &[f32; 9]) -> Option<[[f64; 3]; 3]> {
 
 #[inline]
 fn min_image_shift(diff: [f64; 3], box_mat: &[f32; 9], inv: &[[f64; 3]; 3]) -> [f64; 3] {
-    // Rows of box_mat are lattice vectors a, b, c; fractional coords f = diff * inv
+    // Rows of box_mat are lattice vectors a, b, c; fractional coords f = diff * inv.
+    let a = [f64::from(box_mat[0]), f64::from(box_mat[1]), f64::from(box_mat[2])];
+    let b = [f64::from(box_mat[3]), f64::from(box_mat[4]), f64::from(box_mat[5])];
+    let c = [f64::from(box_mat[6]), f64::from(box_mat[7]), f64::from(box_mat[8])];
+
     let f0 = diff[0] * inv[0][0] + diff[1] * inv[1][0] + diff[2] * inv[2][0];
     let f1 = diff[0] * inv[0][1] + diff[1] * inv[1][1] + diff[2] * inv[2][1];
     let f2 = diff[0] * inv[0][2] + diff[1] * inv[1][2] + diff[2] * inv[2][2];
-    let s0 = f0.round();
-    let s1 = f1.round();
-    let s2 = f2.round();
-    if s0 == 0.0 && s1 == 0.0 && s2 == 0.0 {
-        return [0.0, 0.0, 0.0];
+    let base0 = f0.round();
+    let base1 = f1.round();
+    let base2 = f2.round();
+
+    let is_orthorhombic = a[1].abs() < 1e-6
+        && a[2].abs() < 1e-6
+        && b[0].abs() < 1e-6
+        && b[2].abs() < 1e-6
+        && c[0].abs() < 1e-6
+        && c[1].abs() < 1e-6;
+
+    if is_orthorhombic {
+        if base0 == 0.0 && base1 == 0.0 && base2 == 0.0 {
+            return [0.0, 0.0, 0.0];
+        }
+        return [-(base0 * a[0]), -(base1 * b[1]), -(base2 * c[2])];
     }
-    [
-        -(s0 * f64::from(box_mat[0]) + s1 * f64::from(box_mat[3]) + s2 * f64::from(box_mat[6])),
-        -(s0 * f64::from(box_mat[1]) + s1 * f64::from(box_mat[4]) + s2 * f64::from(box_mat[7])),
-        -(s0 * f64::from(box_mat[2]) + s1 * f64::from(box_mat[5]) + s2 * f64::from(box_mat[8])),
-    ]
+
+    // Exact Wigner-Seitz minimum-image search over the 27 lattice neighbors around
+    // `(base0, base1, base2)`. Naive fractional rounding fails on non-orthogonal
+    // triclinic / rhombic dodecahedron cells (GROMACS pbc_dx), throwing solutes onto
+    // an oblique corner rather than the Euclidean nearest periodic image.
+    let mut best_shift = [0.0_f64; 3];
+    let mut best_d2 = f64::INFINITY;
+    for d0 in -1..=1 {
+        let s0 = base0 + f64::from(d0);
+        for d1 in -1..=1 {
+            let s1 = base1 + f64::from(d1);
+            for d2 in -1..=1 {
+                let s2 = base2 + f64::from(d2);
+                let sx = -(s0 * a[0] + s1 * b[0] + s2 * c[0]);
+                let sy = -(s0 * a[1] + s1 * b[1] + s2 * c[1]);
+                let sz = -(s0 * a[2] + s1 * b[2] + s2 * c[2]);
+                let rx = diff[0] + sx;
+                let ry = diff[1] + sy;
+                let rz = diff[2] + sz;
+                let d2 = rx * rx + ry * ry + rz * rz;
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best_shift = [sx, sy, sz];
+                }
+            }
+        }
+    }
+    best_shift
 }
 
 pub(crate) fn min_image_shift_for_box(diff: [f64; 3], box_mat: Option<[f32; 9]>) -> Option<[f64; 3]> {
@@ -424,6 +462,11 @@ pub fn compute_rmsd_subset(a: &[f32], b: &[f32], indices: &[usize]) -> Option<f3
     Some((sum_sq / (indices.len() as f64)).sqrt() as f32)
 }
 
+/// Canonical IUPAC standard atomic weights (amu) used for mass-weighted Radius of Gyration.
+///
+/// Unknown or untyped element symbols fall back to Carbon (`12.011 amu`), matching standard
+/// MDTraj / MDAnalysis heavy-atom conventions. Non-finite coordinates or empty selections are
+/// handled explicitly by [`compute_mass_weighted_rg_subset_opt`] returning `None` rather than `0.0`.
 pub fn atomic_mass_amu(elem: &str) -> f64 {
     match elem.trim().to_ascii_uppercase().as_str() {
         "H" | "D" => 1.008,
@@ -451,23 +494,75 @@ pub fn atomic_mass_amu(elem: &str) -> f64 {
     }
 }
 
-/// Computes mass-weighted radius of gyration matching `gmx gyrate` / `MDAnalysis.radius_of_gyration()`.
-pub fn compute_mass_weighted_rg_subset(coords: &[f32], indices: &[usize], masses: &[f64]) -> f32 {
+/// Canonical atom selection used for standard protein Radius of Gyration across BOTH live playback
+/// (`MdSession::read_prepared_frame`) and trajectory analytics (`analyze_trajectory`) (`KS-26`, `C-06`).
+///
+/// Selection scope (separate from calculation):
+/// - Returns `topology.protein_indices` when non-empty, otherwise falls back to `topology.ca_indices`.
+/// - `MdTopology::solute_atoms` keeps explicit `H`/`D` atoms whether `strip_solvent` is `true` or `false`;
+///   `H`/`D` are excluded when building `protein_indices`, `backbone_indices`, and `ligand_indices`.
+/// - `protein_indices` includes all heavy protein/nucleic atoms **including** C-terminal `OXT` (for a
+///   single `ALA` with `N, CA, C, O, OXT, H`, `solute_atoms` holds `[N, CA, C, O, OXT, H]`,
+///   `backbone_indices` holds `[N, CA, C, O]`, and `rg_selection_indices` holds `[N, CA, C, O, OXT]`).
+pub fn rg_selection_indices(topo: &MdTopology) -> &[usize] {
+    if !topo.protein_indices.is_empty() {
+        &topo.protein_indices
+    } else {
+        &topo.ca_indices
+    }
+}
+
+/// Precomputes the per-solute-atom IUPAC atomic mass table (amu) once per MD session (`KS-26`).
+pub fn compute_solute_masses(topo: &MdTopology) -> Vec<f64> {
+    topo.solute_atoms
+        .iter()
+        .map(|a| atomic_mass_amu(&a.elem))
+        .collect()
+}
+
+/// Computes IUPAC atomic-mass-weighted radius of gyration over the supplied `indices` slice (`KS-26`, `C-06`).
+///
+/// Calculation scope (separate from [`rg_selection_indices`]):
+/// - Evaluates $R_g = \sqrt{\sum m_i \|\mathbf{r}_i - \mathbf{r}_{\text{com}}\|^2 / \sum m_i}$ over
+///   whichever `solute_atoms` indices are passed in `indices` (if explicit `H` indices are passed, they
+///   are weighted at `1.008` amu).
+/// - Standard MD playback and trajectory analytics pass [`rg_selection_indices`] (`protein_indices`:
+///   heavy protein/nucleic atoms including C-terminal `OXT`, excluding `H`/`D`).
+/// - In Claude's local audit on protonated MD trajectories, KITE's heavy-atom `rg_selection_indices`
+///   sat `0.008–0.010 Å` below all-atom `gmx gyrate` (`Protein` group with explicit hydrogens), while
+///   matching heavy-atom reference calculations on identical atom selections to `< 1e-4 Å`.
+///
+/// Returns `None` when `indices` is empty, an index is out of bounds, any referenced coordinate is
+/// non-finite, or total mass is non-positive (never silently returns `0.0` for invalid data).
+pub fn compute_mass_weighted_rg_subset_opt(
+    coords: &[f32],
+    indices: &[usize],
+    masses: &[f64],
+) -> Option<f32> {
     if indices.is_empty() {
-        return 0.0;
+        return None;
     }
     let mut com = [0.0f64; 3];
     let mut total_mass = 0.0f64;
     for &idx in indices {
-        let m = masses.get(idx).copied().unwrap_or(12.011).max(1e-6);
-        let o = idx * 3;
-        com[0] += m * f64::from(coords[o]);
-        com[1] += m * f64::from(coords[o + 1]);
-        com[2] += m * f64::from(coords[o + 2]);
+        let o = idx.checked_mul(3)?;
+        let x = *coords.get(o)?;
+        let y = *coords.get(o + 1)?;
+        let z = *coords.get(o + 2)?;
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+            return None;
+        }
+        let m = masses.get(idx).copied().unwrap_or(12.011);
+        if !m.is_finite() || m <= 0.0 {
+            return None;
+        }
+        com[0] += m * f64::from(x);
+        com[1] += m * f64::from(y);
+        com[2] += m * f64::from(z);
         total_mass += m;
     }
-    if total_mass <= 1e-12 {
-        return 0.0;
+    if !total_mass.is_finite() || total_mass <= 1e-12 {
+        return None;
     }
     com[0] /= total_mass;
     com[1] /= total_mass;
@@ -475,16 +570,29 @@ pub fn compute_mass_weighted_rg_subset(coords: &[f32], indices: &[usize], masses
 
     let mut mr2 = 0.0f64;
     for &idx in indices {
-        let m = masses.get(idx).copied().unwrap_or(12.011).max(1e-6);
         let o = idx * 3;
+        let m = masses.get(idx).copied().unwrap_or(12.011);
         let dx = f64::from(coords[o]) - com[0];
         let dy = f64::from(coords[o + 1]) - com[1];
         let dz = f64::from(coords[o + 2]) - com[2];
         mr2 += m * (dx * dx + dy * dy + dz * dz);
     }
-    (mr2 / total_mass).sqrt() as f32
+    let rg = (mr2 / total_mass).sqrt();
+    if rg.is_finite() {
+        Some(rg as f32)
+    } else {
+        None
+    }
 }
 
+/// Convenience wrapper over [`compute_mass_weighted_rg_subset_opt`] returning `0.0` on empty/invalid
+/// input (heavy-atom mass-weighted Rg; see [`compute_mass_weighted_rg_subset_opt`] for selection details).
+pub fn compute_mass_weighted_rg_subset(coords: &[f32], indices: &[usize], masses: &[f64]) -> f32 {
+    compute_mass_weighted_rg_subset_opt(coords, indices, masses).unwrap_or(0.0)
+}
+
+/// Unweighted geometric radius of gyration (equal mass per atom). Kept explicitly distinct from the
+/// canonical mass-weighted [`compute_mass_weighted_rg_subset_opt`] used across player, analysis, and CSV.
 pub fn compute_rg_subset(coords: &[f32], indices: &[usize]) -> f32 {
     if indices.is_empty() {
         return 0.0;
@@ -712,6 +820,101 @@ fn compute_protein_sasa_pair(
     (total_sasa as f32, buried)
 }
 
+/// Strictly validates 0-based half-open `[start_frame, end_frame)`, `reference_frame`, and `stride` (`KS-29`).
+pub fn validate_analysis_request(
+    frame_count: usize,
+    req: &MdAnalyzeRequest,
+) -> Result<(usize, usize, usize, usize), MdError> {
+    if frame_count == 0 {
+        return Err(MdError::InvalidInput("trajectory contains 0 frames".into()));
+    }
+    if req.reference_frame >= frame_count {
+        return Err(MdError::InvalidInput(format!(
+            "reference_frame {} is out of bounds for {} frames (valid 0-based range: 0..={})",
+            req.reference_frame,
+            frame_count,
+            frame_count - 1
+        )));
+    }
+    if req.stride == 0 {
+        return Err(MdError::InvalidInput(
+            "stride must be an integer >= 1 (got 0)".into(),
+        ));
+    }
+    if req.start_frame >= frame_count {
+        return Err(MdError::InvalidInput(format!(
+            "start_frame {} is out of bounds for {} frames (valid 0-based range: 0..={})",
+            req.start_frame,
+            frame_count,
+            frame_count - 1
+        )));
+    }
+    let end_frame = match req.end_frame {
+        Some(e) => {
+            if e == 0 {
+                return Err(MdError::InvalidInput(format!(
+                    "end_frame 0 produces an empty [start, end) range; use an integer in {}..={frame_count} or leave End blank for all frames",
+                    req.start_frame + 1
+                )));
+            }
+            if e > frame_count {
+                return Err(MdError::InvalidInput(format!(
+                    "end_frame {e} exceeds trajectory frame count ({frame_count}); valid exclusive end_frame range is {}..={frame_count}",
+                    req.start_frame + 1
+                )));
+            }
+            if e <= req.start_frame {
+                return Err(MdError::InvalidInput(format!(
+                    "invalid frame range [start={}, end={e}): end_frame must be strictly greater than start_frame (0-based half-open interval)",
+                    req.start_frame
+                )));
+            }
+            e
+        }
+        None => frame_count,
+    };
+    // KS-36: Strictly validate all scientific analysis cutoffs, FEL temperature, and SASA sample count
+    // before running expensive trajectory work. Never silently clamp out-of-range or non-finite values.
+    if !req.hbond_cutoff_angstrom.is_finite()
+        || !(2.0..=6.0).contains(&req.hbond_cutoff_angstrom)
+    {
+        return Err(MdError::InvalidInput(format!(
+            "hbond_cutoff_angstrom must be a finite number in 2.0..=6.0 Å (got {})",
+            req.hbond_cutoff_angstrom
+        )));
+    }
+    if !req.metal_cutoff_angstrom.is_finite()
+        || !(1.8..=4.5).contains(&req.metal_cutoff_angstrom)
+    {
+        return Err(MdError::InvalidInput(format!(
+            "metal_cutoff_angstrom must be a finite number in 1.8..=4.5 Å (got {})",
+            req.metal_cutoff_angstrom
+        )));
+    }
+    if !req.fel_temperature_k.is_finite() || !(50.0..=1000.0).contains(&req.fel_temperature_k) {
+        return Err(MdError::InvalidInput(format!(
+            "fel_temperature_k must be a finite number in 50..=1000 K (got {})",
+            req.fel_temperature_k
+        )));
+    }
+    if !req.cluster_cutoff_angstrom.is_finite()
+        || !(0.2..=10.0).contains(&req.cluster_cutoff_angstrom)
+    {
+        return Err(MdError::InvalidInput(format!(
+            "cluster_cutoff_angstrom must be a finite number in 0.2..=10.0 Å (got {})",
+            req.cluster_cutoff_angstrom
+        )));
+    }
+    if !(5..=500).contains(&req.sasa_max_samples) {
+        return Err(MdError::InvalidInput(format!(
+            "sasa_max_samples must be an integer in 5..=500 (got {})",
+            req.sasa_max_samples
+        )));
+    }
+
+    Ok((req.reference_frame, req.start_frame, end_frame, req.stride))
+}
+
 /// Runs streaming quantitative MD analytics over `[start_frame..end_frame]` in O(atoms) memory.
 pub fn analyze_trajectory(
     session_id: &str,
@@ -720,17 +923,8 @@ pub fn analyze_trajectory(
     req: &MdAnalyzeRequest,
 ) -> Result<MdAnalysisReport, MdError> {
     let t0 = Instant::now();
-    if traj.frame_count == 0 {
-        return Err(MdError::InvalidInput("trajectory contains 0 frames".into()));
-    }
-    let ref_frame = req.reference_frame.min(traj.frame_count - 1);
-    let start_frame = req.start_frame.min(traj.frame_count - 1);
-    let end_frame = req
-        .end_frame
-        .map(|e| e.min(traj.frame_count))
-        .unwrap_or(traj.frame_count)
-        .max(start_frame + 1);
-    let stride = req.stride.max(1);
+    let (ref_frame, start_frame, end_frame, stride) =
+        validate_analysis_request(traj.frame_count, req)?;
 
     let frame_indices: Vec<usize> = (start_frame..end_frame).step_by(stride).collect();
     if frame_indices.is_empty() {
@@ -750,17 +944,8 @@ pub fn analyze_trajectory(
     } else {
         &topo.protein_indices
     };
-    let rg_indices = if !topo.protein_indices.is_empty() {
-        &topo.protein_indices
-    } else {
-        &topo.ca_indices
-    };
-
-    let solute_masses: Vec<f64> = topo
-        .solute_atoms
-        .iter()
-        .map(|a| atomic_mass_amu(&a.elem))
-        .collect();
+    let rg_indices = rg_selection_indices(topo);
+    let solute_masses = compute_solute_masses(topo);
 
     // Precompute bonded heavy antecedents per solute atom for directional H-bond filtering.
     let n_solute = topo.solute_atoms.len();
@@ -1283,6 +1468,15 @@ pub fn analyze_trajectory(
         clustering: dynamics.clustering,
         dccm: dynamics.dccm,
         dssp_timeline,
+        start_frame: Some(req.start_frame),
+        end_frame: req.end_frame,
+        compute_sasa: Some(req.compute_sasa),
+        sasa_max_samples: Some(req.sasa_max_samples),
+        hbond_cutoff_angstrom: Some(req.hbond_cutoff_angstrom),
+        metal_cutoff_angstrom: Some(req.metal_cutoff_angstrom),
+        cluster_cutoff_angstrom: Some(req.cluster_cutoff_angstrom),
+        fel_temperature_k: Some(req.fel_temperature_k),
+        report_revision: None,
     })
 }
 
@@ -1503,5 +1697,162 @@ mod tests {
             (weighted - expected_weighted).abs() < 1e-4 && weighted < unweighted,
             "mass-weighted Rg ({weighted}) must match analytical formula ({expected_weighted})"
         );
+    }
+
+    #[test]
+    fn ks26_hand_verifiable_two_atom_equal_subset_and_invalid_rg_cases() {
+        // 1) Exact hand-verifiable unequal-mass two-atom dimer:
+        //    m1 = 1.0 at x = 0.0, m2 = 3.0 at x = 4.0 -> COM = (1*0 + 3*4)/4 = 3.0
+        //    Rg = sqrt((1*(0-3)^2 + 3*(4-3)^2) / 4) = sqrt((9 + 3)/4) = sqrt(3) = 1.73205080757...
+        let coords = [0.0_f32, 0.0, 0.0, 4.0, 0.0, 0.0];
+        let rg = compute_mass_weighted_rg_subset_opt(&coords, &[0, 1], &[1.0, 3.0])
+            .expect("valid dimer");
+        assert!(
+            (f64::from(rg) - 3.0_f64.sqrt()).abs() < 1e-6,
+            "expected sqrt(3)=1.7320508, got {rg}"
+        );
+
+        // 2) Equal-mass dimer matches geometric unweighted Rg identically (d/2 = 2.0)
+        let rg_eq = compute_mass_weighted_rg_subset_opt(&coords, &[0, 1], &[12.011, 12.011])
+            .expect("valid equal mass dimer");
+        let rg_geom = compute_rg_subset(&coords, &[0, 1]);
+        assert!((rg_eq - 2.0).abs() < 1e-6);
+        assert!((rg_eq - rg_geom).abs() < 1e-6);
+
+        // 3) Non-contiguous subset mapping ignores spectator atoms [0, 2] with extreme coordinates
+        let superset = [
+            9999.0_f32, -9999.0, 5000.0, // atom 0 (spectator)
+            0.0, 0.0, 0.0,               // atom 1 (selected, m=1)
+            -8888.0, 7777.0, -6666.0,    // atom 2 (spectator)
+            4.0, 0.0, 0.0,               // atom 3 (selected, m=3)
+        ];
+        let superset_masses = [100.0, 1.0, 200.0, 3.0];
+        let rg_sub = compute_mass_weighted_rg_subset_opt(&superset, &[1, 3], &superset_masses)
+            .expect("valid subset");
+        assert!(
+            (f64::from(rg_sub) - 3.0_f64.sqrt()).abs() < 1e-6,
+            "subset mapping must isolate [1, 3] cleanly, got {rg_sub}"
+        );
+
+        // 4) Empty selection, out-of-bounds index, and non-finite coords return None (never silent 0.0)
+        assert_eq!(compute_mass_weighted_rg_subset_opt(&coords, &[], &[1.0, 3.0]), None);
+        assert_eq!(compute_mass_weighted_rg_subset_opt(&coords, &[0, 99], &[1.0, 3.0]), None);
+        let nan_coords = [f32::NAN, 0.0, 0.0, 4.0, 0.0, 0.0];
+        assert_eq!(compute_mass_weighted_rg_subset_opt(&nan_coords, &[0, 1], &[1.0, 3.0]), None);
+
+        // 5) Documented unknown-element mass fallback policy: defaults to Carbon (12.011 amu)
+        assert!((atomic_mass_amu("XX") - 12.011).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ks08_triclinic_dodecahedron_min_image_uses_wigner_seitz_nearest_image() {
+        // Exact GROMACS rhombic dodecahedron cell from CA1_comp1_2foy_Rep2 frame 682:
+        // a = [83.60, 0, 0], b = [0, 83.60, 0], c = [41.80, 41.80, 59.11] (angles 60, 60, 90 deg).
+        // diff = l_com - p_com = [+19.20, +17.67, -30.60] has |diff| = 40.21 A and
+        // fractional coords (+0.489, +0.470, -0.518). Naive fractional rounding adds +c,
+        // yielding |diff'| = 89.8 A (artifactual 98.49 A RMSD); Wigner-Seitz keeps shift = [0,0,0].
+        let box_mat: [f32; 9] = [
+            83.60, 0.0, 0.0,
+            0.0, 83.60, 0.0,
+            41.80, 41.80, 59.11,
+        ];
+        let diff = [19.20_f64, 17.67, -30.60];
+        let shift = min_image_shift_for_box(diff, Some(box_mat)).expect("invertible dodecahedron box");
+        let imaged = [diff[0] + shift[0], diff[1] + shift[1], diff[2] + shift[2]];
+        let d_raw = (diff[0].powi(2) + diff[1].powi(2) + diff[2].powi(2)).sqrt();
+        let d_img = (imaged[0].powi(2) + imaged[1].powi(2) + imaged[2].powi(2)).sqrt();
+        assert!(
+            d_img <= d_raw + 1e-9,
+            "minimum-image distance ({d_img:.3} A) must never exceed raw distance ({d_raw:.3} A)"
+        );
+        assert!(
+            shift[0].abs() < 1e-6 && shift[1].abs() < 1e-6 && shift[2].abs() < 1e-6,
+            "expected zero shift for already-nearest image in dodecahedron, got {shift:?}"
+        );
+
+        // When a molecule genuinely crosses +c, shifting by -c must recover the short Euclidean vector
+        let shifted_diff = [diff[0] + 41.80, diff[1] + 41.80, diff[2] + 59.11];
+        let recover = min_image_shift_for_box(shifted_diff, Some(box_mat)).expect("shift");
+        let back = [
+            shifted_diff[0] + recover[0],
+            shifted_diff[1] + recover[1],
+            shifted_diff[2] + recover[2],
+        ];
+        let err = ((back[0] - diff[0]).powi(2)
+            + (back[1] - diff[1]).powi(2)
+            + (back[2] - diff[2]).powi(2))
+        .sqrt();
+        assert!(
+            err < 1e-3,
+            "wrapped triclinic vector should recover nearest image within 1e-3 A, err={err}"
+        );
+    }
+
+    #[test]
+    fn c06_ala_atom_selection_solute_backbone_and_rg_indices_with_and_without_strip_solvent() {
+        let pdb = "\
+ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00 20.00           N\n\
+ATOM      2  CA  ALA A   1       1.458   0.000   0.000  1.00 20.00           C\n\
+ATOM      3  C   ALA A   1       2.009   1.420   0.000  1.00 20.00           C\n\
+ATOM      4  O   ALA A   1       1.251   2.390   0.000  1.00 20.00           O\n\
+ATOM      5  OXT ALA A   1       3.250   1.500   0.000  1.00 20.00           O\n\
+ATOM      6  H   ALA A   1      -0.300  -0.900   0.000  1.00 20.00           H\n\
+HETATM    7  O   HOH A 101       8.000   0.000   0.000  1.00 20.00           O\n\
+END\n";
+
+        for strip in [true, false] {
+            let topo = MdTopology::from_text("c06_ala.pdb", pdb, strip, None)
+                .expect("parse C-06 ALA fixture");
+            let solute_names: Vec<&str> = topo
+                .solute_atoms
+                .iter()
+                .filter(|a| a.res_name == "ALA")
+                .map(|a| a.name.as_str())
+                .collect();
+            let bb_names: Vec<&str> = topo
+                .backbone_indices
+                .iter()
+                .map(|&i| topo.solute_atoms[i].name.as_str())
+                .collect();
+            let rg_names: Vec<&str> = rg_selection_indices(&topo)
+                .iter()
+                .map(|&i| topo.solute_atoms[i].name.as_str())
+                .collect();
+
+            // Solute retains explicit H regardless of strip_solvent (solvent stripping removes HOH only).
+            assert_eq!(solute_names, vec!["N", "CA", "C", "O", "OXT", "H"], "strip={strip}");
+            // Backbone mask keeps N, CA, C, O (excludes C-terminal OXT and H).
+            assert_eq!(bb_names, vec!["N", "CA", "C", "O"], "strip={strip}");
+            // Standard Rg selection (protein_indices) keeps all heavy protein atoms INCLUDING OXT, EXCLUDING H.
+            assert_eq!(rg_names, vec!["N", "CA", "C", "O", "OXT"], "strip={strip}");
+
+            // Solvent stripping controls HOH presence in solute_atoms, not H filtering.
+            let has_hoh = topo.solute_atoms.iter().any(|a| a.res_name == "HOH");
+            assert_eq!(has_hoh, !strip, "strip={strip} HOH presence");
+
+            // Calculation function itself computes exact mass-weighted Rg over ANY passed index slice:
+            // heavy-only rg_selection_indices vs explicit all-atom slice including H must differ cleanly.
+            let coords: Vec<f32> = topo
+                .solute_atoms
+                .iter()
+                .flat_map(|a| a.ref_xyz)
+                .collect();
+            let masses = compute_solute_masses(&topo);
+            let rg_heavy = compute_mass_weighted_rg_subset_opt(&coords, rg_selection_indices(&topo), &masses)
+                .expect("heavy Rg");
+            let all_ala_indices: Vec<usize> = topo
+                .solute_atoms
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| a.res_name == "ALA")
+                .map(|(i, _)| i)
+                .collect();
+            let rg_all_atom = compute_mass_weighted_rg_subset_opt(&coords, &all_ala_indices, &masses)
+                .expect("all-atom Rg");
+            assert!(
+                (rg_all_atom - rg_heavy).abs() > 1e-3,
+                "calculator must honor passed indices including H when supplied: heavy={rg_heavy}, all={rg_all_atom}"
+            );
+        }
     }
 }

@@ -11,7 +11,7 @@ import {
 const VDW_RADII = {
   H: 1.2, C: 1.7, N: 1.55, O: 1.52, F: 1.47,
   P: 1.8, S: 1.8, CL: 1.75, BR: 1.85, I: 1.98,
-  ZN: 1.39, MG: 1.73, FE: 1.56, CA: 1.97,
+  ZN: 1.39, MG: 1.73, FE: 1.56, CU: 1.4, CA: 1.97, MN: 1.61, CO: 1.52, NI: 1.63, CD: 1.58,
 };
 
 const COV_RADII = {
@@ -20,7 +20,7 @@ const COV_RADII = {
 };
 
 export const METAL_ELEMENTS = new Set([
-  'ZN', 'MG', 'FE', 'CU', 'CA', 'MN', 'CO', 'NI', 'FE2', 'CU1',
+  'ZN', 'MG', 'FE', 'CU', 'CA', 'MN', 'CO', 'NI', 'CD', 'FE2', 'CU1', '3CO', '3NI',
 ]);
 
 export const CPK_COLORS = {
@@ -156,7 +156,9 @@ export function computeProteinStageMetrics(parsed) {
   const rigScale = Math.round(Math.max(0.85, radius / 22.0) * 1000) / 1000;
   const shadowHalf = Math.max(24, Math.ceil(radius * 1.35));
   const shadowFar = Math.max(140, Math.ceil(radius * 7.0));
-  const recommendedCameraDist = Math.max(36, Math.min(260, Math.round(radius * 2.35)));
+  // For default 36 deg vertical FOV (sin(18 deg) = 0.3090), distance >= radius / (0.309 * 0.84) ~= 3.85 * radius
+  // guarantees full-protein framing with >= 8-10% margin on top/bottom edges (KS-13).
+  const recommendedCameraDist = Math.max(42, Math.min(340, Math.round(radius * 3.85)));
   return {
     center: [
       Math.round(cx * 1000) / 1000,
@@ -663,22 +665,25 @@ export function fromParsedComplex(parsedComplex, extraMetalAtoms = null) {
   const center = new THREE.Vector3(0, 0, 0);
   const originalCentroid = new THREE.Vector3(c[0] || 0, c[1] || 0, c[2] || 0);
 
-  const rawMetals = Array.isArray(extraMetalAtoms)
-    ? extraMetalAtoms
-    : (parsedComplex.metal_atoms || []);
+  const rawMetals =
+    Array.isArray(extraMetalAtoms) && extraMetalAtoms.length > 0
+      ? extraMetalAtoms
+      : (parsedComplex.metal_atoms || []);
   const metalAtoms = rawMetals.map((m) => {
     const rawCoords = Array.isArray(m.coords) ? m.coords : [m.x ?? 0, m.y ?? 0, m.z ?? 0];
     const isCrystal = Array.isArray(m.coords) || m.coordsSpace === 'crystal';
     const mx = Number(rawCoords[0] || 0) - (isCrystal ? originalCentroid.x : 0);
     const my = Number(rawCoords[1] || 0) - (isCrystal ? originalCentroid.y : 0);
     const mz = Number(rawCoords[2] || 0) - (isCrystal ? originalCentroid.z : 0);
-    const elem = String(m.elem || m.atom_name || m.name || 'ZN').trim().toUpperCase();
+    const elem = String(m.elem || m.id?.atom_name || m.atom_name || m.name || 'ZN')
+      .trim()
+      .toUpperCase();
     return {
       rec: 'HETATM',
-      name: m.atom_name || m.name || elem,
-      resName: m.res_name || m.resName || elem,
-      chain: m.chain || 'M',
-      resSeq: Number(m.res_seq ?? m.resSeq ?? 1),
+      name: m.id?.atom_name || m.atom_name || m.name || elem,
+      resName: m.id?.res_name || m.res_name || m.resName || elem,
+      chain: m.id?.chain || m.chain || 'M',
+      resSeq: Number(m.id?.res_seq ?? m.res_seq ?? m.resSeq ?? 1),
       x: mx,
       y: my,
       z: mz,

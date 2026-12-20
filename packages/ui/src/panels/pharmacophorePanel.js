@@ -68,6 +68,7 @@ export function createPharmacophoreController({
   let currentModel = null;
   let enabledIds = new Set();
   let lastScreen = null;
+  let panelRev = 0;
 
   function setBadge(text, cls = '') {
     if (!badgeEl) return;
@@ -174,24 +175,46 @@ export function createPharmacophoreController({
     `;
   }
 
+  let ligandTargetGuard = null;
+  function renderGuardNotice() {
+    if (!featsHost || !ligandTargetGuard?.blocked) return;
+    const cryBtn = ligandTargetGuard.canSelectCrystal
+      ? `<div style="margin-top:5px"><button type="button" class="kite-btn sm soft kite-switch-crystal-btn">Switch to ${esc(ligandTargetGuard.crystalLabel || 'Crystal Ligand')}</button></div>`
+      : '';
+    featsHost.innerHTML = `<div role="status" style="color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;padding:6px 8px;font-size:11px;line-height:1.45">${esc(ligandTargetGuard.reason || 'Select a valid pose or Crystal ligand before extracting a complex pharmacophore.')}${cryBtn}</div>`;
+    featsHost.querySelector('.kite-switch-crystal-btn')?.addEventListener('click', () => {
+      ligandTargetGuard?.onSelectCrystal?.();
+    });
+  }
+
   async function runExtract(fromMd) {
+    if (!fromMd && ligandTargetGuard?.blocked) {
+      renderGuardNotice();
+      return;
+    }
     if (busy) return;
+    const reqRev = ++panelRev;
     busy = true;
     if (extractBtn) extractBtn.disabled = true;
     if (extractMdBtn) extractMdBtn.disabled = true;
     setBadge('Extracting...', 'accent');
     try {
       const model = await onExtractPharmacophore?.({ fromMd });
+      if (reqRev !== panelRev) return;
       if (model) renderModel(model);
+      else setBadge('Idle');
     } catch (err) {
+      if (reqRev !== panelRev) return;
       setBadge('Error', 'err');
       if (featsHost) {
         featsHost.innerHTML = `<div style="font-size:11px;color:#b91c1c">${esc(err?.message || String(err))}</div>`;
       }
     } finally {
-      busy = false;
-      if (extractBtn) extractBtn.disabled = false;
-      if (extractMdBtn) extractMdBtn.disabled = false;
+      if (reqRev === panelRev) {
+        busy = false;
+        if (extractBtn) extractBtn.disabled = Boolean(ligandTargetGuard?.blocked);
+        if (extractMdBtn) extractMdBtn.disabled = false;
+      }
     }
   }
 
@@ -202,6 +225,7 @@ export function createPharmacophoreController({
   screenBtn?.addEventListener('click', async () => {
     const feats = activeFeatures();
     if (busy || feats.length === 0) return;
+    const reqRev = ++panelRev;
     busy = true;
     screenBtn.disabled = true;
     setBadge('Screening...', 'accent');
@@ -210,18 +234,24 @@ export function createPharmacophoreController({
         features: feats,
         min_matched_features: Math.min(3, feats.length),
       });
+      if (reqRev !== panelRev) return;
       if (rep) {
         renderScreenResults(rep);
         setBadge(`${rep.hits.length} hits (${rep.compute_ms} ms)`, 'ok');
+      } else {
+        setBadge('Idle');
       }
     } catch (err) {
+      if (reqRev !== panelRev) return;
       setBadge('Error', 'err');
       if (hitsHost) {
         hitsHost.innerHTML = `<div style="font-size:11px;color:#b91c1c">${esc(err?.message || String(err))}</div>`;
       }
     } finally {
-      busy = false;
-      screenBtn.disabled = false;
+      if (reqRev === panelRev) {
+        busy = false;
+        screenBtn.disabled = false;
+      }
     }
   });
 
@@ -234,7 +264,32 @@ export function createPharmacophoreController({
     renderModel,
     renderScreenResults,
     reset() {
+      panelRev += 1;
+      busy = false;
+      const blocked = Boolean(ligandTargetGuard?.blocked);
+      if (extractBtn) extractBtn.disabled = blocked;
+      if (extractMdBtn) extractMdBtn.disabled = false;
+      if (screenBtn) screenBtn.disabled = false;
       renderModel(null);
+      if (blocked) {
+        setBadge('No Pose');
+        renderGuardNotice();
+      }
+    },
+    setLigandTargetGuard(guard = null) {
+      ligandTargetGuard = guard?.blocked ? { ...guard } : null;
+      const blocked = Boolean(ligandTargetGuard);
+      if (extractBtn) extractBtn.disabled = blocked;
+      if (blocked) {
+        panelRev += 1;
+        busy = false;
+        renderModel(null);
+        setBadge('No Pose');
+        renderGuardNotice();
+      } else {
+        setBadge('Idle');
+        if (featsHost && featsHost.querySelector('[role="status"]')) renderModel(null);
+      }
     },
     getModel: () => currentModel,
   };

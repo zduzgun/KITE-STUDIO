@@ -10,9 +10,10 @@ use kite_proto::{LigandFormat, ReceptorFormat};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    byte_char_or_space, detect_cofactor_symbol, fnv1a32, is_metal_element,
-    is_solvent_or_buffer_res, parse_pdb_text, slice_ascii, CanonicalAtomId, CoreError, ParsedAtom,
-    ParsedComplex,
+    byte_char_or_space, canonical_organic_cofactor, detect_cofactor_symbol_from_het, fnv1a32,
+    is_solvent_or_buffer_res, parse_pdb_text_with_preferred, primary_ligand_instance_of,
+    resolve_het_metal_element, slice_ascii, CanonicalAtomId, CoreError, HetMetalResolution,
+    LigandInstanceKey, ParsedAtom, ParsedComplex,
 };
 
 /// Crystallographic water atom in receptor-centered coordinates.
@@ -44,6 +45,19 @@ pub struct AuxHetAtom {
     pub z: f64,
 }
 
+/// Per-residue HETATM summary extracted during PDB/mmCIF parsing for pre-run transparency (`T-6a`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuxHetGroupSummary {
+    pub model: u16,
+    pub chain: String,
+    pub res_seq: i32,
+    pub ins_code: char,
+    pub res_name: String,
+    pub atom_count: usize,
+    /// `"cofactor" | "metal" | "unsupported_metal" | "bound_ligand" | "other_hetatm" | "solvent_buffer"`
+    pub role: String,
+}
+
 /// Auxiliary receptor records needed for prep, metal coordination, and interaction checks.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReceptorAuxData {
@@ -52,6 +66,33 @@ pub struct ReceptorAuxData {
     pub metal_atoms: Vec<AuxHetAtom>,
     pub metal_cofactor_labels: Vec<String>,
     pub explicit_ligand_h: Vec<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub metal_warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub het_groups: Vec<AuxHetGroupSummary>,
+    #[serde(default)]
+    pub receptor_explicit_h_count: usize,
+}
+
+/// Explicit hydrogen attachment record linking an explicit H to its parent heavy atom (`T-4 / R-6`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExplicitHBond {
+    pub heavy_idx: usize,
+    pub h_coords: [f64; 3],
+    #[serde(default)]
+    pub bond_stereo: u8,
+    #[serde(default)]
+    pub orig_h_index: usize,
+}
+
+/// Stereochemical warning produced when stripping explicit hydrogens would destroy stereochemistry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StereoDefiningHWarning {
+    pub kind: String,
+    pub bond_atoms_zero_based: Option<(usize, usize)>,
+    pub h_anchor_zero_based: usize,
+    pub bond_label: String,
+    pub detail: String,
 }
 
 /// Parsed small-molecule ligand entry from `.sdf` or `.mol2`.
@@ -63,7 +104,21 @@ pub struct ParsedLigand {
     pub bonds: Vec<(usize, usize)>,
     #[serde(default)]
     pub bond_orders: Vec<u8>,
+    #[serde(default)]
+    pub bond_stereos: Vec<u8>,
+    #[serde(default)]
+    pub formal_charges: Vec<i8>,
+    #[serde(default)]
+    pub atom_parities: Vec<u8>,
     pub explicit_h: Vec<[f64; 3]>,
+    #[serde(default)]
+    pub explicit_h_bonds: Vec<ExplicitHBond>,
+    #[serde(default)]
+    pub raw_coords: Vec<[f64; 3]>,
+    #[serde(default)]
+    pub source_dim_code: String,
+    #[serde(default)]
+    pub raw_source_text: String,
     pub total_atom_count: usize,
     pub rotatable_bonds: usize,
     pub molecular_weight: f32,
@@ -71,6 +126,223 @@ pub struct ParsedLigand {
     pub has_3d_coords: bool,
     pub fnv1a_hex: String,
     pub properties: BTreeMap<String, String>,
+}
+
+fn is_edge_in_small_ring(adj: &[Vec<(usize, usize, u8, u8)>], u: usize, v: usize, max_len: usize) -> bool {
+    if max_len < 3 {
+        return false;
+    }
+    let n = adj.len();
+    let mut dist = vec![usize::MAX; n];
+    let mut q = std::collections::VecDeque::new();
+    dist[u] = 0;
+    q.push_back(u);
+    while let Some(curr) = q.pop_front() {
+        let d = dist[curr];
+        if d + 1 >= max_len {
+            continue;
+        }
+        for &(nb, _, _, _) in &adj[curr] {
+            if (curr == u && nb == v) || (curr == v && nb == u) {
+                continue;
+            }
+            if nb == v {
+                return true;
+            }
+            if dist[nb] == usize::MAX {
+                dist[nb] = d + 1;
+                q.push_back(nb);
+            }
+        }
+    }
+    false
+}
+
+fn substituent_signature(
+    atoms: &[ParsedAtom],
+    formal_charges: &[i8],
+    adj: &[Vec<(usize, usize, u8, u8)>],
+    h_counts: &[usize],
+    start: usize,
+    forbid: usize,
+    depth: usize,
+) -> String {
+    let elem = atoms.get(start).map(|a| a.elem.as_str()).unwrap_or("?");
+    let chg = formal_charges.get(start).copied().unwrap_or(0);
+    let deg = adj.get(start).map(|v| v.len()).unwrap_or(0);
+    let hc = h_counts.get(start).copied().unwrap_or(0);
+    let head = format!("{elem}({chg},{deg},{hc})");
+    if depth == 0 {
+        return head;
+    }
+    let mut subs: Vec<String> = adj[start]
+        .iter()
+        .filter(|&&(nb, _, _, _)| nb != forbid)
+        .map(|&(nb, _, ord, _)| {
+            format!(
+                "{}:{}",
+                ord,
+                substituent_signature(atoms, formal_charges, adj, h_counts, nb, start, depth - 1)
+            )
+        })
+        .collect();
+    subs.sort();
+    format!("{head}[{}]", subs.join(","))
+}
+
+/// Detects explicit hydrogens whose removal destroys stereochemical definition in a heavy-atom SDF
+/// (e.g., terminal `C=N-H` E/Z double bonds like `7ZYS_KNR` bond `0-14`, or wedged/hashed chiral H) (`T-4 / R-6`).
+pub fn detect_stereo_defining_explicit_h(lig: &ParsedLigand) -> Vec<StereoDefiningHWarning> {
+    let n = lig.atoms.len();
+    if n == 0 || lig.explicit_h_bonds.is_empty() {
+        return Vec::new();
+    }
+
+    let mut adj: Vec<Vec<(usize, usize, u8, u8)>> = vec![Vec::new(); n];
+    for (bi, &(u, v)) in lig.bonds.iter().enumerate() {
+        if u < n && v < n && u != v {
+            let ord = lig.bond_orders.get(bi).copied().unwrap_or(1);
+            let st = lig.bond_stereos.get(bi).copied().unwrap_or(0);
+            adj[u].push((v, bi, ord, st));
+            adj[v].push((u, bi, ord, st));
+        }
+    }
+
+    let mut h_on: Vec<Vec<&ExplicitHBond>> = vec![Vec::new(); n];
+    for hb in &lig.explicit_h_bonds {
+        if hb.heavy_idx < n {
+            h_on[hb.heavy_idx].push(hb);
+        }
+    }
+    let h_counts: Vec<usize> = h_on.iter().map(Vec::len).collect();
+
+    let atom_coord = |idx: usize| -> [f64; 3] {
+        lig.raw_coords
+            .get(idx)
+            .copied()
+            .unwrap_or_else(|| [f64::from(lig.atoms[idx].x), f64::from(lig.atoms[idx].y), f64::from(lig.atoms[idx].z)])
+    };
+
+    let mut warnings = Vec::new();
+
+    // 1. Double-bond E/Z stereo-defining explicit H (e.g., HN=C(R1)(R2) where removing H leaves N terminal)
+    for (bi, &(u, v)) in lig.bonds.iter().enumerate() {
+        if u >= n || v >= n || u == v {
+            continue;
+        }
+        let ord = lig.bond_orders.get(bi).copied().unwrap_or(1);
+        let st = lig.bond_stereos.get(bi).copied().unwrap_or(0);
+        if ord != 2 || st == 3 {
+            // st == 3 means explicitly CIS/TRANS EITHER (undefined) in MDL V2000; never invent stereo.
+            continue;
+        }
+        if is_edge_in_small_ring(&adj, u, v, 7) {
+            continue;
+        }
+
+        for (end_a, end_b) in [(u, v), (v, u)] {
+            // Endpoint `end_a` has no other heavy neighbors (degree 1 in heavy graph) and exactly 1 explicit H.
+            if adj[end_a].len() != 1 || h_on[end_a].len() != 1 {
+                continue;
+            }
+            // Check non-collinear H-end_a=end_b geometry so planar/3D directional information is genuinely present.
+            let pa = atom_coord(end_a);
+            let pb = atom_coord(end_b);
+            let ph = h_on[end_a][0].h_coords;
+            let v1 = [ph[0] - pa[0], ph[1] - pa[1], ph[2] - pa[2]];
+            let v2 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+            let l1 = (v1[0] * v1[0] + v1[1] * v1[1] + v1[2] * v1[2]).sqrt();
+            let l2 = (v2[0] * v2[0] + v2[1] * v2[1] + v2[2] * v2[2]).sqrt();
+            if l1 < 1e-3 || l2 < 1e-3 {
+                continue;
+            }
+            let cross = [
+                v1[1] * v2[2] - v1[2] * v2[1],
+                v1[2] * v2[0] - v1[0] * v2[2],
+                v1[0] * v2[1] - v1[1] * v2[0],
+            ];
+            let sin_theta =
+                (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt() / (l1 * l2);
+            if sin_theta <= 0.15 {
+                continue;
+            }
+
+            // Check that `end_b` has two distinct substituents (either 2 topologically distinct heavy
+            // neighbors, or 1 heavy neighbor + 1 explicit H).
+            let other_b: Vec<usize> = adj[end_b]
+                .iter()
+                .map(|&(nb, _, _, _)| nb)
+                .filter(|&nb| nb != end_a)
+                .collect();
+            let b_is_stereogenic = if other_b.len() == 2 {
+                let s1 = substituent_signature(
+                    &lig.atoms,
+                    &lig.formal_charges,
+                    &adj,
+                    &h_counts,
+                    other_b[0],
+                    end_b,
+                    4,
+                );
+                let s2 = substituent_signature(
+                    &lig.atoms,
+                    &lig.formal_charges,
+                    &adj,
+                    &h_counts,
+                    other_b[1],
+                    end_b,
+                    4,
+                );
+                s1 != s2
+            } else {
+                other_b.len() == 1 && h_on[end_b].len() == 1
+            };
+
+            if b_is_stereogenic {
+                let name_u = &lig.atoms[u].id.atom_name;
+                let name_v = &lig.atoms[v].id.atom_name;
+                let anchor_name = &lig.atoms[end_a].id.atom_name;
+                let bond_label = format!("{name_u}={name_v} (0-based {u}-{v})");
+                warnings.push(StereoDefiningHWarning {
+                    kind: "double_bond_ez".to_string(),
+                    bond_atoms_zero_based: Some((u, v)),
+                    h_anchor_zero_based: end_a,
+                    bond_label: bond_label.clone(),
+                    detail: format!(
+                        "Explicit H on {anchor_name} (0-based atom {end_a}) defines Z/E stereochemistry of double bond {bond_label}; stripping H leaves {anchor_name} terminal (STEREONONE)."
+                    ),
+                });
+                break;
+            }
+        }
+    }
+
+    // 2. Wedged or hashed explicit H on a stereocenter (especially critical in 2D SDFs)
+    for hb in &lig.explicit_h_bonds {
+        if !matches!(hb.bond_stereo, 1 | 6) || hb.heavy_idx >= n {
+            continue;
+        }
+        let anchor = hb.heavy_idx;
+        let has_other_heavy_wedge = adj[anchor]
+            .iter()
+            .any(|&(_, _, _, st)| matches!(st, 1 | 6));
+        if !lig.has_3d_coords || !has_other_heavy_wedge {
+            let anchor_name = &lig.atoms[anchor].id.atom_name;
+            let wedge_lbl = if hb.bond_stereo == 1 { "up-wedge" } else { "down-hash" };
+            let bond_label = format!("{anchor_name}-H (0-based atom {anchor})");
+            warnings.push(StereoDefiningHWarning {
+                kind: "wedged_chiral_h".to_string(),
+                bond_atoms_zero_based: None,
+                h_anchor_zero_based: anchor,
+                bond_label: bond_label.clone(),
+                detail: format!(
+                    "Explicit {wedge_lbl} H bond on {bond_label} encodes tetrahedral stereochemistry; stripping H drops this stereo bond marker."
+                ),
+            });
+        }
+    }
+
+    warnings
 }
 
 /// Converts raw bond orders (`1..=3` explicit, `4` aromatic) into valid Kekule `1..=3` bond orders.
@@ -208,6 +480,7 @@ pub fn aux_metals_to_parsed_atoms(aux: &ReceptorAuxData) -> Vec<ParsedAtom> {
             z: m.z as f32,
             elem: m.elem.clone(),
             is_hetatm: true,
+            b_factor: None,
         })
         .collect()
 }
@@ -230,8 +503,9 @@ pub fn detect_receptor_format(
     }
     if let Some((_, ext)) = lower.rsplit_once('.') {
         if !ext.is_empty() && !matches!(ext, "txt") {
+            let safe_name = crate::safe_display_filename(filename, "structure file");
             return Err(CoreError::UnsupportedFormat(format!(
-                "unsupported receptor file extension '.{ext}' in {filename:?}; expected .pdb, .cif, or .mmcif"
+                "unsupported receptor file extension '.{ext}' in {safe_name:?}; expected .pdb, .cif, or .mmcif"
             )));
         }
     }
@@ -268,8 +542,9 @@ pub fn detect_ligand_format(
     }
     if let Some((_, ext)) = lower.rsplit_once('.') {
         if !ext.is_empty() && !matches!(ext, "txt") {
+            let safe_name = crate::safe_display_filename(filename, "ligand file");
             return Err(CoreError::UnsupportedFormat(format!(
-                "unsupported ligand file extension '.{ext}' in {filename:?}; expected .sdf or .mol2"
+                "unsupported ligand file extension '.{ext}' in {safe_name:?}; expected .sdf or .mol2"
             )));
         }
     }
@@ -290,12 +565,26 @@ pub fn parse_pdb_aux_records(
     ligand_res: &str,
     centroid: [f64; 3],
 ) -> ReceptorAuxData {
+    parse_pdb_aux_records_with_instance(pdb_text, None, ligand_res, centroid)
+}
+
+/// Extracts [`ReceptorAuxData`] from raw PDB text matching the exact primary ligand residue instance
+/// `(model, chain, res_seq, ins_code, res_name)` so duplicate residue names at other sites are preserved (`T-6a`).
+pub fn parse_pdb_aux_records_with_instance(
+    pdb_text: &str,
+    primary_instance: Option<&LigandInstanceKey>,
+    fallback_ligand_res: &str,
+    centroid: [f64; 3],
+) -> ReceptorAuxData {
     let mut current_model: u16 = 1;
     let mut waters = Vec::new();
     let mut cofactor_atoms = Vec::new();
     let mut metal_atoms = Vec::new();
-    let mut cofactors_map: BTreeMap<(String, i32, String), String> = BTreeMap::new();
+    let mut cofactors_map: BTreeMap<LigandInstanceKey, String> = BTreeMap::new();
     let mut explicit_ligand_h = Vec::new();
+    let mut metal_warnings = Vec::new();
+    let mut het_group_map: BTreeMap<LigandInstanceKey, (usize, String)> = BTreeMap::new();
+    let mut receptor_explicit_h_count: usize = 0;
 
     for line in pdb_text.lines() {
         let bytes = line.as_bytes();
@@ -304,6 +593,26 @@ pub fn parse_pdb_aux_records(
             "MODEL" => {
                 if let Ok(m) = slice_ascii(bytes, 6, 14).trim().parse::<u16>() {
                     current_model = m;
+                }
+            }
+            "ATOM" => {
+                let alt_loc = byte_char_or_space(bytes, 16);
+                if alt_loc != ' ' && alt_loc != 'A' {
+                    continue;
+                }
+                let atom_name = slice_ascii(bytes, 12, 16).trim();
+                let raw_elem = slice_ascii(bytes, 76, 78).trim().to_ascii_uppercase();
+                let elem = if !raw_elem.is_empty() {
+                    raw_elem
+                } else {
+                    atom_name
+                        .chars()
+                        .find(|c| c.is_ascii_alphabetic())
+                        .map(|c| c.to_ascii_uppercase().to_string())
+                        .unwrap_or_default()
+                };
+                if elem == "H" || elem == "D" {
+                    receptor_explicit_h_count += 1;
                 }
             }
             "HETATM" => {
@@ -337,7 +646,7 @@ pub fn parse_pdb_aux_records(
 
                 let raw_elem = slice_ascii(bytes, 76, 78).trim().to_ascii_uppercase();
                 let elem = if !raw_elem.is_empty() {
-                    raw_elem
+                    raw_elem.clone()
                 } else {
                     atom_name
                         .chars()
@@ -346,15 +655,33 @@ pub fn parse_pdb_aux_records(
                         .unwrap_or_else(|| "C".to_string())
                 };
 
-                if !ligand_res.is_empty() && res_name == ligand_res {
+                let is_primary_ligand = match primary_instance {
+                    Some(pk) => {
+                        current_model == pk.0
+                            && chain == pk.1
+                            && res_seq == pk.2
+                            && ins_code == pk.3
+                            && res_name == pk.4
+                    }
+                    None => !fallback_ligand_res.is_empty() && res_name == fallback_ligand_res,
+                };
+                if is_primary_ligand {
                     if elem == "H" || elem == "D" {
                         explicit_ligand_h.push([x, y, z]);
+                    } else {
+                        let key = (current_model, chain.clone(), res_seq, ins_code, res_name.clone());
+                        let entry = het_group_map
+                            .entry(key)
+                            .or_insert_with(|| (0, "bound_ligand".to_string()));
+                        entry.0 += 1;
                     }
                     continue;
                 }
 
                 if matches!(res_name.as_str(), "HOH" | "WAT" | "DOD") {
-                    if elem != "H" && elem != "D" {
+                    if elem == "H" || elem == "D" {
+                        receptor_explicit_h_count += 1;
+                    } else {
                         waters.push(AuxWaterAtom {
                             model: current_model,
                             chain,
@@ -369,31 +696,76 @@ pub fn parse_pdb_aux_records(
                     continue;
                 }
 
-                if let Some(sym) = detect_cofactor_symbol(&res_name, &elem) {
-                    let label = format!("{sym} {chain}:{res_seq}");
-                    cofactors_map.insert((chain.clone(), res_seq, sym.to_string()), label);
-                }
-
                 if elem == "H" || elem == "D" {
+                    receptor_explicit_h_count += 1;
                     continue;
                 }
 
-                let is_metal = is_metal_element(&elem)
-                    || is_metal_element(&res_name)
-                    || (matches!(res_name.as_str(), "HEM" | "HEC")
-                        && atom_name.eq_ignore_ascii_case("FE"));
-
-                let norm_elem = if is_metal && !is_metal_element(&elem) {
-                    if matches!(res_name.as_str(), "HEM" | "HEC" | "FE2") {
-                        "FE".to_string()
-                    } else if res_name == "CU1" {
-                        "CU".to_string()
+                if let Some(sym) = detect_cofactor_symbol_from_het(&res_name, &atom_name, &raw_elem) {
+                    let ins_suffix = if ins_code == ' ' {
+                        String::new()
                     } else {
-                        res_name.clone()
+                        ins_code.to_string()
+                    };
+                    let label = format!("{sym} {chain}:{res_seq}{ins_suffix}");
+                    cofactors_map.insert((current_model, chain.clone(), res_seq, ins_code, sym.to_string()), label);
+                }
+
+                let mut is_unsupported_metal = false;
+                let (is_metal, norm_elem) = match resolve_het_metal_element(&res_name, &atom_name, &raw_elem) {
+                    HetMetalResolution::Metal(sym) => (true, sym.to_string()),
+                    HetMetalResolution::UnsupportedMetal { element, .. } => {
+                        is_unsupported_metal = true;
+                        let msg = crate::format_unsupported_metal_warning(
+                            element, &res_name, &chain, res_seq,
+                        );
+                        if !metal_warnings.contains(&msg) {
+                            metal_warnings.push(msg);
+                        }
+                        (false, elem)
                     }
-                } else {
-                    elem
+                    HetMetalResolution::Conflict {
+                        res_name: rn,
+                        atom_name: an,
+                        explicit_elem,
+                        expected_metal,
+                    } => {
+                        let msg = if explicit_elem.is_empty() || explicit_elem == "<blank>" {
+                            format!(
+                                "Ambiguous metal residue {rn} {chain}:{res_seq} atom '{an}' (blank element; expected {expected_metal}) — excluded from metal ions."
+                            )
+                        } else {
+                            format!(
+                                "Conflicting metal element on {rn} {chain}:{res_seq} atom '{an}' (explicit element '{explicit_elem}' disagrees with {expected_metal}) — excluded from metal ions."
+                            )
+                        };
+                        if !metal_warnings.contains(&msg) {
+                            metal_warnings.push(msg);
+                        }
+                        (false, elem)
+                    }
+                    HetMetalResolution::NotMetal => (false, elem),
                 };
+
+                let role = if is_metal && canonical_organic_cofactor(&res_name).is_none() {
+                    "metal"
+                } else if canonical_organic_cofactor(&res_name).is_some() {
+                    "cofactor"
+                } else if is_unsupported_metal {
+                    "unsupported_metal"
+                } else if is_solvent_or_buffer_res(&res_name) {
+                    "solvent_buffer"
+                } else {
+                    "other_hetatm"
+                };
+                let grp_key = (current_model, chain.clone(), res_seq, ins_code, res_name.clone());
+                let grp_entry = het_group_map
+                    .entry(grp_key)
+                    .or_insert_with(|| (0, role.to_string()));
+                grp_entry.0 += 1;
+                if role == "cofactor" {
+                    grp_entry.1 = "cofactor".to_string();
+                }
 
                 let rec_atom = AuxHetAtom {
                     model: current_model,
@@ -411,7 +783,7 @@ pub fn parse_pdb_aux_records(
 
                 if is_metal {
                     metal_atoms.push(rec_atom);
-                } else if matches!(res_name.as_str(), "HEM" | "HEC")
+                } else if canonical_organic_cofactor(&res_name).is_some()
                     || !is_solvent_or_buffer_res(&res_name)
                 {
                     cofactor_atoms.push(rec_atom);
@@ -421,12 +793,28 @@ pub fn parse_pdb_aux_records(
         }
     }
 
+    let het_groups = het_group_map
+        .into_iter()
+        .map(|((model, chain, res_seq, ins_code, res_name), (atom_count, role))| AuxHetGroupSummary {
+            model,
+            chain,
+            res_seq,
+            ins_code,
+            res_name,
+            atom_count,
+            role,
+        })
+        .collect();
+
     ReceptorAuxData {
         waters,
         cofactor_atoms,
         metal_atoms,
         metal_cofactor_labels: cofactors_map.into_values().collect(),
         explicit_ligand_h,
+        metal_warnings,
+        het_groups,
+        receptor_explicit_h_count,
     }
 }
 
@@ -437,19 +825,41 @@ pub fn parse_receptor_text(
     format: ReceptorFormat,
     fnv1a_hex: String,
 ) -> Result<(ParsedComplex, ReceptorAuxData), CoreError> {
+    parse_receptor_text_with_preferred(id, content, format, fnv1a_hex, None)
+}
+
+/// Parses PDB or mmCIF receptor text with an optional caller-designated primary ligand residue name.
+pub fn parse_receptor_text_with_preferred(
+    id: &str,
+    content: &str,
+    format: ReceptorFormat,
+    fnv1a_hex: String,
+    preferred_ligand_res: Option<&str>,
+) -> Result<(ParsedComplex, ReceptorAuxData), CoreError> {
     match format {
         ReceptorFormat::Pdb => {
-            let complex = parse_pdb_text(id, content, fnv1a_hex)?;
+            let complex = parse_pdb_text_with_preferred(id, content, fnv1a_hex, preferred_ligand_res)?;
             if complex.protein_atoms.is_empty() && complex.ligand_atoms.is_empty() {
                 return Err(CoreError::Parse {
                     id: id.to_ascii_uppercase(),
                     reason: "PDB file contains no ATOM or HETATM coordinates".to_string(),
                 });
             }
-            let aux = parse_pdb_aux_records(content, &complex.summary.ligand_res, complex.centroid);
+            let primary_key = primary_ligand_instance_of(&complex);
+            let aux = parse_pdb_aux_records_with_instance(
+                content,
+                primary_key.as_ref(),
+                &complex.summary.ligand_res,
+                complex.centroid,
+            );
             Ok((complex, aux))
         }
-        ReceptorFormat::Mmcif => cif::parse_cif_text(id, content, fnv1a_hex),
+        ReceptorFormat::Mmcif => cif::parse_cif_text_with_preferred(
+            id,
+            content,
+            fnv1a_hex,
+            preferred_ligand_res,
+        ),
     }
 }
 
@@ -483,9 +893,12 @@ pub fn atomic_weight(elem: &str) -> f64 {
         "CA" => 40.078,
         "MN" => 54.938,
         "FE" => 55.845,
+        "CO" => 58.933,
+        "NI" => 58.693,
         "CU" => 63.546,
         "ZN" => 65.38,
         "BR" => 79.904,
+        "CD" => 112.414,
         "I" => 126.904,
         _ => 12.011,
     }

@@ -753,6 +753,15 @@ fn faz_b_and_c_pca_clustering_dccm_dssp_edr_xvg_compare_and_pocket_waters() {
         clustering: None,
         dccm: None,
         dssp_timeline: None,
+        start_frame: None,
+        end_frame: None,
+        compute_sasa: None,
+        sasa_max_samples: None,
+        hbond_cutoff_angstrom: None,
+        metal_cutoff_angstrom: None,
+        cluster_cutoff_angstrom: None,
+        fel_temperature_k: None,
+        report_revision: None,
     };
 
     let cmp = kite_md::compare_md_reports(&kite_proto::MdComparisonRequest {
@@ -938,4 +947,538 @@ ENDMDL
     assert_eq!(dih_rep.points.len(), 2);
     assert!((dih_rep.points[0].value.abs() - 90.0).abs() < 2.0);
     assert!((dih_rep.points[0].value + dih_rep.points[1].value).abs() < 2.0);
+}
+
+#[test]
+fn ks08_ca1_triclinic_ligand_rmsd_eliminates_98a_imaging_artifact() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest_dir.parent().unwrap().parent().unwrap();
+    let sample_dir = root.join("md_sample").join("CA1_comp1_2foy_Rep2");
+    let gro = sample_dir.join("md_pbc.gro");
+    let xtc = sample_dir.join("md_pbc.xtc");
+    if !gro.is_file() || !xtc.is_file() {
+        return;
+    }
+
+    let sess = MdSession::open_files(
+        "ks08_ca1".to_string(),
+        &gro,
+        Some(&xtc),
+        true,
+        None,
+    )
+    .expect("open CA1 sample");
+    let report = sess
+        .analyze(&MdAnalyzeRequest {
+            session_id: "ks08_ca1".to_string(),
+            align_mode: MdAlignMode::Backbone,
+            reference_frame: 0,
+            stride: 1,
+            start_frame: 0,
+            end_frame: None,
+            compute_sasa: false,
+            compute_advanced_dynamics: false,
+            ..Default::default()
+        })
+        .expect("analyze CA1");
+
+    assert_eq!(report.analyzed_frames, 1001);
+    let f682 = report.frames[682]
+        .ligand_rmsd_angstrom
+        .expect("frame 682 ligand RMSD");
+    let f784 = report.frames[784]
+        .ligand_rmsd_angstrom
+        .expect("frame 784 ligand RMSD");
+    let max_lig = report
+        .frames
+        .iter()
+        .filter_map(|f| f.ligand_rmsd_angstrom)
+        .fold(0.0_f32, f32::max);
+    let mean_lig = report.mean_ligand_rmsd_angstrom.expect("mean ligand RMSD");
+
+    println!(
+        "[KS-08 CA1] frame682={f682:.4} A (was 98.4889 A artifact), frame784={f784:.4} A, max={max_lig:.4} A, mean={mean_lig:.4} A"
+    );
+
+    // Frame 682 must match Wigner-Seitz nearest image (~47.68 A), NOT the naive-rounding 98.49 A jump!
+    assert!(
+        (f682 - 47.68).abs() < 0.5,
+        "expected frame 682 ligand RMSD ~47.68 A, got {f682:.4} A"
+    );
+    // Genuine ligand unbinding into solvent (~56.91 A peak at frame 784, mean ~19.73 A) must be preserved un-clamped!
+    assert!(
+        (f784 - 56.91).abs() < 0.5,
+        "expected genuine unbinding peak at frame 784 ~56.91 A, got {f784:.4} A"
+    );
+    assert!(
+        (max_lig - 56.91).abs() < 0.5,
+        "expected true max ligand RMSD ~56.91 A, got {max_lig:.4} A"
+    );
+    assert!(
+        (mean_lig - 19.73).abs() < 0.5,
+        "expected mean ligand RMSD ~19.73 A, got {mean_lig:.4} A"
+    );
+}
+
+#[test]
+fn ks26_ca1_player_analysis_csv_and_independent_reference_rg_match_across_all_1001_frames() {
+    let gro = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("md_sample")
+        .join("CA1_comp1_2foy_Rep2")
+        .join("md_pbc.gro");
+    let xtc = gro.with_file_name("md_pbc.xtc");
+    if !gro.is_file() || !xtc.is_file() {
+        return;
+    }
+
+    let sess = MdSession::open_files(
+        "ks26_ca1".to_string(),
+        &gro,
+        Some(&xtc),
+        true,
+        None,
+    )
+    .expect("open CA1 sample");
+
+    // 1) Read player frames BEFORE running analysis (verifies playback Rg is mass-weighted even pre-analysis!)
+    let key_frames = [0usize, 242, 682, 784];
+    let mut pre_analysis_player_rg = Vec::with_capacity(key_frames.len());
+    for &idx in &key_frames {
+        let pf = sess
+            .read_prepared_frame(idx, MdAlignMode::Backbone)
+            .expect("read pre-analysis frame");
+        let rg = pf.rg_angstrom.expect("pre-analysis player Rg must be Some");
+        pre_analysis_player_rg.push((idx, rg));
+    }
+
+    // 2) Run full 1001-frame analysis
+    let report = sess
+        .analyze(&MdAnalyzeRequest {
+            session_id: "ks26_ca1".to_string(),
+            align_mode: MdAlignMode::Backbone,
+            reference_frame: 0,
+            stride: 1,
+            start_frame: 0,
+            end_frame: None,
+            compute_sasa: false,
+            compute_advanced_dynamics: false,
+            ..Default::default()
+        })
+        .expect("analyze CA1");
+    assert_eq!(report.frames.len(), 1001);
+
+    // 3) Compare ALL 1001 raw frames between MdSession::read_prepared_frame and analyze_trajectory!
+    let mut max_abs_diff = 0.0_f64;
+    for (idx, frame_row) in report.frames.iter().enumerate() {
+        let pf = sess
+            .read_prepared_frame(idx, MdAlignMode::Backbone)
+            .expect("read frame");
+        let player_rg = pf.rg_angstrom.expect("player Rg");
+        let analysis_rg = frame_row.rg_angstrom;
+        let diff = (f64::from(player_rg) - f64::from(analysis_rg)).abs();
+        if diff > max_abs_diff {
+            max_abs_diff = diff;
+        }
+        assert!(
+            diff < 1e-4,
+            "frame {idx}: player Rg ({player_rg:.6}) vs analysis Rg ({analysis_rg:.6}) diff={diff:.6e}"
+        );
+    }
+
+    // 4) Independent mass-weighted Rg calculation from raw unwrapped protein coordinates + CSV check
+    let (_csv_name, _mime, csv_bytes) =
+        kite_md::export_md_csv(&report, kite_proto::MdExportKind::TimeSeries);
+    let csv_text = String::from_utf8(csv_bytes).expect("utf8 csv");
+    let csv_lines: Vec<&str> = csv_text.lines().collect();
+    assert_eq!(csv_lines.len(), 1002); // header + 1001 frames
+    let rg_col_idx = csv_lines[0]
+        .split(',')
+        .position(|h| h.trim().eq_ignore_ascii_case("rg_angstrom"))
+        .expect("rg_angstrom header column in time-series CSV");
+
+    for &(idx, pre_rg) in &pre_analysis_player_rg {
+        let pf = sess
+            .read_prepared_frame(idx, MdAlignMode::Backbone)
+            .expect("read key frame");
+        let analysis_rg = report.frames[idx].rg_angstrom;
+        assert!((f64::from(pre_rg) - f64::from(analysis_rg)).abs() < 1e-6);
+
+        // Independent mass-weighted Rg recomputed directly here without calling compute_mass_weighted_rg_subset
+        let mut com = [0.0_f64; 3];
+        let mut total_m = 0.0_f64;
+        for &ai in &sess.topology.protein_indices {
+            let m = kite_md::analysis::atomic_mass_amu(&sess.topology.solute_atoms[ai].elem);
+            let o = ai * 3;
+            com[0] += m * f64::from(pf.coords_angstrom[o]);
+            com[1] += m * f64::from(pf.coords_angstrom[o + 1]);
+            com[2] += m * f64::from(pf.coords_angstrom[o + 2]);
+            total_m += m;
+        }
+        com[0] /= total_m;
+        com[1] /= total_m;
+        com[2] /= total_m;
+        let mut mr2 = 0.0_f64;
+        for &ai in &sess.topology.protein_indices {
+            let m = kite_md::analysis::atomic_mass_amu(&sess.topology.solute_atoms[ai].elem);
+            let o = ai * 3;
+            let dx = f64::from(pf.coords_angstrom[o]) - com[0];
+            let dy = f64::from(pf.coords_angstrom[o + 1]) - com[1];
+            let dz = f64::from(pf.coords_angstrom[o + 2]) - com[2];
+            mr2 += m * (dx * dx + dy * dy + dz * dz);
+        }
+        let indep_rg = (mr2 / total_m).sqrt();
+        assert!(
+            (f64::from(pre_rg) - indep_rg).abs() < 1e-5,
+            "frame {idx}: player={pre_rg:.6} vs independent={indep_rg:.6}"
+        );
+
+        // Verify CSV column matches to full exported precision
+        let cols: Vec<&str> = csv_lines[idx + 1].split(',').collect();
+        let csv_rg: f64 = cols[rg_col_idx].parse().expect("parse CSV rg column");
+        assert!(
+            (csv_rg - indep_rg).abs() < 1e-4,
+            "frame {idx}: CSV={csv_rg:.6} vs independent={indep_rg:.6}"
+        );
+        println!(
+            "[KS-26 CA1] frame={} (display {}) pre_player={:.6} analysis={:.6} indep={:.6} csv={:.6} disp={:.2}",
+            idx,
+            idx + 1,
+            pre_rg,
+            analysis_rg,
+            indep_rg,
+            csv_rg,
+            pre_rg
+        );
+    }
+    println!("[KS-26 CA1] ALL 1001 frames max_abs_diff={max_abs_diff:.8} A");
+}
+
+#[test]
+fn ks27_ks28_ks29_md_reference_frame_sparse_stride_and_range_validation() {
+    let gro = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("md_sample")
+        .join("CA1_comp1_2foy_Rep2")
+        .join("md_pbc.gro");
+    let xtc = gro.with_file_name("md_pbc.xtc");
+    if !gro.is_file() || !xtc.is_file() {
+        return;
+    }
+
+    let sess = MdSession::open_files("ks27_ca1".to_string(), &gro, Some(&xtc), true, None)
+        .expect("open CA1 sample");
+
+    // 1) KS-29: Invalid ranges & parameters MUST be rejected with explicit errors and MUST clear stale report
+    let invalid_cases = [
+        ("inverted 300..200", MdAnalyzeRequest { session_id: "ks27_ca1".into(), start_frame: 300, end_frame: Some(200), stride: 1, ..Default::default() }),
+        ("empty 0..0", MdAnalyzeRequest { session_id: "ks27_ca1".into(), start_frame: 0, end_frame: Some(0), stride: 1, ..Default::default() }),
+        ("out-of-range 1250..2000", MdAnalyzeRequest { session_id: "ks27_ca1".into(), start_frame: 1250, end_frame: Some(2000), stride: 1, ..Default::default() }),
+        ("end > frame_count", MdAnalyzeRequest { session_id: "ks27_ca1".into(), start_frame: 0, end_frame: Some(1002), stride: 1, ..Default::default() }),
+        ("ref out of bounds 5000", MdAnalyzeRequest { session_id: "ks27_ca1".into(), reference_frame: 5000, start_frame: 0, end_frame: Some(10), stride: 1, ..Default::default() }),
+        ("stride 0", MdAnalyzeRequest { session_id: "ks27_ca1".into(), start_frame: 0, end_frame: Some(10), stride: 0, ..Default::default() }),
+    ];
+    for (label, req) in invalid_cases {
+        let err = sess.analyze(&req).expect_err(&format!("KS-29 must reject {label}"));
+        assert!(
+            !err.to_string().is_empty(),
+            "empty error message for {label}"
+        );
+        assert!(
+            sess.last_report().is_none(),
+            "KS-29 stale report must be cleared after failed {label}"
+        );
+    }
+
+    // Valid boundary cases: [0, 1) -> 1 frame, [1000, 1001) -> 1 frame
+    let b0 = sess
+        .analyze(&MdAnalyzeRequest {
+            session_id: "ks27_ca1".into(),
+            align_mode: MdAlignMode::Backbone,
+            reference_frame: 0,
+            start_frame: 0,
+            end_frame: Some(1),
+            stride: 1,
+            compute_sasa: false,
+            compute_advanced_dynamics: false,
+            ..Default::default()
+        })
+        .expect("[0, 1) valid");
+    assert_eq!(b0.frames.len(), 1);
+    assert_eq!(b0.frames[0].frame_index, 0);
+    assert!(b0.frames[0].backbone_rmsd_angstrom.abs() < 1e-5);
+
+    let b_last = sess
+        .analyze(&MdAnalyzeRequest {
+            session_id: "ks27_ca1".into(),
+            align_mode: MdAlignMode::Backbone,
+            reference_frame: 1000,
+            start_frame: 1000,
+            end_frame: Some(1001),
+            stride: 1,
+            compute_sasa: false,
+            compute_advanced_dynamics: false,
+            ..Default::default()
+        })
+        .expect("[1000, 1001) valid");
+    assert_eq!(b_last.frames.len(), 1);
+    assert_eq!(b_last.frames[0].frame_index, 1000);
+    assert!(b_last.frames[0].backbone_rmsd_angstrom.abs() < 1e-5);
+
+    // 2) KS-27 + KS-28: Analyze [200, 300) with Ref 242 under Stride 1 and Stride 2
+    let rep_s1 = sess
+        .analyze(&MdAnalyzeRequest {
+            session_id: "ks27_ca1".into(),
+            align_mode: MdAlignMode::Backbone,
+            reference_frame: 242,
+            start_frame: 200,
+            end_frame: Some(300),
+            stride: 1,
+            compute_sasa: false,
+            compute_advanced_dynamics: false,
+            ..Default::default()
+        })
+        .expect("Ref 242 Stride 1");
+    assert_eq!(rep_s1.frames.len(), 100);
+    assert_eq!(sess.active_reference_frame(), 242);
+
+    let rep_s2 = sess
+        .analyze(&MdAnalyzeRequest {
+            session_id: "ks27_ca1".into(),
+            align_mode: MdAlignMode::Backbone,
+            reference_frame: 242,
+            start_frame: 200,
+            end_frame: Some(300),
+            stride: 2,
+            compute_sasa: false,
+            compute_advanced_dynamics: false,
+            ..Default::default()
+        })
+        .expect("Ref 242 Stride 2");
+    assert_eq!(rep_s2.frames.len(), 50);
+
+    // Independent coordinate RMSD check (WITHOUT calling production compute_rmsd_subset)
+    let f_ref = sess
+        .read_prepared_frame(242, MdAlignMode::Backbone)
+        .expect("read ref frame 242");
+    assert_eq!(f_ref.reference_frame, 242);
+    assert!(
+        f_ref.rmsd_angstrom.unwrap().abs() < 1e-5,
+        "KS-27: player RMSD at selected reference frame 242 must be 0.0000 A, got {:?}",
+        f_ref.rmsd_angstrom
+    );
+    assert!(
+        f_ref.ligand_rmsd_angstrom.unwrap().abs() < 1e-5,
+        "KS-28: player ligand RMSD at ref 242 must be 0.0000 A, got {:?}",
+        f_ref.ligand_rmsd_angstrom
+    );
+
+    // Compare skipped Stride-2 frames (241, 243) and sampled frames (240, 242, 244) against Stride-1 truth & independent RMSD!
+    for idx in 240usize..=244 {
+        let s1_row = rep_s1
+            .frames
+            .iter()
+            .find(|r| r.frame_index == idx)
+            .expect("stride 1 row");
+        let pkt = sess
+            .read_frame_packet_smoothed_for_ref(idx, MdAlignMode::Backbone, 0, Some(242), 77)
+            .expect("encode frame packet");
+        let dec = kite_proto::decode_trajectory_frame(&pkt).expect("decode frame packet");
+        assert_eq!(dec.reference_frame, 242);
+        let bb_pkt = dec.rmsd_angstrom.expect("packet bb rmsd");
+        let lig_pkt = dec.ligand_rmsd_angstrom.expect("packet lig rmsd");
+        assert!(
+            (bb_pkt - s1_row.backbone_rmsd_angstrom).abs() < 1e-4,
+            "frame {idx}: packet bb={bb_pkt:.5} vs Stride-1={:.5}",
+            s1_row.backbone_rmsd_angstrom
+        );
+        assert!(
+            (lig_pkt - s1_row.ligand_rmsd_angstrom.unwrap()).abs() < 1e-4,
+            "frame {idx}: packet lig={lig_pkt:.5} vs Stride-1={:.5}",
+            s1_row.ligand_rmsd_angstrom.unwrap()
+        );
+
+        // Independent Euclidean RMSD from aligned coordinates against reference frame 242 coordinates
+        let mut bb_sq = 0.0_f64;
+        for &ai in &sess.topology.backbone_indices {
+            let o = ai * 3;
+            let dx = f64::from(dec.coords[o]) - f64::from(f_ref.coords_angstrom[o]);
+            let dy = f64::from(dec.coords[o + 1]) - f64::from(f_ref.coords_angstrom[o + 1]);
+            let dz = f64::from(dec.coords[o + 2]) - f64::from(f_ref.coords_angstrom[o + 2]);
+            bb_sq += dx * dx + dy * dy + dz * dz;
+        }
+        let indep_bb = (bb_sq / sess.topology.backbone_indices.len() as f64).sqrt();
+        assert!(
+            (f64::from(bb_pkt) - indep_bb).abs() < 1e-4,
+            "frame {idx}: indep bb={indep_bb:.5} vs packet bb={bb_pkt:.5}"
+        );
+
+        let mut lig_sq = 0.0_f64;
+        for &ai in &sess.topology.ligand_indices {
+            let o = ai * 3;
+            let dx = f64::from(dec.coords[o]) - f64::from(f_ref.coords_angstrom[o]);
+            let dy = f64::from(dec.coords[o + 1]) - f64::from(f_ref.coords_angstrom[o + 1]);
+            let dz = f64::from(dec.coords[o + 2]) - f64::from(f_ref.coords_angstrom[o + 2]);
+            lig_sq += dx * dx + dy * dy + dz * dz;
+        }
+        let indep_lig = (lig_sq / sess.topology.ligand_indices.len() as f64).sqrt();
+        assert!(
+            (f64::from(lig_pkt) - indep_lig).abs() < 1e-4,
+            "frame {idx}: indep lig={indep_lig:.5} vs packet lig={lig_pkt:.5}"
+        );
+    }
+
+    // 3) KS-27: Switching reference back 242 -> 0 AND checking Ca / None align modes + out-of-range valid reference
+    let rep_out_ref = sess
+        .analyze(&MdAnalyzeRequest {
+            session_id: "ks27_ca1".into(),
+            align_mode: MdAlignMode::Ca,
+            reference_frame: 242,
+            start_frame: 0,
+            end_frame: Some(20),
+            stride: 5,
+            compute_sasa: false,
+            compute_advanced_dynamics: false,
+            ..Default::default()
+        })
+        .expect("Ref 242 outside [0, 20) valid");
+    assert_eq!(rep_out_ref.reference_frame, 242);
+    assert_eq!(rep_out_ref.frames.len(), 4);
+    let f0_ca = sess
+        .read_prepared_frame_for_ref(0, MdAlignMode::Ca, Some(242))
+        .expect("frame 0 Ca ref 242");
+    assert!((f0_ca.rmsd_angstrom.unwrap() - rep_out_ref.frames[0].backbone_rmsd_angstrom).abs() < 1e-4);
+
+    // Unaligned mode matches analysis unaligned mode
+    let rep_none = sess
+        .analyze(&MdAnalyzeRequest {
+            session_id: "ks27_ca1".into(),
+            align_mode: MdAlignMode::None,
+            reference_frame: 0,
+            start_frame: 0,
+            end_frame: Some(5),
+            stride: 1,
+            compute_sasa: false,
+            compute_advanced_dynamics: false,
+            ..Default::default()
+        })
+        .expect("Ref 0 Unaligned");
+    assert_eq!(sess.active_reference_frame(), 0);
+    let f0_back = sess
+        .read_prepared_frame(0, MdAlignMode::None)
+        .expect("frame 0 ref 0");
+    assert!(f0_back.rmsd_angstrom.unwrap().abs() < 1e-5);
+    let f4_none = sess
+        .read_prepared_frame(4, MdAlignMode::None)
+        .expect("frame 4 unaligned ref 0");
+    assert!((f4_none.rmsd_angstrom.unwrap() - rep_none.frames[4].backbone_rmsd_angstrom).abs() < 1e-4);
+}
+
+#[test]
+fn ks36_md_analysis_rejects_out_of_range_and_nonfinite_params() {
+    let base = || MdAnalyzeRequest {
+        session_id: "ks36_test".into(),
+        align_mode: MdAlignMode::Backbone,
+        reference_frame: 242,
+        start_frame: 200,
+        end_frame: Some(300),
+        stride: 2,
+        compute_sasa: true,
+        sasa_max_samples: 40,
+        hbond_cutoff_angstrom: 3.5,
+        metal_cutoff_angstrom: 2.8,
+        compute_advanced_dynamics: true,
+        cluster_cutoff_angstrom: 1.5,
+        fel_temperature_k: 300.0,
+    };
+
+    // Exact inclusive lower & upper bounds AND scientific intermediate (298 K) must pass
+    let mut low = base();
+    low.hbond_cutoff_angstrom = 2.0;
+    low.metal_cutoff_angstrom = 1.8;
+    low.fel_temperature_k = 50.0;
+    low.cluster_cutoff_angstrom = 0.2;
+    low.sasa_max_samples = 5;
+    assert!(kite_md::analysis::validate_analysis_request(1001, &low).is_ok());
+
+    let mut high = base();
+    high.hbond_cutoff_angstrom = 6.0;
+    high.metal_cutoff_angstrom = 4.5;
+    high.fel_temperature_k = 1000.0;
+    high.cluster_cutoff_angstrom = 10.0;
+    high.sasa_max_samples = 500;
+    assert!(kite_md::analysis::validate_analysis_request(1001, &high).is_ok());
+
+    let mut mid298 = base();
+    mid298.fel_temperature_k = 298.0;
+    assert!(kite_md::analysis::validate_analysis_request(1001, &mid298).is_ok());
+
+    // Out-of-bounds, zero, negative, and NaN/Infinity values MUST fail with field name in error
+    let cases: Vec<(&str, MdAnalyzeRequest)> = vec![
+        ("hbond_cutoff_angstrom", { let mut r = base(); r.hbond_cutoff_angstrom = -1.0; r }),
+        ("hbond_cutoff_angstrom", { let mut r = base(); r.hbond_cutoff_angstrom = 0.0; r }),
+        ("hbond_cutoff_angstrom", { let mut r = base(); r.hbond_cutoff_angstrom = 1.99; r }),
+        ("hbond_cutoff_angstrom", { let mut r = base(); r.hbond_cutoff_angstrom = 6.01; r }),
+        ("hbond_cutoff_angstrom", { let mut r = base(); r.hbond_cutoff_angstrom = f32::NAN; r }),
+        ("metal_cutoff_angstrom", { let mut r = base(); r.metal_cutoff_angstrom = -2.0; r }),
+        ("metal_cutoff_angstrom", { let mut r = base(); r.metal_cutoff_angstrom = 1.79; r }),
+        ("metal_cutoff_angstrom", { let mut r = base(); r.metal_cutoff_angstrom = 4.51; r }),
+        ("metal_cutoff_angstrom", { let mut r = base(); r.metal_cutoff_angstrom = f32::INFINITY; r }),
+        ("fel_temperature_k", { let mut r = base(); r.fel_temperature_k = -5.0; r }),
+        ("fel_temperature_k", { let mut r = base(); r.fel_temperature_k = 0.0; r }),
+        ("fel_temperature_k", { let mut r = base(); r.fel_temperature_k = 49.9; r }),
+        ("fel_temperature_k", { let mut r = base(); r.fel_temperature_k = 1000.1; r }),
+        ("fel_temperature_k", { let mut r = base(); r.fel_temperature_k = f32::NAN; r }),
+        ("cluster_cutoff_angstrom", { let mut r = base(); r.cluster_cutoff_angstrom = -3.0; r }),
+        ("cluster_cutoff_angstrom", { let mut r = base(); r.cluster_cutoff_angstrom = 0.19; r }),
+        ("cluster_cutoff_angstrom", { let mut r = base(); r.cluster_cutoff_angstrom = 10.01; r }),
+        ("cluster_cutoff_angstrom", { let mut r = base(); r.cluster_cutoff_angstrom = f32::NEG_INFINITY; r }),
+        ("sasa_max_samples", { let mut r = base(); r.sasa_max_samples = 0; r }),
+        ("sasa_max_samples", { let mut r = base(); r.sasa_max_samples = 4; r }),
+        ("sasa_max_samples", { let mut r = base(); r.sasa_max_samples = 501; r }),
+    ];
+    for (field, req) in cases {
+        let err = kite_md::analysis::validate_analysis_request(1001, &req)
+            .expect_err(&format!("KS-36: expected validation error for {field}: {req:?}"));
+        assert!(
+            err.to_string().contains(field),
+            "KS-36: error message must name field {field}, got: {err}"
+        );
+    }
+
+    // Real CA1 trajectory check: FEL -5 K must be rejected BEFORE expensive work and clear last_report!
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../md_sample/CA1_comp1_2foy_Rep2");
+    if dir.join("md_pbc.gro").exists() && dir.join("md_pbc.xtc").exists() {
+        let sess = MdSession::open_files(
+            "ks36_ca1".into(),
+            &dir.join("md_pbc.gro"),
+            Some(&dir.join("md_pbc.xtc")),
+            true,
+            None,
+        )
+        .expect("open CA1");
+
+        let ok_rep = sess.analyze(&base()).expect("valid CA1 defaults");
+        assert_eq!(ok_rep.analyzed_frames, 50);
+        assert_eq!(ok_rep.pca_fel.as_ref().unwrap().temperature_k, 300.0);
+        assert_eq!(ok_rep.fel_temperature_k, Some(300.0));
+        assert_eq!(ok_rep.hbond_cutoff_angstrom, Some(3.5));
+        assert_eq!(ok_rep.metal_cutoff_angstrom, Some(2.8));
+        assert_eq!(ok_rep.cluster_cutoff_angstrom, Some(1.5));
+        assert_eq!(ok_rep.sasa_max_samples, Some(40));
+
+        let mut phys_298 = base();
+        phys_298.fel_temperature_k = 298.0;
+        let rep_298 = sess.analyze(&phys_298).expect("298 K physiological temperature must pass");
+        assert_eq!(rep_298.fel_temperature_k, Some(298.0));
+        assert_eq!(rep_298.pca_fel.as_ref().unwrap().temperature_k, 298.0);
+
+        let mut bad_temp = base();
+        bad_temp.fel_temperature_k = -5.0;
+        let err = sess.analyze(&bad_temp).expect_err("FEL -5 K must be rejected by Rust");
+        assert!(err.to_string().contains("fel_temperature_k"));
+        assert!(sess.last_report().is_none(), "failed analysis clears stale cached report");
+    }
 }

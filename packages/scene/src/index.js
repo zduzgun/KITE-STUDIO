@@ -397,7 +397,17 @@ export function parsedComplexToPdbText(parsedComplex) {
 
   const formatPdbAtomLine = (rec, serial, atom) => {
     const atomNameRaw = String(atom?.id?.atom_name || 'C').trim();
-    const atomField = atomNameRaw.length >= 4 ? atomNameRaw.slice(0, 4) : ` ${atomNameRaw.padEnd(3, ' ')}`;
+    const elemTrim = String(atom.elem || 'C').trim().toUpperCase();
+    // PDB cols 13-16: 2-letter element names (e.g. CA Calcium, ZN, MG, FE) start at col 13 (`CA  `),
+    // distinguishing Calcium ion from alpha-carbon (` CA `).
+    const isTwoLetterElementName =
+      elemTrim.length === 2 && atomNameRaw.toUpperCase() === elemTrim;
+    const atomField =
+      atomNameRaw.length >= 4
+        ? atomNameRaw.slice(0, 4)
+        : isTwoLetterElementName
+          ? atomNameRaw.padEnd(4, ' ')
+          : ` ${atomNameRaw.padEnd(3, ' ')}`;
     const altLoc = atom?.id?.alt_loc && atom.id.alt_loc !== '\0' ? String(atom.id.alt_loc)[0] : ' ';
     const resName = String(atom?.id?.res_name || 'UNK').trim().padStart(3, ' ').slice(0, 3);
     const chain = String(atom?.id?.chain || 'A').trim()[0] || 'A';
@@ -406,9 +416,14 @@ export function parsedComplexToPdbText(parsedComplex) {
     const x = (Number(atom.x) + cx).toFixed(3).padStart(8, ' ');
     const y = (Number(atom.y) + cy).toFixed(3).padStart(8, ' ');
     const z = (Number(atom.z) + cz).toFixed(3).padStart(8, ' ');
-    const elem = String(atom.elem || 'C').trim().toUpperCase().padStart(2, ' ').slice(-2);
+    const elem = elemTrim.padStart(2, ' ').slice(-2);
     const ser = String(serial).padStart(5, ' ').slice(-5);
-    return `${rec.padEnd(6, ' ')}${ser} ${atomField}${altLoc}${resName} ${chain}${resSeq}${insCode}   ${x}${y}${z}  1.00 20.00          ${elem}  `;
+    const rawB = atom?.b_factor;
+    const bNum = rawB !== null && rawB !== undefined ? Number(rawB) : Number.NaN;
+    const bField = Number.isFinite(bNum)
+      ? Math.max(-99.99, Math.min(999.99, bNum)).toFixed(2).padStart(6, ' ')
+      : ' 20.00';
+    return `${rec.padEnd(6, ' ')}${ser} ${atomField}${altLoc}${resName} ${chain}${resSeq}${insCode}   ${x}${y}${z}  1.00${bField}          ${elem}  `;
   };
 
   let serial = 1;
@@ -433,6 +448,10 @@ export function parsedComplexToPdbText(parsedComplex) {
     lines.push('TER');
   }
   for (const a of parsedComplex.ligand_atoms || []) {
+    lines.push(formatPdbAtomLine('HETATM', a.serial || serial, a));
+    serial++;
+  }
+  for (const a of parsedComplex.metal_atoms || []) {
     lines.push(formatPdbAtomLine('HETATM', a.serial || serial, a));
     serial++;
   }

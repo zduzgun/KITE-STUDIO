@@ -762,4 +762,31 @@ pub struct MdAnalysisReport {
     pub dccm: Option<MdDccmReport>,
     #[serde(default)]
     pub dssp_timeline: Option<MdDsspTimelineReport>,
+    /// Applied 0-based inclusive start frame for provenance verification (`KS-36`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_frame: Option<usize>,
+    /// Applied 0-based exclusive end frame (`None` = trajectory end) (`KS-36`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_frame: Option<usize>,
+    /// Whether Shrake–Rupley SASA was requested for this report (`KS-36`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compute_sasa: Option<bool>,
+    /// Applied SASA frame sampling cap (`KS-36`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sasa_max_samples: Option<usize>,
+    /// Applied hydrogen-bond distance cutoff in Å (`KS-36`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hbond_cutoff_angstrom: Option<f32>,
+    /// Applied metal coordination cutoff in Å (`KS-36`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metal_cutoff_angstrom: Option<f32>,
+    /// Applied GROMOS RMSD clustering cutoff in Å (`KS-36`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cluster_cutoff_angstrom: Option<f32>,
+    /// Applied FEL Boltzmann temperature in Kelvin (`KS-36`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fel_temperature_k: Option<f32>,
+    /// Monotonic session-scoped report revision stamped by `MdSession` for export coherence (`KS-39`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_revision: Option<u64>,
 }

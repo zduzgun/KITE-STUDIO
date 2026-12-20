@@ -95,6 +95,7 @@ export function createMedchemLabController({
   let busy = false;
   let lastProfile = null;
   let lastDesign = null;
+  let panelRev = 0;
 
   function setBadge(text, cls = '') {
     if (!badgeEl) return;
@@ -238,29 +239,61 @@ export function createMedchemLabController({
     if (v?.coords) onFocusCoords?.(v.coords);
   });
 
+  let ligandTargetGuard = null;
+  function renderGuardNotice() {
+    if (!admetHost || !ligandTargetGuard?.blocked) return;
+    const cryBtn = ligandTargetGuard.canSelectCrystal
+      ? `<div style="margin-top:5px"><button type="button" class="kite-btn sm soft kite-switch-crystal-btn">Switch to ${esc(ligandTargetGuard.crystalLabel || 'Crystal Ligand')}</button></div>`
+      : '';
+    admetHost.innerHTML = `<div role="status" style="color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;padding:6px 8px;font-size:11px;line-height:1.45">${esc(ligandTargetGuard.reason || 'Select a valid pose or Crystal ligand before running MedChem profiling.')}${cryBtn}</div>`;
+    admetHost.querySelector('.kite-switch-crystal-btn')?.addEventListener('click', () => {
+      ligandTargetGuard?.onSelectCrystal?.();
+    });
+  }
+
   analyzeBtn?.addEventListener('click', async () => {
+    if (ligandTargetGuard?.blocked) {
+      renderGuardNotice();
+      return;
+    }
     if (busy) return;
+    const reqRev = ++panelRev;
     busy = true;
     analyzeBtn.disabled = true;
     setBadge('Profiling...', 'accent');
     try {
       const rep = await onAnalyzeMedchem?.();
-      if (rep) renderAdmet(rep);
+      if (reqRev !== panelRev) return;
+      if (rep) {
+        lastDesign = null;
+        if (mmpHost) mmpHost.innerHTML = '';
+        renderAdmet(rep);
+      } else {
+        setBadge('Idle');
+      }
     } catch (err) {
+      if (reqRev !== panelRev) return;
       setBadge('Error', 'err');
       if (admetHost) {
         admetHost.innerHTML = `<div style="font-size:11px;color:#b91c1c">${esc(err?.message || String(err))}</div>`;
       }
     } finally {
-      busy = false;
-      analyzeBtn.disabled = false;
+      if (reqRev === panelRev) {
+        busy = false;
+        analyzeBtn.disabled = Boolean(ligandTargetGuard?.blocked);
+      }
     }
   });
 
   growBtn?.addEventListener('click', async () => {
+    if (ligandTargetGuard?.blocked) {
+      renderGuardNotice();
+      return;
+    }
     if (busy) return;
     const anchorIdx = Number.parseInt(vectorSel?.value || '', 10);
     if (!Number.isFinite(anchorIdx)) return;
+    const reqRev = ++panelRev;
     busy = true;
     growBtn.disabled = true;
     setBadge('Growing...', 'accent');
@@ -270,6 +303,7 @@ export function createMedchemLabController({
         substituent_id: subSel?.value || 'ALL',
         register_in_library: false,
       });
+      if (reqRev !== panelRev) return;
       if (design) {
         renderMmpResults(design);
         const best = design.analogs?.[0];
@@ -277,15 +311,20 @@ export function createMedchemLabController({
           setBadge(`Best ${best.substituent_id} ${fmtSigned(best.ddg_kcal_mol)}`, best.ddg_kcal_mol < 0 ? 'ok' : '');
           onPreviewAnalog3d?.(best, design);
         }
+      } else {
+        setBadge('Idle');
       }
     } catch (err) {
+      if (reqRev !== panelRev) return;
       setBadge('Error', 'err');
       if (mmpHost) {
         mmpHost.innerHTML = `<div style="font-size:11px;color:#b91c1c">${esc(err?.message || String(err))}</div>`;
       }
     } finally {
-      busy = false;
-      growBtn.disabled = false;
+      if (reqRev === panelRev) {
+        busy = false;
+        growBtn.disabled = Boolean(ligandTargetGuard?.blocked);
+      }
     }
   });
 
@@ -297,8 +336,40 @@ export function createMedchemLabController({
     renderAdmet,
     renderMmpResults,
     reset() {
+      panelRev += 1;
+      busy = false;
+      const blocked = Boolean(ligandTargetGuard?.blocked);
+      if (analyzeBtn) analyzeBtn.disabled = blocked;
+      if (growBtn) growBtn.disabled = blocked;
+      lastDesign = null;
+      if (vectorSel) vectorSel.innerHTML = '';
       renderAdmet(null);
       if (mmpHost) mmpHost.innerHTML = '';
+      if (blocked) {
+        setBadge('No Pose');
+        renderGuardNotice();
+      }
+      onClearAnalog3d?.();
+    },
+    setLigandTargetGuard(guard = null) {
+      ligandTargetGuard = guard?.blocked ? { ...guard } : null;
+      const blocked = Boolean(ligandTargetGuard);
+      if (analyzeBtn) analyzeBtn.disabled = blocked;
+      if (growBtn) growBtn.disabled = blocked;
+      if (blocked) {
+        panelRev += 1;
+        busy = false;
+        lastDesign = null;
+        if (vectorSel) vectorSel.innerHTML = '';
+        renderAdmet(null);
+        if (mmpHost) mmpHost.innerHTML = '';
+        setBadge('No Pose');
+        renderGuardNotice();
+        onClearAnalog3d?.();
+      } else {
+        setBadge('Idle');
+        if (admetHost && admetHost.querySelector('[role="status"]')) renderAdmet(null);
+      }
     },
     getLastProfile: () => lastProfile,
     getLastDesign: () => lastDesign,

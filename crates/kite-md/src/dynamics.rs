@@ -341,7 +341,7 @@ fn compute_pca_and_fel(
         }
     }
 
-    let temp_k = f64::from(temperature_k.clamp(10.0, 2000.0));
+    let temp_k = f64::from(temperature_k);
     let kbt = KB_KCAL_MOL_K * temp_k;
     let mut fel_grid_kcal_mol: Vec<Option<f32>> = vec![None; g * g];
     let mut max_dg = 0.0f32;
@@ -471,7 +471,7 @@ fn compute_gromos_clustering(
     if n_frames < 2 || n_ca < 2 {
         return None;
     }
-    let cutoff = cutoff_angstrom.clamp(0.2, 10.0);
+    let cutoff = cutoff_angstrom;
     let cutoff_sq_sum = (cutoff as f64) * (cutoff as f64) * (n_ca as f64);
 
     // Evenly subsample up to MAX_CLUSTERING_SAMPLES frames for O(M^2) pairwise matrix

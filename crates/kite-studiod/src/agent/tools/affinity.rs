@@ -34,13 +34,16 @@ fn parse_unit_opt(raw: Option<&str>) -> Result<ExperimentalActivityUnit, (Status
         .replace('-', "_")
         .as_str()
     {
-        "" | "pk" | "pki" | "pkd" | "pic50" => Ok(ExperimentalActivityUnit::Pk),
+        "" | "pk" | "pki" | "pkd" | "pic50" | "pec50" | "pchembl" => Ok(ExperimentalActivityUnit::Pk),
+        "pm" | "ki_pm" | "kd_pm" | "ic50_pm" => Ok(ExperimentalActivityUnit::Pm),
         "ki_nm" => Ok(ExperimentalActivityUnit::KiNm),
         "kd_nm" => Ok(ExperimentalActivityUnit::KdNm),
         "ic50_nm" => Ok(ExperimentalActivityUnit::Ic50Nm),
         "ki_um" => Ok(ExperimentalActivityUnit::KiUm),
         "kd_um" => Ok(ExperimentalActivityUnit::KdUm),
         "ic50_um" => Ok(ExperimentalActivityUnit::Ic50Um),
+        "mm" | "ki_mm" | "kd_mm" | "ic50_mm" => Ok(ExperimentalActivityUnit::Mm),
+        "molar" | "ki_m" | "kd_m" | "ic50_m" => Ok(ExperimentalActivityUnit::Molar),
         "delta_g_kcal_mol" | "dg_kcal_mol" => Ok(ExperimentalActivityUnit::DeltaGKcalMol),
         other => Err(bad_req(
             "default_unit",
@@ -139,10 +142,26 @@ pub(crate) async fn tool_affinity(
                 }
             }
             let default_unit = parse_unit_opt(arg_str(&args, "default_unit"))?;
-            let active_cutoff_pk = args
-                .get("active_cutoff_pk")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(7.0);
+            let active_cutoff_pk = match args.get("active_cutoff_pk") {
+                None => 7.0,
+                Some(v) => match v.as_f64() {
+                    Some(n) if n.is_finite() => n,
+                    _ => {
+                        return Err(bad_req(
+                            "active_cutoff_pk",
+                            "active_cutoff_pk must be a finite number (omit the field for default 7.0; empty/null/non-numeric values are not coerced to 0)",
+                        ));
+                    }
+                },
+            };
+
+            let endpoint_family = arg_str(&args, "endpoint_family")
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let allow_mixed_endpoints = args
+                .get("allow_mixed_endpoints")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
 
             let req = AffinityValidationRequest {
                 batch_id,
@@ -152,6 +171,8 @@ pub(crate) async fn tool_affinity(
                 experimental_entries: Vec::new(),
                 default_unit,
                 active_cutoff_pk,
+                endpoint_family,
+                allow_mixed_endpoints,
                 ..Default::default()
             };
             let core = Arc::clone(&broker.core);

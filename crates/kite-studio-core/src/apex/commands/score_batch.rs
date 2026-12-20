@@ -37,7 +37,7 @@ use crate::formats::mol2::parse_mol2_library;
 use crate::runtime::process::acquire_gpu_permit;
 use crate::{
     analyze_interactions_on_parsed, compute_rmsd_ub_and_lb, CoreError, ParsedAtom, ParsedComplex,
-    StudioCore,
+    ProjectSessionToken, StudioCore,
 };
 
 #[derive(Serialize)]
@@ -392,21 +392,43 @@ fn synthetic_spec_for_external_run(
 }
 
 /// Runs warm single-GPU universal multi-format fixed-pose rescoring across mixed pose files.
+#[allow(dead_code)]
 pub(crate) fn run_universal_score_batch_impl(
     core: &StudioCore,
     req: UniversalScoreBatchRequest,
 ) -> Result<UniversalScoreBatchReport, CoreError> {
-    run_universal_score_batch_with_progress(core, req, |_| {})
+    let session = core.capture_project_session();
+    run_universal_score_batch_with_progress_for_session(core, req, session, |_| {})
 }
 
+#[allow(dead_code)]
 pub(crate) fn run_universal_score_batch_with_progress<F>(
     core: &StudioCore,
     req: UniversalScoreBatchRequest,
+    on_progress: F,
+) -> Result<UniversalScoreBatchReport, CoreError>
+where
+    F: FnMut(DockingProgressEvent),
+{
+    let session = core.capture_project_session();
+    run_universal_score_batch_with_progress_for_session(core, req, session, on_progress)
+}
+
+pub(crate) fn run_universal_score_batch_with_progress_for_session<F>(
+    core: &StudioCore,
+    req: UniversalScoreBatchRequest,
+    session: ProjectSessionToken,
     mut on_progress: F,
 ) -> Result<UniversalScoreBatchReport, CoreError>
 where
     F: FnMut(DockingProgressEvent),
 {
+    core.ensure_project_session_current(&session, "run_universal_score_batch")?;
+    let mut emit_progress = |ev: DockingProgressEvent| {
+        if core.is_project_session_current(&session) {
+            on_progress(ev);
+        }
+    };
     if req.items.is_empty() {
         return Err(CoreError::InvalidDockingConfig {
             field: "items".to_string(),
@@ -435,7 +457,7 @@ where
 
     let t0 = Instant::now();
     let total_req = req.items.len();
-    on_progress(DockingProgressEvent {
+    emit_progress(DockingProgressEvent {
         percent: 8,
         stage: format!("Staging {total_req} multi-format pose file(s)"),
         elapsed_ms: 0,
@@ -563,7 +585,14 @@ where
         });
     }
 
-    let _gpu_permit = acquire_gpu_permit(None, Duration::from_secs(1200))?;
+    let _gpu_permit = match acquire_gpu_permit(Some(session.cancel_flag()), Duration::from_secs(1200))
+    {
+        Ok(p) => p,
+        Err(err) => {
+            core.ensure_project_session_current(&session, "run_universal_score_batch")?;
+            return Err(err);
+        }
+    };
     let mut item_json_map: BTreeMap<String, String> = BTreeMap::new();
     let mut raw_jsonl_lines: Vec<String> = Vec::new();
 
@@ -608,7 +637,7 @@ where
         args.push(out_jsonl_path.display().to_string());
         args.push(manifest_path.display().to_string());
 
-        on_progress(DockingProgressEvent {
+        emit_progress(DockingProgressEvent {
             percent: 22,
             stage: format!("Warm-GPU Boltz-2 score-batch (0/{})", staged.len()),
             elapsed_ms: t0.elapsed().as_millis() as u64,
@@ -616,14 +645,17 @@ where
         });
         let total_staged = staged.len().max(1);
         let mut last_done = 0usize;
-        let out = run_command_with_poll(
+        let out = match run_command_with_poll(
             &aff_bin.path,
             &args,
             req.runtime.as_ref(),
             1200,
-            None,
+            Some(session.cancel_flag()),
             Duration::from_millis(150),
             || {
+                if !core.is_project_session_current(&session) {
+                    return;
+                }
                 if out_jsonl_path.is_file() {
                     if let Ok(raw) = fs::read_to_string(&out_jsonl_path) {
                         let done = raw
@@ -634,7 +666,7 @@ where
                         if done > last_done {
                             last_done = done;
                             let pct = (22 + (done * 68) / total_staged) as u8;
-                            on_progress(DockingProgressEvent {
+                            emit_progress(DockingProgressEvent {
                                 percent: pct,
                                 stage: format!("Scoring pose file ({done}/{total_staged}) on Boltz-2 GPU"),
                                 elapsed_ms: t0.elapsed().as_millis() as u64,
@@ -644,8 +676,15 @@ where
                     }
                 }
             },
-        )?;
+        ) {
+            Ok(out) => out,
+            Err(err) => {
+                core.ensure_project_session_current(&session, "run_universal_score_batch")?;
+                return Err(err);
+            }
+        };
         if !out.success {
+            core.ensure_project_session_current(&session, "run_universal_score_batch")?;
             let err_tail = String::from_utf8_lossy(&out.stderr).trim().to_string();
             let out_tail = String::from_utf8_lossy(&out.stdout).trim().to_string();
             return Err(CoreError::ExternalBinaryFailed {
@@ -675,8 +714,9 @@ where
         drop(_gpu_permit);
         let total_staged = staged.len().max(1);
         for (idx, c) in staged.iter().enumerate() {
+            core.ensure_project_session_current(&session, "run_universal_score_batch")?;
             let pct = (15 + (idx * 73) / total_staged) as u8;
-            on_progress(DockingProgressEvent {
+            emit_progress(DockingProgressEvent {
                 percent: pct,
                 stage: format!("Boltz-2 GPU rescoring ({}/{}) · {}", idx + 1, total_staged, c.filename),
                 elapsed_ms: t0.elapsed().as_millis() as u64,
@@ -692,7 +732,7 @@ where
             if let Some(ref rn) = c.lig_resname {
                 item_cfg.ligand_resname = Some(rn.clone());
             }
-            invoke_rescore_cli(
+            if let Err(err) = invoke_rescore_cli(
                 &aff_bin,
                 case_dir,
                 &rec_pdb,
@@ -703,8 +743,11 @@ where
                 &out_json,
                 &out_csv,
                 req.runtime.as_ref(),
-                None,
-            )?;
+                Some(session.cancel_flag()),
+            ) {
+                core.ensure_project_session_current(&session, "run_universal_score_batch")?;
+                return Err(err);
+            }
             if let Ok(raw) = fs::read_to_string(&out_json) {
                 raw_jsonl_lines.push(raw.trim().to_string());
                 item_json_map.insert(c.case_id.clone(), raw);
@@ -712,7 +755,8 @@ where
         }
     }
 
-    on_progress(DockingProgressEvent {
+    core.ensure_project_session_current(&session, "run_universal_score_batch")?;
+    emit_progress(DockingProgressEvent {
         percent: 92,
         stage: "Reconciling poses & 3D coordinates".to_string(),
         elapsed_ms: t0.elapsed().as_millis() as u64,
@@ -724,6 +768,7 @@ where
     let mut failed_items = 0usize;
 
     for (pos_idx, c) in staged.iter().enumerate() {
+        core.ensure_project_session_current(&session, "run_universal_score_batch")?;
         let raw_line = item_json_map
             .get(&c.case_id)
             .cloned()
@@ -757,9 +802,21 @@ where
             &aff_bin,
             t0.elapsed().as_millis() as u64,
         ) {
-            Ok((dock_res, has_real_3d)) => {
+            Ok((mut dock_res, has_real_3d)) => {
+                // KS-61: Ensure stored runs retain authoritative pose_format when the worker did not emit pose_meta.format.
+                let fallback_fmt = normalize_pose_ext(&c.filename).to_ascii_uppercase();
+                for pose in &mut dock_res.poses {
+                    if let Some(ref mut aff) = pose.boltz2_affinity {
+                        if aff.pose_format.as_deref().map(str::trim).unwrap_or("").is_empty()
+                            && !fallback_fmt.is_empty()
+                        {
+                            aff.pose_format = Some(fallback_fmt.clone());
+                        }
+                    }
+                }
                 let run_id = if has_real_3d {
-                    let stored = core.store_docking_run(
+                    let stored = core.store_docking_run_for_session(
+                        &session,
                         synthetic_spec_for_external_run(
                             &req.complex_id,
                             c.ligand_id.as_deref().or(Some(&c.case_id)),
@@ -768,7 +825,7 @@ where
                             &clean_display_path(&aff_bin.path),
                         ),
                         dock_res.clone(),
-                    );
+                    )?;
                     Some(stored.run_id)
                 } else {
                     None
@@ -821,7 +878,7 @@ where
     }
 
     let batch_id = format!("ubatch_{}_{}", items_out.len(), crate::current_epoch_ms());
-    on_progress(DockingProgressEvent {
+    emit_progress(DockingProgressEvent {
         percent: 100,
         stage: "Complete".to_string(),
         elapsed_ms: t0.elapsed().as_millis() as u64,

@@ -9,11 +9,14 @@ use std::time::{Duration, Instant};
 
 use kite_proto::{
     ApexPipeline, ComputeDevice, DockingJobResult, DockingJobSpec, DockingProgressEvent, GridBox,
-    KiteProfile, PocketFormat, PrepConfig, PreparedInputsConfig, RuntimeConfig,
+    InputPrepAudit, KiteProfile, LigandCoordinateMode, PocketFormat, PrepConfig,
+    PreparedInputsConfig, RuntimeConfig,
 };
 
 use crate::apex::prep::{prepare_docking_inputs_from_parts, PreppedDockingInputs};
+use crate::formats::{detect_stereo_defining_explicit_h, StereoDefiningHWarning};
 use crate::runtime::process::acquire_gpu_permit;
+use crate::sha256::sha256_hex;
 use crate::{CoreError, ParsedAtom, ParsedComplex, StudioCore};
 
 pub(crate) use super::commands::diagnostics::{
@@ -29,9 +32,10 @@ pub(crate) use super::discovery::{
 pub(crate) use super::parse::run_dir::{parse_apex_output_directory, ApexOutputParseContext};
 #[allow(unused_imports)]
 pub(crate) use super::writers::{
-    infer_kekule_bond_orders_from_3d, stage_msa_inputs, write_auto_receptor_pdbqt,
-    write_filtered_receptor_pdb, write_inline_payload, write_ligand_kekule_sdf,
-    write_multi_pose_kekule_sdf, write_pocket_file, TempDirGuard,
+    infer_kekule_bond_orders_from_3d, stage_msa_inputs, working_dir_io_error,
+    write_auto_receptor_pdbqt, write_filtered_receptor_pdb, write_inline_payload,
+    write_ligand_kekule_sdf, write_ligand_kekule_sdf_with_meta, write_multi_pose_kekule_sdf,
+    write_pocket_file, SdfWriteMeta, TempDirGuard,
 };
 
 /// Formats a filesystem path cleanly without the Windows `\\?\` verbatim prefix.
@@ -465,9 +469,23 @@ pub(crate) struct ResolvedDockTarget {
     pub(crate) metals: Vec<ParsedAtom>,
     pub(crate) inputs: PreppedDockingInputs,
     pub(crate) explicit_orders: Option<Vec<u8>>,
-    #[allow(dead_code)]
+    pub(crate) bond_stereos: Option<Vec<u8>>,
+    pub(crate) formal_charges: Option<Vec<i8>>,
+    pub(crate) atom_parities: Option<Vec<u8>>,
+    pub(crate) exact_world_coords: Option<Vec<[f64; 3]>>,
+    pub(crate) source_dim_code: Option<String>,
     pub(crate) explicit_h: Vec<[f64; 3]>,
+    pub(crate) stereo_h_warnings: Vec<StereoDefiningHWarning>,
     pub(crate) mol_name: String,
+    pub(crate) ligand_sha256_in: String,
+    pub(crate) ligand_atoms_in: usize,
+    pub(crate) ligand_heavy_atoms_in: usize,
+    pub(crate) receptor_sha256_in: String,
+    pub(crate) receptor_atoms_in: usize,
+    pub(crate) receptor_explicit_h_stripped: usize,
+    pub(crate) coordinate_mode: LigandCoordinateMode,
+    pub(crate) coordinate_frame: String,
+    pub(crate) translation_vector_angstrom: [f64; 3],
 }
 
 /// Resolves the target complex + ligand (`ligand_id` override or crystal ligand) for single docking / scoring.
@@ -480,10 +498,16 @@ pub(crate) fn resolve_single_dock_target(
 ) -> Result<ResolvedDockTarget, CoreError> {
     let bundle = core.load_receptor_bundle(complex_id)?;
     let metals = crate::formats::aux_metals_to_parsed_atoms(&bundle.aux);
+    let receptor_sha256_in = crate::project::manifest::receptor_sha256_for_complex(core, &bundle.complex.summary.id);
+    let receptor_explicit_h_stripped = bundle.aux.receptor_explicit_h_count;
+    let receptor_atoms_in = bundle.complex.protein_atoms.len()
+        + bundle.aux.het_groups.iter().map(|g| g.atom_count).sum::<usize>()
+        + bundle.aux.waters.len()
+        + receptor_explicit_h_stripped;
     let mut complex = bundle.complex;
 
     let clean_lid = ligand_id.map(str::trim).filter(|s| !s.is_empty());
-    let (inputs, explicit_orders, explicit_h, mol_name) = if let Some(lid) = clean_lid {
+    if let Some(lid) = clean_lid {
         let stored = {
             let reg = core.registry().read().map_err(|_| CoreError::Parse {
                 id: complex.summary.id.clone(),
@@ -496,38 +520,68 @@ pub(crate) fn resolve_single_dock_target(
         if stored.parsed.atoms.is_empty() {
             return Err(CoreError::NoLigandAtoms(lid.to_string()));
         }
-        let mut shifted_atoms = stored.parsed.atoms.clone();
-        for a in &mut shifted_atoms {
-            a.x = (f64::from(a.x) - complex.centroid[0]) as f32;
-            a.y = (f64::from(a.y) - complex.centroid[1]) as f32;
-            a.z = (f64::from(a.z) - complex.centroid[2]) as f32;
-        }
-        complex.ligand_atoms = shifted_atoms;
+        let placed = super::batch::prepare_ligand_coordinates(
+            &stored,
+            complex.centroid,
+            grid_box,
+            prep.ligand.coordinate_mode,
+        )
+        .map_err(|reason| CoreError::InvalidDockingConfig {
+            field: "ligand_id".to_string(),
+            reason: format!("ligand {lid:?}: {reason}"),
+        })?;
+        let stereo_h_warnings = detect_stereo_defining_explicit_h(&stored.parsed);
+        complex.ligand_atoms = placed.atoms_centered;
         complex.summary.ligand_res = stored.item.name.clone();
         complex.summary.ligand_atom_count = complex.ligand_atoms.len();
-        let shifted_h: Vec<[f64; 3]> = stored
-            .parsed
-            .explicit_h
-            .iter()
-            .map(|&[hx, hy, hz]| {
-                [
-                    hx - complex.centroid[0],
-                    hy - complex.centroid[1],
-                    hz - complex.centroid[2],
-                ]
-            })
-            .collect();
         let inputs = prepare_docking_inputs_from_parts(
             &complex,
             &bundle.aux,
             Some(&complex.ligand_atoms),
             Some(&stored.parsed.bonds),
-            Some(&shifted_h),
+            Some(&placed.explicit_h_centered),
             grid_box,
             prep,
         )?;
-        let orders = (!stored.parsed.bond_orders.is_empty()).then_some(stored.parsed.bond_orders);
-        (inputs, orders, shifted_h, stored.item.name)
+        let orders = (!stored.parsed.bond_orders.is_empty()).then_some(stored.parsed.bond_orders.clone());
+        let bond_stereos =
+            (!stored.parsed.bond_stereos.is_empty()).then_some(stored.parsed.bond_stereos.clone());
+        let formal_charges =
+            (!stored.parsed.formal_charges.is_empty()).then_some(stored.parsed.formal_charges.clone());
+        let atom_parities =
+            (!stored.parsed.atom_parities.is_empty()).then_some(stored.parsed.atom_parities.clone());
+        let source_dim_code =
+            (!stored.parsed.source_dim_code.is_empty()).then_some(stored.parsed.source_dim_code.clone());
+        let ligand_sha256_in = if !stored.parsed.raw_source_text.is_empty() {
+            sha256_hex(stored.parsed.raw_source_text.as_bytes())
+        } else {
+            crate::project::manifest::hash_json_sha256(&stored.parsed)
+        };
+        let ligand_heavy_atoms_in = stored.parsed.atoms.len();
+        let ligand_atoms_in = stored.parsed.total_atom_count.max(ligand_heavy_atoms_in);
+        Ok(ResolvedDockTarget {
+            complex,
+            metals,
+            inputs,
+            explicit_orders: orders,
+            bond_stereos,
+            formal_charges,
+            atom_parities,
+            exact_world_coords: Some(placed.exact_world_coords),
+            source_dim_code,
+            explicit_h: placed.explicit_h_centered,
+            stereo_h_warnings,
+            mol_name: stored.item.name,
+            ligand_sha256_in,
+            ligand_atoms_in,
+            ligand_heavy_atoms_in,
+            receptor_sha256_in,
+            receptor_atoms_in,
+            receptor_explicit_h_stripped,
+            coordinate_mode: prep.ligand.coordinate_mode,
+            coordinate_frame: placed.coordinate_frame,
+            translation_vector_angstrom: placed.translation_vector_angstrom,
+        })
     } else {
         if complex.ligand_atoms.is_empty() {
             return Err(CoreError::NoLigandAtoms(complex.summary.id));
@@ -542,17 +596,33 @@ pub(crate) fn resolve_single_dock_target(
             prep,
         )?;
         let name = complex.summary.ligand_res.clone();
-        (inputs, None, bundle.aux.explicit_ligand_h.clone(), name)
-    };
-
-    Ok(ResolvedDockTarget {
-        complex,
-        metals,
-        inputs,
-        explicit_orders,
-        explicit_h,
-        mol_name,
-    })
+        let ligand_heavy_atoms_in = complex.ligand_atoms.len();
+        let ligand_atoms_in = ligand_heavy_atoms_in + bundle.aux.explicit_ligand_h.len();
+        let ligand_sha256_in = crate::project::manifest::hash_json_sha256(&complex.ligand_atoms);
+        Ok(ResolvedDockTarget {
+            complex,
+            metals,
+            inputs,
+            explicit_orders: None,
+            bond_stereos: None,
+            formal_charges: None,
+            atom_parities: None,
+            exact_world_coords: None,
+            source_dim_code: Some("3D".to_string()),
+            explicit_h: bundle.aux.explicit_ligand_h.clone(),
+            stereo_h_warnings: Vec::new(),
+            mol_name: name,
+            ligand_sha256_in,
+            ligand_atoms_in,
+            ligand_heavy_atoms_in,
+            receptor_sha256_in,
+            receptor_atoms_in,
+            receptor_explicit_h_stripped,
+            coordinate_mode: LigandCoordinateMode::PreserveOriginal,
+            coordinate_frame: "original_crystal".to_string(),
+            translation_vector_angstrom: [0.0, 0.0, 0.0],
+        })
+    }
 }
 
 /// Executes external `kite` docking and forwards real-time stderr progress updates.
@@ -599,14 +669,7 @@ where
         None
     };
 
-    let ResolvedDockTarget {
-        complex,
-        metals,
-        inputs,
-        explicit_orders,
-        explicit_h: _,
-        mol_name,
-    } = resolve_single_dock_target(
+    let target = resolve_single_dock_target(
         core,
         &spec.complex_id,
         spec.ligand_id.as_deref(),
@@ -614,13 +677,47 @@ where
         &spec.grid_box,
     )?;
 
+    // T-4 / R-6: Enforce explicit-H honesty and block lossy stereo-defining H stripping BEFORE
+    // creating temp working dir or spawning any motor worker.
+    super::batch::validate_ligand_explicit_h_for_engine(
+        spec.pipeline,
+        &spec.prep,
+        &target.mol_name,
+        target.explicit_h.len(),
+        &target.stereo_h_warnings,
+    )?;
+
+    let ResolvedDockTarget {
+        complex,
+        metals,
+        inputs,
+        explicit_orders,
+        bond_stereos,
+        formal_charges,
+        atom_parities,
+        exact_world_coords,
+        source_dim_code,
+        explicit_h,
+        stereo_h_warnings,
+        mol_name,
+        ligand_sha256_in,
+        ligand_atoms_in,
+        ligand_heavy_atoms_in,
+        receptor_sha256_in,
+        receptor_atoms_in,
+        receptor_explicit_h_stripped,
+        coordinate_mode,
+        coordinate_frame,
+        translation_vector_angstrom,
+    } = target;
+
     let temp_guard = TempDirGuard::create("kite_studio_dock")?;
     let rec_pdb = temp_guard.path.join("receptor.pdb");
     let lig_sdf = temp_guard.path.join("ligand.sdf");
     let out_dir = temp_guard.path.join("out");
 
     write_filtered_receptor_pdb(&rec_pdb, &inputs, complex.centroid)?;
-    write_ligand_kekule_sdf(
+    write_ligand_kekule_sdf_with_meta(
         &lig_sdf,
         &mol_name,
         &complex.ligand_atoms,
@@ -628,7 +725,59 @@ where
         explicit_orders.as_deref(),
         complex.centroid,
         None,
+        SdfWriteMeta {
+            bond_stereos: bond_stereos.as_deref(),
+            formal_charges: formal_charges.as_deref(),
+            atom_parities: atom_parities.as_deref(),
+            raw_coords_exact: exact_world_coords.as_deref(),
+            source_dim_code: source_dim_code.as_deref(),
+        },
     )?;
+
+    let rec_staged_bytes = fs::read(&rec_pdb).unwrap_or_default();
+    let lig_staged_bytes = fs::read(&lig_sdf).unwrap_or_default();
+    let lig_dim_tag = String::from_utf8_lossy(&lig_staged_bytes)
+        .lines()
+        .nth(1)
+        .and_then(|l| l.get(20..22))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|| "3D".to_string());
+    let stereo_bonds_preserved = bond_stereos
+        .as_ref()
+        .map(|s| s.iter().filter(|&&v| v != 0).count())
+        .unwrap_or(0);
+    let formal_charge_sum: i32 = formal_charges
+        .as_ref()
+        .map(|c| c.iter().map(|&v| i32::from(v)).sum())
+        .unwrap_or(0);
+    let affected_stereo_bonds: Vec<String> = stereo_h_warnings
+        .iter()
+        .map(|w| format!("{}: {}", w.bond_label, w.detail))
+        .collect();
+    let input_prep_audit = InputPrepAudit {
+        receptor_sha256_in,
+        receptor_sha256_staged: sha256_hex(&rec_staged_bytes),
+        receptor_atoms_in,
+        receptor_atoms_staged: inputs.receptor_atoms.len(),
+        receptor_explicit_h_stripped,
+        ligand_sha256_in,
+        ligand_sha256_staged: sha256_hex(&lig_staged_bytes),
+        ligand_atoms_in,
+        ligand_heavy_atoms_in,
+        ligand_atoms_staged: complex.ligand_atoms.len(),
+        ligand_bonds_staged: inputs.ligand_bonds.len(),
+        ligand_stereo_bonds_preserved: stereo_bonds_preserved,
+        ligand_formal_charge_sum: formal_charge_sum,
+        ligand_dim_tag: lig_dim_tag,
+        coordinate_mode,
+        coordinate_frame,
+        translation_vector_angstrom,
+        explicit_h_in: explicit_h.len(),
+        explicit_h_stripped: !explicit_h.is_empty(),
+        lossy_stereo_h_stripped: !stereo_h_warnings.is_empty() && spec.prep.ligand.allow_lossy_stereo_h_strip,
+        affected_stereo_bonds,
+        het_group_decisions: inputs.prep_report.het_group_decisions.clone(),
+    };
 
     let pocket_fmt = match spec.pipeline {
         ApexPipeline::Dock => spec.execution.pocket_format,
@@ -808,6 +957,7 @@ where
             .then(|| spec.affinity.as_ref().map(|a| a.mode).unwrap_or_default()),
         resolved_bin: &bin,
     })?;
+    result.input_prep_audit = Some(input_prep_audit);
     if needs_stage2_rescore {
         if let Some(ref aff) = spec.affinity {
             on_progress(DockingProgressEvent {

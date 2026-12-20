@@ -11,7 +11,7 @@ use kite_proto::{
     PointMutationSpec, ReceptorFormat, StericClashContact, UploadReceptorRequest,
 };
 
-use crate::analysis::{res3_to_code1, resolve_active_ligand};
+use crate::analysis::{res3_to_code1, resolve_active_ligand_with_mode};
 use crate::surface::vdw_radius;
 use crate::{
     analyze_interactions_on_parsed, formats, CanonicalAtomId, CoreError, ParsedAtom, ParsedComplex,
@@ -1284,6 +1284,7 @@ fn evaluate_single_mutation(
                         z: sc.xyz[2] as f32,
                         elem: sc.elem.to_string(),
                         is_hetatm: false,
+                        b_factor: a.b_factor,
                     });
                     next_serial += 1;
                 }
@@ -1309,6 +1310,7 @@ fn evaluate_single_mutation(
                 z: sc.xyz[2] as f32,
                 elem: sc.elem.to_string(),
                 is_hetatm: false,
+                b_factor: None,
             });
             next_serial += 1;
         }
@@ -1424,11 +1426,12 @@ pub fn run_point_mutation(
     let bundle = core.load_receptor_bundle(&req.complex_id)?;
     let complex = bundle.complex;
     let metals = formats::aux_metals_to_parsed_atoms(&bundle.aux);
-    let active_lig = resolve_active_ligand(
+    let active_lig = resolve_active_ligand_with_mode(
         core,
         &complex,
         req.ligand_id.as_deref(),
         req.centered_ligand_coords.as_deref(),
+        req.ligand_target_mode,
     )?;
 
     let lig_vina: Vec<VinaAtom> = active_lig
@@ -1499,11 +1502,12 @@ pub fn run_alanine_scan(
     let bundle = core.load_receptor_bundle(&req.complex_id)?;
     let complex = bundle.complex;
     let metals = formats::aux_metals_to_parsed_atoms(&bundle.aux);
-    let active_lig = resolve_active_ligand(
+    let active_lig = resolve_active_ligand_with_mode(
         core,
         &complex,
         req.ligand_id.as_deref(),
         req.centered_ligand_coords.as_deref(),
+        req.ligand_target_mode,
     )?;
     if active_lig.is_empty() {
         return Err(CoreError::NoLigandAtoms(complex.summary.id));

@@ -10,7 +10,7 @@ use kite_proto::{
     MdTrackedPocketSeries, PocketAlphaSphere, PocketDiscoveryReport, PocketDiscoveryRequest,
 };
 
-use crate::analysis::resolve_active_ligand;
+use crate::analysis::resolve_active_ligand_with_mode;
 use crate::surface::vdw_radius;
 use crate::{CoreError, StudioCore};
 
@@ -532,11 +532,12 @@ pub fn discover_pockets(
     let t0 = Instant::now();
     let bundle = core.load_receptor_bundle(&req.complex_id)?;
     let complex = bundle.complex;
-    let active_lig = resolve_active_ligand(
+    let active_lig = resolve_active_ligand_with_mode(
         core,
         &complex,
         req.ligand_id.as_deref(),
         req.centered_ligand_coords.as_deref(),
+        req.ligand_target_mode,
     )?;
 
     let primary_model = complex.protein_atoms.first().map(|a| a.id.model).unwrap_or(1);

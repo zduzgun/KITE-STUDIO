@@ -302,25 +302,50 @@ pub(crate) fn invoke_rescore_cli(
 
 /// Universal fixed-pose Boltz-2 GPU Affinity entrypoint (`StudioCore::run_apex_rescore`).
 /// Supports either `req.run_id` (any engine's stored docking run) or uploaded `poses_file` / `ligand_id`.
+#[allow(dead_code)]
 pub(crate) fn run_apex_rescore_with_cancel(
     core: &StudioCore,
     req: ApexRescoreRequest,
     cancel_flag: Option<&AtomicBool>,
 ) -> Result<ApexRescoreReport, CoreError> {
-    run_apex_rescore_with_progress(core, req, cancel_flag, |_| {})
+    let session = core.capture_project_session();
+    run_apex_rescore_with_progress_for_session(core, req, session, cancel_flag, |_| {})
 }
 
+#[allow(dead_code)]
 pub(crate) fn run_apex_rescore_with_progress<F>(
     core: &StudioCore,
     req: ApexRescoreRequest,
+    cancel_flag: Option<&AtomicBool>,
+    on_progress: F,
+) -> Result<ApexRescoreReport, CoreError>
+where
+    F: FnMut(DockingProgressEvent),
+{
+    let session = core.capture_project_session();
+    run_apex_rescore_with_progress_for_session(core, req, session, cancel_flag, on_progress)
+}
+
+pub(crate) fn run_apex_rescore_with_progress_for_session<F>(
+    core: &StudioCore,
+    req: ApexRescoreRequest,
+    session: crate::ProjectSessionToken,
     cancel_flag: Option<&AtomicBool>,
     mut on_progress: F,
 ) -> Result<ApexRescoreReport, CoreError>
 where
     F: FnMut(DockingProgressEvent),
 {
+    core.ensure_project_session_current(&session, "run_apex_rescore")?;
+    let effective_cancel = cancel_flag.or(Some(session.cancel_flag()));
+    let mut emit_progress = |ev: DockingProgressEvent| {
+        if core.is_project_session_current(&session) {
+            on_progress(ev);
+        }
+    };
     let t0 = Instant::now();
-    if cancel_flag.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) {
+    if effective_cancel.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) {
+        core.ensure_project_session_current(&session, "run_apex_rescore")?;
         return Err(CoreError::ExternalBinaryFailed {
             message: "Boltz-2 GPU rescore cancelled by user".to_string(),
             detail: None,
@@ -337,19 +362,19 @@ where
             field: "run_id".to_string(),
             reason: format!("docking run {run_id} not found"),
         })?;
-        on_progress(DockingProgressEvent {
+        emit_progress(DockingProgressEvent {
             percent: 15,
             stage: format!("Preparing Run #{run_id} poses & receptor"),
             elapsed_ms: t0.elapsed().as_millis() as u64,
             detail: None,
         });
-        on_progress(DockingProgressEvent {
+        emit_progress(DockingProgressEvent {
             percent: 35,
             stage: "Running Boltz-2 GPU Affinity inference".to_string(),
             elapsed_ms: t0.elapsed().as_millis() as u64,
             detail: None,
         });
-        rescore_docking_job_result_with_cancel(
+        if let Err(err) = rescore_docking_job_result_with_cancel(
             core,
             &mut stored.result,
             &req.affinity,
@@ -357,15 +382,19 @@ where
                 .as_deref()
                 .or(stored.spec.execution.kite_bin_path.as_deref()),
             &stored.spec.prep,
-            cancel_flag,
-        )?;
-        if cancel_flag.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) {
+            effective_cancel,
+        ) {
+            core.ensure_project_session_current(&session, "run_apex_rescore")?;
+            return Err(err);
+        }
+        core.ensure_project_session_current(&session, "run_apex_rescore")?;
+        if effective_cancel.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) {
             return Err(CoreError::ExternalBinaryFailed {
                 message: "Boltz-2 GPU rescore cancelled by user".to_string(),
                 detail: None,
             });
         }
-        on_progress(DockingProgressEvent {
+        emit_progress(DockingProgressEvent {
             percent: 90,
             stage: "Reconciling dual-head pK & 2.0 Å basin".to_string(),
             elapsed_ms: t0.elapsed().as_millis() as u64,
@@ -400,8 +429,8 @@ where
             .and_then(|a| a.affinity_results_csv.clone())
             .unwrap_or_default();
 
-        core.replace_docking_run_result(run_id, stored.result.clone());
-        on_progress(DockingProgressEvent {
+        core.replace_docking_run_result_for_session(&session, run_id, stored.result.clone())?;
+        emit_progress(DockingProgressEvent {
             percent: 100,
             stage: "Complete".to_string(),
             elapsed_ms: t0.elapsed().as_millis() as u64,
@@ -421,7 +450,7 @@ where
         });
     }
 
-    on_progress(DockingProgressEvent {
+    emit_progress(DockingProgressEvent {
         percent: 10,
         stage: "Preparing receptor & fixed-pose inputs".to_string(),
         elapsed_ms: t0.elapsed().as_millis() as u64,
@@ -468,13 +497,13 @@ where
     let out_json = temp_guard.path.join("affinity_summary.json");
     let out_csv = temp_guard.path.join("affinity_results.csv");
 
-    on_progress(DockingProgressEvent {
+    emit_progress(DockingProgressEvent {
         percent: 35,
         stage: "Running Boltz-2 GPU Affinity inference".to_string(),
         elapsed_ms: t0.elapsed().as_millis() as u64,
         detail: None,
     });
-    invoke_rescore_cli(
+    if let Err(err) = invoke_rescore_cli(
         &aff_bin,
         &temp_guard.path,
         &rec_pdb,
@@ -485,10 +514,14 @@ where
         &out_json,
         &out_csv,
         Some(&req.runtime),
-        cancel_flag,
-    )?;
+        effective_cancel,
+    ) {
+        core.ensure_project_session_current(&session, "run_apex_rescore")?;
+        return Err(err);
+    }
+    core.ensure_project_session_current(&session, "run_apex_rescore")?;
 
-    on_progress(DockingProgressEvent {
+    emit_progress(DockingProgressEvent {
         percent: 90,
         stage: "Reconciling dual-head pK & 2.0 Å basin".to_string(),
         elapsed_ms: t0.elapsed().as_millis() as u64,
@@ -543,7 +576,7 @@ where
         .filter_map(|p| p.boltz2_affinity.clone())
         .collect();
 
-    on_progress(DockingProgressEvent {
+    emit_progress(DockingProgressEvent {
         percent: 100,
         stage: "Complete".to_string(),
         elapsed_ms: t0.elapsed().as_millis() as u64,

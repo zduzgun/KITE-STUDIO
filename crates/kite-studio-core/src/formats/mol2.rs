@@ -7,7 +7,7 @@ use kite_proto::LigandFormat;
 
 use super::{
     compute_formula_and_mw, fnv1a_hex_bytes, has_non_planar_3d_coords, normalize_element_symbol,
-    sanitize_identifier, ParsedLigand,
+    sanitize_identifier, ExplicitHBond, ParsedLigand,
 };
 use crate::{CanonicalAtomId, CoreError, ParsedAtom};
 
@@ -60,7 +60,10 @@ fn parse_single_mol2_block(
     let mut seen_mol_header_line = false;
 
     let mut atoms: Vec<ParsedAtom> = Vec::new();
+    let mut raw_coords: Vec<[f64; 3]> = Vec::new();
     let mut explicit_h: Vec<[f64; 3]> = Vec::new();
+    let mut id_to_h_coords: BTreeMap<i64, [f64; 3]> = BTreeMap::new();
+    let mut explicit_h_bonds: Vec<ExplicitHBond> = Vec::new();
     let mut id_to_heavy: BTreeMap<i64, Option<usize>> = BTreeMap::new();
     let mut elem_counters: BTreeMap<String, usize> = BTreeMap::new();
     let mut used_atom_names: BTreeSet<String> = BTreeSet::new();
@@ -117,6 +120,7 @@ fn parse_single_mol2_block(
                 }
                 if base_type.eq_ignore_ascii_case("H") || base_type.eq_ignore_ascii_case("D") {
                     explicit_h.push([x, y, z]);
+                    id_to_h_coords.insert(atom_id, [x, y, z]);
                     id_to_heavy.insert(atom_id, None);
                     continue;
                 }
@@ -156,7 +160,9 @@ fn parse_single_mol2_block(
                     z: z as f32,
                     elem,
                     is_hetatm: true,
+                    b_factor: None,
                 });
+                raw_coords.push([x, y, z]);
                 id_to_heavy.insert(atom_id, Some(heavy_idx));
             }
             Mol2Section::Bond => {
@@ -194,14 +200,35 @@ fn parse_single_mol2_block(
                         "MOL2 bond references unknown target atom ID {target_id}"
                     ));
                 };
-                if let (Some(u), Some(v)) = (u_opt, v_opt) {
-                    if u != v {
+                match (u_opt, v_opt) {
+                    (Some(u), Some(v)) if u != v => {
                         let key = (u.min(v), u.max(v));
                         bond_map
                             .entry(key)
                             .and_modify(|prev| *prev = (*prev).max(ord))
                             .or_insert(ord);
                     }
+                    (Some(heavy_idx), None) => {
+                        if let Some(&hc) = id_to_h_coords.get(&target_id) {
+                            explicit_h_bonds.push(ExplicitHBond {
+                                heavy_idx,
+                                h_coords: hc,
+                                bond_stereo: 0,
+                                orig_h_index: target_id.max(0) as usize,
+                            });
+                        }
+                    }
+                    (None, Some(heavy_idx)) => {
+                        if let Some(&hc) = id_to_h_coords.get(&origin_id) {
+                            explicit_h_bonds.push(ExplicitHBond {
+                                heavy_idx,
+                                h_coords: hc,
+                                bond_stereo: 0,
+                                orig_h_index: origin_id.max(0) as usize,
+                            });
+                        }
+                    }
+                    _ => {}
                 }
             }
             Mol2Section::Other => {}
@@ -227,7 +254,16 @@ fn parse_single_mol2_block(
     let (formula, molecular_weight) = compute_formula_and_mw(&atoms, explicit_h.len());
     let has_3d_coords = has_non_planar_3d_coords(&atoms);
     let total_atom_count = atoms.len() + explicit_h.len();
-    let fnv1a_hex = fnv1a_hex_bytes(lines.join("\n").as_bytes());
+    let raw_source_text = lines.join("\n");
+    let fnv1a_hex = fnv1a_hex_bytes(raw_source_text.as_bytes());
+    let bond_stereos = vec![0u8; bonds.len()];
+    let formal_charges = vec![0i8; atoms.len()];
+    let atom_parities = vec![0u8; atoms.len()];
+    let source_dim_code = if has_3d_coords {
+        "3D".to_string()
+    } else {
+        "2D".to_string()
+    };
 
     Ok(ParsedLigand {
         name,
@@ -235,7 +271,14 @@ fn parse_single_mol2_block(
         atoms,
         bonds,
         bond_orders,
+        bond_stereos,
+        formal_charges,
+        atom_parities,
         explicit_h,
+        explicit_h_bonds,
+        raw_coords,
+        source_dim_code,
+        raw_source_text,
         total_atom_count,
         rotatable_bonds,
         molecular_weight,

@@ -85,8 +85,91 @@ pub(crate) fn resolve_active_ligand(
     ligand_id: Option<&str>,
     centered_ligand_coords: Option<&[f32]>,
 ) -> Result<Vec<ParsedAtom>, CoreError> {
-    let mut active_lig_atoms = if let Some(lid) = ligand_id.map(str::trim).filter(|s| !s.is_empty())
-    {
+    resolve_active_ligand_with_mode(core, complex, ligand_id, centered_ligand_coords, None)
+}
+
+/// Resolves the active ligand atoms for any structural analysis request while honoring an explicit
+/// [`kite_proto::LigandTargetMode`] (`KS-92`).
+///
+/// - `None` / `Some(LigandTargetMode::Auto)`: preserves legacy API behavior (library ligand if `ligand_id`
+///   is set, else bound `complex.ligand_atoms`, plus optional `centered_ligand_coords` override).
+/// - `Some(LigandTargetMode::None)` / `Some(LigandTargetMode::Apo)`: explicitly NO active ligand target;
+///   NEVER falls back to `complex.ligand_atoms`, even on crystal-bearing complexes like `2HYY`.
+/// - `Some(LigandTargetMode::Crystal)`: explicitly targets `complex.ligand_atoms` (rejects conflicting
+///   external `ligand_id` or `centered_ligand_coords`).
+/// - `Some(LigandTargetMode::Pose)`: explicitly requires `centered_ligand_coords` (never silently falls
+///   back to bound crystal atoms when pose coordinates are absent).
+/// - `Some(LigandTargetMode::Library)`: explicitly requires a non-empty `ligand_id`.
+pub(crate) fn resolve_active_ligand_with_mode(
+    core: &StudioCore,
+    complex: &ParsedComplex,
+    ligand_id: Option<&str>,
+    centered_ligand_coords: Option<&[f32]>,
+    target_mode: Option<kite_proto::LigandTargetMode>,
+) -> Result<Vec<ParsedAtom>, CoreError> {
+    use kite_proto::LigandTargetMode;
+
+    let trimmed_lid = ligand_id.map(str::trim).filter(|s| !s.is_empty());
+    let mode = target_mode.unwrap_or(LigandTargetMode::Auto);
+
+    match mode {
+        LigandTargetMode::None | LigandTargetMode::Apo => {
+            if let Some(lid) = trimmed_lid {
+                return Err(CoreError::InvalidDockingConfig {
+                    field: "ligand_id".to_string(),
+                    reason: format!(
+                        "ligand_id {lid:?} cannot be supplied when ligand_target_mode is {:?}",
+                        mode
+                    ),
+                });
+            }
+            if let Some(coords) = centered_ligand_coords {
+                return Err(CoreError::NoActiveLigandForCoords {
+                    id: complex.summary.id.clone(),
+                    field: "centered_ligand_coords".to_string(),
+                    actual: coords.len(),
+                });
+            }
+            return Ok(Vec::new());
+        }
+        LigandTargetMode::Crystal => {
+            if let Some(lid) = trimmed_lid {
+                return Err(CoreError::InvalidDockingConfig {
+                    field: "ligand_id".to_string(),
+                    reason: format!(
+                        "ligand_id {lid:?} conflicts with explicit ligand_target_mode=crystal"
+                    ),
+                });
+            }
+            if centered_ligand_coords.is_some() {
+                return Err(CoreError::InvalidDockingConfig {
+                    field: "centered_ligand_coords".to_string(),
+                    reason: "centered_ligand_coords conflicts with explicit ligand_target_mode=crystal"
+                        .to_string(),
+                });
+            }
+            return Ok(complex.ligand_atoms.clone());
+        }
+        LigandTargetMode::Pose => {
+            if centered_ligand_coords.is_none() {
+                return Err(CoreError::NoLigandAtoms(format!(
+                    "{} (ligand_target_mode=pose requires centered_ligand_coords)",
+                    complex.summary.id
+                )));
+            }
+        }
+        LigandTargetMode::Library => {
+            if trimmed_lid.is_none() {
+                return Err(CoreError::NoLigandAtoms(format!(
+                    "{} (ligand_target_mode=library requires ligand_id)",
+                    complex.summary.id
+                )));
+            }
+        }
+        LigandTargetMode::Auto => {}
+    }
+
+    let mut active_lig_atoms = if let Some(lid) = trimmed_lid {
         let stored = {
             let reg = core.registry().read().map_err(|_| {
                 CoreError::LigandNotFound(format!("session registry lock poisoned ({lid})"))
@@ -109,10 +192,18 @@ pub(crate) fn resolve_active_ligand(
     };
 
     if let Some(coords) = centered_ligand_coords {
+        if active_lig_atoms.is_empty() {
+            return Err(CoreError::NoActiveLigandForCoords {
+                id: complex.summary.id.clone(),
+                field: "centered_ligand_coords".to_string(),
+                actual: coords.len(),
+            });
+        }
         let expected = active_lig_atoms.len() * 3;
         if coords.len() != expected || !coords.iter().all(|v| v.is_finite()) {
             return Err(CoreError::InvalidLigandCoords {
                 id: complex.summary.id.clone(),
+                field: "centered_ligand_coords",
                 atoms: active_lig_atoms.len(),
                 expected,
                 actual: coords.len(),
@@ -163,18 +254,36 @@ pub fn extract_complex_sequence(
     ligand_id: Option<&str>,
     centered_ligand_coords: Option<&[f32]>,
 ) -> Result<ComplexSequenceReport, CoreError> {
+    extract_complex_sequence_with_mode(core, id, ligand_id, centered_ligand_coords, None)
+}
+
+/// Extracts chain-level sequence with explicit [`kite_proto::LigandTargetMode`] control (`KS-92`).
+pub fn extract_complex_sequence_with_mode(
+    core: &StudioCore,
+    id: &str,
+    ligand_id: Option<&str>,
+    centered_ligand_coords: Option<&[f32]>,
+    target_mode: Option<kite_proto::LigandTargetMode>,
+) -> Result<ComplexSequenceReport, CoreError> {
     let bundle = core.load_receptor_bundle(id)?;
     let complex = bundle.complex;
     let metals = formats::aux_metals_to_parsed_atoms(&bundle.aux);
-    let active_lig_atoms =
-        resolve_active_ligand(core, &complex, ligand_id, centered_ligand_coords)?;
+    let active_lig_atoms = resolve_active_ligand_with_mode(
+        core,
+        &complex,
+        ligand_id,
+        centered_ligand_coords,
+        target_mode,
+    )?;
 
-    // Reference targets for 5.0 A pocket detection: active ligand atoms, else metals (apo metallo).
+    // Reference targets for 5.0 A pocket detection: active ligand atoms, else metals (apo metallo; empty when explicitly No Pose).
     let ref_coords: Vec<[f64; 3]> = if !active_lig_atoms.is_empty() {
         active_lig_atoms
             .iter()
             .map(|a| [f64::from(a.x), f64::from(a.y), f64::from(a.z)])
             .collect()
+    } else if target_mode == Some(kite_proto::LigandTargetMode::None) {
+        Vec::new()
     } else if !metals.is_empty() {
         metals
             .iter()
@@ -423,8 +532,8 @@ pub fn extract_complex_sequence(
 fn infer_elem_for_override(selector: &AtomSelector) -> String {
     let atom_upper = selector.atom_name.trim().to_ascii_uppercase();
     if selector.source == AtomSourceKind::Metal {
-        if matches!(atom_upper.as_str(), "ZN" | "MG" | "FE" | "CU" | "CA" | "MN") {
-            return atom_upper;
+        if let Some(sym) = crate::canonical_metal_element(&atom_upper) {
+            return sym.to_string();
         }
         if let Some(rn) = selector
             .res_name
@@ -432,9 +541,8 @@ fn infer_elem_for_override(selector: &AtomSelector) -> String {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            let up = rn.to_ascii_uppercase();
-            if matches!(up.as_str(), "ZN" | "MG" | "FE" | "CU" | "CA" | "MN") {
-                return up;
+            if let Some(sym) = crate::metal_residue_alias(rn).or_else(|| crate::canonical_metal_element(rn)) {
+                return sym.to_string();
             }
         }
         return "ZN".to_string();

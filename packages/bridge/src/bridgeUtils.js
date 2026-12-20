@@ -54,7 +54,7 @@ const STATIC_COMPLEXES = [
   },
 ];
 
-const METAL_COFACTORS = new Set(['ZN', 'MG', 'FE', 'CU', 'CA', 'MN', 'HEM', 'CO', 'NI']);
+const METAL_COFACTORS = new Set(['ZN', 'MG', 'FE', 'CU', 'CA', 'MN', 'HEM', 'CO', 'NI', 'CD', 'FE2', 'CU1', '3CO', '3NI']);
 
 const SOLVENT_RESIDUES = new Set([
   'HOH', 'DOD', 'WAT', 'SO4', 'PO4', 'BME', 'GOL', 'EDO', 'PEG', 'ACT',
@@ -157,6 +157,11 @@ export function normalizeMolecularSurfaceRequest(req = {}) {
   );
   const rawLigId = req.ligand_id ?? req.ligandId ?? null;
   const ligand_id = rawLigId && String(rawLigId).trim() ? String(rawLigId).trim() : null;
+  const rawTargetMode = req.ligand_target_mode ?? req.ligandTargetMode ?? null;
+  const ligand_target_mode =
+    rawTargetMode && ['auto', 'crystal', 'pose', 'library', 'none', 'apo'].includes(String(rawTargetMode).trim().toLowerCase())
+      ? String(rawTargetMode).trim().toLowerCase()
+      : null;
   const rawSmooth = Number(req.smooth_passes ?? req.smoothPasses ?? 6);
   const smooth_passes = Number.isFinite(rawSmooth) ? Math.min(10, Math.max(0, Math.round(rawSmooth))) : 6;
   const rawSliceMode = req.slice_mode ?? req.sliceMode ?? null;
@@ -201,6 +206,7 @@ export function normalizeMolecularSurfaceRequest(req = {}) {
     carve_mode,
     centered_ligand_coords,
     ligand_id,
+    ...(ligand_target_mode ? { ligand_target_mode } : {}),
     smooth_passes,
     ...(slice_mode ? { slice_mode } : {}),
     ...(slice_normal ? { slice_normal } : {}),
@@ -1391,7 +1397,7 @@ function fbClassifyRes(resName, proteinAtom) {
   const rn = String(resName || '').toUpperCase();
   if (['ASP', 'GLU'].includes(rn)) return 'acidic';
   if (['LYS', 'ARG', 'HIS'].includes(rn)) return 'basic';
-  if (['MG', 'ZN', 'FE', 'MN', 'CA', 'CU', 'CO', 'NI'].includes(rn) || String(proteinAtom || '').startsWith('ZN')) return 'metal';
+  if (['MG', 'ZN', 'FE', 'MN', 'CA', 'CU', 'CO', 'NI', 'CD', 'FE2', 'CU1', '3CO', '3NI'].includes(rn) || String(proteinAtom || '').startsWith('ZN')) return 'metal';
   if (['SER', 'THR', 'ASN', 'GLN', 'TYR', 'CYS', 'TRP'].includes(rn)) return 'polar';
   return 'hydrophobic';
 }

@@ -143,12 +143,15 @@ fn benchmark_sasa_and_interactions_30_complexes() {
         std::fs::write(&filtered_path, &filtered_pdb).expect("write filtered pdb");
 
         let up = core
-            .register_receptor(UploadReceptorRequest {
-                filename: format!("{}.pdb", e.pdb_id),
-                id: Some(e.pdb_id.clone()),
-                format: Some(ReceptorFormat::Pdb),
-                content: filtered_pdb,
-            })
+            .register_receptor_with_preferred_ligand(
+                UploadReceptorRequest {
+                    filename: format!("{}.pdb", e.pdb_id),
+                    id: Some(e.pdb_id.clone()),
+                    format: Some(ReceptorFormat::Pdb),
+                    content: filtered_pdb,
+                },
+                Some(&e.resname),
+            )
             .unwrap_or_else(|err| panic!("register {}: {err}", e.pdb_id));
 
         let complex = core.load_complex(&up.summary.id).expect("load complex");

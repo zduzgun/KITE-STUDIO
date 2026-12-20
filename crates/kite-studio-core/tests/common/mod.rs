@@ -591,33 +591,70 @@ fn main() {
 "##;
 
 #[allow(dead_code)]
+fn fnv1a64_hex(data: &[u8]) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in data {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{h:016x}")
+}
+
+/// Compiles and caches a mock test binary under a single shared `temp_dir()/kite_studio_test_mock_cache`
+/// directory keyed by source content hash (`C-07`), avoiding per-PID temp folder accumulation across
+/// repeated `cargo test` runs while staying safe under parallel test execution on Windows.
+#[allow(dead_code)]
+pub fn compile_cached_mock_bin(bin_stem: &str, source: &str) -> PathBuf {
+    let cache_dir = std::env::temp_dir().join("kite_studio_test_mock_cache");
+    let _ = fs::create_dir_all(&cache_dir);
+    let hash = fnv1a64_hex(source.as_bytes());
+    let ext = if cfg!(windows) { ".exe" } else { "" };
+    let exe = cache_dir.join(format!("{bin_stem}_{hash}{ext}"));
+    if exe.is_file() {
+        return exe;
+    }
+    let pid = std::process::id();
+    let tid = format!("{:?}", std::thread::current().id())
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>();
+    let tmp_src = cache_dir.join(format!("tmp_{bin_stem}_{hash}_{pid}_{tid}.rs"));
+    let tmp_exe = cache_dir.join(format!("tmp_{bin_stem}_{hash}_{pid}_{tid}{ext}"));
+    let tmp_pdb = cache_dir.join(format!("tmp_{bin_stem}_{hash}_{pid}_{tid}.pdb"));
+    fs::write(&tmp_src, source).expect("write cached mock source");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let out = Command::new(rustc)
+        .arg("--edition=2021")
+        .arg("--crate-name")
+        .arg("kite_mock_bin")
+        .arg(&tmp_src)
+        .arg("-o")
+        .arg(&tmp_exe)
+        .output()
+        .expect("compile cached mock binary");
+    let _ = fs::remove_file(&tmp_src);
+    let _ = fs::remove_file(&tmp_pdb);
+    assert!(
+        out.status.success(),
+        "rustc failed compiling mock {bin_stem}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if fs::rename(&tmp_exe, &exe).is_err() {
+        // Another parallel test process already populated the exact content-hashed binary.
+        if exe.is_file() {
+            let _ = fs::remove_file(&tmp_exe);
+        } else {
+            // Fallback to keeping tmp_exe only if rename failed unexpectedly without target existing.
+            return tmp_exe;
+        }
+    }
+    exe
+}
+
+#[allow(dead_code)]
 pub fn get_or_compile_mock_kite() -> PathBuf {
     MOCK_KITE_BIN
-        .get_or_init(|| {
-            let dir = std::env::temp_dir().join(format!("kite_studio_mock_bin_{}", std::process::id()));
-            let _ = fs::create_dir_all(&dir);
-            let src = dir.join("mock_kite.rs");
-            let exe = if cfg!(windows) {
-                dir.join("kite.exe")
-            } else {
-                dir.join("kite")
-            };
-            fs::write(&src, MOCK_KITE_SOURCE).expect("write mock kite source");
-            let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-            let out = Command::new(rustc)
-                .arg("--edition=2021")
-                .arg(&src)
-                .arg("-o")
-                .arg(&exe)
-                .output()
-                .expect("compile mock kite");
-            assert!(
-                out.status.success(),
-                "rustc failed compiling mock kite: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            exe
-        })
+        .get_or_init(|| compile_cached_mock_bin("kite", MOCK_KITE_SOURCE))
         .clone()
 }
 
@@ -756,31 +793,7 @@ fn main() {
 #[allow(dead_code)]
 pub fn get_or_compile_mock_apex_plus_affinity() -> PathBuf {
     MOCK_APEX_PLUS_BIN
-        .get_or_init(|| {
-            let dir = std::env::temp_dir().join(format!("kite_studio_mock_plus_{}", std::process::id()));
-            let _ = fs::create_dir_all(&dir);
-            let src = dir.join("mock_apex_plus.rs");
-            let exe = if cfg!(windows) {
-                dir.join("kite-apex-plus-aff.exe")
-            } else {
-                dir.join("kite-apex-plus-aff")
-            };
-            fs::write(&src, MOCK_APEX_PLUS_SOURCE).expect("write mock apex+ source");
-            let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-            let out = Command::new(rustc)
-                .arg("--edition=2021")
-                .arg(&src)
-                .arg("-o")
-                .arg(&exe)
-                .output()
-                .expect("compile mock apex+");
-            assert!(
-                out.status.success(),
-                "rustc failed compiling mock apex+: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            exe
-        })
+        .get_or_init(|| compile_cached_mock_bin("kite-apex-plus-aff", MOCK_APEX_PLUS_SOURCE))
         .clone()
 }
 

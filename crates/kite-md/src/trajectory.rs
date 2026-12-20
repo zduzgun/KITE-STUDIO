@@ -29,8 +29,10 @@ pub enum TrajectorySource {
 impl TrajectorySource {
     pub fn label(&self) -> String {
         match self {
-            Self::Disk(p) => p.display().to_string(),
-            Self::Memory { label, .. } | Self::DetachedExternal { label, .. } => label.clone(),
+            Self::Disk(p) => crate::error::display_filename(&p.to_string_lossy()),
+            Self::Memory { label, .. } | Self::DetachedExternal { label, .. } => {
+                crate::error::display_filename(label)
+            }
         }
     }
 }

@@ -51,6 +51,15 @@ pub struct SecondaryStructureRecord {
 }
 
 /// Canonical topology metadata mapping raw trajectory atom indices to retained solute atoms.
+///
+/// Atom-selection contract (`C-06`):
+/// - `solute_atoms` retains explicit `H`/`D` atoms regardless of `strip_solvent` (`strip_solvent`
+///   only filters `AtomRole::Solvent` such as `HOH`/ions).
+/// - Index masks exclude `H`/`D` during mask construction (`is_heavy = elem != "H" && elem != "D"`):
+///   - `backbone_indices`: heavy protein backbone atoms `N, CA, C, O` (excludes C-terminal `OXT` and `H`/`D`).
+///   - `protein_indices`: all heavy protein/nucleic atoms (includes C-terminal `OXT` and side-chain heavy
+///     atoms; excludes `H`/`D`). Used as the default selection by [`crate::analysis::rg_selection_indices`].
+///   - `ligand_indices`: all heavy ligand atoms (excludes `H`/`D`).
 #[derive(Debug, Clone)]
 pub struct MdTopology {
     pub title: String,

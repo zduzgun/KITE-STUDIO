@@ -365,6 +365,7 @@ fn build_router_full(
         .route("/api/prep/inspect", post(handle_receptor_prep_inspect))
         .route("/api/grid-box/auto", post(handle_auto_grid_box))
         .route("/api/grid-box/blind", post(handle_blind_grid_box))
+        .route("/api/grid-box/set", post(handle_set_grid_box))
         .route("/api/apex/doctor", post(handle_apex_doctor))
         .route("/api/apex/calibrate", post(handle_apex_calibrate))
         .route("/api/apex/score", post(handle_apex_score))
@@ -425,6 +426,10 @@ fn build_router_full(
         .route(
             "/api/dock/batch/{batch_id}/export/{format}",
             get(handle_export_batch),
+        )
+        .route(
+            "/api/dock/runs/{run_id}/export/{format}",
+            get(handle_export_run_affinity),
         )
         .route(
             "/api/dock/multi-batch/resolve",
@@ -962,6 +967,7 @@ fn core_error_response(err: CoreError) -> Response {
     let status = match &err {
         CoreError::InvalidComplexId(_)
         | CoreError::InvalidLigandCoords { .. }
+        | CoreError::NoActiveLigandForCoords { .. }
         | CoreError::InvalidGridBox(_)
         | CoreError::InvalidDockingConfig { .. }
         | CoreError::NoSearchEnginesSelected
@@ -973,23 +979,31 @@ fn core_error_response(err: CoreError) -> Response {
         | CoreError::InvalidProjectArchive(_)
         | CoreError::CampaignEmptyTarget(_)
         | CoreError::CampaignApoBlindUnconfirmed(_)
-        | CoreError::CampaignUnresolvedSet(_) => StatusCode::BAD_REQUEST,
+        | CoreError::CampaignUnresolvedSet(_)
+        | CoreError::InvalidDensityInput { .. } => StatusCode::BAD_REQUEST,
         CoreError::ComplexNotFound { .. }
         | CoreError::LigandNotFound(_)
         | CoreError::BatchNotFound(_)
-        | CoreError::MdSessionNotFound(_) => StatusCode::NOT_FOUND,
-        CoreError::BatchCancelled(_) | CoreError::RevisionConflict(_) => StatusCode::CONFLICT,
+        | CoreError::MdSessionNotFound(_)
+        | CoreError::DensityMapNotFound { .. } => StatusCode::NOT_FOUND,
+        CoreError::BatchCancelled(_)
+        | CoreError::RevisionConflict(_)
+        | CoreError::StaleProjectSession { .. } => StatusCode::CONFLICT,
         CoreError::RequiresLiveWindow(_) => StatusCode::PRECONDITION_REQUIRED,
         CoreError::AccessDenied(_) => StatusCode::FORBIDDEN,
         CoreError::SessionLost(_) => StatusCode::GONE,
         CoreError::NoLigandAtoms(_)
         | CoreError::UnsupportedComputeDevice(_)
-        | CoreError::ProjectIntegrityFailed(_) => {
+        | CoreError::ProjectIntegrityFailed(_)
+        | CoreError::StereoDefiningHydrogenLoss { .. } => {
             StatusCode::UNPROCESSABLE_ENTITY
         }
         CoreError::ExternalBinaryFailed { .. } => StatusCode::BAD_GATEWAY,
         CoreError::UnavailableKiteBinary(_) => StatusCode::SERVICE_UNAVAILABLE,
-        CoreError::Io { .. } | CoreError::Parse { .. } | CoreError::Serialize(_) => {
+        CoreError::Io { .. }
+        | CoreError::WorkingDirIo { .. }
+        | CoreError::Parse { .. }
+        | CoreError::Serialize(_) => {
             StatusCode::INTERNAL_SERVER_ERROR
         }
     };
@@ -1296,12 +1310,56 @@ async fn handle_search_chembl_actives(
     }
 }
 
+fn density_json_rejection_response(
+    rej: axum::extract::rejection::JsonRejection,
+    op_label: &str,
+) -> Response {
+    let detail = rej.body_text();
+    let field = [
+        "candidate_poses",
+        "centered_coords",
+        "centered_ligand_coords",
+        "ligand_id",
+        "complex_id",
+        "map_key",
+        "map_base64",
+        "sigma_2fofc",
+        "sigma_fofc",
+        "pocket_radius_angstrom",
+        "target_label",
+    ]
+    .into_iter()
+    .find(|name| detail.contains(name))
+    .map(str::to_string);
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(ErrorResponseBody {
+            error: StructuredError {
+                code: KiteErrorCode::InvalidDockingConfig,
+                message: format!("Invalid {op_label} request payload: {detail}"),
+                field,
+                detail: Some(detail),
+            },
+        }),
+    )
+        .into_response()
+}
+
 async fn handle_density_load(
     State(state): State<DaemonState>,
-    Json(req): Json<DensityLoadRequest>,
+    payload: Result<Json<DensityLoadRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    let Json(req) = match payload {
+        Ok(json) => json,
+        Err(rej) => return density_json_rejection_response(rej, "Density load"),
+    };
     let core = Arc::clone(&state.core);
-    match tokio::task::spawn_blocking(move || core.load_and_validate_density(&req)).await {
+    let session = core.capture_project_session();
+    match tokio::task::spawn_blocking(move || {
+        core.load_and_validate_density_for_session(&req, &session)
+    })
+    .await
+    {
         Ok(Ok(res)) => Json::<DensityValidationReport>(res).into_response(),
         Ok(Err(err)) => core_error_response(err),
         Err(err) => (
@@ -1321,8 +1379,12 @@ async fn handle_density_load(
 
 async fn handle_density_contour(
     State(state): State<DaemonState>,
-    Json(req): Json<DensityContourRequest>,
+    payload: Result<Json<DensityContourRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    let Json(req) = match payload {
+        Ok(json) => json,
+        Err(rej) => return density_json_rejection_response(rej, "Density contour"),
+    };
     let core = Arc::clone(&state.core);
     match tokio::task::spawn_blocking(move || core.recontour_cached_density(&req)).await {
         Ok(Ok(res)) => Json::<DensityValidationReport>(res).into_response(),
@@ -1344,8 +1406,40 @@ async fn handle_density_contour(
 
 async fn handle_hydrosite(
     State(state): State<DaemonState>,
-    Json(req): Json<HydroSiteRequest>,
+    payload: Result<Json<HydroSiteRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    let Json(req) = match payload {
+        Ok(json) => json,
+        Err(rej) => {
+            let detail = rej.body_text();
+            let field = [
+                "pocket_radius_angstrom",
+                "temperature_k",
+                "grid_spacing_angstrom",
+                "max_frames",
+                "complex_id",
+                "ligand_id",
+                "md_session_id",
+                "centered_ligand_coords",
+                "center_angstrom",
+            ]
+            .into_iter()
+            .find(|name| detail.contains(name))
+            .map(str::to_string);
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(ErrorResponseBody {
+                    error: StructuredError {
+                        code: KiteErrorCode::InvalidDockingConfig,
+                        message: format!("Invalid HydroSite request payload: {detail}"),
+                        field,
+                        detail: Some(detail),
+                    },
+                }),
+            )
+                .into_response();
+        }
+    };
     let core = Arc::clone(&state.core);
     match tokio::task::spawn_blocking(move || core.analyze_hydrosite(&req)).await {
         Ok(Ok(res)) => Json::<HydroSiteReport>(res).into_response(),
@@ -1416,6 +1510,8 @@ struct PrepInspectRequest {
     id: String,
     #[serde(default)]
     prep: PrepConfig,
+    #[serde(default)]
+    grid_box: Option<GridBox>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1436,6 +1532,8 @@ struct InteractionsRequest {
     centered_ligand_coords: Option<Vec<f32>>,
     #[serde(default)]
     ligand_id: Option<String>,
+    #[serde(default)]
+    ligand_target_mode: Option<kite_proto::LigandTargetMode>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1445,6 +1543,8 @@ struct SequenceRequest {
     ligand_id: Option<String>,
     #[serde(default)]
     centered_ligand_coords: Option<Vec<f32>>,
+    #[serde(default)]
+    ligand_target_mode: Option<kite_proto::LigandTargetMode>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1548,7 +1648,11 @@ async fn handle_receptor_prep_inspect(
 ) -> Response {
     let core = Arc::clone(&state.core);
     match tokio::task::spawn_blocking(move || {
-        core.inspect_receptor_prep_with_config(&payload.id, &payload.prep)
+        core.inspect_receptor_prep_with_config_and_box(
+            &payload.id,
+            &payload.prep,
+            payload.grid_box.as_ref(),
+        )
     })
     .await
     {
@@ -1595,6 +1699,22 @@ async fn handle_blind_grid_box(
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct SetGridBoxRequest {
+    id: String,
+    grid_box: GridBox,
+}
+
+async fn handle_set_grid_box(
+    State(state): State<DaemonState>,
+    Json(payload): Json<SetGridBoxRequest>,
+) -> Response {
+    match state.core.set_grid_box(&payload.id, payload.grid_box) {
+        Ok(grid_box) => Json::<GridBox>(grid_box).into_response(),
+        Err(err) => core_error_response(err),
+    }
+}
+
 async fn handle_apex_doctor(
     State(state): State<DaemonState>,
     Json(req): Json<ApexDoctorRequest>,
@@ -1636,7 +1756,12 @@ async fn handle_apex_rescore(
     Json(req): Json<ApexRescoreRequest>,
 ) -> Response {
     let core = Arc::clone(&state.core);
-    match tokio::task::spawn_blocking(move || core.run_apex_rescore(req)).await {
+    let session = core.capture_project_session();
+    match tokio::task::spawn_blocking(move || {
+        core.run_apex_rescore_with_progress_for_session(req, session, None, |_| {})
+    })
+    .await
+    {
         Ok(Ok(report)) => Json::<ApexRescoreReport>(report).into_response(),
         Ok(Err(err)) => core_error_response(err),
         Err(join_err) => internal_join_error("Apex rescore worker join error", join_err),
@@ -1648,7 +1773,12 @@ async fn handle_apex_score_batch(
     Json(req): Json<UniversalScoreBatchRequest>,
 ) -> Response {
     let core = Arc::clone(&state.core);
-    match tokio::task::spawn_blocking(move || core.run_universal_score_batch(req)).await {
+    let session = core.capture_project_session();
+    match tokio::task::spawn_blocking(move || {
+        core.run_universal_score_batch_with_progress_for_session(req, session, |_| {})
+    })
+    .await
+    {
         Ok(Ok(report)) => Json::<UniversalScoreBatchReport>(report).into_response(),
         Ok(Err(err)) => core_error_response(err),
         Err(join_err) => internal_join_error("Universal score-batch worker join error", join_err),
@@ -1660,7 +1790,12 @@ async fn handle_apex_run_docker(
     Json(req): Json<RunExternalDockerAffinityRequest>,
 ) -> Response {
     let core = Arc::clone(&state.core);
-    match tokio::task::spawn_blocking(move || core.run_external_docker_affinity(req)).await {
+    let session = core.capture_project_session();
+    match tokio::task::spawn_blocking(move || {
+        core.run_external_docker_affinity_with_progress_for_session(req, session, |_| {})
+    })
+    .await
+    {
         Ok(Ok(report)) => Json::<RunExternalDockerAffinityReport>(report).into_response(),
         Ok(Err(err)) => core_error_response(err),
         Err(join_err) => internal_join_error("External docker affinity worker join error", join_err),
@@ -1672,7 +1807,12 @@ async fn handle_apex_support(
     Json(req): Json<ApexSupportRequest>,
 ) -> Response {
     let core = Arc::clone(&state.core);
-    match tokio::task::spawn_blocking(move || core.run_apex_support(req)).await {
+    let session = core.capture_project_session();
+    match tokio::task::spawn_blocking(move || {
+        core.run_apex_support_with_progress_for_session(req, session, |_| {})
+    })
+    .await
+    {
         Ok(Ok(report)) => Json::<ApexSupportReport>(report).into_response(),
         Ok(Err(err)) => core_error_response(err),
         Err(join_err) => internal_join_error("Apex-support worker join error", join_err),
@@ -1743,10 +1883,11 @@ async fn handle_interactions(
     State(state): State<DaemonState>,
     Json(payload): Json<InteractionsRequest>,
 ) -> Response {
-    match state.core.analyze_ligand_interactions(
+    match state.core.analyze_ligand_interactions_with_mode(
         &payload.id,
         payload.ligand_id.as_deref(),
         payload.centered_ligand_coords.as_deref(),
+        payload.ligand_target_mode,
     ) {
         Ok(rows) => Json::<Vec<InteractionRow>>(rows).into_response(),
         Err(err) => core_error_response(err),
@@ -1771,10 +1912,11 @@ async fn handle_post_sequence(
 ) -> Response {
     let core = Arc::clone(&state.core);
     match tokio::task::spawn_blocking(move || {
-        core.get_complex_sequence(
+        core.get_complex_sequence_with_mode(
             &payload.id,
             payload.ligand_id.as_deref(),
             payload.centered_ligand_coords.as_deref(),
+            payload.ligand_target_mode,
         )
     })
     .await
@@ -1817,10 +1959,11 @@ async fn handle_post_diagram_2d(
 ) -> Response {
     let core = Arc::clone(&state.core);
     match tokio::task::spawn_blocking(move || {
-        core.generate_interaction_diagram_2d(
+        core.generate_interaction_diagram_2d_with_mode(
             &payload.id,
             payload.ligand_id.as_deref(),
             payload.centered_ligand_coords.as_deref(),
+            payload.ligand_target_mode,
         )
     })
     .await
@@ -1874,6 +2017,14 @@ fn parse_md_smooth_query(raw_query: Option<&str>) -> usize {
         .and_then(|v| v.parse::<usize>().ok())
         .map(|w| w.min(15))
         .unwrap_or(0)
+}
+
+fn parse_md_ref_query(raw_query: Option<&str>) -> Option<usize> {
+    raw_query
+        .and_then(|q| {
+            extract_query_param(q, "reference_frame").or_else(|| extract_query_param(q, "ref"))
+        })
+        .and_then(|v| v.parse::<usize>().ok())
 }
 
 async fn handle_md_open(
@@ -1943,9 +2094,10 @@ async fn handle_md_frame(
 ) -> Response {
     let align_mode = parse_md_align_query(raw_q.as_deref());
     let smooth_window = parse_md_smooth_query(raw_q.as_deref());
+    let reference_frame = parse_md_ref_query(raw_q.as_deref());
     let core = Arc::clone(&state.core);
     match tokio::task::spawn_blocking(move || {
-        core.read_md_frame_smoothed(&id, index, align_mode, smooth_window, 1)
+        core.read_md_frame_smoothed_for_ref(&id, index, align_mode, smooth_window, reference_frame, 1)
     })
     .await
     {
@@ -2023,6 +2175,7 @@ async fn handle_md_compare(
 async fn handle_md_export(
     State(state): State<DaemonState>,
     AxumPath((id, kind_str)): AxumPath<(String, String)>,
+    RawQuery(raw_q): RawQuery,
 ) -> Response {
     let kind = match kind_str.trim().to_ascii_lowercase().as_str() {
         "time_series" | "timeseries" => MdExportKind::TimeSeries,
@@ -2041,8 +2194,28 @@ async fn handle_md_export(
             )));
         }
     };
+    let expected_report_revision = match raw_q
+        .as_deref()
+        .and_then(|q| extract_query_param(q, "expected_report_revision"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(v) => match v.parse::<u64>() {
+            Ok(rev) => Some(rev),
+            Err(_) => {
+                return core_error_response(CoreError::InvalidMdInput(format!(
+                    "invalid expected_report_revision {v:?}"
+                )));
+            }
+        },
+        None => None,
+    };
     let core = Arc::clone(&state.core);
-    match tokio::task::spawn_blocking(move || core.export_md_csv(&id, kind)).await {
+    match tokio::task::spawn_blocking(move || {
+        core.export_md_csv_checked(&id, kind, expected_report_revision)
+    })
+    .await
+    {
         Ok(Ok((filename, mime, bytes))) => {
             let disp = format!("attachment; filename=\"{filename}\"");
             (
@@ -2066,9 +2239,13 @@ async fn handle_md_snapshot(
     RawQuery(raw_q): RawQuery,
 ) -> Response {
     let align_mode = parse_md_align_query(raw_q.as_deref());
+    let is_ephemeral = raw_q
+        .as_deref()
+        .and_then(|q| extract_query_param(q, "ephemeral"))
+        .is_some_and(|v| matches!(v, "1" | "true" | "yes"));
     let core = Arc::clone(&state.core);
     match tokio::task::spawn_blocking(move || {
-        core.snapshot_md_frame_to_complex(&id, index, align_mode)
+        core.snapshot_md_frame_to_complex_with_options(&id, index, align_mode, is_ephemeral)
     })
     .await
     {
@@ -2083,7 +2260,12 @@ async fn handle_dock_run(
     Json(spec): Json<DockingJobSpec>,
 ) -> Response {
     let core = Arc::clone(&state.core);
-    match tokio::task::spawn_blocking(move || core.run_docking_job(spec)).await {
+    let session = core.capture_project_session();
+    match tokio::task::spawn_blocking(move || {
+        core.run_docking_job_with_progress_for_session(spec, session, |_| {})
+    })
+    .await
+    {
         Ok(Ok(result)) => Json::<DockingJobResult>(result).into_response(),
         Ok(Err(err)) => core_error_response(err),
         Err(join_err) => internal_join_error("Docking worker join error", join_err),
@@ -2095,7 +2277,12 @@ async fn handle_batch_dock_run(
     Json(spec): Json<BatchDockingSpec>,
 ) -> Response {
     let core = Arc::clone(&state.core);
-    match tokio::task::spawn_blocking(move || core.run_batch_docking(spec, |_| {})).await {
+    let session = core.capture_project_session();
+    match tokio::task::spawn_blocking(move || {
+        core.run_batch_docking_for_session(spec, &session, |_| {})
+    })
+    .await
+    {
         Ok(Ok(report)) => Json::<BatchDockingReport>(report).into_response(),
         Ok(Err(err)) => core_error_response(err),
         Err(join_err) => internal_join_error("Batch docking worker join error", join_err),
@@ -2167,6 +2354,40 @@ async fn handle_export_batch(
     }
 }
 
+async fn handle_export_run_affinity(
+    State(state): State<DaemonState>,
+    AxumPath((run_id, format_str)): AxumPath<(u32, String)>,
+) -> Response {
+    let format = match format_str.trim().to_ascii_lowercase().as_str() {
+        "csv" => BatchExportFormat::Csv,
+        "affinity_csv" | "affinity-csv" => BatchExportFormat::AffinityCsv,
+        "xlsx" => BatchExportFormat::Xlsx,
+        other => {
+            return core_error_response(CoreError::UnsupportedFormat(format!(
+                "unsupported run export format {other:?}; expected csv, affinity_csv, or xlsx"
+            )));
+        }
+    };
+    match state.core.export_run_affinity_results(run_id, format) {
+        Ok((filename, mime_type, bytes)) => {
+            let safe_filename: String = filename
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                .collect();
+            let disp = format!("attachment; filename=\"{safe_filename}\"");
+            let mut resp = (StatusCode::OK, Bytes::from(bytes)).into_response();
+            if let Ok(ct) = HeaderValue::from_str(&mime_type) {
+                resp.headers_mut().insert(CONTENT_TYPE, ct);
+            }
+            if let Ok(cd) = HeaderValue::from_str(&disp) {
+                resp.headers_mut().insert(CONTENT_DISPOSITION, cd);
+            }
+            resp
+        }
+        Err(err) => core_error_response(err),
+    }
+}
+
 async fn handle_resolve_campaign(
     State(state): State<DaemonState>,
     Json(spec): Json<MultiProteinBatchSpec>,
@@ -2212,8 +2433,11 @@ async fn handle_multi_protein_batch_run(
     Json(spec): Json<MultiProteinBatchSpec>,
 ) -> Response {
     let core = Arc::clone(&state.core);
-    match tokio::task::spawn_blocking(move || core.run_multi_protein_batch_docking(spec, |_| {}))
-        .await
+    let session = core.capture_project_session();
+    match tokio::task::spawn_blocking(move || {
+        core.run_multi_protein_batch_docking_for_session(spec, &session, |_| {})
+    })
+    .await
     {
         Ok(Ok(report)) => Json::<MultiProteinBatchReport>(report).into_response(),
         Ok(Err(err)) => core_error_response(err),
@@ -2553,8 +2777,9 @@ async fn handle_ws_session(mut socket: WebSocket, state: DaemonState) {
             WsCommand::BatchDock { spec } => {
                 let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<BatchProgressEvent>();
                 let core = Arc::clone(&state.core);
+                let session = core.capture_project_session();
                 let join = tokio::task::spawn_blocking(move || {
-                    core.run_batch_docking(*spec, move |event| {
+                    core.run_batch_docking_for_session(*spec, &session, move |event| {
                         let _ = tx.send(event);
                     })
                 });
@@ -2641,8 +2866,9 @@ async fn handle_ws_session(mut socket: WebSocket, state: DaemonState) {
                 let (tx, mut rx) =
                     tokio::sync::mpsc::unbounded_channel::<MultiProteinBatchProgressEvent>();
                 let core = Arc::clone(&state.core);
+                let session = core.capture_project_session();
                 let join = tokio::task::spawn_blocking(move || {
-                    core.run_multi_protein_batch_docking(*spec, move |event| {
+                    core.run_multi_protein_batch_docking_for_session(*spec, &session, move |event| {
                         let _ = tx.send(event);
                     })
                 });
@@ -2741,8 +2967,9 @@ async fn handle_ws_session(mut socket: WebSocket, state: DaemonState) {
             WsCommand::Dock { spec, request_id } => {
                 let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DockingProgressEvent>();
                 let core = Arc::clone(&state.core);
+                let session = core.capture_project_session();
                 let join = tokio::task::spawn_blocking(move || {
-                    core.run_docking_job_with_progress(*spec, move |event| {
+                    core.run_docking_job_with_progress_for_session(*spec, session, move |event| {
                         let _ = tx.send(event);
                     })
                 });
@@ -3470,6 +3697,693 @@ mod tests {
         let fixtures_resolver = dir_asset_resolver(workspace_fixtures_dir());
         assert!(fixtures_resolver("/2HYY.pdb").is_some());
         assert!(fixtures_resolver("/../Cargo.toml").is_none());
+
+        daemon.shutdown().await.expect("clean shutdown");
+    }
+
+    #[tokio::test]
+    async fn ks63_http_hydrosite_enforces_parameter_bounds_and_rejects_null_or_empty() {
+        let core = StudioCore::new(workspace_fixtures_dir());
+        let daemon = bind_and_serve_with_assets(core, 0, None)
+            .await
+            .expect("embedded daemon starts");
+        let addr = daemon.addr;
+        let token = daemon.token.clone();
+        let origin = daemon.base_url();
+        let path = format!("/api/analyze/hydrosite?token={token}");
+
+        // 1) Omitted optional fields use defaults (6.5 A, 300 K) -> 200 OK
+        let (status, _, body) = raw_http_request(
+            addr,
+            "POST",
+            &path,
+            Some(&origin),
+            Some(r#"{"complex_id":"2HYY"}"#),
+        )
+        .await;
+        assert_eq!(status, 200, "omitted defaults must succeed, got: {}", String::from_utf8_lossy(&body));
+        let rep: HydroSiteReport = serde_json::from_slice(&body).expect("parse HydroSiteReport");
+        assert!((rep.pocket_radius_angstrom - 6.5).abs() < 1e-4);
+        assert!((rep.temperature_k - 300.0).abs() < 1e-3);
+
+        // 2) Inclusive boundaries -> 200 OK
+        for payload in [
+            r#"{"complex_id":"2HYY","pocket_radius_angstrom":4.0,"temperature_k":250.0}"#,
+            r#"{"complex_id":"2HYY","pocket_radius_angstrom":10.0,"temperature_k":350.0}"#,
+        ] {
+            let (status, _, body) = raw_http_request(addr, "POST", &path, Some(&origin), Some(payload)).await;
+            assert_eq!(status, 200, "valid boundary {payload} must succeed: {}", String::from_utf8_lossy(&body));
+        }
+
+        // 3) Out-of-range numeric values -> 400 BAD_REQUEST with structured JSON error
+        for (payload, expected_field) in [
+            (r#"{"complex_id":"2HYY","pocket_radius_angstrom":6.5,"temperature_k":-5.0}"#, "temperature_k"),
+            (r#"{"complex_id":"2HYY","pocket_radius_angstrom":6.5,"temperature_k":200.0}"#, "temperature_k"),
+            (r#"{"complex_id":"2HYY","pocket_radius_angstrom":0.0,"temperature_k":300.0}"#, "pocket_radius_angstrom"),
+            (r#"{"complex_id":"2HYY","pocket_radius_angstrom":99.0,"temperature_k":990.0}"#, "pocket_radius_angstrom"),
+            (r#"{"complex_id":"2HYY","pocket_radius_angstrom":3.99,"temperature_k":300.0}"#, "pocket_radius_angstrom"),
+            (r#"{"complex_id":"2HYY","pocket_radius_angstrom":10.01,"temperature_k":300.0}"#, "pocket_radius_angstrom"),
+            (r#"{"complex_id":"2HYY","pocket_radius_angstrom":6.5,"temperature_k":249.9}"#, "temperature_k"),
+            (r#"{"complex_id":"2HYY","pocket_radius_angstrom":6.5,"temperature_k":350.1}"#, "temperature_k"),
+        ] {
+            let (status, _, body) = raw_http_request(addr, "POST", &path, Some(&origin), Some(payload)).await;
+            assert_eq!(status, 400, "invalid {payload} must return 400, got {status}: {}", String::from_utf8_lossy(&body));
+            let text = String::from_utf8_lossy(&body);
+            assert!(text.contains(expected_field), "400 response must identify {expected_field}, got: {text}");
+        }
+
+        // 4) Explicit null or empty string -> 4xx structured JSON error (never silently defaulted!)
+        for (payload, expected_field) in [
+            (r#"{"complex_id":"2HYY","temperature_k":null}"#, "temperature_k"),
+            (r#"{"complex_id":"2HYY","temperature_k":""}"#, "temperature_k"),
+            (r#"{"complex_id":"2HYY","pocket_radius_angstrom":null}"#, "pocket_radius_angstrom"),
+            (r#"{"complex_id":"2HYY","pocket_radius_angstrom":""}"#, "pocket_radius_angstrom"),
+        ] {
+            let (status, _, body) = raw_http_request(addr, "POST", &path, Some(&origin), Some(payload)).await;
+            assert!(
+                status == 400 || status == 422,
+                "explicit null/empty {payload} must return 400/422, got {status}: {}",
+                String::from_utf8_lossy(&body)
+            );
+            let parsed: serde_json::Value = serde_json::from_slice(&body)
+                .unwrap_or_else(|_| panic!("expected structured JSON error for {payload}, got: {}", String::from_utf8_lossy(&body)));
+            let msg = parsed["error"]["message"].as_str().unwrap_or("");
+            assert!(
+                msg.contains(expected_field) || parsed["error"]["field"].as_str() == Some(expected_field),
+                "structured 4xx error for {payload} must mention {expected_field}, got: {parsed}"
+            );
+        }
+
+        daemon.shutdown().await.expect("clean shutdown");
+    }
+
+    #[tokio::test]
+    async fn ks66_ks69_ks70_ks71_http_hydrosite_strict_contracts() {
+        let core = StudioCore::new(workspace_fixtures_dir());
+        let daemon = bind_and_serve_with_assets(core, 0, None)
+            .await
+            .expect("embedded daemon starts");
+        let addr = daemon.addr;
+        let token = daemon.token.clone();
+        let origin = daemon.base_url();
+        let path = format!("/api/analyze/hydrosite?token={token}");
+
+        // KS-66: Missing ligand_id -> 404, blank ligand_id -> 400, invalid centered_ligand_coords -> 400
+        let (st, _, body) = raw_http_request(
+            addr,
+            "POST",
+            &path,
+            Some(&origin),
+            Some(r#"{"complex_id":"2HYY","ligand_id":"Missing13"}"#),
+        )
+        .await;
+        assert_eq!(st, 404, "Missing13 ligand_id must return 404, got: {}", String::from_utf8_lossy(&body));
+
+        for payload in [
+            r#"{"complex_id":"2HYY","ligand_id":"   "}"#,
+            r#"{"complex_id":"2HYY","centered_ligand_coords":[]}"#,
+            r#"{"complex_id":"2HYY","centered_ligand_coords":[0.0,0.0]}"#,
+            r#"{"complex_id":"2HYY","centered_ligand_coords":[0.0,0.0,0.0]}"#,
+        ] {
+            let (st, _, body) = raw_http_request(addr, "POST", &path, Some(&origin), Some(payload)).await;
+            assert_eq!(st, 400, "KS-66 invalid payload {payload} must return 400, got: {}", String::from_utf8_lossy(&body));
+        }
+
+        // KS-70: Nonexistent / closed md_session_id -> 404; blank md_session_id -> 400
+        let (st, _, body) = raw_http_request(
+            addr,
+            "POST",
+            &path,
+            Some(&origin),
+            Some(r#"{"complex_id":"2HYY","md_session_id":"closed13"}"#),
+        )
+        .await;
+        assert_eq!(st, 404, "unknown md_session_id must return 404, got: {}", String::from_utf8_lossy(&body));
+
+        let (st, _, body) = raw_http_request(
+            addr,
+            "POST",
+            &path,
+            Some(&origin),
+            Some(r#"{"complex_id":"2HYY","md_session_id":"   "}"#),
+        )
+        .await;
+        assert_eq!(st, 400, "blank md_session_id must return 400, got: {}", String::from_utf8_lossy(&body));
+
+        // KS-71: Tiny f64 boundary overruns MUST return 400, while just-inside & exact boundaries return 200
+        for (payload, field) in [
+            (r#"{"complex_id":"2HYY","pocket_radius_angstrom":10.0000001,"temperature_k":350.000001}"#, "pocket_radius_angstrom"),
+            (r#"{"complex_id":"2HYY","pocket_radius_angstrom":3.99999999,"temperature_k":300.0}"#, "pocket_radius_angstrom"),
+            (r#"{"complex_id":"2HYY","pocket_radius_angstrom":6.5,"temperature_k":249.999999}"#, "temperature_k"),
+            (r#"{"complex_id":"2HYY","pocket_radius_angstrom":6.5,"temperature_k":350.000001}"#, "temperature_k"),
+            (r#"{"complex_id":"2HYY","grid_spacing_angstrom":0.49999999}"#, "grid_spacing_angstrom"),
+            (r#"{"complex_id":"2HYY","grid_spacing_angstrom":1.25000001}"#, "grid_spacing_angstrom"),
+            (r#"{"complex_id":"2HYY","max_frames":0}"#, "max_frames"),
+            (r#"{"complex_id":"2HYY","max_frames":5001}"#, "max_frames"),
+        ] {
+            let (st, _, body) = raw_http_request(addr, "POST", &path, Some(&origin), Some(payload)).await;
+            assert_eq!(st, 400, "KS-71/KS-69 invalid {payload} must return 400, got: {}", String::from_utf8_lossy(&body));
+            let text = String::from_utf8_lossy(&body);
+            assert!(text.contains(field), "400 body must mention {field}: {text}");
+        }
+
+        for payload in [
+            r#"{"complex_id":"2HYY","pocket_radius_angstrom":4.00000001,"temperature_k":250.000001,"grid_spacing_angstrom":0.50000001}"#,
+            r#"{"complex_id":"2HYY","pocket_radius_angstrom":9.99999999,"temperature_k":349.999999,"grid_spacing_angstrom":1.24999999}"#,
+            r#"{"complex_id":"2HYY","pocket_radius_angstrom":4.25,"temperature_k":298.15}"#,
+        ] {
+            let (st, _, body) = raw_http_request(addr, "POST", &path, Some(&origin), Some(payload)).await;
+            assert_eq!(st, 200, "KS-71 valid inside-bound {payload} must return 200, got: {}", String::from_utf8_lossy(&body));
+        }
+        // Verify exact f64 precision roundtrip (no f32 drift like 298.1499938964844)
+        let (st, _, body) = raw_http_request(
+            addr,
+            "POST",
+            &path,
+            Some(&origin),
+            Some(r#"{"complex_id":"2HYY","pocket_radius_angstrom":4.25,"temperature_k":298.15}"#),
+        )
+        .await;
+        assert_eq!(st, 200);
+        let rep: HydroSiteReport = serde_json::from_slice(&body).expect("parse f64 report");
+        assert_eq!(rep.pocket_radius_angstrom, 4.25);
+        assert_eq!(rep.temperature_k, 298.15);
+
+        daemon.shutdown().await.expect("clean shutdown");
+    }
+
+    #[tokio::test]
+    async fn ks72_ks78_http_density_and_apo_error_contracts() {
+        let core = StudioCore::new(workspace_fixtures_dir());
+        let apo_pdb = "\
+ATOM      1  CA  ALA A   1      10.000  10.000  10.000  1.00 20.00           C\n\
+ATOM      2  CA  ALA A   2      12.000  10.000  10.000  1.00 20.00           C\n\
+ATOM      3  CA  ALA A   3      10.000  12.000  10.000  1.00 20.00           C\n\
+END\n";
+        core.register_receptor(kite_proto::UploadReceptorRequest {
+            filename: "apo_http_ks78.pdb".to_string(),
+            content: apo_pdb.to_string(),
+            format: Some(kite_proto::ReceptorFormat::Pdb),
+            id: Some("APO_HTTP_KS78".to_string()),
+        })
+        .expect("register apo");
+
+        let daemon = bind_and_serve_with_assets(core, 0, None)
+            .await
+            .expect("embedded daemon starts");
+        let addr = daemon.addr;
+        let token = daemon.token.clone();
+        let origin = daemon.base_url();
+
+        // KS-78: Apo + explicit [] on HydroSite -> HTTP 400, INVALID_LIGAND_COORDS, field="centered_ligand_coords", actionable text
+        let hs_path = format!("/api/analyze/hydrosite?token={token}");
+        let (st, _, body) = raw_http_request(
+            addr,
+            "POST",
+            &hs_path,
+            Some(&origin),
+            Some(r#"{"complex_id":"APO_HTTP_KS78","centered_ligand_coords":[]}"#),
+        )
+        .await;
+        assert_eq!(st, 400, "KS-78 apo [] must return 400, got: {}", String::from_utf8_lossy(&body));
+        let parsed: serde_json::Value = serde_json::from_slice(&body).expect("json error");
+        assert_eq!(parsed["error"]["code"], "INVALID_LIGAND_COORDS");
+        assert_eq!(parsed["error"]["field"], "centered_ligand_coords");
+        let msg = parsed["error"]["message"].as_str().unwrap_or("");
+        assert!(msg.contains("No active ligand is available"), "KS-78 msg: {msg}");
+        assert!(!msg.contains("expected 0 floats"), "KS-78 msg must not say expected 0 floats: {msg}");
+
+        // KS-72: Density load JSON rejection (wrong type / null centered_coords) -> structured 422 JSON
+        let dl_path = format!("/api/analyze/density/load?token={token}");
+        let (st, _, body) = raw_http_request(
+            addr,
+            "POST",
+            &dl_path,
+            Some(&origin),
+            Some(r#"{"complex_id":"2HYY","candidate_poses":[{"pose_rank":1,"label":"bad","centered_coords":null}]}"#),
+        )
+        .await;
+        assert_eq!(st, 422, "invalid candidate_poses null must return 422, got: {}", String::from_utf8_lossy(&body));
+        let parsed: serde_json::Value = serde_json::from_slice(&body).expect("422 json");
+        assert_eq!(parsed["error"]["code"], "INVALID_DOCKING_CONFIG");
+
+        // Helper: encode a tiny synthetic CCP4 map as base64 without external crates
+        fn make_ccp4_bytes(
+            dims: [i32; 3],
+            m_cell: [i32; 3],
+            origin: [f32; 3],
+            cell_len: [f32; 3],
+            vals: &[f32],
+        ) -> Vec<u8> {
+            let [nx, ny, nz] = dims;
+            let [mx, my, mz] = m_cell;
+            let mut hdr = vec![0u8; 1024];
+            let put_i32 = |buf: &mut [u8], word: usize, v: i32| {
+                buf[(word - 1) * 4..word * 4].copy_from_slice(&v.to_le_bytes());
+            };
+            let put_f32 = |buf: &mut [u8], word: usize, v: f32| {
+                buf[(word - 1) * 4..word * 4].copy_from_slice(&v.to_le_bytes());
+            };
+            put_i32(&mut hdr, 1, nx);
+            put_i32(&mut hdr, 2, ny);
+            put_i32(&mut hdr, 3, nz);
+            put_i32(&mut hdr, 4, 2);
+            put_i32(&mut hdr, 8, mx);
+            put_i32(&mut hdr, 9, my);
+            put_i32(&mut hdr, 10, mz);
+            put_f32(&mut hdr, 11, cell_len[0]);
+            put_f32(&mut hdr, 12, cell_len[1]);
+            put_f32(&mut hdr, 13, cell_len[2]);
+            put_f32(&mut hdr, 14, 90.0);
+            put_f32(&mut hdr, 15, 90.0);
+            put_f32(&mut hdr, 16, 90.0);
+            put_i32(&mut hdr, 17, 1);
+            put_i32(&mut hdr, 18, 2);
+            put_i32(&mut hdr, 19, 3);
+            let mut min_v = f32::INFINITY;
+            let mut max_v = f32::NEG_INFINITY;
+            let mut sum = 0.0f64;
+            for &v in vals {
+                min_v = min_v.min(v);
+                max_v = max_v.max(v);
+                sum += f64::from(v);
+            }
+            let mean = (sum / vals.len().max(1) as f64) as f32;
+            let rms = (vals
+                .iter()
+                .map(|&v| {
+                    let d = f64::from(v - mean);
+                    d * d
+                })
+                .sum::<f64>()
+                / vals.len().max(1) as f64)
+                .sqrt() as f32;
+            put_f32(&mut hdr, 20, min_v);
+            put_f32(&mut hdr, 21, max_v);
+            put_f32(&mut hdr, 22, mean);
+            put_f32(&mut hdr, 50, origin[0]);
+            put_f32(&mut hdr, 51, origin[1]);
+            put_f32(&mut hdr, 52, origin[2]);
+            hdr[52 * 4..53 * 4].copy_from_slice(b"MAP ");
+            put_f32(&mut hdr, 55, rms);
+            let mut out = Vec::with_capacity(1024 + vals.len() * 4);
+            out.extend_from_slice(&hdr);
+            for &v in vals {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            out
+        }
+
+        fn b64_encode(bytes: &[u8]) -> String {
+            const TAB: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+            for chunk in bytes.chunks(3) {
+                let b0 = chunk[0] as u32;
+                let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+                let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+                let n = (b0 << 16) | (b1 << 8) | b2;
+                out.push(TAB[((n >> 18) & 63) as usize] as char);
+                out.push(TAB[((n >> 12) & 63) as usize] as char);
+                out.push(if chunk.len() > 1 { TAB[((n >> 6) & 63) as usize] as char } else { '=' });
+                out.push(if chunk.len() > 2 { TAB[(n & 63) as usize] as char } else { '=' });
+            }
+            out
+        }
+
+        // KS-83 / KS-84 over HTTP: flat map & apo complex return null metrics + explicit scoring_status
+        let flat_vals = vec![1.0f32; 8 * 8 * 8];
+        let flat_b64 = b64_encode(&make_ccp4_bytes([8, 8, 8], [8, 8, 8], [0.0, 0.0, 0.0], [8.0, 8.0, 8.0], &flat_vals));
+        let flat_req = serde_json::json!({
+            "complex_id": "2HYY",
+            "source_kind": "local_ccp4",
+            "map_base64": flat_b64,
+            "map_filename": "flat_http.mrc"
+        });
+        let (st, _, body) = raw_http_request(
+            addr,
+            "POST",
+            &dl_path,
+            Some(&origin),
+            Some(&flat_req.to_string()),
+        )
+        .await;
+        assert_eq!(st, 200, "KS-83 flat map HTTP 200 expected: {}", String::from_utf8_lossy(&body));
+        let flat_rep: serde_json::Value = serde_json::from_slice(&body).expect("flat json");
+        assert_eq!(flat_rep["scoring_status"], "unscorable");
+        assert_eq!(flat_rep["verdict"], "unscorable");
+        assert!(flat_rep["ligand_rscc"].is_null());
+        assert!(flat_rep["ligand_rsr"].is_null());
+        assert!(flat_rep["unsupported_atom_count"].is_null());
+
+        // KS-84 over HTTP: Apo receptor with valid varying map -> not_applicable + null metrics (never fake Good / 0.00 / 1.00)
+        let mut vary_vals = vec![0.0f32; 8 * 8 * 8];
+        for z in 0..8 {
+            for y in 0..8 {
+                for x in 0..8 {
+                    let dx = x as f32 - 4.0;
+                    let dy = y as f32 - 4.0;
+                    let dz = z as f32 - 4.0;
+                    vary_vals[z * 64 + y * 8 + x] = (-0.5 * (dx * dx + dy * dy + dz * dz)).exp();
+                }
+            }
+        }
+        let vary_b64 = b64_encode(&make_ccp4_bytes([8, 8, 8], [8, 8, 8], [6.0, 6.0, 6.0], [8.0, 8.0, 8.0], &vary_vals));
+        let apo_req = serde_json::json!({
+            "complex_id": "APO_HTTP_KS78",
+            "source_kind": "local_ccp4",
+            "map_base64": vary_b64,
+            "map_filename": "vary_apo.mrc"
+        });
+        let (st, _, body) = raw_http_request(
+            addr,
+            "POST",
+            &dl_path,
+            Some(&origin),
+            Some(&apo_req.to_string()),
+        )
+        .await;
+        assert_eq!(st, 200, "KS-84 apo HTTP 200 expected: {}", String::from_utf8_lossy(&body));
+        let apo_rep: serde_json::Value = serde_json::from_slice(&body).expect("apo json");
+        assert_eq!(apo_rep["scoring_status"], "not_applicable");
+        assert_eq!(apo_rep["verdict"], "not_applicable");
+        assert!(apo_rep["ligand_rscc"].is_null());
+        assert!(apo_rep["ligand_rsr"].is_null());
+
+        // KS-81 / KS-82 over HTTP: Two valid maps with same filename but different diff payload get distinct map_key;
+        // failed 400 load MUST NOT evict the valid cached entry!
+        let rec_path = format!("/api/analyze/density/contour?token={token}");
+        let pair_a_req = serde_json::json!({
+            "complex_id": "APO_HTTP_KS78",
+            "source_kind": "local_ccp4",
+            "map_base64": vary_b64,
+            "map_filename": "same_name.mrc",
+            "diff_map_base64": vary_b64,
+            "diff_map_filename": "diff_v1.mrc"
+        });
+        let (st_a, _, body_a) = raw_http_request(addr, "POST", &dl_path, Some(&origin), Some(&pair_a_req.to_string())).await;
+        assert_eq!(st_a, 200, "pair_a: {}", String::from_utf8_lossy(&body_a));
+        let rep_a: serde_json::Value = serde_json::from_slice(&body_a).unwrap();
+        let key_a = rep_a["map_key"].as_str().expect("key_a").to_string();
+
+        let single_b_req = serde_json::json!({
+            "complex_id": "APO_HTTP_KS78",
+            "source_kind": "local_ccp4",
+            "map_base64": vary_b64,
+            "map_filename": "same_name.mrc"
+        });
+        let (st_b, _, body_b) = raw_http_request(addr, "POST", &dl_path, Some(&origin), Some(&single_b_req.to_string())).await;
+        assert_eq!(st_b, 200, "single_b: {}", String::from_utf8_lossy(&body_b));
+        let rep_b: serde_json::Value = serde_json::from_slice(&body_b).unwrap();
+        let key_b = rep_b["map_key"].as_str().expect("key_b").to_string();
+        assert_ne!(key_a, key_b, "KS-81: same primary + absent diff MUST get distinct map_key");
+
+        // Trigger rejected loads (404 missing complex, 400 invalid coords, 500 corrupt map) -> MUST NOT evict key_a!
+        let missing_complex_req = serde_json::json!({
+            "complex_id": "NO_SUCH_COMPLEX_KS82",
+            "source_kind": "local_ccp4",
+            "map_base64": vary_b64,
+            "map_filename": "missing_complex.mrc"
+        });
+        let (st_404, _, _) = raw_http_request(addr, "POST", &dl_path, Some(&origin), Some(&missing_complex_req.to_string())).await;
+        assert_eq!(st_404, 404, "KS-82: missing complex must fail with 404");
+
+        let bad_coords_req = serde_json::json!({
+            "complex_id": "APO_HTTP_KS78",
+            "source_kind": "local_ccp4",
+            "map_base64": vary_b64,
+            "map_filename": "bad_coords.mrc",
+            "centered_ligand_coords": []
+        });
+        let (st_400, _, _) = raw_http_request(addr, "POST", &dl_path, Some(&origin), Some(&bad_coords_req.to_string())).await;
+        assert_eq!(st_400, 400, "KS-82: invalid centered_ligand_coords must fail with 400");
+
+        let bad_map_req = serde_json::json!({
+            "complex_id": "APO_HTTP_KS78",
+            "source_kind": "local_ccp4",
+            "map_base64": b64_encode(b"not_a_valid_ccp4_map"),
+            "map_filename": "broken.mrc"
+        });
+        let (st_bad, _, _) = raw_http_request(addr, "POST", &dl_path, Some(&origin), Some(&bad_map_req.to_string())).await;
+        assert!(st_bad >= 400, "KS-82: broken map must fail with 4xx/5xx, got {st_bad}");
+
+        let recontour_a = serde_json::json!({
+            "complex_id": "APO_HTTP_KS78",
+            "map_key": key_a,
+            "sigma_2fofc": 1.3
+        });
+        let (st_rc, _, body_rc) = raw_http_request(addr, "POST", &rec_path, Some(&origin), Some(&recontour_a.to_string())).await;
+        assert_eq!(st_rc, 200, "KS-82: key_a must survive rejected 404/400/500 loads, got: {}", String::from_utf8_lossy(&body_rc));
+
+        daemon.shutdown().await.expect("clean shutdown");
+    }
+
+    #[tokio::test]
+    async fn ks87_ks88_ks89_http_density_lru_rank_validation_and_error_contracts() {
+        let core = StudioCore::new(workspace_fixtures_dir());
+        let complex = core.load_complex("2HYY").expect("load 2HYY");
+        let base_xyz: Vec<f32> = complex
+            .ligand_atoms
+            .iter()
+            .flat_map(|a| [a.x, a.y, a.z])
+            .collect();
+        let shift_xyz = |dx: f32| -> Vec<f32> {
+            base_xyz
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .flat_map(|c| [c[0] + dx, c[1], c[2]])
+                .collect()
+        };
+
+        let make_shifted_mrc = |shift: i32, scale: f32| -> Vec<u8> {
+            let n = 36usize;
+            let mut buf = vec![0u8; 1024];
+            let wi = |b: &mut [u8], w: usize, v: i32| b[w * 4..w * 4 + 4].copy_from_slice(&v.to_le_bytes());
+            let wf = |b: &mut [u8], w: usize, v: f32| b[w * 4..w * 4 + 4].copy_from_slice(&v.to_le_bytes());
+            wi(&mut buf, 0, n as i32);
+            wi(&mut buf, 1, n as i32);
+            wi(&mut buf, 2, n as i32);
+            wi(&mut buf, 3, 2);
+            wi(&mut buf, 4, shift);
+            wi(&mut buf, 7, n as i32);
+            wi(&mut buf, 8, n as i32);
+            wi(&mut buf, 9, n as i32);
+            wf(&mut buf, 10, n as f32);
+            wf(&mut buf, 11, n as f32);
+            wf(&mut buf, 12, n as f32);
+            wf(&mut buf, 13, 90.0);
+            wf(&mut buf, 14, 90.0);
+            wf(&mut buf, 15, 90.0);
+            wi(&mut buf, 16, 1);
+            wi(&mut buf, 17, 2);
+            wi(&mut buf, 18, 3);
+            wf(&mut buf, 19, -3.0 * scale);
+            wf(&mut buf, 20, 3.0 * scale);
+            wf(&mut buf, 21, 0.0);
+            wi(&mut buf, 22, 1);
+            buf[208..216].copy_from_slice(b"MAP DA\0\0");
+            wf(&mut buf, 54, scale);
+            for s in 0..n {
+                for r in 0..n {
+                    for c in 0..n {
+                        let x = (c as i32 + shift).rem_euclid(n as i32) as f64;
+                        let val = scale * ((x - 15.0).cos() + (r as f64 - 14.0).cos() + (s as f64 - 18.0).cos()) as f32;
+                        buf.extend_from_slice(&val.to_le_bytes());
+                    }
+                }
+            }
+            buf
+        };
+
+        let daemon = bind_and_serve_with_assets(core, 0, None)
+            .await
+            .expect("daemon starts");
+        let addr = daemon.addr;
+        let token = daemon.token.clone();
+        let origin = daemon.base_url();
+        let dl_path = format!("/api/analyze/density/load?token={token}");
+        let rc_path = format!("/api/analyze/density/contour?token={token}");
+
+        // KS-87 HTTP: A B C D -> recontour A (1.2σ) -> load E -> B evicted (404), A survives (200)
+        let b64_a = kite_studio_core::encode_base64_standard(&make_shifted_mrc(0, 1.0));
+        let b64_b = kite_studio_core::encode_base64_standard(&make_shifted_mrc(1, 1.1));
+        let b64_c = kite_studio_core::encode_base64_standard(&make_shifted_mrc(2, 1.2));
+        let b64_d = kite_studio_core::encode_base64_standard(&make_shifted_mrc(3, 1.3));
+        let b64_e = kite_studio_core::encode_base64_standard(&make_shifted_mrc(4, 1.4));
+
+        let mut keys = Vec::new();
+        for (name, b64) in [("A.mrc", &b64_a), ("B.mrc", &b64_b), ("C.mrc", &b64_c), ("D.mrc", &b64_d)] {
+            let body_req = serde_json::json!({
+                "complex_id": "2HYY",
+                "source_kind": "local_ccp4",
+                "map_base64": b64,
+                "map_filename": name
+            });
+            let (st, _, resp) = raw_http_request(addr, "POST", &dl_path, Some(&origin), Some(&body_req.to_string())).await;
+            assert_eq!(st, 200, "load {name}: {}", String::from_utf8_lossy(&resp));
+            let val: serde_json::Value = serde_json::from_slice(&resp).unwrap();
+            keys.push(val["map_key"].as_str().unwrap().to_string());
+        }
+        let (key_a, key_b) = (keys[0].clone(), keys[1].clone());
+
+        // Touch A at 1.2σ
+        let (st, _, resp) = raw_http_request(
+            addr,
+            "POST",
+            &rc_path,
+            Some(&origin),
+            Some(&serde_json::json!({"complex_id":"2HYY","map_key":key_a,"sigma_2fofc":1.2}).to_string()),
+        ).await;
+        assert_eq!(st, 200, "recontour A: {}", String::from_utf8_lossy(&resp));
+
+        // Load E
+        let (st, _, resp) = raw_http_request(
+            addr,
+            "POST",
+            &dl_path,
+            Some(&origin),
+            Some(&serde_json::json!({"complex_id":"2HYY","source_kind":"local_ccp4","map_base64":b64_e,"map_filename":"E.mrc"}).to_string()),
+        ).await;
+        assert_eq!(st, 200, "load E: {}", String::from_utf8_lossy(&resp));
+
+        // A must survive (200), B must be evicted (404 DENSITY_MAP_NOT_FOUND, field map_key)
+        let (st_a, _, body_a) = raw_http_request(
+            addr,
+            "POST",
+            &rc_path,
+            Some(&origin),
+            Some(&serde_json::json!({"complex_id":"2HYY","map_key":key_a,"sigma_2fofc":1.9}).to_string()),
+        ).await;
+        assert_eq!(st_a, 200, "KS-87: A must still be cached: {}", String::from_utf8_lossy(&body_a));
+
+        let (st_b, _, body_b) = raw_http_request(
+            addr,
+            "POST",
+            &rc_path,
+            Some(&origin),
+            Some(&serde_json::json!({"complex_id":"2HYY","map_key":key_b,"sigma_2fofc":1.5}).to_string()),
+        ).await;
+        assert_eq!(st_b, 404, "KS-87/KS-89: evicted B must return 404: {}", String::from_utf8_lossy(&body_b));
+        let pb: serde_json::Value = serde_json::from_slice(&body_b).unwrap();
+        assert_eq!(pb["error"]["code"], "DENSITY_MAP_NOT_FOUND");
+        assert_eq!(pb["error"]["field"], "map_key");
+
+        // KS-88 HTTP: [0], [1,1], 13th duplicate -> 400 INVALID_DENSITY_INPUT with exact field
+        let zero_req = serde_json::json!({
+            "complex_id": "2HYY",
+            "map_key": key_a,
+            "sigma_2fofc": 1.0,
+            "candidate_poses": [{"pose_rank": 0, "label": "z", "centered_coords": shift_xyz(0.5)}]
+        });
+        let (st0, _, b0) = raw_http_request(addr, "POST", &rc_path, Some(&origin), Some(&zero_req.to_string())).await;
+        assert_eq!(st0, 400, "KS-88 [0]: {}", String::from_utf8_lossy(&b0));
+        let p0: serde_json::Value = serde_json::from_slice(&b0).unwrap();
+        assert_eq!(p0["error"]["code"], "INVALID_DENSITY_INPUT");
+        assert_eq!(p0["error"]["field"], "candidate_poses[0].pose_rank");
+
+        let dup_req = serde_json::json!({
+            "complex_id": "2HYY",
+            "map_key": key_a,
+            "sigma_2fofc": 1.0,
+            "candidate_poses": [
+                {"pose_rank": 1, "label": "a", "centered_coords": shift_xyz(0.5)},
+                {"pose_rank": 1, "label": "b", "centered_coords": shift_xyz(1.0)}
+            ]
+        });
+        let (st_dup, _, b_dup) = raw_http_request(addr, "POST", &rc_path, Some(&origin), Some(&dup_req.to_string())).await;
+        assert_eq!(st_dup, 400, "KS-88 [1,1]: {}", String::from_utf8_lossy(&b_dup));
+        let p_dup: serde_json::Value = serde_json::from_slice(&b_dup).unwrap();
+        assert_eq!(p_dup["error"]["field"], "candidate_poses[1].pose_rank");
+
+        // KS-89 HTTP: missing map_base64, bad base64 (primary & diff), empty/corrupt/truncated MRC -> 400 INVALID_DENSITY_INPUT
+        let mrc_bytes = make_shifted_mrc(0, 1.0);
+        let trunc_b64 = kite_studio_core::encode_base64_standard(&mrc_bytes[..1100]);
+        let bad_cases = vec![
+            ("missing_map_base64", serde_json::json!({"complex_id":"2HYY","source_kind":"local_ccp4"}), "map_base64"),
+            ("bad_b64", serde_json::json!({"complex_id":"2HYY","source_kind":"local_ccp4","map_base64":"!!!bad!!!"}), "map_base64"),
+            ("bad_diff_b64", serde_json::json!({"complex_id":"2HYY","source_kind":"local_ccp4","map_base64":b64_a,"diff_map_base64":"!!!bad!!!"}), "diff_map_base64"),
+            ("empty_mrc", serde_json::json!({"complex_id":"2HYY","source_kind":"local_ccp4","map_base64":""}), "map_base64"),
+            ("bad_hdr", serde_json::json!({"complex_id":"2HYY","source_kind":"local_ccp4","map_base64":kite_studio_core::encode_base64_standard(b"not_mrc")}), "map_base64"),
+            ("trunc_mrc", serde_json::json!({"complex_id":"2HYY","source_kind":"local_ccp4","map_base64":trunc_b64}), "map_base64"),
+        ];
+        for (name, payload, exp_field) in bad_cases {
+            let (st_e, _, body_e) = raw_http_request(addr, "POST", &dl_path, Some(&origin), Some(&payload.to_string())).await;
+            assert_eq!(st_e, 400, "KS-89 HTTP {name} expected 400, got {st_e}: {}", String::from_utf8_lossy(&body_e));
+            let pe: serde_json::Value = serde_json::from_slice(&body_e).unwrap();
+            assert_eq!(pe["error"]["code"], "INVALID_DENSITY_INPUT", "KS-89 {name}: {pe}");
+            assert_eq!(pe["error"]["field"], exp_field, "KS-89 {name}: {pe}");
+            let msg_lc = pe["error"]["message"].as_str().unwrap_or("").to_ascii_lowercase();
+            assert!(!msg_lc.contains("trajectory") && !msg_lc.contains("measurement"), "KS-89 leak in {name}: {msg_lc}");
+        }
+
+        // Recovery of existing key_a after errors
+        let (st_rec, _, body_rec) = raw_http_request(
+            addr,
+            "POST",
+            &rc_path,
+            Some(&origin),
+            Some(&serde_json::json!({"complex_id":"2HYY","map_key":key_a,"sigma_2fofc":1.0}).to_string()),
+        ).await;
+        assert_eq!(st_rec, 200, "KS-89 recovery: {}", String::from_utf8_lossy(&body_rec));
+        let rec_json: serde_json::Value = serde_json::from_slice(&body_rec).unwrap();
+        let rscc = rec_json["ligand_rscc"].as_f64().expect("numeric rscc");
+        assert!((rscc - 0.155).abs() < 0.005, "expected ~0.155 RSCC on qa14 map, got {rscc}");
+
+        // KS-92 HTTP: explicit ligand_target_mode="none" on crystal-bearing 2HYY MUST NEVER score Crystal STI
+        let (st_np, _, body_np) = raw_http_request(
+            addr,
+            "POST",
+            &rc_path,
+            Some(&origin),
+            Some(
+                &serde_json::json!({
+                    "complex_id": "2HYY",
+                    "map_key": key_a,
+                    "sigma_2fofc": 1.9,
+                    "ligand_target_mode": "none",
+                    "target_label": "No Pose (7ZYS · Failed)"
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(st_np, 200, "KS-92 HTTP map-only recontour: {}", String::from_utf8_lossy(&body_np));
+        let np_json: serde_json::Value = serde_json::from_slice(&body_np).unwrap();
+        assert_eq!(np_json["scoring_status"], "not_applicable");
+        assert_eq!(np_json["scoring_reason"], "no_active_ligand_target");
+        assert!(np_json["ligand_rscc"].is_null());
+        assert!(np_json["ligand_rsr"].is_null());
+        assert_eq!(np_json["total_heavy_atoms"], 0);
+        assert_eq!(np_json["valid_sample_count"], 0);
+        assert_eq!(np_json["atom_supports"].as_array().map(|a| a.len()), Some(0));
+
+        for (ep, payload) in [
+            (format!("/api/analyze/strain?token={token}"), serde_json::json!({"complex_id":"2HYY","ligand_target_mode":"none"})),
+            (format!("/api/analyze/protonation?token={token}"), serde_json::json!({"complex_id":"2HYY","assay_ph":7.4,"ligand_target_mode":"none"})),
+            (format!("/api/analyze/alanine-scan?token={token}"), serde_json::json!({"complex_id":"2HYY","ligand_target_mode":"none"})),
+            (format!("/api/analyze/hydrosite?token={token}"), serde_json::json!({"complex_id":"2HYY","ligand_target_mode":"none"})),
+            (format!("/api/analyze/medchem?token={token}"), serde_json::json!({"complex_id":"2HYY","ligand_target_mode":"none"})),
+            (format!("/api/analyze/pharmacophore/extract?token={token}"), serde_json::json!({"complex_id":"2HYY","ligand_target_mode":"none"})),
+            (format!("/api/interactions?token={token}"), serde_json::json!({"id":"2HYY","ligand_target_mode":"none"})),
+        ] {
+            let (st_blk, _, body_blk) = raw_http_request(addr, "POST", &ep, Some(&origin), Some(&payload.to_string())).await;
+            assert_eq!(st_blk, 422, "KS-92 HTTP {ep} expected 422 NoLigandAtoms, got {st_blk}: {}", String::from_utf8_lossy(&body_blk));
+            let pb: serde_json::Value = serde_json::from_slice(&body_blk).unwrap();
+            assert_eq!(pb["error"]["code"], "NO_LIGAND_ATOMS", "KS-92 HTTP {ep}: {pb}");
+        }
+
+        // Sequence remains open under ligand_target_mode="none" with 0 crystal pocket highlights
+        let (st_sq, _, body_sq) = raw_http_request(
+            addr,
+            "POST",
+            &format!("/api/sequence?token={token}"),
+            Some(&origin),
+            Some(&serde_json::json!({"id":"2HYY","ligand_target_mode":"none"}).to_string()),
+        )
+        .await;
+        assert_eq!(st_sq, 200, "KS-92 HTTP sequence: {}", String::from_utf8_lossy(&body_sq));
+        let sq_json: serde_json::Value = serde_json::from_slice(&body_sq).unwrap();
+        assert_eq!(sq_json["pocket_residue_count"], 0);
 
         daemon.shutdown().await.expect("clean shutdown");
     }

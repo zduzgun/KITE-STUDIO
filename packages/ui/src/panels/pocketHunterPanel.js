@@ -98,6 +98,12 @@ export function renderPocketHunterCardHtml() {
       <div id="pocket-hunter-list">
         <div class="kite-muted" style="font-size:11px">Discover active, allosteric, and buried cryptic cavities directly in pure Rust (geometric 0–1 druggability heuristic, pending CryptoBench/DoGSiteScorer calibration) and send any pocket to Docking GridBox.</div>
       </div>
+      <details id="pocket-hunter-validation-details" class="kite-details" style="margin-top:6px;">
+        <summary>Validation &amp; limits (prior audit)</summary>
+        <div class="kite-muted" style="font-size:10px;line-height:1.4;margin-top:4px;overflow-wrap:anywhere;">
+          Prior independent audit (19.12.2026; benchmark reference, not per-query confidence): Target-chain Top-1 DCA &le; 4 &Aring; was <strong>60/100 (60.0%)</strong> on held-out PoseBusters (95% CI 50–69%; Top-3: 74%) versus <strong>25/30 (83.3%)</strong> on the in-sample calibration set. Expect lower accuracy on held-out targets than calibration; inspect lining residues before setting GridBox. Source: <code>docs/08_SCIENTIFIC_VALIDATION_REPORT.md</code> &amp; Claude held-out audit (<code>heldout_pb100</code>).
+        </div>
+      </details>
     </section>
   `;
 }
@@ -117,6 +123,7 @@ export function createPocketHunterController({
   let busy = false;
   let lastReport = null;
   let visiblePocketId = 'ALL';
+  let panelRev = 0;
 
   function setBadge(text, cls = '') {
     if (!badgeEl) return;
@@ -140,6 +147,13 @@ export function createPocketHunterController({
       return;
     }
     setBadge(`${pockets.length} pockets · ${report.druggable_count} drug.`, report.druggable_count > 0 ? 'ok' : '');
+
+    const reportRev = panelRev;
+    const ctxTag = report._context
+      ? { ...report._context, complexId: report._context.complexId || report.complex_id }
+      : report.complex_id
+        ? { complexId: report.complex_id }
+        : null;
 
     listEl.innerHTML = `
       <div style="font-size:10.5px;color:#475569;margin-bottom:6px">
@@ -185,43 +199,52 @@ export function createPocketHunterController({
 
     listEl.querySelectorAll('.kite-pocket-focus').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (reportRev !== panelRev || lastReport !== report) return;
         const pid = btn.getAttribute('data-pocket-id');
         const p = pockets.find((x) => x.pocket_id === pid);
         if (p) {
           visiblePocketId = pid;
-          onFocusPocket?.(p);
+          onFocusPocket?.(ctxTag ? { ...p, _context: ctxTag } : p);
         }
       });
     });
 
     listEl.querySelectorAll('.kite-pocket-gridbox').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (reportRev !== panelRev || lastReport !== report) return;
         const pid = btn.getAttribute('data-pocket-id');
         const p = pockets.find((x) => x.pocket_id === pid);
-        if (p) onSendPocketToGridBox?.(p);
+        if (p) onSendPocketToGridBox?.(ctxTag ? { ...p, _context: ctxTag } : p);
       });
     });
   }
 
   scanBtn?.addEventListener('click', async () => {
     if (busy) return;
+    const reqRev = ++panelRev;
     busy = true;
     scanBtn.disabled = true;
     setBadge('Scanning...', 'accent');
     try {
       const report = await onDiscoverPockets?.();
+      if (reqRev !== panelRev) return;
       if (report) {
         visiblePocketId = 'ALL';
         renderReport(report);
+      } else {
+        setBadge('Idle');
       }
     } catch (err) {
+      if (reqRev !== panelRev) return;
       setBadge('Error', 'err');
       if (listEl) {
         listEl.innerHTML = `<div style="font-size:11px;color:#b91c1c">${esc(err?.message || String(err))}</div>`;
       }
     } finally {
-      busy = false;
-      scanBtn.disabled = false;
+      if (reqRev === panelRev) {
+        busy = false;
+        scanBtn.disabled = false;
+      }
     }
   });
 
@@ -233,8 +256,12 @@ export function createPocketHunterController({
   return {
     renderReport,
     reset() {
+      panelRev += 1;
+      busy = false;
+      if (scanBtn) scanBtn.disabled = false;
       visiblePocketId = 'NONE';
       renderReport(null);
+      onTogglePocketOverlay?.([]);
     },
     getLastReport: () => lastReport,
     getVisiblePocketId: () => visiblePocketId,

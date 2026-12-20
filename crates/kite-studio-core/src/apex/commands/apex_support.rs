@@ -13,7 +13,7 @@ use kite_proto::{
 use crate::apex::commands::rescore::rescore_docking_job_result_with_cancel;
 use crate::apex::discovery::{resolve_kite_binary, resolve_kite_binary_for_job};
 use crate::apex::external::{
-    clean_display_path, resolve_single_dock_target, run_command_with_timeout,
+    clean_display_path, resolve_single_dock_target, run_command_with_cancel,
 };
 use crate::apex::parse::sdf::parse_sdf_poses;
 use crate::apex::validate_affinity_config;
@@ -25,26 +25,48 @@ use crate::{analyze_interactions_on_parsed, compute_rmsd_ub_and_lb, CoreError, S
 
 /// Runs `kite-apex-plus-aff apex-support` to generate `kite2` RePaint diffusion ligand poses
 /// inside the binding box and optionally scores them immediately with Boltz-2 GPU Affinity.
+#[allow(dead_code)]
 pub(crate) fn run_apex_support_impl(
     core: &StudioCore,
     req: ApexSupportRequest,
 ) -> Result<ApexSupportReport, CoreError> {
-    run_apex_support_with_progress(core, req, |_| {})
+    let session = core.capture_project_session();
+    run_apex_support_with_progress_for_session(core, req, session, |_| {})
 }
 
+#[allow(dead_code)]
 pub(crate) fn run_apex_support_with_progress<F>(
     core: &StudioCore,
     req: ApexSupportRequest,
+    on_progress: F,
+) -> Result<ApexSupportReport, CoreError>
+where
+    F: FnMut(DockingProgressEvent),
+{
+    let session = core.capture_project_session();
+    run_apex_support_with_progress_for_session(core, req, session, on_progress)
+}
+
+pub(crate) fn run_apex_support_with_progress_for_session<F>(
+    core: &StudioCore,
+    req: ApexSupportRequest,
+    session: crate::ProjectSessionToken,
     mut on_progress: F,
 ) -> Result<ApexSupportReport, CoreError>
 where
     F: FnMut(DockingProgressEvent),
 {
+    core.ensure_project_session_current(&session, "run_apex_support")?;
+    let mut emit_progress = |ev: DockingProgressEvent| {
+        if core.is_project_session_current(&session) {
+            on_progress(ev);
+        }
+    };
     if req.rescore_with_affinity {
         validate_affinity_config(&req.affinity)?;
     }
     let t0 = Instant::now();
-    on_progress(DockingProgressEvent {
+    emit_progress(DockingProgressEvent {
         percent: 10,
         stage: "Preparing pocket box & Kekulé ligand".to_string(),
         elapsed_ms: 0,
@@ -120,15 +142,35 @@ where
     }
 
     {
-        let _gpu_permit = acquire_gpu_permit(None, Duration::from_secs(900))?;
-        on_progress(DockingProgressEvent {
+        let _gpu_permit =
+            match acquire_gpu_permit(Some(session.cancel_flag()), Duration::from_secs(900)) {
+                Ok(p) => p,
+                Err(err) => {
+                    core.ensure_project_session_current(&session, "run_apex_support")?;
+                    return Err(err);
+                }
+            };
+        emit_progress(DockingProgressEvent {
             percent: 25,
             stage: "Running kite2 RePaint AtomDiffusion (10 samples · 30 steps)".to_string(),
             elapsed_ms: t0.elapsed().as_millis() as u64,
             detail: None,
         });
-        let out = run_command_with_timeout(&bin.path, &args, req.runtime.as_ref(), 900)?;
+        let out = match run_command_with_cancel(
+            &bin.path,
+            &args,
+            req.runtime.as_ref(),
+            900,
+            Some(session.cancel_flag()),
+        ) {
+            Ok(out) => out,
+            Err(err) => {
+                core.ensure_project_session_current(&session, "run_apex_support")?;
+                return Err(err);
+            }
+        };
         if !out.success {
+            core.ensure_project_session_current(&session, "run_apex_support")?;
             let err_tail = String::from_utf8_lossy(&out.stderr).trim().to_string();
             let out_tail = String::from_utf8_lossy(&out.stdout).trim().to_string();
             return Err(CoreError::ExternalBinaryFailed {
@@ -142,7 +184,7 @@ where
         }
     }
 
-    on_progress(DockingProgressEvent {
+    emit_progress(DockingProgressEvent {
         percent: 68,
         stage: "Parsing stereochemistry & poses".to_string(),
         elapsed_ms: t0.elapsed().as_millis() as u64,
@@ -289,7 +331,8 @@ where
     };
 
     if req.rescore_with_affinity {
-        on_progress(DockingProgressEvent {
+        core.ensure_project_session_current(&session, "run_apex_support")?;
+        emit_progress(DockingProgressEvent {
             percent: 78,
             stage: "Scoring diffusion poses with Boltz-2 GPU Affinity".to_string(),
             elapsed_ms: t0.elapsed().as_millis() as u64,
@@ -303,14 +346,17 @@ where
         if aff_cfg.affinity_seed.is_none() {
             aff_cfg.affinity_seed = Some(seed);
         }
-        rescore_docking_job_result_with_cancel(
+        if let Err(err) = rescore_docking_job_result_with_cancel(
             core,
             &mut dock_result,
             &aff_cfg,
             req.kite_bin_path.as_deref(),
             &req.prep,
-            None,
-        )?;
+            Some(session.cancel_flag()),
+        ) {
+            core.ensure_project_session_current(&session, "run_apex_support")?;
+            return Err(err);
+        }
     }
 
     let exported_pose_count = dock_result.poses.len();
@@ -338,14 +384,14 @@ where
         }),
         ..Default::default()
     };
-    on_progress(DockingProgressEvent {
+    emit_progress(DockingProgressEvent {
         percent: 94,
         stage: "Storing kite2 poses & telemetry".to_string(),
         elapsed_ms: t0.elapsed().as_millis() as u64,
         detail: None,
     });
-    let stored = core.store_docking_run(spec, dock_result);
-    on_progress(DockingProgressEvent {
+    let stored = core.store_docking_run_for_session(&session, spec, dock_result)?;
+    emit_progress(DockingProgressEvent {
         percent: 100,
         stage: "Complete".to_string(),
         elapsed_ms: t0.elapsed().as_millis() as u64,

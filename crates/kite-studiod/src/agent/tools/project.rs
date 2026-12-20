@@ -128,23 +128,28 @@ pub(crate) async fn tool_project_save(
         .or_else(|| title.clone());
     let artifact_dir = broker.artifact_dir();
 
-    let bookmark = broker.ui_relay.current_state().map(|ui| ProjectViewBookmark {
-        active_tab: if ui.active_tab.trim().is_empty() {
-            None
-        } else {
-            Some(ui.active_tab)
-        },
-        active_complex: ui.active_complex,
-        active_run_id: ui.active_run_id,
-        selected_pose_id: ui.selected_pose_id,
-        active_batch_id: None,
-        active_md_session_id: ui.md_session_id,
-        studio_preset: ui.studio_preset,
-        camera: ui.camera,
-        view_optics: ui.view_optics,
-        residue_overrides: ui.residue_overrides,
-        scene_appearance: ui.scene_appearance,
-        residue_label_config: ui.residue_label_config,
+    let bookmark = broker.ui_relay.current_state().map(|ui| {
+        let md_view_active = ui.md_session_id.as_ref().map(|_| ui.active_tab.trim() == "md");
+        ProjectViewBookmark {
+            active_tab: if ui.active_tab.trim().is_empty() {
+                None
+            } else {
+                Some(ui.active_tab)
+            },
+            active_complex: ui.active_complex,
+            active_run_id: ui.active_run_id,
+            selected_pose_id: ui.selected_pose_id,
+            active_batch_id: None,
+            active_md_session_id: ui.md_session_id,
+            md_view_active,
+            active_md_frame_index: ui.md_frame_index,
+            studio_preset: ui.studio_preset,
+            camera: ui.camera,
+            view_optics: ui.view_optics,
+            residue_overrides: ui.residue_overrides,
+            scene_appearance: ui.scene_appearance,
+            residue_label_config: ui.residue_label_config,
+        }
     });
     let req = ProjectSaveRequest {
         title,
@@ -153,6 +158,7 @@ pub(crate) async fn tool_project_save(
         auto_embed_max_bytes: None,
         bookmark,
         campaign: None,
+        grid_boxes: Default::default(),
     };
 
     let core = Arc::clone(&broker.core);
