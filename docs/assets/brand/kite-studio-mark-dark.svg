@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Kite Studio">
+  <title>Kite Studio</title>
+  
+  <path d="M385.51 597.47A106.68 106.68 0 0 0 354.27 672.9A172.61 172.61 0 0 1 181.66 845.51" fill="none" stroke="#9DB2D6" stroke-width="21.8" stroke-linecap="round"/>
+  <circle cx="303.71" cy="794.95" r="46.17" fill="#FF9A6E"/>
+  <circle cx="181.66" cy="845.51" r="28.53" fill="#FFFFFF"/>
+  <path d="M399.42 583.56A21.8 21.8 0 0 1 393.62 563.14L487.19 166.75A21.8 21.8 0 0 1 508.4 149.96L811.22 149.96A21.8 21.8 0 0 1 826.63 156.35L828.05 157.76L400.83 584.98Z" fill="#FFFFFF"/>
+  <path d="M826.63 156.35A21.8 21.8 0 0 1 833.02 171.76L833.02 247.11A92.33 92.33 0 0 0 833.02 431.78L833.02 474.57A21.8 21.8 0 0 1 816.23 495.79L419.84 589.36A21.8 21.8 0 0 1 399.42 583.56Z" fill="#18A595"/>
+  <path d="M849.08 296.78L790.35 339.45L849.08 382.11" fill="none" stroke="#FF9A6E" stroke-width="13.47" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="790.35" cy="339.45" r="21.8" fill="#FF9A6E"/>
+  <circle cx="849.08" cy="296.78" r="21.8" fill="#FF9A6E"/>
+  <circle cx="849.08" cy="382.11" r="21.8" fill="#FF9A6E"/>
+</svg>
