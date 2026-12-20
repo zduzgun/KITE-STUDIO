@@ -105,7 +105,7 @@ pub(crate) fn https_get_bytes_allowlisted(
                 "--show-error",
                 "--fail",
                 "--user-agent",
-                "KITE-Studio/0.3.1 (Scientific Molecular Workbench)",
+                concat!("KITE-Studio/", env!("CARGO_PKG_VERSION"), " (Scientific Molecular Workbench)"),
                 url,
             ])
             .output()

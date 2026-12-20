@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-20
+
+### Hardening & Scientific Integrity Release (22-Round Independent Desktop Audit)
+Following 22 consecutive rounds of independent end-to-end Windows desktop beta testing (`KS-01..KS-99`) and an independent held-out scientific audit (`PoseBusters N=100`, `Platinum N=402`), `v0.3.2` delivers comprehensive cross-tab state isolation, strict experimental-data validation, deterministic docking/seed parity, and UI/viewport polish across the full Rust + Tauri + Mol\* + WebGPU stack.
+
+### Added
+- **ChimeraX-Style 3D Selection & Box Lasso (`packages/viewer-molstar`, `apps/shell-tauri`):** Double-click to focus residues/ligands, `Ctrl+Click` / `Shift+Click` multi-selection across both residues and ligands/cofactors/metals, click-on-empty-canvas retention, and `Shift+Drag` marquee box selection.
+- **Unified Metal Ion Registry & Unsupported-Metal Warnings (`crates/kite-studio-core`, `crates/kite-md`):** Harmonized metal coordination perception across all modules (`ZN`, `MG`, `FE`, `CU`, `CA`, `MN`, `CO`, `NI`, `CD`), preserved element-stripped `FE2`/`CU1` ions through 3D topology, and surfaced explicit warnings for unparameterized ions.
+- **Strict Experimental Bioactivity & Assay Validation (`Tab 5 Affinity`):** Unified CSV/TSV/SDF parser enforcing physical unit/scale compatibility (`Ki`, `Kd`, `IC50`, `EC50`, `GI50`, `pK`, `pChEMBL`, `kcal/mol`), per-measurement unit isolation without cross-leakage, censored qualifier handling (`<`, `>`, `<=`, `>=`, `~`), duplicate/ambiguous row rejection, and synchronized preview-vs-calculation tables.
+- **Context-Revision Guards & Safe Transactional `.kiteproj` Restore:** Every asynchronous action (Docking, Rescore, Pocket Hunter, HydroSite, Density Studio, Superpose, MD Analysis, Studio Render) binds to active project/receptor/ligand/request revisions so late or cancelled responses never overwrite another target, GridBox, or export.
+- **CI-Portable Regression Suites:** Expanded permanent Rust and JavaScript regression suites (`md_export_integrity.rs` using self-contained synthetic 2HYY `.gro + .xtc`, `affinity_benchmark_audit.rs`, `hydrosite_audit.rs`, `density_studio_audit.rs`, `project_archive_integration.rs`, and `round18-tur17-fixes.test.mjs`).
+
+### Changed
+- **Independent Held-Out Scientific Honesty Addendum (`docs/08_SCIENTIFIC_VALIDATION_REPORT.md`, `packages/ui`):** Separated in-sample calibration from held-out benchmarks (`PoseBusters N=100`, `Platinum N=402`), clarified `Trust Shield` MMFF-inspired heuristic scaling, `Mutation Lab` triage/ranking scope, `HydroSite` random-null comparisons, `PLIP` H-bond/salt-bridge criteria, and heavy-atom mass-weighted `Rg` atom selection (`N, CA, C, O, OXT`).
+- **Dynamic User-Agent Versioning (`crates/kite-studio-core/src/online_hub.rs`):** Derived Online DB HTTP `User-Agent` directly from `CARGO_PKG_VERSION`.
+
+### Fixed
+- **Docking, Cofactors, Stereochemistry & Seed Parity (`KS-01..KS-05`, `KS-90..KS-91`):** Resolved Rescore UI lockups, `Save .kiteproj` errors, `Hop`/`Cruise`/`Soar`/`Apex` profile alignment, requested vs. effective seed & CPU/GPU `RunManifest` accuracy, cofactor preservation (`Retain All` / `Pocket` vs. `Strip All`), 3D coordinate & stereochemistry retention on ligand preparation and Online DB fetch, stale stereo-confirmation invalidation, and clean failure isolation in multi-ligand batch tables.
+- **Density Studio & HydroSite Integrity (`KS-62..KS-89`):** Fixed true LRU eviction & UI contour sync, candidate `pose_rank` validation (`pose_rank=0` reserved for primary target), structured 4xx/not-found map error mapping, symmetric HydroSite grids invariant to coordinate translation, strict MD frame-cap enforcement, and rejection of invalid ligand/MD parameters.
+- **MD Analysis & Studio Render Reliability (`KS-06..KS-08`, `KS-25..KS-39`, `KS-43`, `KS-99`):** Separated unanalyzed vs. empty MD states, fixed reference-frame RMSD & stride consistency, eliminated synthetic zero measurements in MD movies, prevented MD viewing from mutating docking campaigns, rejected stale/uncomputed MD exports (`report_revision`), hardened WebGPU device-loss recovery, cleaned up temporary test directories (`C-07`), and fixed 1280px topbar overflow (`KS-99`).
+
 ## [0.3.1] - 2026-12-17
 
 ### Scientific Validation & Calibration (5-Stage Cross-Validation Parity)

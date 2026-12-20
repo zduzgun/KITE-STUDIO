@@ -1,7 +1,7 @@
-# KITE Studio v0.3.1 — Comprehensive Scientific Validation & Parity Report
+# KITE Studio v0.3.2 — Comprehensive Scientific Validation & Parity Report
 
-- **Date:** 2026-12-17 *(Independent Held-Out Audit & Honesty Addendum: 2026-12-19)*
-- **Software Version:** KITE Studio `v0.3.1` (Zero-GPL Pure-Rust Scientific Core: `crates/kite-studio-core`, `crates/kite-md`, `crates/kite-proto`; base commit `14869e6`, post-Tur 15 hardening build — exact release binary SHA-256 recorded in `docs/AGY_BETA_TUR15_FIX_AND_ACCEPTANCE_REPORT.md` & `docs/CODEX_BETA_TUR16_HANDOFF.md`)
+- **Date:** 2026-12-17 *(Independent Held-Out Audit & Honesty Addendum: 2026-12-19; v0.3.2 Hardening Release: 2026-12-20)*
+- **Software Version:** KITE Studio `v0.3.2` (Zero-GPL Pure-Rust Scientific Core: `crates/kite-studio-core`, `crates/kite-md`, `crates/kite-proto`; verified release commit lineage starting from `3d3f00c` following 22-round independent desktop beta hardening)
 - **Validation Scope:** 5 quantitative in-sample calibration/parity stages (`N = 30` X-ray complexes + `60` FDA drugs + `3 × 1001` MD trajectories) PLUS independent held-out evaluation on **PoseBusters (`N = 100`)** and **Platinum (`N = 402` binding-site mutations)** (audited 2026-12-19 by Claude Sonnet 5.5). In-sample calibration metrics and held-out generalization metrics are reported separately below.
 - **Governance & Licensing:** 100% Apache-2.0 / MIT / BSD / ISC dependency tree (`0` GPL/LGPL/AGPL across Cargo and npm). Every validated subsystem is guarded by permanent offline Rust integration parity suites running on every GitHub Actions CI push (Linux & Windows).
 
