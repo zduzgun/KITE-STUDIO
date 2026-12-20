@@ -3029,6 +3029,64 @@ export function createWorkbenchUI({
                     </table>
                   </div>
                 </details>
+                <details class="kite-welcome-validation kite-welcome-citations" id="kite-welcome-citations">
+                  <summary>Citation Guide - Which Papers to Cite for Each Module &amp; Engine</summary>
+                  <div class="kite-welcome-cite-bar">
+                    <span>When publishing work produced with KITE Studio, please cite KITE Studio together with each upstream engine, method, or database used in your workflow:</span>
+                    <div class="kite-welcome-links">
+                      <button type="button" class="kite-welcome-link-btn" id="btn-welcome-copy-bibtex" title="Copy KITE Studio BibTeX entry to clipboard">Copy BibTeX</button>
+                      <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/blob/main/CITATION.cff" title="Open full CITATION.cff metadata on GitHub">CITATION.cff</button>
+                    </div>
+                  </div>
+                  <div class="kite-welcome-val-wrap">
+                    <table class="kite-welcome-val-table">
+                      <thead>
+                        <tr>
+                          <th>If You Use</th>
+                          <th>Please Cite</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td><strong>KITE Studio (All Workflows)</strong></td>
+                          <td>Düzgün, Z. <em>KITE Studio</em> (2026), Apache-2.0 (<code>github.com/zduzgun/KITE-STUDIO</code>)</td>
+                        </tr>
+                        <tr>
+                          <td><strong>Built-In Docking (Vina / Vinardo)</strong></td>
+                          <td>AutoDock Vina: Eberhardt <em>et al.</em> (<em>JCIM</em> 2021); Trott &amp; Olson (<em>J. Comput. Chem.</em> 2010); Vinardo: Quiroga &amp; Villarreal (<em>PLoS ONE</em> 2016)</td>
+                        </tr>
+                        <tr>
+                          <td><strong>External KITE Apex (QVina2 / GNINA / Boltz-2)</strong></td>
+                          <td>QuickVina 2: Alhossary <em>et al.</em> (<em>Bioinformatics</em> 2015); GNINA: McNutt <em>et al.</em> (<em>J. Cheminform.</em> 2021); Boltz-2: Passaro <em>et al.</em> (<em>bioRxiv</em> 2025)</td>
+                        </tr>
+                        <tr>
+                          <td><strong>3D Viewer (Mol*)</strong></td>
+                          <td>Sehnal <em>et al.</em> (<em>Nucleic Acids Res.</em> 2021, W431-W437)</td>
+                        </tr>
+                        <tr>
+                          <td><strong>Surface &amp; SASA (EDT / 192-pt)</strong></td>
+                          <td>Shrake &amp; Rupley (<em>J. Mol. Biol.</em> 1973); Xu &amp; Zhang (<em>PLoS ONE</em> 2009, EDTSurf); Bondi (1964) / Mantina <em>et al.</em> (2009)</td>
+                        </tr>
+                        <tr>
+                          <td><strong>Superpose &amp; Sequence</strong></td>
+                          <td>Kabsch (1976); Horn (1987); Needleman &amp; Wunsch (1970); Henikoff &amp; Henikoff (1992, BLOSUM62)</td>
+                        </tr>
+                        <tr>
+                          <td><strong>MedChem &amp; Density Studio</strong></td>
+                          <td>Wildman &amp; Crippen (1999, cLogP); Ertl <em>et al.</em> (2000, TPSA); Cromer &amp; Mann (1968, scattering form factors)</td>
+                        </tr>
+                        <tr>
+                          <td><strong>MD Analysis (DSSP / Clustering)</strong></td>
+                          <td>Kabsch &amp; Sander (<em>Biopolymers</em> 1983, DSSP); Daura <em>et al.</em> (<em>Angew. Chem. Int. Ed.</em> 1999, GROMOS); plus GROMACS if analyzing <code>.gro</code>/<code>.xtc</code></td>
+                        </tr>
+                        <tr>
+                          <td><strong>Studio Render &amp; Online DBs</strong></td>
+                          <td>Intel OIDN &amp; Three.js (<code>three-gpu-pathtracer</code>); Blender Foundation (if external Cycles); plus source RCSB PDB / wwPDB, PDBe, AlphaFold DB, PubChem, or ChEMBL records</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
                 <div class="kite-welcome-contributors" id="kite-welcome-contributors">
                   <div><strong>Lead Author:</strong> Zekeriya Düzgün (Giresun University)</div>
                   <div><strong>Contributors:</strong> Open to community contributors - merged contributors are listed here and credited in future publications (Acknowledgments or co-authorship based on contribution scope).</div>
@@ -9305,6 +9363,32 @@ export function createWorkbenchUI({
         globalThis.open?.(url, '_blank', 'noopener,noreferrer');
       }
     });
+  });
+  const btnWelcomeCopyBibtex = mount.querySelector('#btn-welcome-copy-bibtex');
+  btnWelcomeCopyBibtex?.addEventListener('click', () => {
+    const bibtex = [
+      '@software{kite_studio_2026,',
+      '  title   = {KITE Studio: Open-Source Molecular Docking, Boltz-2 GPU Affinity, 2D/3D Structural Analysis, MD Trajectory, and WebGPU/Cycles Rendering Workbench},',
+      '  author  = {Düzgün, Zekeriya},',
+      '  year    = {2026},',
+      '  license = {Apache-2.0},',
+      '  url     = {https://github.com/zduzgun/KITE-STUDIO}',
+      '}',
+    ].join('\n');
+    const flashCopied = () => {
+      const prev = btnWelcomeCopyBibtex.textContent;
+      btnWelcomeCopyBibtex.textContent = 'Copied!';
+      setTimeout(() => {
+        if (btnWelcomeCopyBibtex.textContent === 'Copied!') {
+          btnWelcomeCopyBibtex.textContent = prev || 'Copy BibTeX';
+        }
+      }, 1600);
+    };
+    if (globalThis.navigator?.clipboard?.writeText) {
+      Promise.resolve(globalThis.navigator.clipboard.writeText(bibtex)).then(flashCopied).catch(() => {});
+    } else {
+      flashCopied();
+    }
   });
   welcomeSwitcherEl?.querySelectorAll('[data-welcome-scene]').forEach((btn) => {
     btn.addEventListener('click', () => {

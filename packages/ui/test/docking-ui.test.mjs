@@ -5386,8 +5386,16 @@ test('Welcome overlay renders scientific docking pocket scene, empty complex pla
   assert.ok(validationBox.textContent.includes('Discovery (Beta)'));
   const contributorsBar = mount.querySelector('#kite-welcome-contributors');
   assert.ok(contributorsBar && contributorsBar.textContent.includes('Zekeriya Düzgün'));
+  const citationBox = mount.querySelector('#kite-welcome-citations');
+  assert.ok(citationBox, 'welcome overlay should render collapsible module citation guide');
+  assert.ok(citationBox.textContent.includes('Eberhardt'));
+  assert.ok(citationBox.textContent.includes('Alhossary'));
+  assert.ok(citationBox.textContent.includes('McNutt'));
+  assert.ok(citationBox.textContent.includes('Passaro'));
+  assert.ok(citationBox.textContent.includes('Sehnal'));
+  assert.ok(mount.querySelector('#btn-welcome-copy-bibtex'));
   const externalBtns = mount.querySelectorAll('[data-welcome-external-url]');
-  assert.equal(externalBtns.length, 3);
+  assert.equal(externalBtns.length, 4);
   externalBtns[0].click();
   assert.equal(openedUrls.length, 1);
   assert.equal(openedUrls[0], 'https://github.com/zduzgun/KITE-STUDIO/issues');

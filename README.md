@@ -429,6 +429,8 @@ If you use KITE Studio in academic work, please cite [`CITATION.cff`](CITATION.c
 
 - **AutoDock Vina & Vinardo:** Eberhardt, J. *et al.* *J. Chem. Inf. Model.* **61**(8), 3891–3898 (2021); Trott, O. & Olson, A. J. *J. Comput. Chem.* **31**(2), 455–461 (2010); Quiroga, R. & Villarreal, M. A. *PLoS ONE* **11**(5), e0155183 (2016).
 - **QuickVina 2 (`QVina2`, KITE Apex ensemble):** Alhossary, A., Handoko, S. D., Mu, Y. & Kwoh, C.-K. *Bioinformatics* **31**(13), 2214–2216 (2015), [`doi:10.1093/bioinformatics/btv082`](https://doi.org/10.1093/bioinformatics/btv082).
+- **GNINA (CNN scoring & docking, optional KITE Apex):** McNutt, A. T. *et al.* *J. Cheminform.* **13**, 43 (2021), [`doi:10.1186/s13321-021-00522-2`](https://doi.org/10.1186/s13321-021-00522-2).
+- **Boltz-2 (GPU affinity, optional KITE Apex+):** Passaro, S. *et al.* *bioRxiv* (2025), [`doi:10.1101/2025.06.14.659707`](https://doi.org/10.1101/2025.06.14.659707).
 - **Mol\* Viewer:** Sehnal, D. *et al.* *Nucleic Acids Res.* **49**(W1), W431–W437 (2021).
 - **SASA & vdW Radii:** Shrake, A. & Rupley, J. A. *J. Mol. Biol.* **79**(2), 351–371 (1973); Bondi, A. *J. Phys. Chem.* **68**, 441–451 (1964); Mantina, M. *et al.* *J. Phys. Chem. A* **113**, 5806–5812 (2009).
 - **Rigid-Body Superposition & BLOSUM62:** Kabsch, W. *Acta Crystallogr. A* **32**, 922–923 (1976); Horn, B. K. P. *J. Opt. Soc. Am. A* **4**(4), 629–642 (1987); Needleman, S. B. & Wunsch, C. D. *J. Mol. Biol.* **48**, 443–453 (1970); Henikoff, S. & Henikoff, J. G. *PNAS* **89**, 10915–10919 (1992).

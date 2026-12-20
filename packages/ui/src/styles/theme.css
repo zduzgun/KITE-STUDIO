@@ -4589,6 +4589,22 @@ body.kite-resizing-inspector * {
   padding: 6px 10px;
 }
 
+.kite-welcome-validation + .kite-welcome-validation {
+  margin-top: 7px;
+}
+
+.kite-welcome-cite-bar {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #475569;
+}
+
 .kite-welcome-validation summary {
   cursor: pointer;
   font-size: 11.5px;
