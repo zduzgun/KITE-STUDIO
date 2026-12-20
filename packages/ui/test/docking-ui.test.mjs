@@ -5376,7 +5376,8 @@ test('Welcome overlay renders scientific docking pocket scene, empty complex pla
   assert.ok(communityCard, 'welcome overlay should render community welcome note & validation card');
   assert.ok(communityCard.textContent.includes('Thank you for using KITE Studio'));
   assert.ok(communityCard.textContent.includes('under active development'));
-  assert.ok(communityCard.textContent.includes('Contributor'));
+  assert.ok(communityCard.textContent.includes('Acknowledgments'));
+  assert.ok(communityCard.textContent.includes('co-authors'));
   const validationBox = mount.querySelector('#kite-welcome-validation');
   assert.ok(validationBox, 'welcome overlay should render collapsible module validation summary');
   assert.ok(validationBox.textContent.includes('MedChem 2D/3D'));
