@@ -727,6 +727,7 @@ export function createWorkbenchUI({
   onToggleAiBridge,
   onSaveProject,
   onOpenProject,
+  onOpenExternalUrl,
   onRequestProjectAudit,
   onToggleCopilot,
   onSaveCopilotConfig,
@@ -2942,32 +2943,97 @@ export function createWorkbenchUI({
           <div class="kite-viewport-pane" id="pane-md"></div>
 
           <div class="kite-welcome-overlay is-paused" id="kite-welcome-overlay" style="display:none">
-            <div class="kite-welcome-art" id="kite-welcome-art">${initialWelcomeScene.svg}</div>
-            ${
-              WELCOME_SCENES.length > 1
-                ? `<div class="kite-welcome-switcher" id="kite-welcome-switcher" role="radiogroup" aria-label="Welcome animation scene">
-              ${WELCOME_SCENES.map(
-                (s) =>
-                  `<button type="button" role="radio" class="kite-welcome-scene-btn${s.id === initialWelcomeScene.id ? ' active' : ''}" data-welcome-scene="${s.id}" aria-checked="${s.id === initialWelcomeScene.id ? 'true' : 'false'}" title="${escapeHtml(s.caption)}"><span class="kite-welcome-scene-dot"></span><span>${escapeHtml(s.model)}</span><span class="kite-welcome-scene-tag">${escapeHtml(s.title)}</span></button>`
-              ).join('')}
-            </div>
-            <p class="kite-welcome-scene-caption" id="kite-welcome-scene-caption">${escapeHtml(initialWelcomeScene.caption)}</p>`
-                : ''
-            }
-            <h2 class="kite-welcome-title">KITE Studio</h2>
-            <p class="kite-welcome-sub">
-              Drop a structure (<code>.pdb</code> / <code>.cif</code>), ligand library (<code>.sdf</code> / <code>.mol2</code>), or project (<code>.kiteproj</code>) here — or open a file to begin.
-            </p>
-            <div class="kite-welcome-actions">
-              <button id="btn-welcome-open-receptor" class="kite-btn primary" type="button">Open Structure (.pdb / .cif)</button>
-              <button id="btn-welcome-open-project" class="kite-btn"${desktopOnly} type="button">Open Project (.kiteproj)</button>
-              <button id="btn-welcome-add-ligands" class="kite-btn" type="button">Add Ligands (.sdf / .mol2)</button>
-            </div>
-            <div class="kite-welcome-samples">
-              <span>Quick Examples:</span>
-              <button type="button" class="kite-chip sm" data-welcome-sample="2HYY">ABL1 Kinase + Imatinib (2HYY)</button>
-              <button type="button" class="kite-chip sm" data-welcome-sample="3HTB">T4 Lysozyme (3HTB)</button>
-              <button type="button" class="kite-chip sm" data-welcome-sample="4DFR">DHFR + Methotrexate (4DFR)</button>
+            <div class="kite-welcome-inner">
+              <div class="kite-welcome-art" id="kite-welcome-art">${initialWelcomeScene.svg}</div>
+              ${
+                WELCOME_SCENES.length > 1
+                  ? `<div class="kite-welcome-switcher" id="kite-welcome-switcher" role="radiogroup" aria-label="Welcome animation scene">
+                ${WELCOME_SCENES.map(
+                  (s) =>
+                    `<button type="button" role="radio" class="kite-welcome-scene-btn${s.id === initialWelcomeScene.id ? ' active' : ''}" data-welcome-scene="${s.id}" aria-checked="${s.id === initialWelcomeScene.id ? 'true' : 'false'}" title="${escapeHtml(s.caption)}"><span class="kite-welcome-scene-dot"></span><span>${escapeHtml(s.model)}</span><span class="kite-welcome-scene-tag">${escapeHtml(s.title)}</span></button>`
+                ).join('')}
+              </div>
+              <p class="kite-welcome-scene-caption" id="kite-welcome-scene-caption">${escapeHtml(initialWelcomeScene.caption)}</p>`
+                  : ''
+              }
+              <h2 class="kite-welcome-title">KITE Studio</h2>
+              <p class="kite-welcome-sub">
+                Drop a structure (<code>.pdb</code> / <code>.cif</code>), ligand library (<code>.sdf</code> / <code>.mol2</code>), or project (<code>.kiteproj</code>) here — or open a file to begin.
+              </p>
+              <div class="kite-welcome-actions">
+                <button id="btn-welcome-open-receptor" class="kite-btn primary" type="button">Open Structure (.pdb / .cif)</button>
+                <button id="btn-welcome-open-project" class="kite-btn"${desktopOnly} type="button">Open Project (.kiteproj)</button>
+                <button id="btn-welcome-add-ligands" class="kite-btn" type="button">Add Ligands (.sdf / .mol2)</button>
+              </div>
+              <div class="kite-welcome-samples">
+                <span>Quick Examples:</span>
+                <button type="button" class="kite-chip sm" data-welcome-sample="2HYY">ABL1 Kinase + Imatinib (2HYY)</button>
+                <button type="button" class="kite-chip sm" data-welcome-sample="3HTB">T4 Lysozyme (3HTB)</button>
+                <button type="button" class="kite-chip sm" data-welcome-sample="4DFR">DHFR + Methotrexate (4DFR)</button>
+              </div>
+              <section class="kite-welcome-community" id="kite-welcome-community" aria-label="Welcome note, scientific validation, and contributors">
+                <div class="kite-welcome-community-head">
+                  <span class="kite-welcome-badge">Active Development · Apache-2.0 · Zero-GPL</span>
+                  <div class="kite-welcome-links">
+                    <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/issues" title="Share feedback, ideas, or bug reports on GitHub Issues">Feedback &amp; Issues</button>
+                    <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/blob/main/docs/08_SCIENTIFIC_VALIDATION_REPORT.md" title="Read the full 5-stage scientific validation &amp; held-out parity report">Full Validation Report</button>
+                    <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/blob/main/CONTRIBUTING.md" title="Contribution guidelines, CLA, and DCO sign-off">Contribute</button>
+                  </div>
+                </div>
+                <p class="kite-welcome-letter">
+                  <strong>Thank you for using KITE Studio.</strong> This workbench is under active development, and module-level scientific validation benchmarks are summarized below. Please feel free to share ideas, bug reports, or critical feedback — every perspective helps make the platform stronger. Anyone who contributes to development, benchmarking, or scientific validation will be credited as a <strong>Contributor</strong> on this welcome screen and acknowledged in future publications.
+                </p>
+                <details class="kite-welcome-validation" id="kite-welcome-validation">
+                  <summary>Module Scientific Validation Summary (5 Stages · In-Sample &amp; Held-Out Parity)</summary>
+                  <div class="kite-welcome-val-wrap">
+                    <table class="kite-welcome-val-table">
+                      <thead>
+                        <tr>
+                          <th>Module</th>
+                          <th>Reference Standard</th>
+                          <th>Verified Benchmark Parity</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td><strong>MedChem 2D/3D</strong></td>
+                          <td>RDKit 2026.09.3 (60 FDA drugs)</td>
+                          <td>60/60 formula &amp; rings · cLogP MAE 0.0000 (r = 1.000) · TPSA MAE 0.0000 Å²</td>
+                        </tr>
+                        <tr>
+                          <td><strong>Density Studio</strong></td>
+                          <td>wwPDB XML &amp; PDBe maps (24 X-ray)</td>
+                          <td>RSCC Med |Δ| = 0.0145 (r = 0.862) · RSR Med |Δ| = 0.0370 · 30/30 decoy flip</td>
+                        </tr>
+                        <tr>
+                          <td><strong>Surface SASA</strong></td>
+                          <td>C++ FreeSASA (30 complexes)</td>
+                          <td>Total SASA Med 0.11% (r = 0.999999) · Buried ΔSASA 1.14%</td>
+                        </tr>
+                        <tr>
+                          <td><strong>Contacts (IFP)</strong></td>
+                          <td>PLIP 3.0.2 (30 + PB100 held-out)</td>
+                          <td>Hydrophobic F1 0.903 · π-Stack F1 0.897 · H-Bond F1 0.800 · 9-metal unified set</td>
+                        </tr>
+                        <tr>
+                          <td><strong>MD &amp; Superpose</strong></td>
+                          <td>MDTraj 1.11.2 &amp; Biopython 1.89</td>
+                          <td>RMSD/RMSF/PCA r = 1.000 · DSSP Q3 = 99.20% · Superpose <span class="kite-welcome-nowrap">Max |ΔRMSD| &lt; 10⁻⁶ Å</span></td>
+                        </tr>
+                        <tr>
+                          <td><strong>Discovery (Beta)</strong></td>
+                          <td>Held-out PB100 (100) &amp; Platinum (402)</td>
+                          <td>Pocket Hunter Top-1 60% / Top-3 74% · HydroSite ≤1.5 Å 73.3% vs 51.2% null · Trust Shield clash 100/100 · Mutation Lab triage/ranking only</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+                <div class="kite-welcome-contributors" id="kite-welcome-contributors">
+                  <div><strong>Lead Author:</strong> Zekeriya Düzgün (Giresun University)</div>
+                  <div><strong>Contributors:</strong> Open to community contributors — merged code, validation &amp; benchmark contributors are listed here and in upcoming publications.</div>
+                </div>
+              </section>
             </div>
           </div>
 
@@ -9227,6 +9293,17 @@ export function createWorkbenchUI({
     btn.addEventListener('click', () => {
       const sampleId = btn.dataset.welcomeSample;
       if (sampleId) onComplexChange?.(sampleId);
+    });
+  });
+  mount.querySelectorAll('[data-welcome-external-url]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const url = btn.getAttribute?.('data-welcome-external-url') || btn.dataset?.welcomeExternalUrl;
+      if (!url) return;
+      if (typeof onOpenExternalUrl === 'function') {
+        Promise.resolve(onOpenExternalUrl(url)).catch(() => {});
+      } else {
+        globalThis.open?.(url, '_blank', 'noopener,noreferrer');
+      }
     });
   });
   welcomeSwitcherEl?.querySelectorAll('[data-welcome-scene]').forEach((btn) => {

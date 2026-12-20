@@ -4342,12 +4342,21 @@ body.kite-resizing-inspector * {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 22px 28px;
+  padding: 20px 26px 24px;
+  overflow-y: auto;
   background: linear-gradient(180deg, #ffffff 0%, #f8fafc 64%, #f3f6fb 100%);
   text-align: center;
   user-select: none;
+}
+
+.kite-welcome-inner {
+  margin: auto;
+  width: 100%;
+  max-width: 660px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
 }
 
 .kite-welcome-overlay[hidden] {
@@ -4501,6 +4510,168 @@ body.kite-resizing-inspector * {
   gap: 6px;
   font-size: 12px;
   color: var(--kite-muted);
+}
+
+.kite-welcome-community {
+  width: 100%;
+  max-width: 620px;
+  margin-top: 6px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid #d6dde8;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+  text-align: left;
+  user-select: text;
+}
+
+.kite-welcome-community-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.kite-welcome-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #edf4ff;
+  border: 1px solid #c9ddf8;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #0b63ce;
+}
+
+.kite-welcome-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kite-welcome-link-btn {
+  border: 1px solid #d6dde8;
+  background: #f8fafd;
+  color: #16325f;
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.kite-welcome-link-btn:hover {
+  border-color: #0b63ce;
+  color: #0b63ce;
+  background: #eef6ff;
+}
+
+.kite-welcome-letter {
+  margin: 0 0 9px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #334155;
+}
+
+.kite-welcome-letter strong {
+  color: #16202e;
+}
+
+.kite-welcome-validation {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafd;
+  padding: 6px 10px;
+}
+
+.kite-welcome-validation summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #16325f;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kite-welcome-validation summary::-webkit-details-marker {
+  display: none;
+}
+
+.kite-welcome-validation summary::after {
+  content: 'Show';
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #0b63ce;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #e8f2ff;
+}
+
+.kite-welcome-validation[open] summary::after {
+  content: 'Hide';
+}
+
+.kite-welcome-val-wrap {
+  margin-top: 8px;
+  overflow-x: auto;
+}
+
+.kite-welcome-val-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #334155;
+}
+
+.kite-welcome-val-table th,
+.kite-welcome-val-table td {
+  padding: 5px 7px;
+  border-top: 1px solid #e2e8f0;
+  vertical-align: top;
+}
+
+.kite-welcome-val-table thead th {
+  border-top: 0;
+  padding-top: 2px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+}
+
+.kite-welcome-val-table td strong {
+  color: #16202e;
+  white-space: nowrap;
+}
+
+.kite-welcome-contributors {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid #e9eef5;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #526277;
+}
+
+.kite-welcome-contributors strong {
+  color: #16325f;
+}
+
+.kite-welcome-nowrap {
+  white-space: nowrap;
 }
 
 /* Chimera-style View, Slice & Depth Fog + Floating Side View Mini-HUD */

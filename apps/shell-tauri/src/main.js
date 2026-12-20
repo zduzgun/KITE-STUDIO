@@ -1046,6 +1046,7 @@ async function bootstrap() {
     },
     onSaveProject: (opts) => saveProject(opts),
     onOpenProject: (file) => openProject(file),
+    onOpenExternalUrl: (url) => bridge.openExternalUrl(url),
     onRequestProjectAudit: () => refreshProjectAudit(),
     onRunBench: () => runIpcBench(),
     onExportPng: async () => {

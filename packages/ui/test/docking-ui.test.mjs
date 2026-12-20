@@ -5293,6 +5293,7 @@ test('Welcome overlay renders scientific docking pocket scene, empty complex pla
   const mount = new MockElement('div');
   const changed = [];
   const openedProjects = [];
+  const openedUrls = [];
   const ui = createWorkbenchUI({
     mount,
     complexes: [
@@ -5307,6 +5308,7 @@ test('Welcome overlay renders scientific docking pocket scene, empty complex pla
     transportKind: 'tauri-ipc',
     onComplexChange: (id) => changed.push(id),
     onOpenProject: () => openedProjects.push(true),
+    onOpenExternalUrl: (url) => openedUrls.push(url),
   });
 
   const overlay = mount.querySelector('#kite-welcome-overlay');
@@ -5341,11 +5343,17 @@ test('Welcome overlay renders scientific docking pocket scene, empty complex pla
       'Met318',
       'Thr315',
       'Asp381',
+      'Imatinib (STI)',
+      'Dasatinib (1N1)',
+      'Methotrexate (MTX)',
+      'Erlotinib (AQ4)',
       'agx-s1-line',
       'agx-s2-bridle',
       'agx-s3-cnn',
       'agx-s4-stem',
       'agx-s5-tail',
+      'agx-gate-2',
+      'agx-cnn-leader',
     ]) {
       assert.ok(markup.includes(token), `${id} should render "${token}"`);
     }
@@ -5363,6 +5371,24 @@ test('Welcome overlay renders scientific docking pocket scene, empty complex pla
     assertSceneSemantics(scene.svg, scene.id);
     assert.ok(scene.svg.includes('kite-svg-kite-group'), `${scene.id} should preserve kite group hook`);
   }
+
+  const communityCard = mount.querySelector('#kite-welcome-community');
+  assert.ok(communityCard, 'welcome overlay should render community welcome note & validation card');
+  assert.ok(communityCard.textContent.includes('Thank you for using KITE Studio'));
+  assert.ok(communityCard.textContent.includes('under active development'));
+  assert.ok(communityCard.textContent.includes('Contributor'));
+  const validationBox = mount.querySelector('#kite-welcome-validation');
+  assert.ok(validationBox, 'welcome overlay should render collapsible module validation summary');
+  assert.ok(validationBox.textContent.includes('MedChem 2D/3D'));
+  assert.ok(validationBox.textContent.includes('Density Studio'));
+  assert.ok(validationBox.textContent.includes('Discovery (Beta)'));
+  const contributorsBar = mount.querySelector('#kite-welcome-contributors');
+  assert.ok(contributorsBar && contributorsBar.textContent.includes('Zekeriya Düzgün'));
+  const externalBtns = mount.querySelectorAll('[data-welcome-external-url]');
+  assert.equal(externalBtns.length, 3);
+  externalBtns[0].click();
+  assert.equal(openedUrls.length, 1);
+  assert.equal(openedUrls[0], 'https://github.com/zduzgun/KITE-STUDIO/issues');
 
   ui.setComplexOptions(
     [
