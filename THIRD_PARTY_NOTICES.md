@@ -42,11 +42,13 @@ RCSB PDB coordinate archive files are dedicated to the public domain under **CC0
   - Eberhardt, J., Santos-Martins, D., Tillack, A. F. & Forli, S. AutoDock Vina 1.2.0: New Docking Methods, Expanded Force Field, and Python Bindings. *J. Chem. Inf. Model.* **61**(8), 3891–3898 (2021), [`doi:10.1021/acs.jcim.1c00203`](https://doi.org/10.1021/acs.jcim.1c00203).
   - Trott, O. & Olson, A. J. AutoDock Vina: improving the speed and accuracy of docking with a new scoring function, efficient optimization, and multithreading. *J. Comput. Chem.* **31**(2), 455–461 (2010), [`doi:10.1002/jcc.21334`](https://doi.org/10.1002/jcc.21334).
   - Quiroga, R. & Villarreal, M. A. Vinardo: A Scoring Function Based on Autodock Vina Improves Scoring, Docking, and Virtual Screening. *PLoS ONE* **11**(5), e0155183 (2016), [`doi:10.1371/journal.pone.0155183`](https://doi.org/10.1371/journal.pone.0155183).
-- **QuickVina 2 (`QVina2`, optional KITE Apex ensemble):**
+- **QuickVina 2 (`QVina2`, optional KITE Apex ensemble; built on AutoDock Vina):**
   - Alhossary, A., Handoko, S. D., Mu, Y. & Kwoh, C.-K. Fast, accurate, and reliable molecular docking with QuickVina 2. *Bioinformatics* **31**(13), 2214–2216 (2015), [`doi:10.1093/bioinformatics/btv082`](https://doi.org/10.1093/bioinformatics/btv082).
-- **GNINA & Boltz-2 (optional external KITE Apex / Apex+ ensembles):**
+- **smina, GNINA & Boltz-2 (optional external KITE Apex / Apex+ ensembles; GNINA built on smina / AutoDock Vina):**
+  - Koes, D. R., Baumgartner, M. P. & Camacho, C. J. Lessons Learned in Empirical Scoring with smina from the CSAR 2011 Benchmarking Exercise. *J. Chem. Inf. Model.* **53**(8), 1893–1904 (2013), [`doi:10.1021/ci300604z`](https://doi.org/10.1021/ci300604z).
   - McNutt, A. T. *et al.* GNINA 1.0: molecular docking with deep learning. *J. Cheminform.* **13**, 43 (2021), [`doi:10.1186/s13321-021-00522-2`](https://doi.org/10.1186/s13321-021-00522-2).
   - Passaro, S. *et al.* Boltz-2: Towards Accurate and Efficient Binding Affinity Prediction. *bioRxiv* (2025), [`doi:10.1101/2025.06.14.659707`](https://doi.org/10.1101/2025.06.14.659707).
+- **KITE Apex / KITE3 / KITE-GA (optional external ensemble):** Düzgün, Z. (2026, manuscript & citation forthcoming).
 - **Mol\* Viewer:** Sehnal, D. *et al.* Mol\* Viewer: modern web app for 3D visualization and analysis of large biomolecular structures. *Nucleic Acids Res.* **49**(W1), W431–W437 (2021).
 - **SASA Calculation:** Shrake, A. & Rupley, J. A. Environment and exposure to solvent of protein atoms: Lysozyme and insulin. *J. Mol. Biol.* **79**(2), 351–371 (1973).
 - **Rigid-Body Superposition:** Kabsch, W. A solution for the best rotation to relate two sets of vectors. *Acta Crystallogr. A* **32**, 922–923 (1976); Horn, B. K. P. Closed-form solution of absolute orientation using unit quaternions. *J. Opt. Soc. Am. A* **4**(4), 629–642 (1987).

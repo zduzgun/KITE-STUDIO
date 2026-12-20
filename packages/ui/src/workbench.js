@@ -3056,8 +3056,8 @@ export function createWorkbenchUI({
                           <td>AutoDock Vina: Eberhardt <em>et al.</em> (<em>JCIM</em> 2021); Trott &amp; Olson (<em>J. Comput. Chem.</em> 2010); Vinardo: Quiroga &amp; Villarreal (<em>PLoS ONE</em> 2016)</td>
                         </tr>
                         <tr>
-                          <td><strong>External KITE Apex (QVina2 / GNINA / Boltz-2)</strong></td>
-                          <td>QuickVina 2: Alhossary <em>et al.</em> (<em>Bioinformatics</em> 2015); GNINA: McNutt <em>et al.</em> (<em>J. Cheminform.</em> 2021); Boltz-2: Passaro <em>et al.</em> (<em>bioRxiv</em> 2025)</td>
+                          <td><strong>External KITE Apex (KITE3 / KITE-GA / QVina2 / GNINA / Boltz-2)</strong></td>
+                          <td>KITE Apex / KITE3 / KITE-GA: Düzgün, Z. (2026, manuscript &amp; citation forthcoming); AutoDock Vina (base for QVina2 &amp; GNINA): Trott &amp; Olson (<em>J. Comput. Chem.</em> 2010); QuickVina 2: Alhossary <em>et al.</em> (<em>Bioinformatics</em> 2015); smina &amp; GNINA: Koes <em>et al.</em> (<em>JCIM</em> 2013), McNutt <em>et al.</em> (<em>J. Cheminform.</em> 2021); Boltz-2: Passaro <em>et al.</em> (<em>bioRxiv</em> 2025)</td>
                         </tr>
                         <tr>
                           <td><strong>3D Viewer (Mol*)</strong></td>

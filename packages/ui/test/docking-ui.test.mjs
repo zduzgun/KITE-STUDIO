@@ -5389,7 +5389,10 @@ test('Welcome overlay renders scientific docking pocket scene, empty complex pla
   const citationBox = mount.querySelector('#kite-welcome-citations');
   assert.ok(citationBox, 'welcome overlay should render collapsible module citation guide');
   assert.ok(citationBox.textContent.includes('Eberhardt'));
+  assert.ok(citationBox.textContent.includes('KITE Apex / KITE3 / KITE-GA'));
+  assert.ok(citationBox.textContent.includes('Trott & Olson'));
   assert.ok(citationBox.textContent.includes('Alhossary'));
+  assert.ok(citationBox.textContent.includes('Koes'));
   assert.ok(citationBox.textContent.includes('McNutt'));
   assert.ok(citationBox.textContent.includes('Passaro'));
   assert.ok(citationBox.textContent.includes('Sehnal'));
