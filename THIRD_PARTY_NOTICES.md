@@ -17,6 +17,7 @@ KITE Studio enforces a **zero GPL / LGPL / AGPL** policy across its bundled Rust
 | **Three.js** (`three`) & `three-mesh-bvh` | `0.187.0` · `0.10.0` | MIT | WebGPU geometry preparation & bounding volume hierarchy (BVH) acceleration |
 | **three-gpu-pathtracer** | `0.0.30` | MIT | Physically based GPU path tracer via WebGPU for Studio Render |
 | **oidn-webgpu** & **Intel OIDN weights** | `0.6.2` · `rt_hdr_alb_nrm.tza` (1.84 MB) + `rt_hdr_small.tza` (0.63 MB) | MIT / Apache-2.0 | Local HDR + Albedo + Normal neural denoiser (~2.47 MB combined weights; no `SharedArrayBuffer` / COOP-COEP required) |
+| **mp4-muxer** (`mp4-muxer`) | `5.2.2` | MIT | Offline Zero-GPL H.264 `.mp4` container muxing for Tab 4 MD movie export (paired with WebCodecs `VideoEncoder`) |
 | **AutoDock Vina** (`forlilab/AutoDock-Vina`) | `v1.2.7` | Apache-2.0 | Built-in CPU docking engine (`vina` and `vinardo` scoring); SHA-256 verified via `npm run fetch:vina` and bundled in release installers |
 | **Tauri v2** (`tauri`, `@tauri-apps/api`) | `2.x` | Apache-2.0 OR MIT | Cross-platform desktop shell and binary IPC |
 | **Tokio**, **Axum**, **Serde**, **thiserror** | `tokio 1.54.1` · `axum 0.8.9` · `serde 1.0.229` · `thiserror 2.0.21` | MIT / Apache-2.0 | Async runtime, local WebSocket/HTTP daemon (`kite-studiod`), serialization, typed errors |
@@ -47,6 +48,19 @@ RCSB PDB coordinate archive files are dedicated to the public domain under **CC0
 - **Grid EDT Surface Meshing:** Inspired by Euclidean Distance Transform macromolecular surfacing (Xu, D. & Zhang, Y., *PLoS ONE* **4**(12), e8140, 2009) using watertight Marching Tetrahedra extraction with displacement-clamped Taubin smoothing.
 - **Sequence Alignment & Scoring Matrices:** Needleman–Wunsch global alignment (Needleman, S. B. & Wunsch, C. D., *J. Mol. Biol.* **48**, 443–453, 1970) with BLOSUM62 substitution matrix (Henikoff, S. & Henikoff, J. G., *PNAS* **89**, 10915–10919, 1992).
 - **Atomic van der Waals Radii:** Bondi, A. *J. Phys. Chem.* **68**, 441–451 (1964) and Mantina, M. *et al.* *J. Phys. Chem. A* **113**, 5806–5812 (2009).
+- **Secondary Structure, Clustering, Descriptors & Real-Space Density:** Kabsch, W. & Sander, C. *Biopolymers* **22**, 2577–2637 (1983) (DSSP); Daura, X. *et al.* *Angew. Chem. Int. Ed.* **38**, 236–240 (1999) (GROMOS clustering); Wildman, S. A. & Crippen, G. M. *J. Chem. Inf. Comput. Sci.* **39**, 868–873 (1999) (`cLogP`); Ertl, P., Rohde, B. & Selzer, P. *J. Med. Chem.* **43**, 3714–3717 (2000) (`TPSA`); Cromer, D. T. & Mann, J. B. *Acta Crystallogr. A* **24**, 321–324 (1968) (atomic form factors).
+
+## Online Scientific Database APIs (User-Initiated HTTPS Queries)
+
+KITE Studio does **not** bundle or redistribute external scientific databases. When explicitly requested by the user through `Online DB` or `Density Studio`, `crates/kite-studio-core/src/online_hub.rs` queries strictly allowlisted HTTPS endpoints; downloaded records remain governed by their respective upstream terms and attribution guidelines:
+
+| Database / Service | Allowlisted Origin(s) | Upstream Data Terms | Role in KITE Studio |
+| --- | --- | --- | --- |
+| **RCSB PDB (wwPDB)** | `https://files.rcsb.org/`, `https://data.rcsb.org/` | CC0 1.0 Public Domain | Live PDB / mmCIF structure downloads and experimental metadata |
+| **PDBe (EMBL-EBI)** | `https://www.ebi.ac.uk/pdbe/coordinates/files/` | CC0 1.0 / wwPDB Terms | Live CCP4 `2Fo−Fc` and `Fo−Fc` electron-density maps for Density Studio |
+| **AlphaFold Protein Structure Database (EMBL-EBI & Google DeepMind)** | `https://alphafold.ebi.ac.uk/` | CC-BY 4.0 | Predicted monomer structures (mmCIF/PDB) and per-residue `pLDDT` fields by UniProt accession |
+| **PubChem (NCBI / NIH)** | `https://pubchem.ncbi.nlm.nih.gov/` | Public Domain (NCBI / NIH) | 3D/2D ligand SDF retrieval by compound name, CID, or SMILES |
+| **ChEMBL (EMBL-EBI)** | `https://www.ebi.ac.uk/chembl/` | CC BY-SA 3.0 | Target search and active ligand bioactivity retrieval (`IC50`, `Ki`, `Kd`) |
 
 ## Optional External Tools (Not Bundled)
 
