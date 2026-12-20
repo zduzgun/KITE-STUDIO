@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-20
+
+### Brand Identity & Documentation Polish
+- **Golden-Ratio Brand Icon & Full Platform Icon Set (`docs/assets/brand/`, `apps/shell-tauri/src-tauri/icons/`, `packages/ui`, `apps/shell-tauri`):** Replaced the legacy application emblem with a pure-geometry golden-ratio ($\varphi \approx 1.618$) asymmetric origami kite featuring a right-flank binding pocket, 3-atom coral ligand, and golden S-curve MD trajectory tail (dark main, light theme, transparent mark, and micro-favicon SVG/PNG variants); regenerated all Windows `.ico`/Appx, macOS `.icns`, Linux PNG, iOS, and Android icon sets via Tauri v2 CLI; replaced the legacy `KS` topbar text badge with the inline SVG brand icon across the main workbench and Blender Studio window; and wired SVG/ICO favicons in `apps/shell-tauri/index.html`.
+- **Expanded Acknowledgments & Third-Party Notices (`README.md`, `THIRD_PARTY_NOTICES.md`):** Added explicit attributions for live scientific database APIs (`RCSB PDB`, `PDBe`, `AlphaFold DB`, `PubChem`, `ChEMBL`), core rendering/video/MD stack (`Three.js`, `three-mesh-bvh`, `three-gpu-pathtracer`, `oidn-webgpu`, `mp4-muxer`, `Rust`, `GROMACS`, `Blender`), independent validation benchmarks (`RDKit`, `FreeSASA`, `PLIP`, `MDTraj`, `Biopython`, `PoseBusters`, `Platinum`), and development tooling (`Google Antigravity`, `Anthropic Claude`), plus UTF-8 BibTeX author formatting.
+
 ## [0.3.2] - 2026-12-20
 
 ### Hardening & Scientific Integrity Release (22-Round Independent Desktop Audit)
