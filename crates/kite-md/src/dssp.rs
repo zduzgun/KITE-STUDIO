@@ -122,6 +122,8 @@ impl DsspTimelineAccum {
 
         for (ri, &c) in codes.iter().enumerate() {
             self.per_res_codes[ri].push(c);
+            // DSSP helix codes H (alpha), G (3_10), I (pi) are discrete structural classes, not an ASCII range.
+            #[allow(clippy::manual_range_patterns)]
             match c {
                 b'H' | b'G' | b'I' => n_helix += 1,
                 b'E' | b'B' => n_sheet += 1,
@@ -171,6 +173,8 @@ impl DsspTimelineAccum {
             let mut transitions = 0u32;
             let mut prev_group = 0u8;
             for (fi, &code) in row.iter().enumerate() {
+                // DSSP helix codes H (alpha), G (3_10), I (pi) are discrete structural classes, not an ASCII range.
+                #[allow(clippy::manual_range_patterns)]
                 let grp = match code {
                     b'H' | b'G' | b'I' => {
                         h += 1;

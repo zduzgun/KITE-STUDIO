@@ -21,6 +21,8 @@ fn fixtures_dir() -> PathBuf {
 }
 
 fn dssp_q3(c: u8) -> u8 {
+    // DSSP helix codes H (alpha), G (3_10), I (pi) are discrete structural classes, not an ASCII range.
+    #[allow(clippy::manual_range_patterns)]
     match c {
         b'H' | b'G' | b'I' => b'H',
         b'E' | b'B' => b'E',
