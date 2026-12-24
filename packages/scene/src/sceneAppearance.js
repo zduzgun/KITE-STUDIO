@@ -1,3 +1,29 @@
+import {
+  LEGACY_CINEMATIC_PRESET_IDS,
+  NON_SCIENTIFIC_MATERIAL_IDS,
+  QUANTITATIVE_COLOR_MODES,
+  SCIENTIFIC_BACKGROUND_IDS,
+  SCIENTIFIC_LIGHTING_IDS,
+  SCIENTIFIC_MATERIAL_OPTIONS,
+  SCIENTIFIC_PUBLICATION_PRESETS,
+  STUDIO_MODE_VERSION,
+  applyArtisticStyleToProfile,
+  createDefaultArtisticProfile,
+  getArtisticStyleDef,
+  normalizeArtisticProfile,
+} from './artisticCatalog.js';
+import {
+  FREESTYLE_HDRI_PRESETS,
+  SLICE_MODE_LEGACY_ALIASES,
+  SLICE_MODE_OPTIONS,
+  compactFreestyleDraftForProject,
+  createFreestyleDraftFromAppearance,
+  createNeutralFreestyleDraft,
+  normalizeFreestyleDraft,
+  normalizeSliceMode,
+} from './freestyleSchema.js';
+export { SLICE_MODE_LEGACY_ALIASES, SLICE_MODE_OPTIONS, normalizeSliceMode };
+
 export const RESIDUE_LABEL_FORMATS = Object.freeze([
   { id: 'title3_num', label: 'Asp18 (Default)', example: 'Asp18' },
   { id: 'upper3_num', label: 'ASP18', example: 'ASP18' },
@@ -137,16 +163,6 @@ export const CAMERA_PROJECTION_OPTIONS = Object.freeze([
   { id: 'orthographic', label: 'Orthographic' },
 ]);
 
-export const SLICE_MODE_OPTIONS = Object.freeze([
-  { id: 'none', label: 'Off' },
-  { id: 'view-plane', label: 'Camera Plane' },
-  { id: 'view-slab', label: 'Camera Slab (2-Plane)' },
-  { id: 'plane-x', label: 'X Plane' },
-  { id: 'plane-y', label: 'Y Plane' },
-  { id: 'plane-z', label: 'Z Plane' },
-  { id: 'pocket-sphere', label: 'Pocket Sphere' },
-]);
-
 export function createDefaultViewOptics() {
   return {
     projection: 'perspective',
@@ -202,8 +218,7 @@ export function normalizeViewOptics(raw = {}) {
         ? Boolean(src.slab_lock_thickness)
         : def.slabLockThickness;
 
-  const rawSlice = String(src.sliceMode ?? src.slice_mode ?? def.sliceMode).trim().toLowerCase();
-  const sliceMode = SLICE_MODE_OPTIONS.some((o) => o.id === rawSlice) ? rawSlice : def.sliceMode;
+  const sliceMode = normalizeSliceMode(src.sliceMode ?? src.slice_mode ?? def.sliceMode);
   const sliceOffset = Math.round(clampFinite(src.sliceOffset ?? src.slice_offset, -80, 80, def.sliceOffset) * 10) / 10;
   const sliceThickness =
     Math.round(clampFinite(src.sliceThickness ?? src.slice_thickness, 2, 120, def.sliceThickness) * 10) / 10;
@@ -538,12 +553,16 @@ export const STUDIO_BACKGROUND_OPTIONS = Object.freeze([
   { id: 'light-studio', label: 'Light Scientific (#F8FAFC)', hex: '#f8fafc' },
   { id: 'warm-paper', label: 'Warm Paper (#F5F2EB)', hex: '#f5f2eb' },
   { id: 'slate-dark', label: 'Slate Studio Dark (#161B23)', hex: '#161b23' },
-  { id: 'obsidian', label: 'Obsidian Dark (#0D1118)', hex: '#0d1118' },
+  { id: 'obsidian', label: 'Obsidian Dark (#0C1118)', hex: '#0c1118' },
 ]);
+
+export const OBSIDIAN_BG_HEX = '#0c1118';
 
 export const STUDIO_LIGHTING_OPTIONS = Object.freeze([
   { id: 'sculpted-studio', label: 'Sculpted SSS & Shadow Studio' },
   { id: 'light-lab', label: 'Publication Light Lab' },
+  { id: 'soft-depth', label: 'Soft Depth (Directional)' },
+  { id: 'flat-color', label: 'Flat Color (Quantitative)' },
   { id: 'warm-studio', label: 'Warm Cinema Studio' },
   { id: 'dark-jewel', label: 'Dramatic Rim Jewel' },
 ]);
@@ -630,6 +649,16 @@ const LIGHTING_PRESET_BASE_RIGS = Object.freeze({
     Object.freeze({ id: 'key', enabled: true, ...studioPosToSpherical([26, 34, 32]), intensity: 1.0, size: 1.0, color: '#ffffff' }),
     Object.freeze({ id: 'rim', enabled: true, ...studioPosToSpherical([-28, 16, 22]), intensity: 1.0, size: 1.0, color: '#f4f8ff' }),
     Object.freeze({ id: 'fill', enabled: true, ...studioPosToSpherical([-20, -14, -26]), intensity: 1.0, size: 1.0, color: '#f8fafc' }),
+  ]),
+  'soft-depth': Object.freeze([
+    Object.freeze({ id: 'key', enabled: true, ...studioPosToSpherical([30, 36, 24]), intensity: 1.0, size: 1.0, color: '#ffffff' }),
+    Object.freeze({ id: 'rim', enabled: true, ...studioPosToSpherical([-24, 22, -26]), intensity: 1.0, size: 1.0, color: '#ffffff' }),
+    Object.freeze({ id: 'fill', enabled: true, ...studioPosToSpherical([-28, 12, 26]), intensity: 1.0, size: 1.0, color: '#ffffff' }),
+  ]),
+  'flat-color': Object.freeze([
+    Object.freeze({ id: 'key', enabled: true, ...studioPosToSpherical([18, 28, 36]), intensity: 1.0, size: 1.6, color: '#ffffff' }),
+    Object.freeze({ id: 'rim', enabled: true, ...studioPosToSpherical([-24, 18, 28]), intensity: 1.0, size: 1.6, color: '#ffffff' }),
+    Object.freeze({ id: 'fill', enabled: true, ...studioPosToSpherical([0, -18, 32]), intensity: 1.0, size: 1.6, color: '#ffffff' }),
   ]),
   'warm-studio': Object.freeze([
     Object.freeze({ id: 'key', enabled: true, ...studioPosToSpherical([28, 32, 30]), intensity: 1.0, size: 1.0, color: '#fff8f0' }),
@@ -2468,6 +2497,11 @@ export function createDefaultSceneAppearance() {
   const defaultSss = SSS_SURFACE_PRESETS[0];
   return {
     presetId: 'active-scene',
+    studioMode: 'scientific',
+    studioModeVersion: STUDIO_MODE_VERSION,
+    scientificNeutralGuard: false,
+    artisticProfile: createDefaultArtisticProfile('fur-wool'),
+    scientificSnapshot: null,
     sssPresetId: defaultSss.id,
     background: 'white',
     backgroundHex: '#ffffff',
@@ -2560,22 +2594,45 @@ function resolveBackgroundOption(bgIdOrHex, fallbackBg = 'white', fallbackHex = 
   return { background: fallbackBg, backgroundHex: fallbackHex };
 }
 
-export function normalizeSceneAppearance(input = {}) {
+export function normalizeSceneAppearance(input = {}, { _skipSnapshots = false } = {}) {
   const def = createDefaultSceneAppearance();
   const raw = input && typeof input === 'object' ? input : {};
-  const presetId = STUDIO_STYLE_PRESETS.some((p) => p.id === raw.presetId)
-    ? raw.presetId
-    : def.presetId;
+  const rawMode = String(raw.studioMode ?? raw.studio_mode ?? def.studioMode).trim().toLowerCase();
+  const studioMode = rawMode === 'artistic' ? 'artistic' : 'scientific';
+  const studioModeVersion = STUDIO_MODE_VERSION;
+  const scientificNeutralGuard = Boolean(raw.scientificNeutralGuard ?? raw.scientific_neutral_guard ?? false);
+  const artisticProfile = _skipSnapshots
+    ? null
+    : normalizeArtisticProfile(raw.artisticProfile ?? raw.artistic_profile);
+  const rawSciSnap = !_skipSnapshots ? (raw.scientificSnapshot ?? raw.scientific_snapshot) : null;
+  const scientificSnapshot =
+    rawSciSnap && typeof rawSciSnap === 'object' && !Array.isArray(rawSciSnap)
+      ? normalizeSceneAppearance(
+          {
+            ...rawSciSnap,
+            studioMode: 'scientific',
+          },
+          { _skipSnapshots: true }
+        )
+      : null;
+  const presetId =
+    STUDIO_STYLE_PRESETS.some((p) => p.id === raw.presetId) ||
+    SCIENTIFIC_PUBLICATION_PRESETS.some((p) => p.id === raw.presetId)
+      ? raw.presetId
+      : def.presetId;
   const sssPresetId = SSS_SURFACE_PRESETS.some((p) => p.id === raw.sssPresetId)
     ? raw.sssPresetId
     : def.sssPresetId;
 
-  const bgResolved = resolveBackgroundOption(
-    raw.backgroundHex ?? raw.background ?? def.background,
-    def.background,
-    def.backgroundHex
-  );
-  if (raw.background) {
+  const isTransparentRequested = String(raw.background || '').trim().toLowerCase() === 'transparent';
+  const bgResolved = isTransparentRequested
+    ? { background: 'transparent', backgroundHex: '#000000' }
+    : resolveBackgroundOption(
+        raw.backgroundHex ?? raw.background ?? def.background,
+        def.background,
+        def.backgroundHex
+      );
+  if (!isTransparentRequested && raw.background) {
     const matched = STUDIO_BACKGROUND_OPTIONS.find((b) => b.id === raw.background);
     if (matched) {
       bgResolved.background = matched.id;
@@ -2714,8 +2771,11 @@ export function normalizeSceneAppearance(input = {}) {
     };
   }
 
-  return {
+  const out = {
     presetId,
+    studioMode,
+    studioModeVersion,
+    scientificNeutralGuard,
     sssPresetId,
     background: bgResolved.background,
     backgroundHex: bgResolved.backgroundHex,
@@ -2742,6 +2802,11 @@ export function normalizeSceneAppearance(input = {}) {
     residueOverrides,
     components,
   };
+  if (!_skipSnapshots) {
+    out.artisticProfile = artisticProfile;
+    out.scientificSnapshot = scientificSnapshot;
+  }
+  return out;
 }
 
 /**
@@ -3389,7 +3454,19 @@ export function resolveSceneAppearanceFromBookmark(
   bookmark,
   { activeSceneSnapshot = null } = {}
 ) {
-  let next = normalizeSceneAppearance(baseAppearance);
+  const rawBase = normalizeSceneAppearance(baseAppearance);
+  // AR-05: Always isolate a newly loaded project from any previous session's Artistic / Legacy / Freestyle state.
+  const baseSci =
+    rawBase.studioMode === 'artistic'
+      ? switchStudioModeInAppearance(rawBase, 'scientific')
+      : rawBase;
+  let next = normalizeSceneAppearance({
+    ...baseSci,
+    studioMode: 'scientific',
+    scientificNeutralGuard: true,
+    artisticProfile: createDefaultArtisticProfile('fur-wool'),
+    scientificSnapshot: null,
+  });
   if (!bookmark || typeof bookmark !== 'object' || Array.isArray(bookmark)) {
     return next;
   }
@@ -3398,8 +3475,23 @@ export function resolveSceneAppearanceFromBookmark(
   const rawPreset = bookmark.studio_preset ?? bookmark.studioPreset;
   const rawPresetStr = typeof rawPreset === 'string' ? rawPreset.trim() : '';
 
+  const hasExplicitStudioMode = Boolean(
+    rawSceneApp &&
+      typeof rawSceneApp === 'object' &&
+      !Array.isArray(rawSceneApp) &&
+      (rawSceneApp.studioMode === 'scientific' ||
+        rawSceneApp.studioMode === 'artistic' ||
+        rawSceneApp.studio_mode === 'scientific' ||
+        rawSceneApp.studio_mode === 'artistic')
+  );
+
   if (rawSceneApp && typeof rawSceneApp === 'object' && !Array.isArray(rawSceneApp)) {
     next = normalizeSceneAppearance(rawSceneApp);
+    if (!hasExplicitStudioMode) {
+      next.artisticProfile = createDefaultArtisticProfile('fur-wool');
+    } else if (next.artisticProfile?.freestyle) {
+      next.artisticProfile.freestyle = normalizeFreestyleDraft(next.artisticProfile.freestyle);
+    }
   } else if (rawPresetStr) {
     const presetId = PRESET_RECIPES[rawPresetStr] ? rawPresetStr : 'active-scene';
     next = applyStylePresetToAppearance(next, presetId, {
@@ -3407,6 +3499,7 @@ export function resolveSceneAppearanceFromBookmark(
       activeSceneSnapshot,
       preserveLighting: false,
     });
+    next.artisticProfile = createDefaultArtisticProfile('fur-wool');
   }
 
   if (rawPresetStr && PRESET_RECIPES[rawPresetStr]) {
@@ -3423,5 +3516,1352 @@ export function resolveSceneAppearanceFromBookmark(
     next.residueOverrides = normalizeResidueOverrides(rawRo);
   }
 
+  // Backward compatibility (MOD-05 & AR-05): legacy .kiteproj files without an explicit studioMode
+  // always open cleanly in Scientific Visualization, with a fresh Artistic profile containing ONLY
+  // this project's legacyCinematicBackup (never leaking a prior project's legacyPresetId).
+  if (!hasExplicitStudioMode) {
+    const freshArt = createDefaultArtisticProfile('fur-wool');
+    const hasLegacyCinematic =
+      LEGACY_CINEMATIC_PRESET_IDS.includes(next.presetId) ||
+      hasNonScientificVisualStyling(next);
+    if (hasLegacyCinematic) {
+      freshArt.legacyCinematicBackup = {
+        presetId: next.presetId,
+        background: next.background,
+        backgroundHex: next.backgroundHex,
+        lighting: next.lighting,
+        ambientOcclusion: next.ambientOcclusion,
+        castShadows: next.castShadows,
+        shadowStrength: next.shadowStrength,
+        lightRig: next.lightRig,
+        components: JSON.parse(JSON.stringify(next.components)),
+      };
+    }
+    next.artisticProfile = freshArt;
+    next.studioMode = 'scientific';
+    next.scientificNeutralGuard = true;
+    next.scientificSnapshot = null;
+  }
+
   return normalizeSceneAppearance(next);
+}
+
+/**
+ * Evaluates whether a resolved component spec stays within Scientific Visualization
+ * neutrality bounds (no cinematic SSS, glass transmission, mirror metal, iridescence, or glow).
+ */
+export function isComponentMaterialScientific(comp) {
+  if (!comp || typeof comp !== 'object') return true;
+  if (NON_SCIENTIFIC_MATERIAL_IDS.includes(comp.material)) return false;
+  if (Number(comp.metalness ?? 0) > 0.35) return false;
+  const mp = comp.materialProfile;
+  if (mp && typeof mp === 'object') {
+    if (Number(mp.transmission ?? 0) > 0.05) return false;
+    if (Number(mp.iridescence ?? 0) > 0.05) return false;
+    if (Number(mp.emissiveIntensity ?? 0) > 0.01) return false;
+    if (Number(mp.dispersion ?? 0) > 0.01) return false;
+  }
+  if (comp.sssProfile && typeof comp.sssProfile === 'object') return false;
+  return true;
+}
+
+/**
+ * Evaluates whether any visible or configured component/environment carries cinematic effects.
+ */
+export function hasNonScientificVisualStyling(appearance) {
+  const norm = normalizeSceneAppearance(appearance, { _skipSnapshots: true });
+  for (const cid of SCENE_COMPONENT_IDS) {
+    const c = norm.components?.[cid];
+    if (c && c.visible && !isComponentMaterialScientific(c)) {
+      return true;
+    }
+  }
+  if (norm.viewOptics?.dofEnabled) return true;
+  if (norm.lighting === 'dark-jewel' || norm.lighting === 'warm-studio') return true;
+  return false;
+}
+
+/**
+ * Determines whether a legacy Style Preset recipe is safe under Scientific Visualization
+ * by inspecting its resolved component materials and optics (never trusting preset names alone).
+ */
+export function isPresetScientificallyNeutral(presetId) {
+  if (presetId === 'active-scene') return true;
+  if (LEGACY_CINEMATIC_PRESET_IDS.includes(presetId)) return false;
+  const recipe = PRESET_RECIPES[presetId];
+  if (!recipe) return true;
+  for (const cid of SCENE_COMPONENT_IDS) {
+    const comp = recipe.components?.[cid];
+    if (comp && !isComponentMaterialScientific(comp)) return false;
+  }
+  return true;
+}
+
+const SCIENTIFIC_NEUTRAL_MATERIAL_FALLBACK = Object.freeze({
+  cartoon: { material: 'satin-studio', roughness: 0.44, metalness: 0.0, clearcoat: 0.08 },
+  surface: { material: 'matte-clay', roughness: 0.78, metalness: 0.0, clearcoat: 0.0 },
+  pocket: { material: 'satin-studio', roughness: 0.42, metalness: 0.0, clearcoat: 0.08 },
+  ligand: { material: 'satin-studio', roughness: 0.34, metalness: 0.0, clearcoat: 0.12 },
+  crystalLigand: { material: 'satin-studio', roughness: 0.42, metalness: 0.0, clearcoat: 0.08 },
+  hbonds: { material: 'satin-studio', roughness: 0.40, metalness: 0.0, clearcoat: 0.06 },
+  metals: { material: 'glossy-enamel', roughness: 0.30, metalness: 0.0, clearcoat: 0.16 },
+});
+
+const SCIENTIFIC_SHADER_CAPS = Object.freeze({
+  'matte-clay': Object.freeze({ minRoughness: 0.55, defaultRoughness: 0.78, maxClearcoat: 0.0 }),
+  'satin-studio': Object.freeze({ minRoughness: 0.30, defaultRoughness: 0.44, maxClearcoat: 0.08 }),
+  'glossy-enamel': Object.freeze({ minRoughness: 0.18, defaultRoughness: 0.26, maxClearcoat: 0.16 }),
+});
+
+/**
+ * Checks whether any visible component in the appearance uses a quantitative scientific color scale
+ * (SASA, Electrostatic ESP, Lipophilicity MLP, or AlphaFold pLDDT).
+ */
+export function hasQuantitativeColorModeActive(appearance) {
+  if (!appearance || typeof appearance !== 'object') return false;
+  const comps = appearance.components || {};
+  for (const cid of SCENE_COMPONENT_IDS) {
+    const c = comps[cid];
+    if (c && c.visible && QUANTITATIVE_COLOR_MODES.includes(String(c.colorMode || '').toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Detects non-scientific/artistic styling stored on a Scientific-mode appearance (e.g. from opening
+ * a legacy `.kiteproj` saved with Waxy SSS, Frosted Glass, Porcelain, Warm Cinema, or DoF) without
+ * triggering false positives on a clean default session.
+ */
+export function detectNonScientificOverridesInScientific(appearance) {
+  const norm = normalizeSceneAppearance(appearance, { _skipSnapshots: true });
+  const reasons = [];
+  const materials = [];
+
+  if (norm.artisticProfile?.legacyCinematicBackup) {
+    reasons.push('legacy cinematic preset');
+  } else if (LEGACY_CINEMATIC_PRESET_IDS.includes(norm.presetId)) {
+    reasons.push(`preset "${norm.presetId}"`);
+  }
+
+  for (const cid of SCENE_COMPONENT_IDS) {
+    const c = norm.components?.[cid];
+    if (!c || !c.visible) continue;
+    // Fresh untouched default puts polished-metal on metals before neutral guard activates; do not false-warn.
+    if (cid === 'metals' && c.material === 'polished-metal' && !norm.scientificNeutralGuard && norm.presetId === 'active-scene' && !norm.artisticProfile?.legacyCinematicBackup) {
+      continue;
+    }
+    if (!isComponentMaterialScientific(c)) {
+      const mDef = MATERIAL_TEXTURE_DEFINITIONS[c.material];
+      const label = mDef?.label || c.material;
+      if (!materials.includes(label)) materials.push(label);
+    }
+  }
+  if (materials.length > 0) {
+    reasons.push(`artistic material (${materials.slice(0, 3).join(', ')})`);
+  }
+  if (norm.lighting === 'warm-studio' || norm.lighting === 'dark-jewel') {
+    reasons.push(`cinematic lighting (${norm.lighting})`);
+  }
+  if (norm.background === 'warm-paper' || norm.background === 'obsidian') {
+    reasons.push(`artistic backdrop (${norm.background})`);
+  }
+  if (norm.viewOptics?.dofEnabled) {
+    reasons.push('optical depth of field');
+  }
+
+  return {
+    hasOverrides: reasons.length > 0,
+    reasons,
+    materials,
+  };
+}
+
+/**
+ * Produces a strictly neutral, texture-free Scientific Visualization component spec while preserving
+ * all scientific color modes (chain, cpk, sasa, electrostatic, lipophilicity, plddt),
+ * user tint color, visibility, and opacity.
+ */
+export function sanitizeComponentForScientific(cid, comp, { quantitativeProtected = false, forRuntime = false } = {}) {
+  const fb = SCIENTIFIC_NEUTRAL_MATERIAL_FALLBACK[cid] || SCIENTIFIC_NEUTRAL_MATERIAL_FALLBACK.cartoon;
+  if (!comp || typeof comp !== 'object') {
+    const out = {
+      visible: true,
+      material: fb.material,
+      colorMode: cid === 'cartoon' ? 'chain' : 'cpk',
+      color: '#4e8aa6',
+      roughness: quantitativeProtected ? Math.max(0.76, fb.roughness) : fb.roughness,
+      metalness: 0.0,
+      opacity: 1.0,
+      textureScale: 1.5,
+    };
+    if (forRuntime) {
+      out.scientificNoTexture = true;
+      out.quantitativeProtected = Boolean(quantitativeProtected);
+      out.materialProfile = {
+        transmission: 0,
+        iridescence: 0,
+        dispersion: 0,
+        emissiveIntensity: 0,
+        clearcoat: quantitativeProtected ? 0.0 : fb.clearcoat,
+      };
+    }
+    return out;
+  }
+  const sciMatOk = isComponentMaterialScientific(comp) && SCIENTIFIC_MATERIAL_OPTIONS.some((m) => m.id === comp.material);
+  const chosenMat = sciMatOk ? comp.material : fb.material;
+  const caps = SCIENTIFIC_SHADER_CAPS[chosenMat] || SCIENTIFIC_SHADER_CAPS['satin-studio'];
+  const compIsQuant =
+    quantitativeProtected || QUANTITATIVE_COLOR_MODES.includes(String(comp.colorMode || '').toLowerCase());
+  const rawRough = sciMatOk ? Number(comp.roughness ?? caps.defaultRoughness) : caps.defaultRoughness;
+  const clampedRough = compIsQuant
+    ? Math.max(0.76, Number.isFinite(rawRough) ? rawRough : 0.78)
+    : Math.max(caps.minRoughness, Math.min(0.95, Number.isFinite(rawRough) ? rawRough : caps.defaultRoughness));
+  const maxClear = compIsQuant ? 0.0 : caps.maxClearcoat;
+
+  const out = {
+    visible: Boolean(comp.visible),
+    material: chosenMat,
+    colorMode: comp.colorMode,
+    color: comp.color,
+    roughness: Math.round(clampedRough * 100) / 100,
+    metalness: 0.0,
+    opacity: Number.isFinite(Number(comp.opacity)) ? Math.max(0.05, Math.min(1.0, Number(comp.opacity))) : 1.0,
+    textureScale: 1.5,
+  };
+  if (forRuntime) {
+    out.scientificNoTexture = true;
+    out.quantitativeProtected = Boolean(compIsQuant);
+    out.materialProfile = {
+      transmission: 0,
+      iridescence: 0,
+      dispersion: 0,
+      emissiveIntensity: 0,
+      sheen: 0,
+      anisotropy: 0,
+      clearcoat: maxClear,
+      clearcoatRoughness: compIsQuant ? 0.65 : 0.28,
+    };
+  }
+  return out;
+}
+
+/**
+ * Applies one of the 6 strictly scientific publication presets (`SCIENTIFIC_PUBLICATION_PRESETS`)
+ * without touching `artisticProfile`, camera framing, clipping/slice, or residue overrides.
+ */
+export function applyScientificPresetToAppearance(current, presetId, { applyVisibility = false } = {}) {
+  const base = normalizeSceneAppearance(current);
+  const neutral = createScientificNeutralProfile(base);
+  const pid = SCIENTIFIC_PUBLICATION_PRESETS.some((p) => p.id === presetId) ? presetId : 'active-scene';
+
+  if (pid === 'active-scene') {
+    return normalizeSceneAppearance({
+      ...neutral,
+      studioMode: 'scientific',
+      scientificNeutralGuard: true,
+      presetId: 'active-scene',
+      artisticProfile: base.artisticProfile,
+    });
+  }
+
+  const comps = {};
+  for (const cid of SCENE_COMPONENT_IDS) {
+    comps[cid] = { ...neutral.components[cid] };
+  }
+
+  let background = neutral.background;
+  let backgroundHex = neutral.backgroundHex;
+  let lighting = 'light-lab';
+  let ambientOcclusion = 0.48;
+  let castShadows = true;
+  let shadowStrength = 0.36;
+  let includeLabels = neutral.includeLabels;
+  let viewOptics = { ...base.viewOptics, dofEnabled: false };
+
+  if (pid === 'sci-journal-white') {
+    background = 'white';
+    backgroundHex = '#ffffff';
+    lighting = 'light-lab';
+    ambientOcclusion = 0.48;
+    castShadows = true;
+    shadowStrength = 0.34;
+    includeLabels = true;
+    for (const cid of SCENE_COMPONENT_IDS) {
+      comps[cid].material = cid === 'surface' ? 'matte-clay' : 'satin-studio';
+      comps[cid].roughness = cid === 'surface' ? 0.78 : 0.44;
+      comps[cid].metalness = 0.0;
+    }
+  } else if (pid === 'sci-dark-slide') {
+    background = 'slate-dark';
+    backgroundHex = '#161b23';
+    lighting = 'soft-depth';
+    ambientOcclusion = 0.42;
+    castShadows = true;
+    shadowStrength = 0.42;
+    includeLabels = true;
+    for (const cid of SCENE_COMPONENT_IDS) {
+      comps[cid].material = cid === 'surface' ? 'satin-studio' : 'glossy-enamel';
+      comps[cid].roughness = cid === 'surface' ? 0.46 : 0.28;
+      comps[cid].metalness = 0.0;
+    }
+  } else if (pid === 'sci-cartoon-active') {
+    background = 'white';
+    backgroundHex = '#ffffff';
+    lighting = 'light-lab';
+    ambientOcclusion = 0.46;
+    castShadows = true;
+    shadowStrength = 0.35;
+    includeLabels = true;
+    if (applyVisibility) {
+      comps.cartoon.visible = true;
+      comps.surface.visible = false;
+      comps.pocket.visible = true;
+      comps.ligand.visible = true;
+      comps.hbonds.visible = true;
+      comps.metals.visible = true;
+    }
+    comps.cartoon.material = 'satin-studio';
+    comps.pocket.material = 'satin-studio';
+    comps.ligand.material = 'glossy-enamel';
+    comps.ligand.colorMode = 'cpk';
+  } else if (pid === 'sci-surface-pocket') {
+    background = 'white';
+    backgroundHex = '#ffffff';
+    lighting = 'soft-depth';
+    ambientOcclusion = 0.50;
+    castShadows = true;
+    shadowStrength = 0.38;
+    includeLabels = true;
+    if (applyVisibility) {
+      comps.cartoon.visible = true;
+      comps.surface.visible = true;
+      comps.pocket.visible = true;
+      comps.ligand.visible = true;
+      comps.hbonds.visible = true;
+      comps.metals.visible = true;
+    }
+    comps.surface.material = 'matte-clay';
+    comps.surface.roughness = 0.78;
+    comps.surface.opacity = 0.55;
+    comps.pocket.material = 'satin-studio';
+    comps.ligand.material = 'glossy-enamel';
+  } else if (pid === 'sci-quantitative-map') {
+    background = 'white';
+    backgroundHex = '#ffffff';
+    lighting = 'flat-color';
+    ambientOcclusion = 0.16;
+    castShadows = false;
+    shadowStrength = 0.0;
+    includeLabels = true;
+    viewOptics = { ...viewOptics, fogEnabled: false };
+    if (applyVisibility) {
+      comps.surface.visible = true;
+    }
+    if (!QUANTITATIVE_COLOR_MODES.includes(comps.surface.colorMode)) {
+      comps.surface.colorMode = 'sasa';
+    }
+    for (const cid of SCENE_COMPONENT_IDS) {
+      comps[cid].material = 'matte-clay';
+      comps[cid].roughness = 0.84;
+      comps[cid].metalness = 0.0;
+    }
+  }
+
+  return normalizeSceneAppearance({
+    ...neutral,
+    studioMode: 'scientific',
+    scientificNeutralGuard: true,
+    presetId: pid,
+    background,
+    backgroundHex,
+    lighting,
+    ambientOcclusion,
+    castShadows,
+    shadowStrength,
+    lightRig: createDefaultLightRig(lighting),
+    includeLabels,
+    viewOptics,
+    components: comps,
+    artisticProfile: base.artisticProfile,
+  });
+}
+
+/**
+ * Creates a clean neutral Scientific Visualization starting profile from a base appearance.
+ */
+export function createScientificNeutralProfile(baseAppearance = null) {
+  const base = normalizeSceneAppearance(baseAppearance || createDefaultSceneAppearance());
+  const quantActive = hasQuantitativeColorModeActive(base);
+  const components = {};
+  for (const cid of SCENE_COMPONENT_IDS) {
+    components[cid] = sanitizeComponentForScientific(cid, base.components[cid], {
+      quantitativeProtected: quantActive,
+    });
+  }
+  const isAllowedSciBg = SCIENTIFIC_BACKGROUND_IDS.includes(base.background);
+  const neutralBg = isAllowedSciBg ? base.background : base.background === 'obsidian' ? 'slate-dark' : 'white';
+  const neutralBgOpt = STUDIO_BACKGROUND_OPTIONS.find((b) => b.id === neutralBg) || STUDIO_BACKGROUND_OPTIONS[0];
+  const neutralLighting = SCIENTIFIC_LIGHTING_IDS.includes(base.lighting) ? base.lighting : 'light-lab';
+  return normalizeSceneAppearance({
+    ...base,
+    studioMode: 'scientific',
+    scientificNeutralGuard: true,
+    presetId: SCIENTIFIC_PUBLICATION_PRESETS.some((p) => p.id === base.presetId) ? base.presetId : 'active-scene',
+    background: neutralBg,
+    backgroundHex: neutralBgOpt.hex,
+    lighting: neutralLighting,
+    ambientOcclusion: neutralLighting === 'flat-color' ? 0.16 : 0.48,
+    castShadows: neutralLighting !== 'flat-color',
+    shadowStrength: neutralLighting === 'flat-color' ? 0.0 : 0.36,
+    lightRig: createDefaultLightRig(neutralLighting),
+    surfaceCarve: 'none',
+    includeLabels: true,
+    viewOptics: {
+      ...base.viewOptics,
+      dofEnabled: false,
+      ...(quantActive ? { fogEnabled: false } : {}),
+    },
+    components,
+    artisticProfile: base.artisticProfile
+      ? {
+          ...base.artisticProfile,
+          legacyCinematicBackup: null,
+        }
+      : base.artisticProfile,
+  });
+}
+
+function lockLightRigToNeutralWhite(rig, fallbackLighting = 'light-lab') {
+  const normRig = normalizeLightRig(rig, fallbackLighting);
+  return {
+    ...normRig,
+    template: ['preset', 'top-editorial', 'custom'].includes(normRig.template) ? normRig.template : 'preset',
+    lights: normRig.lights.map((l) => ({
+      ...l,
+      color: '#ffffff',
+    })),
+  };
+}
+
+/**
+ * Single canonical resolver turning a stored `SceneAppearance` into the exact effective
+ * appearance consumed by StudioEngine, UI badges, PNG export, MD video, and Blender handoff.
+ *
+ * Guarantees:
+ *  - In `scientific` mode: ZERO Fur/artistic geometry, ZERO procedural grain/metalness/SSS/glass/glow,
+ *    pure white neutral illumination, Quantitative Color Protection when SASA/ESP/MLP/pLDDT is active,
+ *    and intact labels & transparent PNG export support.
+ *  - In `artistic` mode: activates the chosen 01..12 Artistic style (or explicit legacy cinematic
+ *    preset), hides misleading scientific scales/legends, and keeps shared camera/clipping/overrides.
+ */
+export function resolveEffectiveStudioAppearance(appearance, { forEngine = true } = {}) {
+  const norm = normalizeSceneAppearance(appearance);
+  const mode = norm.studioMode === 'artistic' ? 'artistic' : 'scientific';
+  const isTransparent = norm.background === 'transparent' || norm.artisticProfile?.background === 'transparent';
+
+  if (mode === 'scientific') {
+    const quantProtected = hasQuantitativeColorModeActive(norm);
+    const components = {};
+    for (const cid of SCENE_COMPONENT_IDS) {
+      components[cid] = sanitizeComponentForScientific(cid, norm.components[cid], {
+        quantitativeProtected: quantProtected,
+        forRuntime: true,
+      });
+    }
+    let resolvedBg = norm.background;
+    let resolvedBgHex = norm.backgroundHex;
+    if (norm.background === 'transparent') {
+      resolvedBg = 'transparent';
+      resolvedBgHex = '#000000';
+    } else if (!SCIENTIFIC_BACKGROUND_IDS.includes(norm.background)) {
+      resolvedBg = norm.background === 'obsidian' ? 'slate-dark' : 'white';
+      resolvedBgHex = STUDIO_BACKGROUND_OPTIONS.find((b) => b.id === resolvedBg)?.hex || '#ffffff';
+    }
+
+    const neutralLighting = SCIENTIFIC_LIGHTING_IDS.includes(norm.lighting) ? norm.lighting : 'light-lab';
+    const isFlatColor = neutralLighting === 'flat-color';
+    const effective = {
+      ...norm,
+      studioMode: 'scientific',
+      effectiveStudioMode: 'scientific',
+      artisticActive: false,
+      activeArtisticStyleId: null,
+      activeArtisticStyleName: null,
+      activeLegacyCinematicId: null,
+      scientificScalesAllowed: true,
+      quantitativeColorProtectionActive: quantProtected,
+      background: resolvedBg,
+      backgroundHex: resolvedBgHex,
+      lighting: neutralLighting,
+      ambientOcclusion: isFlatColor ? Math.min(0.20, Number(norm.ambientOcclusion ?? 0.16)) : norm.ambientOcclusion,
+      castShadows: isFlatColor ? false : norm.castShadows,
+      shadowStrength: isFlatColor ? 0.0 : norm.shadowStrength,
+      viewOptics: {
+        ...norm.viewOptics,
+        dofEnabled: false,
+        ...(quantProtected ? { fogEnabled: false } : {}),
+      },
+      components,
+    };
+    if (forEngine) {
+      effective.lightRig =
+        norm.lightRig?.enabled && norm.lightRig?.templateId !== 'artistic-custom' && !isFlatColor
+          ? lockLightRigToNeutralWhite(norm.lightRig, neutralLighting)
+          : lockLightRigToNeutralWhite(createDefaultLightRig(neutralLighting), neutralLighting);
+    }
+    return effective;
+  }
+
+  // Artistic Visualization mode
+  const profile = normalizeArtisticProfile(norm.artisticProfile);
+  if (profile.subMode === 'freestyle' && profile.freestyle) {
+    const fs = normalizeFreestyleDraft(profile.freestyle);
+    const hasSolo = Object.values(fs.targets).some((t) => t && t.solo);
+    const isTargetEffectiveVisible = (tid) => {
+      const t = fs.targets[tid];
+      if (!t) return false;
+      if (!t.visible) return false;
+      if (hasSolo) {
+        if (tid === 'ligandAtoms' || tid === 'ligandBonds') {
+          return Boolean(t.solo || fs.targets.ligandAtoms?.solo || fs.targets.ligandBonds?.solo);
+        }
+        return Boolean(t.solo);
+      }
+      return true;
+    };
+    const compMap = {
+      surface: 'proteinSurface',
+      cartoon: 'cartoon',
+      pocket: 'pocket',
+      ligand: 'ligandAtoms',
+      crystalLigand: 'crystalLigand',
+      metals: 'metals',
+      hbonds: 'hbonds',
+    };
+    const components = {};
+    for (const cid of SCENE_COMPONENT_IDS) {
+      const baseComp = norm.components[cid];
+      const tid = compMap[cid];
+      const t = fs.targets[tid];
+      const vis =
+        cid === 'ligand'
+          ? isTargetEffectiveVisible('ligandAtoms') || isTargetEffectiveVisible('ligandBonds')
+          : isTargetEffectiveVisible(tid);
+      const mat = t?.material || {};
+      const bypassed = Boolean(t?.bypass || t?.materialEnabled === false);
+      components[cid] = {
+        ...baseComp,
+        visible: vis,
+        ...(bypassed
+          ? {}
+          : {
+              colorMode: mat.colorMode === 'scientific' ? baseComp.colorMode : (mat.colorMode || 'uniform'),
+              color: mat.albedo || baseComp.color,
+              roughness: mat.roughness ?? baseComp.roughness,
+              metalness: mat.metalness ?? baseComp.metalness,
+              opacity: mat.opacity ?? 1.0,
+              material:
+                mat.baseMaterialId && MATERIAL_TEXTURE_DEFINITIONS[mat.baseMaterialId]
+                  ? mat.baseMaterialId
+                  : Number(mat.sssStrength ?? 0) > 0.15
+                    ? 'organic-sss'
+                    : Number(mat.transmission ?? 0) > 0.1
+                      ? 'frosted-glass'
+                      : Number(mat.emissiveIntensity ?? 0) > 0.05
+                        ? 'emissive-glow'
+                        : Number(mat.metalness ?? 0) > 0.6
+                          ? 'polished-metal'
+                          : Number(mat.iridescence ?? 0) > 0.35
+                            ? 'iridescent-pearl'
+                            : mat.presetId === 'porcelain'
+                              ? 'porcelain'
+                              : mat.presetId === 'wool' || mat.presetId === 'felt' || mat.presetId === 'moss'
+                                ? 'velvet-matte'
+                                : 'satin-studio',
+              ...(mat.subPresetId ? { subPresetId: mat.subPresetId } : {}),
+              freestyleLayer: t,
+            }),
+      };
+    }
+    const hdriMeta = FREESTYLE_HDRI_PRESETS.find((h) => h.id === fs.lighting.hdriPreset) || FREESTYLE_HDRI_PRESETS[0];
+    const bgMode = isTransparent ? 'transparent' : fs.lighting.backgroundMode;
+    const carveOn =
+      appearance?.surfaceCarve === 'off'
+        ? false
+        : Boolean(fs.cameraOptics?.carveLigandCavity) || appearance?.surfaceCarve === 'preset';
+    return {
+      ...norm,
+      studioMode: 'artistic',
+      effectiveStudioMode: 'artistic',
+      effectiveArtisticSubMode: 'freestyle',
+      artisticActive: true,
+      freestyleActive: true,
+      freestyleDraft: fs,
+      activeArtisticStyleId: null,
+      activeArtisticStyleName: `Freestyle · ${fs.name}`,
+      activeLegacyCinematicId: null,
+      artisticProfile: { ...profile, subMode: 'freestyle', freestyle: fs },
+      scientificScalesAllowed: false,
+      quantitativeColorProtectionActive: false,
+      surfaceCarve: carveOn ? 'preset' : 'none',
+      background: bgMode === 'transparent' ? 'transparent' : 'custom',
+      backgroundHex: bgMode === 'transparent' ? '#000000' : (fs.lighting.backgroundColor || '#0b1a36'),
+      lighting: hdriMeta.engineHdri === 'custom-file' ? 'sculpted-studio' : hdriMeta.engineHdri,
+      ambientOcclusion: fs.lighting.ambientOcclusion,
+      castShadows: fs.lighting.castShadows,
+      shadowStrength: fs.lighting.shadowStrength,
+      lightRig: {
+        enabled: true,
+        template: 'artistic-custom',
+        lights: fs.lighting.lights.map((l) => ({ ...l })),
+      },
+      includeLabels: Boolean(fs.postFx.includeLabels),
+      viewOptics: normalizeViewOptics({
+        ...norm.viewOptics,
+        projection: fs.cameraOptics.projection,
+        fovDeg: fs.cameraOptics.fovDeg,
+        orthoScale: fs.cameraOptics.orthoScale,
+        dofEnabled: Boolean(fs.cameraOptics.dofEnabled),
+        focusOffset: fs.cameraOptics.focusOffset,
+        dofFStop: fs.cameraOptics.dofFStop,
+        slabEnabled: Boolean(fs.cameraOptics.slabEnabled),
+        slabNearOffset: fs.cameraOptics.slabNearOffset,
+        slabFarOffset: fs.cameraOptics.slabFarOffset,
+        sliceMode: fs.cameraOptics.sliceMode,
+        sliceOffset: fs.cameraOptics.sliceOffset,
+        sliceThickness: fs.cameraOptics.sliceThickness,
+        sliceInvert: Boolean(fs.cameraOptics.sliceInvert),
+        sliceAffectAtoms: Boolean(fs.cameraOptics.sliceAffectAtoms),
+        fogEnabled: Boolean(fs.cameraOptics.fogEnabled),
+        fogFrontIntensity: fs.cameraOptics.fogFrontIntensity,
+        fogBackIntensity: fs.cameraOptics.fogBackIntensity,
+        fogClearHalfWidth: fs.cameraOptics.fogClearHalfWidth,
+      }),
+      components,
+    };
+  }
+
+  if (profile.legacyPresetId && PRESET_RECIPES[profile.legacyPresetId]) {
+    const legacyBase = applyStylePresetToAppearance(norm, profile.legacyPresetId, {
+      applyVisibility: false,
+      preserveLighting: false,
+    });
+    const manualOvs = profile.manualComponentOverrides || {};
+    const legacyCompVis = profile.componentVisibility || {};
+    const mergedLegacyComps = { ...legacyBase.components };
+    for (const cid of SCENE_COMPONENT_IDS) {
+      const visOverride = legacyCompVis[cid] !== undefined ? Boolean(legacyCompVis[cid]) : mergedLegacyComps[cid]?.visible;
+      mergedLegacyComps[cid] = {
+        ...mergedLegacyComps[cid],
+        visible: visOverride,
+        ...(manualOvs[cid] ? { ...manualOvs[cid], visible: visOverride, hasManualOverride: true } : {}),
+      };
+    }
+    return {
+      ...legacyBase,
+      studioMode: 'artistic',
+      effectiveStudioMode: 'artistic',
+      effectiveArtisticSubMode: 'presets',
+      artisticActive: true,
+      freestyleActive: false,
+      activeArtisticStyleId: null,
+      activeArtisticStyleName: null,
+      activeLegacyCinematicId: profile.legacyPresetId,
+      artisticProfile: profile,
+      scientificScalesAllowed: false,
+      quantitativeColorProtectionActive: false,
+      surfaceCarve:
+        appearance?.surfaceCarve === 'off'
+          ? 'none'
+          : Boolean(profile.carveLigandCavity) || appearance?.surfaceCarve === 'preset'
+            ? 'preset'
+            : 'none',
+      background: isTransparent ? 'transparent' : (profile.background || legacyBase.background),
+      backgroundHex: isTransparent ? '#000000' : (profile.backgroundHex || legacyBase.backgroundHex),
+      includeLabels: profile.includeLabels,
+      viewOptics: {
+        ...norm.viewOptics,
+        dofEnabled: Boolean(profile.dofEnabled),
+        dofFStop: profile.dofFStop,
+      },
+      components: mergedLegacyComps,
+    };
+  }
+
+  const style = getArtisticStyleDef(profile.styleId);
+  const compVis = profile.componentVisibility || style.defaultVisibility;
+  const surfTarget = profile.targets.proteinSurface;
+  const ligAtomTarget = profile.targets.ligandAtoms;
+  const manualOvs = profile.manualComponentOverrides || {};
+
+  const components = {};
+  for (const cid of SCENE_COMPONENT_IDS) {
+    const baseComp = norm.components[cid];
+    const vis = compVis[cid] !== undefined ? Boolean(compVis[cid]) : baseComp.visible;
+    const manualOv = manualOvs[cid] && typeof manualOvs[cid] === 'object' ? manualOvs[cid] : null;
+    let resolvedComp;
+    if (cid === 'surface') {
+      const useSciColor = surfTarget.colorSource === 'scientific';
+      resolvedComp = {
+        ...baseComp,
+        visible: vis,
+        material:
+          style.effectKind === 'frozen' || style.effectKind === 'soap-bubble' || style.effectKind === 'neon'
+            ? 'frosted-glass'
+            : style.effectKind === 'porcelain'
+              ? 'porcelain'
+              : style.effectKind === 'fur-wool' || style.effectKind === 'living-moss' || style.effectKind === 'plush'
+                ? 'velvet-matte'
+                : 'satin-studio',
+        colorMode: useSciColor ? baseComp.colorMode : 'uniform',
+        color: useSciColor ? baseComp.color : (surfTarget.tipColor || style.surfaceBase.color),
+        roughness: style.surfaceBase.roughness ?? 0.65,
+        metalness: style.surfaceBase.metalness ?? 0.0,
+        opacity: 1.0,
+      };
+    } else if (cid === 'ligand') {
+      const useSciColor = ligAtomTarget.colorSource === 'scientific';
+      resolvedComp = {
+        ...baseComp,
+        visible: vis,
+        material:
+          style.effectKind === 'carved-wood'
+            ? 'polished-metal'
+            : style.effectKind === 'crystal-cave' || style.effectKind === 'soap-bubble'
+              ? 'frosted-glass'
+              : style.effectKind === 'neon' || style.effectKind === 'lava'
+                ? 'emissive-glow'
+                : style.effectKind === 'fur-wool' || style.effectKind === 'plush'
+                  ? 'velvet-matte'
+                  : 'glossy-enamel',
+        colorMode: useSciColor ? baseComp.colorMode : 'uniform',
+        color: useSciColor ? baseComp.color : (ligAtomTarget.tipColor || style.ligandAtomsBase.color),
+        roughness: style.ligandAtomsBase.roughness ?? 0.35,
+        metalness: style.ligandAtomsBase.metalness ?? 0.0,
+        opacity: 1.0,
+      };
+    } else if (cid === 'cartoon') {
+      resolvedComp = {
+        ...baseComp,
+        visible: vis,
+        colorMode: 'uniform',
+        color: style.surfaceBase.rootColor || baseComp.color,
+        roughness: Math.min(0.85, (style.surfaceBase.roughness ?? 0.45) + 0.1),
+        metalness: style.surfaceBase.metalness ?? 0.0,
+      };
+    } else {
+      resolvedComp = {
+        ...baseComp,
+        visible: vis,
+      };
+    }
+    // AR-02: Explicit user edits from Custom Material & Cover Lab override the preset base recipe.
+    if (manualOv) {
+      resolvedComp = {
+        ...resolvedComp,
+        ...manualOv,
+        visible: vis,
+        hasManualOverride: true,
+      };
+    }
+    components[cid] = resolvedComp;
+  }
+
+  return {
+    ...norm,
+    studioMode: 'artistic',
+    effectiveStudioMode: 'artistic',
+    effectiveArtisticSubMode: 'presets',
+    artisticActive: true,
+    freestyleActive: false,
+    activeArtisticStyleId: style.id,
+    activeArtisticStyleName: style.displayName,
+    activeLegacyCinematicId: null,
+    artisticProfile: profile,
+    scientificScalesAllowed: false,
+    quantitativeColorProtectionActive: false,
+    background: isTransparent ? 'transparent' : (profile.background || style.background || 'custom'),
+    backgroundHex: isTransparent ? '#000000' : (profile.backgroundHex || style.backgroundHex || '#0b1a36'),
+    lighting: profile.lighting || style.lighting || 'dark-jewel',
+    surfaceCarve:
+      appearance?.surfaceCarve === 'off'
+        ? 'none'
+        : Boolean(profile.carveLigandCavity) || appearance?.surfaceCarve === 'preset'
+          ? 'preset'
+          : 'none',
+    ambientOcclusion: profile.ambientOcclusion ?? style.ambientOcclusion ?? 0.72,
+    castShadows: profile.castShadows !== false,
+    shadowStrength: profile.shadowStrength ?? style.shadowStrength ?? 0.55,
+    lightRig: profile.lightRig || style.lightRig,
+    includeLabels: Boolean(profile.includeLabels),
+    viewOptics: {
+      ...norm.viewOptics,
+      dofEnabled: Boolean(profile.dofEnabled),
+      dofFStop: profile.dofFStop,
+    },
+    components,
+  };
+}
+
+/**
+ * Extracts the strictly Scientific appearance for Mol* (Tab 2 / Analyze & Docking) so Artistic
+ * Studio changes NEVER leak into Mol* visibility, materials, colors, or backgrounds (MOD-03).
+ */
+export function extractScientificAppearanceForMolstar(appearance) {
+  const norm = normalizeSceneAppearance(appearance);
+  if (norm.studioMode === 'artistic' && norm.scientificSnapshot) {
+    return normalizeSceneAppearance({
+      ...norm.scientificSnapshot,
+      studioMode: 'scientific',
+      viewOptics: {
+        ...norm.viewOptics,
+        dofEnabled: false,
+      },
+      residueOverrides: norm.residueOverrides,
+      surfaceMode: norm.surfaceMode,
+      surfaceQuality: norm.surfaceQuality,
+      surfaceSmoothness: norm.surfaceSmoothness,
+      surfaceProbeRadius: norm.surfaceProbeRadius,
+      cartoonQuality: norm.cartoonQuality,
+      cartoonSmoothness: norm.cartoonSmoothness,
+      ligandStyle: norm.ligandStyle,
+      crystalLigandStyle: norm.crystalLigandStyle,
+      pocketRadius: norm.pocketRadius,
+    });
+  }
+  return normalizeSceneAppearance({
+    ...norm,
+    studioMode: 'scientific',
+  });
+}
+
+/**
+ * Switches Studio Render between `'scientific'` and `'artistic'` cleanly:
+ *  - Clicking the already-active mode is a strict no-op (never wipes edits — MOD-02).
+ *  - `scientific -> artistic`: saves full Scientific snapshot, activates `artisticProfile`
+ *    (first time enters `01 · Fur & Wool` with Studio surface visible, preserving hidden
+ *    ligand and hidden residues/chains, keeping camera & slice).
+ *  - `artistic -> scientific`: saves Artistic profile edits and restores Scientific snapshot
+ *    completely while keeping shared camera/slice/residue overrides & active pose (MOD-03).
+ */
+export function switchStudioModeInAppearance(currentAppearance, targetMode) {
+  const norm = normalizeSceneAppearance(currentAppearance);
+  const nextMode = String(targetMode || '').trim().toLowerCase() === 'artistic' ? 'artistic' : 'scientific';
+  if (norm.studioMode === nextMode) {
+    return norm;
+  }
+
+  if (nextMode === 'artistic') {
+    const sciSnap = normalizeSceneAppearance(
+      {
+        ...norm,
+        studioMode: 'scientific',
+      },
+      { _skipSnapshots: true }
+    );
+    const nextArt = normalizeArtisticProfile(norm.artisticProfile);
+    if (!nextArt.userTouchedVisibility) {
+      const style = getArtisticStyleDef(nextArt.styleId);
+      nextArt.componentVisibility = {
+        ...style.defaultVisibility,
+        surface: true,
+        ligand: Boolean(norm.components?.ligand?.visible),
+      };
+    }
+    return normalizeSceneAppearance({
+      ...norm,
+      studioMode: 'artistic',
+      scientificSnapshot: sciSnap,
+      artisticProfile: nextArt,
+    });
+  }
+
+  const sciSnap = norm.scientificSnapshot
+    ? normalizeSceneAppearance(norm.scientificSnapshot, { _skipSnapshots: true })
+    : createScientificNeutralProfile(norm);
+  return normalizeSceneAppearance({
+    ...sciSnap,
+    studioMode: 'scientific',
+    scientificNeutralGuard: true,
+    artisticProfile: norm.artisticProfile,
+    scientificSnapshot: null,
+    viewOptics: {
+      ...norm.viewOptics,
+      dofEnabled: false,
+    },
+    residueOverrides: norm.residueOverrides,
+    surfaceMode: norm.surfaceMode,
+    surfaceQuality: norm.surfaceQuality,
+    surfaceSmoothness: norm.surfaceSmoothness,
+    surfaceProbeRadius: norm.surfaceProbeRadius,
+    cartoonQuality: norm.cartoonQuality,
+    cartoonSmoothness: norm.cartoonSmoothness,
+    ligandStyle: norm.ligandStyle,
+    crystalLigandStyle: norm.crystalLigandStyle,
+    pocketRadius: norm.pocketRadius,
+  });
+}
+
+/**
+ * Resets ONLY Scientific Visualization settings while keeping Artistic customizations intact.
+ */
+export function resetScientificModeInAppearance(currentAppearance) {
+  const norm = normalizeSceneAppearance(currentAppearance);
+  const neutral = createScientificNeutralProfile({
+    viewOptics: { ...norm.viewOptics, dofEnabled: false },
+    residueOverrides: norm.residueOverrides,
+  });
+  if (norm.studioMode === 'artistic') {
+    return normalizeSceneAppearance({
+      ...norm,
+      scientificSnapshot: normalizeSceneAppearance(neutral, { _skipSnapshots: true }),
+    });
+  }
+  return normalizeSceneAppearance({
+    ...neutral,
+    studioMode: 'scientific',
+    scientificNeutralGuard: true,
+    artisticProfile: norm.artisticProfile,
+    scientificSnapshot: null,
+  });
+}
+
+/**
+ * Resets Artistic & Freestyle state completely for a brand-new independent document/complex (F01)
+ * while preserving Scientific defaults. Does NOT run on same-document Scientific <-> Artistic toggles.
+ */
+export function resetArtisticStateForNewDocument(currentAppearance) {
+  const norm = normalizeSceneAppearance(currentAppearance);
+  const baseSci =
+    norm.studioMode === 'artistic' && norm.scientificSnapshot
+      ? normalizeSceneAppearance(norm.scientificSnapshot, { _skipSnapshots: true })
+      : norm;
+  const freshArt = createDefaultArtisticProfile('fur-wool');
+  freshArt.freestyle = null;
+  freshArt.legacyPresetId = null;
+  freshArt.legacyCinematicBackup = null;
+  freshArt.manualComponentOverrides = {};
+  return normalizeSceneAppearance({
+    ...baseSci,
+    studioMode: 'scientific',
+    scientificNeutralGuard: true,
+    scientificSnapshot: null,
+    residueOverrides: createDefaultResidueOverrides(),
+    viewOptics: {
+      ...normalizeViewOptics(baseSci.viewOptics),
+      dofEnabled: false,
+    },
+    artisticProfile: freshArt,
+  });
+}
+
+/**
+ * Resets ONLY Artistic Visualization settings (back to 01 · Fur & Wool defaults) while
+ * keeping Scientific Visualization settings intact.
+ */
+export function resetArtisticModeInAppearance(currentAppearance, styleId = 'fur-wool') {
+  const norm = normalizeSceneAppearance(currentAppearance);
+  const freshArt = createDefaultArtisticProfile(styleId);
+  freshArt.legacyCinematicBackup = norm.artisticProfile?.legacyCinematicBackup || null;
+  const sciLigVis =
+    norm.studioMode === 'artistic' && norm.scientificSnapshot
+      ? Boolean(norm.scientificSnapshot.components?.ligand?.visible)
+      : Boolean(norm.components?.ligand?.visible);
+  freshArt.componentVisibility.ligand = sciLigVis;
+  return normalizeSceneAppearance({
+    ...norm,
+    artisticProfile: freshArt,
+  });
+}
+
+/**
+ * Selects one of the 12 Artistic Materials (01..12) inside Artistic Visualization.
+ * Coordinates material, lighting, background, shadows, and visibility (respecting
+ * `overrideVisibility` and preserving hidden ligands).
+ */
+export function applyArtisticStyleToAppearance(
+  currentAppearance,
+  styleId,
+  { overrideVisibility = true } = {}
+) {
+  const norm = normalizeSceneAppearance(currentAppearance);
+  const inArtistic = norm.studioMode === 'artistic' ? norm : switchStudioModeInAppearance(norm, 'artistic');
+  const currentLigVis = Boolean(
+    inArtistic.artisticProfile?.componentVisibility?.ligand ?? inArtistic.components?.ligand?.visible
+  );
+  const nextArt = applyArtisticStyleToProfile(inArtistic.artisticProfile, styleId, {
+    overrideVisibility,
+    preserveLigandVisibility: true,
+    currentLigandVisible: currentLigVis,
+  });
+  return normalizeSceneAppearance({
+    ...inArtistic,
+    studioMode: 'artistic',
+    artisticProfile: nextArt,
+  });
+}
+
+/**
+ * Recalls a legacy cinematic preset (either from `legacyCinematicBackup` or explicit legacy preset ID)
+ * strictly under Artistic Visualization so cinematic shaders never run under a Scientific label.
+ */
+export function recallLegacyCinematicInArtistic(currentAppearance, presetId = null) {
+  const norm = normalizeSceneAppearance(currentAppearance);
+  const inArtistic = norm.studioMode === 'artistic' ? norm : switchStudioModeInAppearance(norm, 'artistic');
+  const backup = inArtistic.artisticProfile?.legacyCinematicBackup;
+  const targetPresetId = presetId || backup?.presetId || null;
+  if (!targetPresetId || !PRESET_RECIPES[targetPresetId]) {
+    return inArtistic;
+  }
+  const recipe = PRESET_RECIPES[targetPresetId];
+  const bgId = recipe.background || 'light-studio';
+  const bgOpt = STUDIO_BACKGROUND_OPTIONS.find((b) => b.id === bgId);
+  const bgHex = bgOpt?.hex || (bgId === 'obsidian' ? OBSIDIAN_BG_HEX : bgId === 'slate-dark' ? '#161b23' : '#f8fafc');
+  const currentLigVis = Boolean(
+    inArtistic.artisticProfile?.componentVisibility?.ligand ?? inArtistic.components?.ligand?.visible
+  );
+  const nextVis = recipe.visibility
+    ? {
+        ...(inArtistic.artisticProfile?.componentVisibility || {}),
+        ...recipe.visibility,
+        ligand: currentLigVis ? Boolean(recipe.visibility.ligand ?? true) : false,
+      }
+    : inArtistic.artisticProfile?.componentVisibility;
+  const nextArt = normalizeArtisticProfile({
+    ...inArtistic.artisticProfile,
+    subMode: 'presets',
+    legacyPresetId: targetPresetId,
+    manualComponentOverrides: {},
+    background: bgId,
+    backgroundHex: bgHex,
+    lighting: recipe.lighting || 'light-lab',
+    lightRig: null,
+    componentVisibility: nextVis,
+  });
+  return normalizeSceneAppearance({
+    ...inArtistic,
+    studioMode: 'artistic',
+    presetId: targetPresetId,
+    artisticProfile: nextArt,
+  });
+}
+
+export const CLASSIC_STUDIO_ARTISTIC_PRESETS = Object.freeze([
+  Object.freeze({ id: 'clay-matte-surface', shortLabel: 'Warm Beeswax SSS', label: 'Warm Beeswax SSS + Soft AO', swatch: '#ebd8be', accent: '#c27d3b' }),
+  Object.freeze({ id: 'chimerax-porcelain', shortLabel: 'Porcelain Studio', label: 'Porcelain Publication Studio (Light)', swatch: '#f2eadc', accent: '#0ea56c' }),
+  Object.freeze({ id: 'waxy-sss', shortLabel: 'Waxy Coral + Gold', label: 'Waxy Organic SSS + Gold Metal', swatch: '#d64530', accent: '#e2ad44' }),
+  Object.freeze({ id: 'frosted-glass', shortLabel: 'Frosted Glass', label: 'Frosted Crystal Glass + Mirror Metal', swatch: '#e0f2fe', accent: '#e89862' }),
+  Object.freeze({ id: 'jade-sss', shortLabel: 'Liquid Jade SSS', label: 'Liquid Jade SSS + Copper (Light)', swatch: '#056b49', accent: '#d07742' }),
+  Object.freeze({ id: 'gold-obsidian', shortLabel: 'Obsidian & Gold', label: 'Obsidian & Gold + Ruby Crystal', swatch: '#202631', accent: '#e5b454' }),
+]);
+
+function blendHexColor(hexA, hexB, t = 0.5) {
+  const k = Math.max(0, Math.min(1, Number(t) || 0));
+  const parse = (h, fb) => {
+    const clean = normalizeHexColor(h, fb).slice(1);
+    return [parseInt(clean.slice(0, 2), 16), parseInt(clean.slice(2, 4), 16), parseInt(clean.slice(4, 6), 16)];
+  };
+  const [ar, ag, ab] = parse(hexA, '#ebd8be');
+  const [br, bg, bb] = parse(hexB, '#ffffff');
+  const toH = (v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0');
+  return `#${toH(ar + (br - ar) * k)}${toH(ag + (bg - ag) * k)}${toH(ab + (bb - ab) * k)}`;
+}
+
+/**
+ * Converts ANY of the 72 curated Classic Material Sub-Presets (across all 12 material families,
+ * including all 10 Volumetric SSS finishes such as `translucent-honey-gel`) into a complete
+ * Freestyle TargetLayer material + texture recipe.
+ */
+export function convertClassicSubPresetToFreestyleMaterial(materialId, subPresetId) {
+  const matKey = MATERIAL_TEXTURE_DEFINITIONS[materialId] ? materialId : 'organic-sss';
+  const sub = resolveMaterialSubPreset(matKey, subPresetId);
+  const src = matKey === 'organic-sss' && sub.surface ? sub.surface : sub;
+  const sss = src.sssProfile || null;
+  const mp = src.materialProfile || null;
+  const rawAlbedo = normalizeHexColor(src.color || sub.swatch, '#ebd8be');
+  const albedoLift = matKey === 'organic-sss' && Number.isFinite(Number(sss?.albedoLift)) ? Number(sss.albedoLift) : 0;
+  const albedo = albedoLift > 0 ? blendHexColor(rawAlbedo, '#fffaf2', albedoLift) : rawAlbedo;
+  const attenHex = normalizeHexColor(sss?.attenuationColor || mp?.attenuationColor || sub.accent, rawAlbedo);
+  const multiscatterHex = sss?.multiscatterColor
+    ? normalizeHexColor(sss.multiscatterColor, rawAlbedo)
+    : matKey === 'organic-sss'
+      ? blendHexColor(rawAlbedo, attenHex, 0.38)
+      : attenHex;
+  const roughness = clamp01(src.roughness, 0.34);
+  const metalness = clamp01(src.metalness, 0.0);
+  const opacity = clamp01(src.opacity, 1.0);
+  const texKindMap = {
+    'brushed-metal': 'brushed',
+    'velvet-matte': 'velvet',
+    'micro-grain': 'grain',
+    'matte-clay': 'grain',
+  };
+  const texKind = texKindMap[matKey] || 'none';
+  const mat = {
+    presetId: 'custom',
+    colorMode: 'uniform',
+    albedo,
+    opacity,
+    roughness,
+    metalness,
+    transmission: clamp01(sss?.transmission ?? mp?.transmission, 0.0),
+    ior: Math.max(1.0, Math.min(2.5, Number(sss?.ior ?? mp?.ior ?? 1.48))),
+    thickness: Math.max(0.0, Math.min(8.0, Number(sss?.thickness ?? mp?.thickness ?? 0.0))),
+    attenuationColor: attenHex,
+    attenuationDistance: Math.max(0.2, Math.min(20.0, Number(sss?.attenuationDistance ?? mp?.attenuationDistance ?? 4.5))),
+    clearcoat: clamp01(sss?.clearcoat ?? mp?.clearcoat, matKey === 'porcelain' ? 0.92 : matKey === 'glossy-enamel' ? 0.85 : 0.0),
+    clearcoatRoughness: clamp01(sss?.clearcoatRoughness ?? mp?.clearcoatRoughness, 0.14),
+    sheen: clamp01(mp?.sheen, matKey === 'velvet-matte' ? 0.8 : 0.0),
+    sheenRoughness: clamp01(mp?.sheenRoughness, 0.55),
+    sheenColor: normalizeHexColor(mp?.sheenColor || sub.swatch, '#ffffff'),
+    anisotropy: clamp01(mp?.anisotropy, matKey === 'brushed-metal' ? 0.65 : 0.0),
+    anisotropyRotationDeg: Number(mp?.anisotropyRotationDeg ?? 0) || 0,
+    iridescence: clamp01(sss?.iridescence ?? mp?.iridescence, matKey === 'iridescent-pearl' ? 0.9 : 0.0),
+    iridescenceIor: Math.max(1.0, Math.min(2.4, Number(sss?.iridescenceIOR ?? mp?.iridescenceIOR ?? 1.42))),
+    iridescenceThicknessNm: Math.max(100, Math.min(900, Number(mp?.iridescenceThicknessMax ?? 420))),
+    emissiveColor: matKey === 'emissive-glow' ? albedo : '#000000',
+    emissiveIntensity: Math.max(0, Math.min(4, Number(mp?.emissiveIntensity ?? (matKey === 'emissive-glow' ? 1.2 : 0.0)))),
+    sssStrength: clamp01(sss?.scatterStrength, 0.0),
+    sssColor: multiscatterHex,
+    sssRadius: Math.max(0.1, Math.min(5.0, Number(sss?.attenuationDistance ?? 2.2))),
+    scatterAnisotropy: Math.max(-0.9, Math.min(0.9, Number(sss?.scatterAnisotropy ?? 0.35))),
+    normalStrength: Math.max(0, Math.min(2, Number(mp?.normalScale ?? (texKind !== 'none' ? 0.45 : 0.0)))),
+    flatShading: false,
+  };
+  return {
+    materialId: matKey,
+    subPresetId: sub.id,
+    label: sub.shortLabel || sub.label,
+    material: mat,
+    texture:
+      texKind !== 'none'
+        ? {
+            enabled: true,
+            kind: texKind,
+            scale: clampScale(src.textureScale ?? sub.textureScale, 2.4),
+            strength: 0.35,
+            colorA: normalizeHexColor(sub.accent, albedo),
+            colorB: albedo,
+            colorC: normalizeHexColor(sub.swatch, albedo),
+          }
+        : { enabled: false, kind: 'none' },
+    disableSurfaceFibers: matKey !== 'velvet-matte',
+  };
+}
+
+/**
+ * Applies ANY of the 72 Classic Material Sub-Presets directly onto a component (`surface`, `ligand`,
+ * `cartoon`, `pocket`) inside Artistic Presets mode, clearing conflicting wool/protrusions on
+ * `proteinSurface` so smooth volumetric SSS (Honey Gel, Beeswax, Jade), Glass, Porcelain, Pearl,
+ * and Metal finishes render cleanly and accurately.
+ */
+export function applyClassicSubPresetInArtistic(currentAppearance, componentId, materialId, subPresetId) {
+  const norm = normalizeSceneAppearance(currentAppearance);
+  const inArtistic = norm.studioMode === 'artistic' ? norm : switchStudioModeInAppearance(norm, 'artistic');
+  const cid = SCENE_COMPONENT_IDS.includes(componentId) ? componentId : 'surface';
+  const matKey = MATERIAL_TEXTURE_DEFINITIONS[materialId] ? materialId : 'organic-sss';
+  const sub = resolveMaterialSubPreset(matKey, subPresetId);
+  const src = matKey === 'organic-sss' && sub.surface ? sub.surface : sub;
+  const matDef = MATERIAL_TEXTURE_DEFINITIONS[matKey].defaults;
+
+  const compPatch = {
+    material: matKey,
+    subPresetId: sub.id,
+    colorMode: 'uniform',
+    color: normalizeHexColor(src.color || sub.swatch, '#ebd8be'),
+    roughness: clamp01(src.roughness, matDef.roughness ?? 0.34),
+    metalness: clamp01(src.metalness, matDef.metalness ?? 0.0),
+    opacity: clamp01(src.opacity, matDef.opacity ?? 1.0),
+    textureScale: clampScale(src.textureScale ?? sub.textureScale, matDef.textureScale ?? 1.5),
+    ...(src.sssProfile ? { sssProfile: { ...src.sssProfile } } : { sssProfile: null }),
+    ...(src.materialProfile ? { materialProfile: { ...src.materialProfile } } : { materialProfile: null }),
+  };
+
+  const profile = normalizeArtisticProfile(inArtistic.artisticProfile);
+  profile.subMode = 'presets';
+  profile.legacyPresetId = null;
+  profile.manualComponentOverrides = {
+    ...(profile.manualComponentOverrides || {}),
+    [cid]: compPatch,
+  };
+  profile.componentVisibility = {
+    ...(profile.componentVisibility || {}),
+    [cid]: true,
+  };
+  if (cid === 'surface') {
+    profile.targets = {
+      ...profile.targets,
+      proteinSurface: {
+        ...profile.targets.proteinSurface,
+        enabled: false,
+      },
+    };
+    if (matKey === 'organic-sss') {
+      // Volumetric SSS finishes (Honey Gel, Warm Beeswax, Celadon Jade, etc.) shine on clean bright studio light
+      profile.background = 'light-studio';
+      profile.backgroundHex = '#f8fafc';
+      profile.lighting = sub.lighting || 'light-lab';
+      profile.ambientOcclusion = sub.ambientOcclusion ?? 0.52;
+      profile.castShadows = sub.castShadows !== false;
+      profile.shadowStrength = 0.50;
+      profile.lightRig = {
+        enabled: true,
+        template: 'classic-studio',
+        lights: [
+          { id: 'key', enabled: true, azimuthDeg: 37.4, elevationDeg: 40.3, distance: 1.0, intensity: 1.0, size: 1.0, color: '#ffffff' },
+          { id: 'fill', enabled: true, azimuthDeg: -51.8, elevationDeg: 24.2, distance: 1.0, intensity: 1.0, size: 1.0, color: '#f4f8ff' },
+          { id: 'rim', enabled: true, azimuthDeg: -142.4, elevationDeg: -23.1, distance: 1.0, intensity: 1.0, size: 1.0, color: '#f8fafc' },
+        ],
+      };
+    } else if (matKey === 'frosted-glass' || matKey === 'emissive-glow' || matKey === 'iridescent-pearl') {
+      profile.background = 'obsidian';
+      profile.backgroundHex = OBSIDIAN_BG_HEX;
+      profile.lighting = 'dark-jewel';
+      profile.shadowStrength = 0.45;
+      profile.lightRig = {
+        enabled: true,
+        template: 'classic-studio',
+        lights: [
+          { id: 'key', enabled: true, azimuthDeg: 45.0, elevationDeg: 38.9, distance: 1.0, intensity: 1.0, size: 1.0, color: '#eef7ff' },
+          { id: 'fill', enabled: true, azimuthDeg: -142.6, elevationDeg: 20.5, distance: 1.0, intensity: 1.0, size: 1.0, color: '#7dd3fc' },
+          { id: 'rim', enabled: true, azimuthDeg: -33.7, elevationDeg: -39.8, distance: 1.0, intensity: 1.0, size: 1.0, color: '#ffd2b3' },
+        ],
+      };
+    }
+  } else if (cid === 'ligand') {
+    profile.targets = {
+      ...profile.targets,
+      ligandAtoms: { ...profile.targets.ligandAtoms, enabled: false },
+      ligandBonds: { ...profile.targets.ligandBonds, enabled: false },
+    };
+  }
+
+  return normalizeSceneAppearance({
+    ...inArtistic,
+    studioMode: 'artistic',
+    sssPresetId: matKey === 'organic-sss' ? sub.id : inArtistic.sssPresetId,
+    artisticProfile: profile,
+  });
+}
+
+/**
+ * Applies an explicit Custom Material & Cover Lab edit in Artistic Presets mode so manual
+ * material, sub-preset, roughness, metalness, opacity, or color edits take real visual effect
+ * instead of being silently overridden by the active Artistic style recipe (AR-02).
+ */
+export function applyManualComponentOverrideInArtistic(currentAppearance, componentId, compPatch) {
+  const norm = normalizeSceneAppearance(currentAppearance);
+  if (norm.studioMode !== 'artistic' || !SCENE_COMPONENT_IDS.includes(componentId)) {
+    return norm;
+  }
+  const profile = normalizeArtisticProfile(norm.artisticProfile);
+  const prevOv = profile.manualComponentOverrides?.[componentId] || {};
+  const nextOv = { ...prevOv, ...(compPatch || {}) };
+  profile.manualComponentOverrides = {
+    ...(profile.manualComponentOverrides || {}),
+    [componentId]: nextOv,
+  };
+  return normalizeSceneAppearance({
+    ...norm,
+    artisticProfile: profile,
+  });
+}
+
+/**
+ * Enters Artistic Freestyle sub-mode from current look (`'current-look'`), neutral canvas (`'neutral'`),
+ * or existing saved draft (`'resume'`).
+ */
+export function enterFreestyleModeInAppearance(currentAppearance, { entryMode = 'current-look' } = {}) {
+  const norm = normalizeSceneAppearance(currentAppearance);
+  const inArtistic = norm.studioMode === 'artistic' ? norm : switchStudioModeInAppearance(norm, 'artistic');
+  const profile = normalizeArtisticProfile(inArtistic.artisticProfile);
+  let draft;
+  if (entryMode === 'resume' && profile.freestyle) {
+    draft = normalizeFreestyleDraft(profile.freestyle);
+  } else if (entryMode === 'neutral') {
+    draft = createNeutralFreestyleDraft({ entryOrigin: 'neutral' });
+    const ligVis = Boolean(profile.componentVisibility?.ligand ?? inArtistic.components?.ligand?.visible);
+    draft.targets.ligandAtoms.visible = ligVis;
+    draft.targets.ligandBonds.visible = ligVis;
+  } else {
+    draft = createFreestyleDraftFromAppearance(inArtistic);
+  }
+  return normalizeSceneAppearance({
+    ...inArtistic,
+    studioMode: 'artistic',
+    artisticProfile: {
+      ...profile,
+      subMode: 'freestyle',
+      freestyle: draft,
+    },
+  });
+}
+
+/**
+ * Switches between Artistic `'presets'` and `'freestyle'` sub-modes cleanly while keeping
+ * Scientific Visualization untouched and preserving any existing Freestyle draft.
+ */
+export function switchArtisticSubModeInAppearance(currentAppearance, subMode, { entryMode = 'resume' } = {}) {
+  const targetSub = String(subMode || 'presets').trim().toLowerCase() === 'freestyle' ? 'freestyle' : 'presets';
+  const norm = normalizeSceneAppearance(currentAppearance);
+  const inArtistic = norm.studioMode === 'artistic' ? norm : switchStudioModeInAppearance(norm, 'artistic');
+  const profile = normalizeArtisticProfile(inArtistic.artisticProfile);
+  if (targetSub === 'freestyle') {
+    const mode = entryMode === 'resume' && profile.freestyle ? 'resume' : entryMode === 'neutral' ? 'neutral' : 'current-look';
+    return enterFreestyleModeInAppearance(inArtistic, { entryMode: mode });
+  }
+  const syncedCarve =
+    profile.freestyle && profile.freestyle.cameraOptics && profile.freestyle.cameraOptics.carveLigandCavity !== undefined
+      ? Boolean(profile.freestyle.cameraOptics.carveLigandCavity)
+      : Boolean(profile.carveLigandCavity);
+  return normalizeSceneAppearance({
+    ...inArtistic,
+    studioMode: 'artistic',
+    surfaceCarve: syncedCarve ? inArtistic.surfaceCarve : 'none',
+    artisticProfile: {
+      ...profile,
+      subMode: 'presets',
+      carveLigandCavity: syncedCarve,
+    },
+  });
+}
+
+/**
+ * Updates the active Freestyle draft inside `SceneAppearance`.
+ */
+export function patchFreestyleDraftInAppearance(currentAppearance, nextDraft, { markDirty = true } = {}) {
+  const norm = normalizeSceneAppearance(currentAppearance);
+  const inArtistic = norm.studioMode === 'artistic' ? norm : switchStudioModeInAppearance(norm, 'artistic');
+  const profile = normalizeArtisticProfile(inArtistic.artisticProfile);
+  const normalized = normalizeFreestyleDraft(nextDraft);
+  if (markDirty) normalized.dirty = true;
+  const carveOn = Boolean(normalized.cameraOptics?.carveLigandCavity);
+  return normalizeSceneAppearance({
+    ...inArtistic,
+    studioMode: 'artistic',
+    surfaceCarve: carveOn ? inArtistic.surfaceCarve : 'none',
+    artisticProfile: {
+      ...profile,
+      subMode: 'freestyle',
+      carveLigandCavity: carveOn,
+      freestyle: normalized,
+    },
+  });
+}
+
+/**
+ * Compacts `SceneAppearance` prior to `.kiteproj` saving so Freestyle drafts persist cleanly
+ * without bloating HTTP/IPC headers.
+ */
+export function prepareSceneAppearanceForProjectSave(appearance) {
+  const norm = normalizeSceneAppearance(appearance);
+  if (norm.artisticProfile?.freestyle) {
+    norm.artisticProfile = {
+      ...norm.artisticProfile,
+      freestyle: compactFreestyleDraftForProject(norm.artisticProfile.freestyle),
+    };
+  }
+  return norm;
 }

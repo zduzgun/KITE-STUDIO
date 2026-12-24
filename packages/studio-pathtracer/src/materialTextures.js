@@ -2,10 +2,15 @@ import * as THREE from 'three/webgpu';
 import {
   MATERIAL_TEXTURE_DEFINITIONS,
   STUDIO_BACKGROUND_OPTIONS,
+  getArtisticStyleDef,
   normalizeSceneAppearance,
   sampleLigandPolarityRgb,
   sphericalToStudioPos,
 } from '@kite-studio/scene';
+import {
+  applyWebGL2SubsurfaceShader,
+  applyWebGL2ThinFilmGlassShader,
+} from './webgl2StudioShaders.js';
 
 export const STUDIO_CPK_COLORS = Object.freeze({
   C: 0x3b4452,
@@ -420,12 +425,16 @@ export function createComponentMaterial(componentSpec, ctx = {}) {
     baseHex = STUDIO_CPK_COLORS[elem] ?? baseHex;
   }
 
+  const scientificNoTexture = Boolean(componentSpec?.scientificNoTexture);
+  const quantitativeProtected = Boolean(componentSpec?.quantitativeProtected);
   const roughness = Number.isFinite(Number(componentSpec?.roughness))
-    ? Math.min(1, Math.max(0, Number(componentSpec.roughness)))
+    ? Math.min(1, Math.max(quantitativeProtected ? 0.76 : 0, Number(componentSpec.roughness)))
     : d.roughness;
-  const metalness = Number.isFinite(Number(componentSpec?.metalness))
-    ? Math.min(1, Math.max(0, Number(componentSpec.metalness)))
-    : d.metalness;
+  const metalness = scientificNoTexture
+    ? 0.0
+    : Number.isFinite(Number(componentSpec?.metalness))
+      ? Math.min(1, Math.max(0, Number(componentSpec.metalness)))
+      : d.metalness;
   const opacity = Number.isFinite(Number(componentSpec?.opacity))
     ? Math.min(1, Math.max(0.05, Number(componentSpec.opacity)))
     : d.opacity ?? 1.0;
@@ -444,7 +453,7 @@ export function createComponentMaterial(componentSpec, ctx = {}) {
     color: baseColor,
     roughness,
     metalness,
-    clearcoat: numOpt(mp?.clearcoat, d.clearcoat ?? 0.0),
+    clearcoat: quantitativeProtected ? 0.0 : numOpt(mp?.clearcoat, d.clearcoat ?? 0.0),
     clearcoatRoughness: numOpt(mp?.clearcoatRoughness, d.clearcoatRoughness ?? 0.2),
   };
   if (colorMode === 'sasa') {
@@ -491,9 +500,13 @@ export function createComponentMaterial(componentSpec, ctx = {}) {
           isLightCeramic ? Math.max(0.28, hsl.l * 0.48) : Math.max(0.16, hsl.l * 0.78)
         );
     if (isWebGL2) {
-      params.color = isLightCeramic
-        ? baseColor.clone()
-        : baseColor.clone().lerp(new THREE.Color(0xffffff), 0.14);
+      const sssTrans = Number.isFinite(Number(sss?.transmission)) ? Number(sss.transmission) : 0.48;
+      // Beer-Lambert core tint for WebGL2 backlit SSS: translucent honey/amber/jade gels carry
+      // their rich pigment in attenuationColor (warmScatterColor) while baseColor is a pale rim tint.
+      const coreTintWeight = sss?.attenuationColor
+        ? Math.min(0.76, Math.max(0.20, sssTrans * 0.84))
+        : (isLightCeramic ? 0.14 : 0.08);
+      params.color = baseColor.clone().lerp(warmScatterColor, coreTintWeight);
       params.transmission = 0;
       params.sheen = isLightCeramic ? 0.72 : 0.62;
       params.sheenRoughness = isLightCeramic ? 0.44 : 0.48;
@@ -628,7 +641,7 @@ export function createComponentMaterial(componentSpec, ctx = {}) {
     params.emissiveIntensity = numOpt(mp?.emissiveIntensity, d.emissiveIntensity ?? 1.8);
   }
 
-  const texPair = getProceduralTexturePair(matDef.textureKind, textureScale);
+  const texPair = scientificNoTexture ? null : getProceduralTexturePair(matDef.textureKind, textureScale);
   if (texPair) {
     params.normalMap = texPair.normalMap;
     params.roughnessMap = texPair.roughnessMap;
@@ -650,7 +663,32 @@ export function createComponentMaterial(componentSpec, ctx = {}) {
   delete params._kiteSssProfile;
 
   const mat = new THREE.MeshPhysicalMaterial(params);
-  if (matId === 'organic-sss' && !isWebGL2) {
+  if (matId === 'organic-sss' && isWebGL2) {
+    const sssTrans = Number.isFinite(Number(sssProfileMeta?.transmission)) ? Number(sssProfileMeta.transmission) : 0.48;
+    applyWebGL2SubsurfaceShader(mat, {
+      scatterColor: warmScatterMeta || baseColor,
+      strength: sssTrans >= 0.6 ? 1.24 : (isLightCeramicSss ? 0.88 : 0.96),
+      distortion: 0.38,
+      power: sssTrans >= 0.6 ? 2.2 : 3.0,
+      scale: sssTrans >= 0.6 ? 1.45 : 0.95,
+      ambient: sssTrans >= 0.6 ? 0.36 : 0.16,
+      wrap: 0.58,
+    });
+  } else if (matId === 'frosted-glass' && isWebGL2) {
+    const avgIridNm =
+      ((Number(params.iridescenceThicknessMinimum) || 240) +
+        (Number(params.iridescenceThicknessMaximum) || 440)) *
+      0.5;
+    applyWebGL2ThinFilmGlassShader(mat, {
+      baseOpacity: Number(params.opacity ?? 0.24),
+      rimOpacity: Math.min(0.92, Number(params.opacity ?? 0.24) + 0.54),
+      fresnelPower: 2.15,
+      iridescence: Number(params.iridescence ?? 0),
+      thicknessNm: avgIridNm,
+      tintColor: mp?.attenuationColor ? new THREE.Color(hexStringToInt(mp.attenuationColor, baseHex)) : baseColor,
+      tintStrength: 0.32,
+    });
+  } else if (matId === 'organic-sss' && !isWebGL2) {
     mat.scatterStrength = Number.isFinite(Number(sssProfileMeta?.scatterStrength))
       ? Number(sssProfileMeta.scatterStrength)
       : (isLightCeramicSss ? 0.90 : (d.scatterStrength ?? 0.88));
@@ -686,6 +724,8 @@ export function resolveStudioEnvironment(sceneAppearance = {}) {
     : 0.5;
   const castShadows = norm.castShadows !== false;
 
+  const isTransparent = Boolean(norm.background === 'transparent' || sceneAppearance?.background === 'transparent');
+
   let baseEnv;
   if (norm.lighting === 'sculpted-studio') {
     baseEnv = {
@@ -702,6 +742,36 @@ export function resolveStudioEnvironment(sceneAppearance = {}) {
         { studioPos: [-22, 18, -32], color: 0xffcfa0, intensity: 18.0, w: 15, h: 15 },
         // Soft cool fill: keeps shaded crevices luminous and clean without washing out AO
         { studioPos: [-30, 14, 24], color: 0xe2eeff, intensity: 3.6, w: 24, h: 24 },
+      ],
+    };
+  } else if (norm.lighting === 'soft-depth') {
+    // Pure white directional studio lighting for clean structural depth without warm/cool tinting
+    baseEnv = {
+      hdri: 'soft-depth',
+      bgColor: bgHex,
+      envIntensity: 0.88,
+      fStop: 32.0,
+      toneMapping: THREE.NeutralToneMapping,
+      exposure: 1.04,
+      lights: [
+        { studioPos: [30, 36, 24], color: 0xffffff, intensity: 8.2, w: 18, h: 18 },
+        { studioPos: [-24, 22, -26], color: 0xffffff, intensity: 3.2, w: 24, h: 24 },
+        { studioPos: [-28, 12, 26], color: 0xffffff, intensity: 2.8, w: 26, h: 26 },
+      ],
+    };
+  } else if (norm.lighting === 'flat-color') {
+    // Shadowless uniform pure-white illumination for quantitative color maps (SASA/ESP/MLP/pLDDT)
+    baseEnv = {
+      hdri: 'flat-color',
+      bgColor: bgHex,
+      envIntensity: 1.18,
+      fStop: 32.0,
+      toneMapping: THREE.NeutralToneMapping,
+      exposure: 1.02,
+      lights: [
+        { studioPos: [18, 28, 36], color: 0xffffff, intensity: 2.0, w: 42, h: 42 },
+        { studioPos: [-24, 18, 28], color: 0xffffff, intensity: 1.8, w: 42, h: 42 },
+        { studioPos: [0, -18, 32], color: 0xffffff, intensity: 1.4, w: 42, h: 42 },
       ],
     };
   } else if (norm.lighting === 'warm-studio') {
@@ -747,6 +817,21 @@ export function resolveStudioEnvironment(sceneAppearance = {}) {
         { studioPos: [-20, -14, -26], color: 0xf8fafc, intensity: 2.8, w: 22, h: 22 },
       ],
     };
+  }
+
+  const artStyle =
+    sceneAppearance?.artisticActive &&
+    sceneAppearance?.activeArtisticStyleId &&
+    !sceneAppearance?.components?.surface?.hasManualOverride
+      ? getArtisticStyleDef(sceneAppearance.activeArtisticStyleId)
+      : null;
+  if (artStyle) {
+    if (Number.isFinite(Number(artStyle.envIntensity))) {
+      baseEnv.envIntensity = Number(artStyle.envIntensity);
+    }
+    if (Number.isFinite(Number(artStyle.exposure))) {
+      baseEnv.exposure = Number(artStyle.exposure);
+    }
   }
 
   // Physically modulate shadow contrast & penumbra sharpness around neutral 0.50:
@@ -825,8 +910,98 @@ export function resolveStudioEnvironment(sceneAppearance = {}) {
     };
   });
 
+  const fsDraft =
+    sceneAppearance?.freestyleActive && sceneAppearance?.freestyleDraft
+      ? sceneAppearance.freestyleDraft
+      : null;
+
+  if (fsDraft) {
+    const fsLight = fsDraft.lighting || {};
+    const fsPost = fsDraft.postFx || {};
+    const fsCast = fsLight.castShadows !== false;
+    const fsShadowStr = Number.isFinite(Number(fsLight.shadowStrength))
+      ? Math.max(0.0, Math.min(1.0, Number(fsLight.shadowStrength)))
+      : 0.54;
+    const fsEffStr = fsCast ? fsShadowStr : 0.0;
+    const fsT = (fsEffStr - 0.54) / 0.54; // ~[-1, +0.85]
+    const fsEnvShadowMult = fsT >= 0 ? Math.max(0.28, 1.0 - 0.62 * fsT) : 1.0 + 0.42 * (-fsT);
+    const fsKeySizeShadowMult = fsT >= 0 ? Math.max(0.42, 1.0 - 0.46 * fsT) : 1.0 + 0.58 * (-fsT);
+    const fsKeyFluxShadowMult = fsT >= 0 ? 1.0 + 0.52 * fsT : Math.max(0.55, 1.0 - 0.38 * (-fsT));
+    const fsFillShadowMult = fsT >= 0 ? Math.max(0.28, 1.0 - 0.58 * fsT) : 1.0 + 0.32 * (-fsT);
+    const softMult = Math.max(0.2, Math.min(3.0, Number(fsLight.shadowSoftness ?? 1.0)));
+    const tmKey = String(fsPost.toneMapping || 'agx').toLowerCase();
+    const toneMapping =
+      tmKey === 'aces'
+        ? THREE.ACESFilmicToneMapping
+        : tmKey === 'neutral'
+          ? THREE.NeutralToneMapping
+          : THREE.AgXToneMapping;
+    const exposureEv = Number.isFinite(Number(fsPost.exposure)) ? Number(fsPost.exposure) : 0.0;
+    const exposure = Math.max(0.125, Math.min(8.0, Math.pow(2.0, exposureEv)));
+    const rawLights = Array.isArray(fsLight.lights) && fsLight.lights.length > 0 ? fsLight.lights : [];
+    const fsResolvedLights = rawLights.map((rl, idx) => {
+      const studioPos = sphericalToStudioPos(rl);
+      const baseSizeMult = Math.max(0.2, Math.min(3.0, Number(rl.size ?? 1.0))) * softMult;
+      const sizeScale = idx === 0 ? baseSizeMult * fsKeySizeShadowMult : baseSizeMult;
+      const rawInt = Math.max(0.0, Math.min(6.0, Number(rl.intensity ?? 1.2)));
+      const intensityScale = idx === 0 ? rawInt * fsKeyFluxShadowMult : rawInt * fsFillShadowMult;
+      const isEnabled = rl.enabled !== false && intensityScale > 0.0001;
+      const color = hexStringToInt(rl.color, 0xffffff);
+      const baseW = idx === 0 ? 18 : 22;
+      const baseRad = idx === 0 ? 11.5 : 8.5;
+      if (!isEnabled) {
+        return {
+          studioPos,
+          color,
+          w: Math.round(baseW * sizeScale * 100) / 100,
+          h: Math.round(baseW * sizeScale * 100) / 100,
+          intensity: 0,
+          webglIntensity: 0,
+          enabled: false,
+          sizeScale,
+        };
+      }
+      const fluxCompRad = intensityScale / Math.max(0.12, sizeScale * sizeScale);
+      const wglScale = Number.isFinite(Number(rl.webglScale)) && Number(rl.webglScale) > 0 ? Number(rl.webglScale) : 1.0;
+      return {
+        studioPos,
+        color,
+        w: Math.round(baseW * sizeScale * 100) / 100,
+        h: Math.round(baseW * sizeScale * 100) / 100,
+        intensity: Math.round(baseRad * fluxCompRad * 1000) / 1000,
+        webglIntensity: Math.round(baseRad * intensityScale * wglScale * 1000) / 1000,
+        enabled: true,
+        sizeScale,
+      };
+    });
+    const baseHdriInt = Math.max(0.0, Math.min(3.0, Number(fsLight.hdriIntensity ?? 0.78)));
+    return {
+      ...baseEnv,
+      transparent: isTransparent || fsLight.backgroundMode === 'transparent',
+      backgroundMode: isTransparent ? 'transparent' : (fsLight.backgroundMode || 'solid'),
+      backgroundGradientTop: fsLight.backgroundGradientTop || '#0f274a',
+      backgroundGradientBottom: fsLight.backgroundGradientBottom || '#050b18',
+      backgroundGradientAngleDeg: Number.isFinite(Number(fsLight.backgroundGradientAngleDeg))
+        ? Number(fsLight.backgroundGradientAngleDeg)
+        : 180,
+      hdriPreset: fsLight.hdriPreset || 'studio-soft',
+      hdriCustomName: fsLight.hdriCustomName || null,
+      hdriCustomDataUrl: fsLight.hdriCustomDataUrl || null,
+      hdriRotationDeg: Number(fsLight.hdriRotationDeg ?? 0),
+      hdriVisible: Boolean(fsLight.hdriVisible),
+      envIntensity: Math.round(baseHdriInt * fsEnvShadowMult * 1000) / 1000,
+      toneMapping,
+      exposure,
+      shadowStrength: fsEffStr,
+      keyFluxMult: fsKeyFluxShadowMult,
+      lights: fsResolvedLights.length > 0 ? fsResolvedLights : resolvedLights,
+      freestylePostFx: fsPost,
+    };
+  }
+
   return {
     ...baseEnv,
+    transparent: isTransparent,
     shadowStrength: effStrength,
     keyFluxMult,
     envIntensity: Math.round(baseEnv.envIntensity * envMult * 1000) / 1000,

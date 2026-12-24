@@ -33,6 +33,9 @@ import {
   buildRibbonGeometry,
   buildBallAndStickByElement,
   buildLigandGeometryByElement,
+  buildLigandAtomsOnlyByElement,
+  buildLigandBondsOnlyByElement,
+  collectVisualBondSegments,
   extractPocketAndHBonds,
   buildStudioClipPlanes,
   clipBufferGeometryToSlab,
@@ -41,10 +44,14 @@ import {
   applyStylePresetToAppearance,
   createDefaultSceneAppearance,
   createDefaultViewOptics,
+  getArtisticStyleDef,
+  normalizeArtisticProfile,
   normalizeResidueKey,
   normalizeResidueOverrides,
   normalizeSceneAppearance,
   normalizeViewOptics,
+  resolveArtisticGeometryBudget,
+  resolveEffectiveStudioAppearance,
   resolveSurfaceQualitySpec,
 } from '@kite-studio/scene';
 import {
@@ -52,6 +59,32 @@ import {
   createLigandSurfaceMaterial,
   resolveStudioEnvironment,
 } from './materialTextures.js';
+import {
+  applyFreestyleProceduralTextureToGeometry,
+  applyWindPhaseToGeometry,
+  buildBraidedYarnBondsGeometry,
+  buildCarvedWoodSurfaceGeometry,
+  buildLavaSurfaceLayers,
+  buildLigandFeltGeometry,
+  buildOrigamiLigandGeometries,
+  buildOrigamiSurfaceGeometry,
+  buildPlushAtomStitchesGeometry,
+  buildSurfaceFurGeometry,
+  buildSurfaceProtrusionGeometry,
+  createArtisticMaterial,
+  createFreestyleMaterial,
+} from './artisticEffects.js';
+import {
+  applyWebGL2VelvetFurShader,
+  createWebGL2DepthPrepassMesh,
+} from './webgl2StudioShaders.js';
+import {
+  applyFreestylePostFxToCanvas,
+  createGradientBackgroundTexture,
+  hasActiveFreestylePostFx,
+  loadCustomHdriTextureFromDataUrl,
+  renderStudioAuxiliaryPasses,
+} from './freestylePostFx.js';
 import { injectPngPhysDpi } from './imageComposite.js';
 import {
   decodePngDataUrl,
@@ -495,6 +528,26 @@ export function createStudioHDRI(style = 'warm-studio', basis) {
         r += s * 0.90; g += s * 0.96; b += s * 1.08;
       }
       color.setRGB(r, g, b);
+    } else if (style === 'flat-color') {
+      // Uniform pure-white neutral dome for distortion-free quantitative color reading
+      color.setRGB(1.06, 1.06, 1.06);
+    } else if (style === 'soft-depth') {
+      // Pure neutral white directional studio dome (r == g == b, zero tint shift)
+      const base = 0.58 + 0.26 * Math.max(0, sy + 0.10);
+      let lum = base;
+      if (sy > 0.70) {
+        lum += Math.pow((sy - 0.70) / 0.30, 1.5) * 1.9;
+      }
+      if (kDot > 0.78) {
+        lum += Math.pow((kDot - 0.78) / 0.22, 2.0) * 3.4;
+      }
+      if (rDot > 0.74) {
+        lum += Math.pow((rDot - 0.74) / 0.26, 2.0) * 1.6;
+      }
+      if (fDot > 0.78) {
+        lum += Math.pow((fDot - 0.78) / 0.22, 2.0) * 1.2;
+      }
+      color.setRGB(lum, lum, lum);
     } else if (style === 'light-lab') {
       const base = 0.78 + 0.24 * Math.max(0, sy);
       let r = base * 0.99, g = base * 0.995, b = base * 1.015;
@@ -918,7 +971,7 @@ export function makeMaterialSet(preset) {
 
   return {
     hdri: 'dark-jewel',
-    bgColor: 0x0d1118,
+    bgColor: 0x0c1118,
     envIntensity: 1.20,
     showSurface: true,
     surfaceShadow: true,
@@ -939,7 +992,7 @@ export function makeMaterialSet(preset) {
 function countSceneTriangles(root) {
   let tris = 0;
   root.traverse((obj) => {
-    if (obj.isMesh && obj.visible && obj.geometry) {
+    if (obj.isMesh && obj.visible && obj.geometry && !obj.userData?.kiteInternalDepthPrepass) {
       const g = obj.geometry;
       tris += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
     }
@@ -969,6 +1022,24 @@ export class StudioEngine {
     this._pmremGenerator = null;
     this._activeEnvPMREM = null;
     this._webglNeedsRender = false;
+    this._webglComposer = null;
+    this._webglRenderPass = null;
+    this._webglGtaoPass = null;
+    this._webglBloomPass = null;
+    this._webglOutputPass = null;
+    this._webglComposerMods = null;
+    this._webglComposerSize = { w: 0, h: 0, pr: 1 };
+    this._isSoftwareWebGL2 = false;
+    this._isLegacyWebGL2 = false;
+    this._webglHasHalfFloatFbo = false;
+    this._webglStudioEffectsState = {
+      sss: true,
+      velvetFur: true,
+      thinFilmGlass: true,
+      gtaoEnabled: false,
+      bloomEnabled: false,
+      depthPrepassCount: 0,
+    };
     this._logicalWidth = 0;
     this._logicalHeight = 0;
     this._onContextLost = null;
@@ -1050,6 +1121,11 @@ export class StudioEngine {
     this._appearanceDrainPromise = null;
     this._suppressControlsChange = false;
     this._renderTickCount = 0;
+    this._needsPresentFrame = false;
+    this._exportingHighRes = false;
+    this._modelTransformMatrix = new THREE.Matrix4();
+    this._modelTransformEulerDeg = [0, 0, 0];
+    this._modelTransformOffset = [0, 0, 0];
     this._pointerDragging = false;
     this._wheelActive = false;
     this._wheelSettleTimer = null;
@@ -1068,9 +1144,41 @@ export class StudioEngine {
     this._fogGlState = null;
     this._fogGlUnavailable = false;
     this._fogProjMat = new THREE.Matrix4();
+    this._userManuallyOrbited = false;
+    this._preRevealCameraSnapshot = null;
+    this._lastPocketOcclusion = null;
+    this._customHdriTex = null;
+    this._customHdriKey = null;
+    this._gradientBgTex = null;
+    this._cameraLocked = false;
+    this._cameraRollDeg = 0;
+    this._freestylePostFx = null;
+    this._oidnBeforeDataUrl = null;
+    this._oidnCompareMode = 'after';
+    this._oidnSplitPos = 0.5;
+    this._postFxBloomCanvas = null;
+    this._postFxVignetteEl = null;
+    this._oidnCompareEl = null;
+    this._oidnCompareImg = null;
+    this._oidnCompareDivider = null;
     this._onFogContextLost = null;
     this._onFogContextRestored = null;
     this._clippedMeshClones = [];
+    this._artisticGeometries = [];
+    this._artisticWindGeometries = [];
+    this._artisticStats = {
+      active: false,
+      mode: 'scientific',
+      styleId: null,
+      styleName: null,
+      strandCount: 0,
+      bondCount: 0,
+      requestedQuality: null,
+      appliedQuality: null,
+      budgetNotice: null,
+      windEnabled: false,
+      windPhaseSec: 0,
+    };
     this._sliceRebuildTimer = null;
     this._lastViewForward = null;
     this._onViewOpticsSync = null;
@@ -1285,6 +1393,14 @@ export class StudioEngine {
         if (this._pendingCameraSettle) {
           this._flushInteractionSettle();
         }
+        // F11 (PERF-01): Never spam fullscreen WebGPU present/draw passes at 144 Hz once a frame
+        // (and its optional OIDN pass) has completely finished; wake immediately on any reset or resize.
+        const isFullySettled =
+          this.complete && (!(this.useOidn && this.denoiser) || this.oidnComplete || Boolean(this.oidnError));
+        if (isFullySettled && !this._needsPresentFrame) {
+          return;
+        }
+        this._needsPresentFrame = false;
         this._renderTickCount += 1;
         this.pathTracer.renderSample();
       };
@@ -1342,6 +1458,7 @@ export class StudioEngine {
     const createAndInitRenderer = async (withLimits) => {
       const opts = {
         canvas,
+        alpha: true,
         antialias: false,
         preserveDrawingBuffer: true,
         trackTimestamp: true,
@@ -1461,7 +1578,20 @@ export class StudioEngine {
           return;
         }
         this.oidnProgress = e.progress ?? 0;
+        const wantsOidnCompare = (this._oidnCompareMode || 'after') !== 'after';
+        if (wantsOidnCompare && !this._exportingHighRes && !this._oidnBeforeDataUrl && !this.denoiser?.complete && this.canvas) {
+          try {
+            if (this.renderBackend === 'webgpu' && this.pathTracer?.scene && this.triangles > 0 && !this._deviceLost) {
+              this.pathTracer.renderTo(null);
+            }
+            this._oidnBeforeDataUrl = this.canvas.toDataURL('image/png');
+          } catch {}
+        }
         this.oidnComplete = Boolean(this.denoiser?.complete);
+        if (this.oidnComplete) {
+          this._needsPresentFrame = true;
+          this._syncLiveCanvasPostFxPreview();
+        }
         this._emitUpdate();
       });
       this.denoiser.addEventListener('error', (e) => {
@@ -1489,6 +1619,12 @@ export class StudioEngine {
       this.stage = ev.stage;
       if (ev.samples) this.latestSamples = ev.samples;
       if (this.denoiser) {
+        const wantsOidnCompare = (this._oidnCompareMode || 'after') !== 'after';
+        if (wantsOidnCompare && !this._exportingHighRes && ev.stage === 'denoising' && !this.denoiser.complete && !this._oidnBeforeDataUrl && this.canvas) {
+          try {
+            this._oidnBeforeDataUrl = this.canvas.toDataURL('image/png');
+          } catch {}
+        }
         this.oidnComplete = Boolean(this.denoiser.complete);
       }
       this._emitUpdate();
@@ -1507,13 +1643,21 @@ export class StudioEngine {
         return;
       }
       this.complete = true;
+      this._needsPresentFrame = true;
       this.stage = 'complete';
       this.renderCompletedMs = this.renderStartMs
         ? Math.round(performance.now() - this.renderStartMs)
         : 0;
       if (this.denoiser) {
+        const wantsOidnCompare = (this._oidnCompareMode || 'after') !== 'after';
+        if (wantsOidnCompare && !this._exportingHighRes && !this.denoiser.complete && !this._oidnBeforeDataUrl && this.canvas) {
+          try {
+            this._oidnBeforeDataUrl = this.canvas.toDataURL('image/png');
+          } catch {}
+        }
         this.oidnComplete = Boolean(this.denoiser.complete);
       }
+      this._syncLiveCanvasPostFxPreview();
       this._emitUpdate();
     });
   }
@@ -1546,6 +1690,7 @@ export class StudioEngine {
     this.stage = 'device_lost';
     this.complete = false;
     this.oidnComplete = false;
+    this._oidnBeforeDataUrl = null;
     this.oidnProgress = 0;
 
     // Immediately reject any pending high-res / frame render promises so callers never hang (KS-43).
@@ -1653,6 +1798,10 @@ export class StudioEngine {
       this.pathTracer = null;
       try {
         this._disposeActiveMaterials();
+    if (this._gradientBgTex) {
+      try { this._gradientBgTex.dispose(); } catch {}
+      this._gradientBgTex = null;
+    }
       } catch {
         // Ignore teardown error on lost device
       }
@@ -1814,8 +1963,10 @@ export class StudioEngine {
     this._canvasDoc = doc;
 
     this._onCanvasPointerDown = (ev) => {
+      if (this._cameraLocked) return;
       this._levelAnim = null;
       this._pointerDragging = true;
+      this._userManuallyOrbited = true;
       if (this.controls?.mouseButtons) {
         this.controls.mouseButtons.LEFT = ev?.shiftKey ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
       }
@@ -1833,8 +1984,10 @@ export class StudioEngine {
       }
     };
     this._onCanvasWheel = () => {
+      if (this._cameraLocked) return;
       this._levelAnim = null;
       this._wheelActive = true;
+      this._userManuallyOrbited = true;
       if (this._wheelSettleTimer) {
         clearTimeout(this._wheelSettleTimer);
       }
@@ -1859,7 +2012,9 @@ export class StudioEngine {
 
   _syncCameraFocusDistance() {
     if (!this.camera || !this.controls) return;
-    const vo = normalizeViewOptics(this.sceneAppearance?.viewOptics);
+    const eff = this._resolveEffectiveAppearance(this.sceneAppearance);
+    const vo = normalizeViewOptics(eff?.viewOptics);
+    const fsFocus = eff?.freestyleDraft?.cameraOptics?.focusDistance;
     const focusPt =
       !this.trackOrbitCenterFocus && Array.isArray(this.focusWorldPoint)
         ? this.focusWorldPoint
@@ -1869,7 +2024,10 @@ export class StudioEngine {
       [this.controls.target.x, this.controls.target.y, this.controls.target.z],
       focusPt
     );
-    const focusDist = Math.max(0.5, baseDist + (focusPt ? 0 : vo.focusOffset));
+    const focusDist =
+      fsFocus != null && Number.isFinite(Number(fsFocus)) && Number(fsFocus) >= 0.5
+        ? Math.max(0.5, Number(fsFocus))
+        : Math.max(0.5, baseDist + (focusPt ? 0 : vo.focusOffset));
     if (this._perspCamera) {
       this._perspCamera.focusDistance = focusDist;
       this._perspCamera.fStop = vo.dofEnabled ? vo.dofFStop : (this.activeMatSet?.fStop ?? 16.0);
@@ -2155,7 +2313,7 @@ export class StudioEngine {
         : new threeClassic.WebGLRenderer({
             canvas,
             antialias: true,
-            alpha: false,
+            alpha: true,
             preserveDrawingBuffer: true,
             powerPreference: 'high-performance',
           });
@@ -2182,12 +2340,28 @@ export class StudioEngine {
     }
 
     const isSoftwareGl = /llvmpipe|swiftshader|softpipe|basic render/i.test(String(glRenderer));
-    const pixelRatio = this._fixedSize || isSoftwareGl ? 1 : Math.min(globalThis.devicePixelRatio || 1, 2);
+    const isLegacyGl =
+      isSoftwareGl || /Intel\(R\) HD Graphics [2-5]\d\d\d|GT 7\d\d|GT 6\d\d|GeForce 9\d\d/i.test(String(glRenderer));
+    let hasHalfFloatFbo = false;
+    try {
+      const gl = renderer.getContext?.();
+      if (gl) {
+        hasHalfFloatFbo = Boolean(
+          gl.getExtension?.('EXT_color_buffer_float') || gl.getExtension?.('EXT_color_buffer_half_float')
+        );
+      }
+    } catch {
+      hasHalfFloatFbo = false;
+    }
+    this._isSoftwareWebGL2 = isSoftwareGl;
+    this._isLegacyWebGL2 = isLegacyGl;
+    this._webglHasHalfFloatFbo = hasHalfFloatFbo;
+    const pixelRatio = this._fixedSize || isSoftwareGl ? 1 : Math.min(globalThis.devicePixelRatio || 1, isLegacyGl ? 1.25 : 2);
 
     if (renderer.shadowMap) {
       renderer.shadowMap.enabled = !isSoftwareGl;
       if (renderer.shadowMap.enabled) {
-        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.shadowMap.type = THREE.PCFShadowMap;
       }
     }
     renderer.setPixelRatio?.(pixelRatio);
@@ -2224,6 +2398,40 @@ export class StudioEngine {
       canvas.addEventListener('webglcontextrestored', this._onContextRestored);
     }
 
+    this._webglComposerMods = null;
+    if (
+      !isSoftwareGl &&
+      typeof renderer.getContext === 'function' &&
+      renderer.getContext() &&
+      typeof renderer.getPixelRatio === 'function'
+    ) {
+      try {
+        const [
+          { EffectComposer },
+          { RenderPass },
+          { GTAOPass },
+          { UnrealBloomPass },
+          { OutputPass },
+        ] = await Promise.all([
+          import('three/examples/jsm/postprocessing/EffectComposer.js'),
+          import('three/examples/jsm/postprocessing/RenderPass.js'),
+          import('three/examples/jsm/postprocessing/GTAOPass.js'),
+          import('three/examples/jsm/postprocessing/UnrealBloomPass.js'),
+          import('three/examples/jsm/postprocessing/OutputPass.js'),
+        ]);
+        this._webglComposerMods = {
+          threeClassic,
+          EffectComposer,
+          RenderPass,
+          GTAOPass,
+          UnrealBloomPass,
+          OutputPass,
+        };
+      } catch {
+        this._webglComposerMods = null;
+      }
+    }
+
     this.renderer = renderer;
     this.renderBackend = 'webgl2';
     this.fallbackReason = fallbackReason || 'WebGPU unavailable';
@@ -2232,18 +2440,23 @@ export class StudioEngine {
     this.useOidn = false;
     this.oidnComplete = false;
     this.oidnError = null;
+    const wglFeatures = ['webgl2-pbr', 'webgl2-sss', 'webgl2-velvet-fur', 'webgl2-thinfilm-glass'];
+    if (this._webglComposerMods) {
+      wglFeatures.push('webgl2-gtao');
+      if (hasHalfFloatFbo) wglFeatures.push('webgl2-bloom');
+    }
     this.gpuDiagnostics = {
       backend: 'webgl2',
       fallbackReason: this.fallbackReason,
       adapterName: `${glRenderer || 'WebGL2'} (WebGL2 Fallback)`,
       vendor: glVendor || 'WebGL2',
-      architecture: isSoftwareGl ? 'WebGL2 Software PBR' : 'WebGL2 Raster PBR',
+      architecture: isSoftwareGl ? 'WebGL2 Software PBR' : 'WebGL2 Studio PBR',
       device: glRenderer || 'webgl2',
       description: this.fallbackReason,
       hasShaderF16: false,
       hasSubgroups: false,
       hasTimestampQuery: false,
-      features: ['webgl2-pbr'],
+      features: wglFeatures,
       limits: {
         maxStorageBufferBindingSize: 0,
         maxComputeWorkgroupStorageSize: 0,
@@ -2256,6 +2469,110 @@ export class StudioEngine {
     console.warn('[StudioEngine] Falling back to WebGL2 PBR renderer:', this.fallbackReason);
   }
 
+  _disposeWebGL2Composer() {
+    try { this._webglGtaoPass?.dispose?.(); } catch {}
+    try { this._webglBloomPass?.dispose?.(); } catch {}
+    try { this._webglOutputPass?.dispose?.(); } catch {}
+    try { this._webglComposer?.dispose?.(); } catch {}
+    this._webglComposer = null;
+    this._webglRenderPass = null;
+    this._webglGtaoPass = null;
+    this._webglBloomPass = null;
+    this._webglOutputPass = null;
+    this._webglComposerSize = { w: 0, h: 0, pr: 1 };
+  }
+
+  _ensureWebGL2StudioComposer(logicalW, logicalH) {
+    if (!this._webglComposerMods || !this.renderer || !this.scene || !this.camera) return null;
+    const w = Math.max(1, Math.round(logicalW || this._logicalWidth || this.canvas?.clientWidth || 640));
+    const h = Math.max(1, Math.round(logicalH || this._logicalHeight || this.canvas?.clientHeight || 400));
+    const pr = typeof this.renderer.getPixelRatio === 'function' ? this.renderer.getPixelRatio() : 1;
+    const { threeClassic, EffectComposer, RenderPass, GTAOPass, UnrealBloomPass, OutputPass } = this._webglComposerMods;
+
+    if (!this._webglComposer) {
+      try {
+        const rtType = this._webglHasHalfFloatFbo ? threeClassic.HalfFloatType : threeClassic.UnsignedByteType;
+        const rt = new threeClassic.WebGLRenderTarget(
+          Math.max(1, Math.round(w * pr)),
+          Math.max(1, Math.round(h * pr)),
+          {
+            type: rtType,
+            format: threeClassic.RGBAFormat,
+            depthBuffer: true,
+            stencilBuffer: false,
+          }
+        );
+        const composer = new EffectComposer(this.renderer, rt);
+        composer.setPixelRatio(pr);
+        composer.setSize(w, h);
+
+        const renderPass = new RenderPass(this.scene, this.camera);
+        composer.addPass(renderPass);
+
+        const gtaoPass = new GTAOPass(
+          this.scene,
+          this.camera,
+          Math.max(1, Math.round(w * pr)),
+          Math.max(1, Math.round(h * pr))
+        );
+        gtaoPass.output = GTAOPass.OUTPUT.Default;
+        gtaoPass.blendIntensity = 0.72;
+        gtaoPass.updateGtaoMaterial({
+          radius: 2.35,
+          distanceExponent: 1.6,
+          thickness: 2.2,
+          scale: 1.05,
+          samples: this._isLegacyWebGL2 ? 12 : 16,
+          distanceFallOff: 0.85,
+        });
+        gtaoPass.updatePdMaterial({
+          lumaPhi: 10,
+          depthPhi: 2,
+          normalPhi: 3,
+          radius: 5,
+          rings: 2,
+          samples: this._isLegacyWebGL2 ? 8 : 12,
+        });
+        composer.addPass(gtaoPass);
+
+        const bloomPass = new UnrealBloomPass(
+          new threeClassic.Vector2(w, h),
+          0.24,
+          0.38,
+          1.08
+        );
+        bloomPass.enabled = false;
+        composer.addPass(bloomPass);
+
+        const outputPass = new OutputPass();
+        composer.addPass(outputPass);
+
+        this._webglComposer = composer;
+        this._webglRenderPass = renderPass;
+        this._webglGtaoPass = gtaoPass;
+        this._webglBloomPass = bloomPass;
+        this._webglOutputPass = outputPass;
+        this._webglComposerSize = { w, h, pr };
+      } catch (err) {
+        console.warn('[StudioEngine] WebGL2 Studio Composer unavailable, using direct WebGL2 render:', err);
+        this._disposeWebGL2Composer();
+        this._webglComposerMods = null;
+        return null;
+      }
+    } else if (
+      this._webglComposerSize.w !== w ||
+      this._webglComposerSize.h !== h ||
+      Math.abs(this._webglComposerSize.pr - pr) > 1e-3
+    ) {
+      this._webglComposer.setPixelRatio(pr);
+      this._webglComposer.setSize(w, h);
+      this._webglGtaoPass?.setSize?.(Math.max(1, Math.round(w * pr)), Math.max(1, Math.round(h * pr)));
+      this._webglBloomPass?.setSize?.(w, h);
+      this._webglComposerSize = { w, h, pr };
+    }
+    return this._webglComposer;
+  }
+
   _requestWebGLRender() {
     this._webglNeedsRender = true;
   }
@@ -2265,6 +2582,138 @@ export class StudioEngine {
       return;
     }
     this._webglNeedsRender = false;
+    const eff = this._resolveEffectiveAppearance(this.sceneAppearance);
+    let hasTransparentSurface = false;
+    let depthPrepassCount = 0;
+    if (this.activeSceneGroup) {
+      this.activeSceneGroup.traverse((o) => {
+        if (o?.userData?.kiteInternalDepthPrepass) {
+          depthPrepassCount += 1;
+        } else if (o?.isMesh && o.userData?.kiteComponent === 'surface' && o.material?.transparent) {
+          hasTransparentSurface = true;
+        }
+      });
+    }
+
+    // Transparent-alpha export (scene.background === null) renders directly to preserve exact [0,0,0,0] corner alpha.
+    const canUseComposer = Boolean(
+      this._webglComposerMods &&
+        !this._isSoftwareWebGL2 &&
+        this.scene.background !== null &&
+        this.triangles > 0
+    );
+
+    if (canUseComposer) {
+      const composer = this._ensureWebGL2StudioComposer(this._logicalWidth, this._logicalHeight);
+      if (composer && this._webglRenderPass && this._webglGtaoPass) {
+        this._webglRenderPass.scene = this.scene;
+        this._webglRenderPass.camera = this.camera;
+        this._webglGtaoPass.scene = this.scene;
+        this._webglGtaoPass.camera = this.camera;
+
+        // Neutral grayscale cavity AO: ON for Scientific (non-quantitative) & opaque Artistic; OFF for quantitative maps & transparent glass shells.
+        const gtaoOn = Boolean(!eff?.quantitativeColorProtectionActive && !hasTransparentSurface);
+        this._webglGtaoPass.enabled = gtaoOn;
+        this._webglGtaoPass.blendIntensity = eff?.studioMode === 'scientific' ? 0.60 : 0.76;
+
+        // Selective HDR Bloom: strictly Artistic mode only, limited to emissive/jewel/iridescent looks
+        // (Lava, Neon, Obsidian & Gold, Crystal, Soap Bubble, Frozen) or explicit Freestyle bloom/emissive layers.
+        // Never blooms non-emissive white Porcelain, Origami paper, Fur, Wood, Moss, or bright white backgrounds.
+        let bloomOn = false;
+        if (this._webglBloomPass && this._webglHasHalfFloatFbo && eff?.studioMode === 'artistic') {
+          const styleId =
+            eff?.activeArtisticStyleId ||
+            (eff?.freestyleActive ? (eff?.freestyleDraft?.sourceStyleId || '') : '');
+          const legacyId = eff?.activeLegacyCinematicId || '';
+          const fsPostBloom = eff?.freestyleDraft?.postFx?.bloomEnabled
+            ? Number(eff?.freestyleDraft?.postFx?.bloomIntensity ?? 0)
+            : 0;
+          const fsSurfLayer = eff?.freestyleActive ? eff?.freestyleDraft?.targets?.proteinSurface : null;
+          const hasFsLava = Boolean(
+            fsSurfLayer?.visible &&
+              !fsSurfLayer?.bypass &&
+              fsSurfLayer?.texture?.enabled &&
+              fsSurfLayer?.texture?.kind === 'lava'
+          );
+          const isFsManualSss = Boolean(fsSurfLayer?.material?.baseMaterialId === 'organic-sss');
+          const hasFsEmissive = Boolean(
+            eff?.freestyleActive &&
+              !(styleId === 'frozen' && Number(fsSurfLayer?.material?.emissiveIntensity ?? 0) <= 0.15) &&
+              Object.values(eff?.freestyleDraft?.targets || {}).some(
+                (t) => t?.visible && !t?.bypass && Number(t?.material?.emissiveIntensity ?? 0) > 0.15
+              )
+          );
+          const isEmissiveLook = styleId === 'lava' || styleId === 'neon' || hasFsLava || hasFsEmissive;
+          const isSparkleLook =
+            !isFsManualSss &&
+            (legacyId === 'gold-obsidian' ||
+              styleId === 'crystal-cave' ||
+              styleId === 'soap-bubble' ||
+              styleId === 'frozen');
+          let bgLum = 1.0;
+          if (this.scene.background?.isColor) {
+            const c = this.scene.background;
+            bgLum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+          }
+          if (isEmissiveLook || fsPostBloom > 0.01 || (isSparkleLook && bgLum < 0.45)) {
+            bloomOn = true;
+            this._webglBloomPass.threshold = isEmissiveLook ? 0.96 : 1.18;
+            this._webglBloomPass.strength = isEmissiveLook
+              ? 0.34
+              : fsPostBloom > 0.01
+                ? Math.min(0.45, fsPostBloom * 0.5)
+                : 0.14;
+            this._webglBloomPass.radius = isEmissiveLook ? 0.38 : 0.28;
+          }
+        }
+        if (this._webglBloomPass) {
+          this._webglBloomPass.enabled = bloomOn;
+        }
+        this._webglStudioEffectsState = {
+          sss: true,
+          velvetFur: true,
+          thinFilmGlass: true,
+          gtaoEnabled: gtaoOn,
+          bloomEnabled: bloomOn,
+          depthPrepassCount,
+        };
+        try {
+          // Preserve exact #ffffff pure-white publication backgrounds in Scientific mode without OutputPass neutral highlight compression.
+          const prevTone = this.renderer.toneMapping;
+          const isPureWhiteSci =
+            eff?.studioMode === 'scientific' &&
+            this.scene.background?.isColor &&
+            this.scene.background.r > 0.98 &&
+            this.scene.background.g > 0.98 &&
+            this.scene.background.b > 0.98;
+          if (isPureWhiteSci) {
+            this.renderer.toneMapping = THREE.NoToneMapping;
+          }
+          try {
+            composer.render();
+          } finally {
+            if (isPureWhiteSci) {
+              this.renderer.toneMapping = prevTone;
+            }
+          }
+          this._renderStudioFogOverlay();
+          return;
+        } catch (err) {
+          console.warn('[StudioEngine] WebGL2 Studio Composer render failed, falling back to direct render:', err);
+          this._disposeWebGL2Composer();
+          this._webglComposerMods = null;
+        }
+      }
+    }
+
+    this._webglStudioEffectsState = {
+      sss: true,
+      velvetFur: true,
+      thinFilmGlass: true,
+      gtaoEnabled: false,
+      bloomEnabled: false,
+      depthPrepassCount,
+    };
     this.renderer.render(this.scene, this.camera);
     this._renderStudioFogOverlay();
   }
@@ -2383,8 +2832,10 @@ export class StudioEngine {
       builtCrystalRefStyle: null,
       hasCrystalReference: false,
       showCrystalReference: false,
+      suppressCrystalLigand: false,
       metalsByElem,
       hbondGeometry: null,
+      hbondFromPose: false,
       hbondCount: 0,
       pocketResidueCount: 0,
       buildMs: 0,
@@ -2440,6 +2891,10 @@ export class StudioEngine {
     return this._enqueueSceneOp(async () => {
       if (this._disposed) return;
       this._disposeActiveMaterials();
+    if (this._gradientBgTex) {
+      try { this._gradientBgTex.dispose(); } catch {}
+      this._gradientBgTex = null;
+    }
       for (const b of this.cachedBundles.values()) {
         this._disposeBundle(b);
       }
@@ -2479,6 +2934,16 @@ export class StudioEngine {
   _syncBundleResidueOverrides(bundle, appearance = this.sceneAppearance) {
     if (!bundle?.parsed) return;
     const ro = normalizeResidueOverrides(appearance?.residueOverrides);
+    const fsDraft = appearance?.freestyleActive
+      ? appearance.freestyleDraft
+      : appearance?.studioMode === 'artistic' && appearance?.artisticProfile?.subMode === 'freestyle'
+        ? appearance.artisticProfile?.freestyle
+        : null;
+    const fsSelResOn = Boolean(fsDraft?.targets?.selectedResidues?.visible && !fsDraft.targets.selectedResidues.bypass);
+    const fsSelKeys = fsSelResOn && Array.isArray(fsDraft?.residueScope?.keys)
+      ? fsDraft.residueScope.keys.map((k) => normalizeResidueKey(k)).filter(Boolean)
+      : [];
+    const fsSelHex = fsDraft?.targets?.selectedResidues?.material?.albedo || '#f59e0b';
     const pocketRadius = Number(appearance?.pocketRadius ?? bundle.pocketRadius ?? 5.0);
     const cartoonQuality = appearance?.cartoonQuality || 'high';
     const cartoonSmoothness = Number.isFinite(Number(appearance?.cartoonSmoothness))
@@ -2486,7 +2951,7 @@ export class StudioEngine {
       : 5;
     const posePocketSig = this._computePosePocketSig(bundle.activePoseAtoms);
     const suppressCrystal = Boolean(bundle.suppressCrystalLigand);
-    const nextSig = JSON.stringify({ ro, pocketRadius, posePocketSig, suppressCrystal, cartoonQuality, cartoonSmoothness });
+    const nextSig = JSON.stringify({ ro, fsSelKeys, fsSelHex, pocketRadius, posePocketSig, suppressCrystal, cartoonQuality, cartoonSmoothness });
     if (bundle.builtOverridesSig === nextSig) return;
 
     disposeGeometryMap(bundle.ribbonsByChain);
@@ -2532,7 +2997,7 @@ export class StudioEngine {
       ? bundle.activePoseAtoms
       : (bundle.suppressCrystalLigand ? [] : bundle.parsed.ligandAtoms);
     let pocketResidueKeys = null;
-    if (ro.sticks.length > 0 || ro.hiddenSticks.length > 0 || hiddenSet.size > 0) {
+    if (ro.sticks.length > 0 || ro.hiddenSticks.length > 0 || hiddenSet.size > 0 || fsSelKeys.length > 0) {
       const baseAuto = extractPocketAndHBonds(visibleProtAtoms, activeLigBase, pocketRadius, {
         includePocketAtoms: true,
         maxPocketResidues: Infinity,
@@ -2548,8 +3013,19 @@ export class StudioEngine {
       for (const k of ro.sticks) {
         if (!hiddenSet.has(k)) keys.add(k);
       }
+      for (const k of fsSelKeys) {
+        if (!hiddenSet.has(k)) keys.add(k);
+      }
       pocketResidueKeys = keys;
     }
+
+    const mergedPocketColors =
+      fsSelKeys.length > 0
+        ? {
+            ...(ro.colors || {}),
+            ...Object.fromEntries(fsSelKeys.map((k) => [k, fsSelHex])),
+          }
+        : ro.colors;
 
     const activeLigForHbonds = activeLigBase;
     const { pocketAtoms, hbondGeometry, hbondCount, pocketResidueCount } = extractPocketAndHBonds(
@@ -2569,7 +3045,7 @@ export class StudioEngine {
       atomScale: 0.175,
       bondRadius: 0.105,
       sameResidueOnly: true,
-      colorOverrideMap: ro.colors,
+      colorOverrideMap: mergedPocketColors,
     });
     if (!bundle.hbondFromPose) {
       bundle.hbondGeometry = hbondGeometry;
@@ -2751,14 +3227,14 @@ export class StudioEngine {
     const rawProbe = Number(appearance?.surfaceProbeRadius ?? 1.4);
     const probeRadius = mode === 'vdw' ? 0.0 : Math.min(2.0, Math.max(0.8, Number.isFinite(rawProbe) ? rawProbe : 1.4));
     const sliceSpec = this._resolveActiveSliceSpec(appearance);
+    const hasLigandForCarve = Boolean(
+      (Array.isArray(this._activeCenteredLigandCoords) && this._activeCenteredLigandCoords.length > 0) ||
+      (!bundle.suppressCrystalLigand && Array.isArray(bundle.parsed?.ligandAtoms) && bundle.parsed.ligandAtoms.length > 0)
+    );
     const useCarve = Boolean(
       !sliceSpec &&
       appearance?.surfaceCarve === 'preset' &&
-        bundle.cfg &&
-        (bundle.cfg.surfaceChainFilter?.length ||
-          bundle.cfg.carveMode === 'sphere' ||
-          bundle.cfg.carveMode === 'halfplane' ||
-          bundle.cfg.carveMode === 'pocket_window')
+      hasLigandForCarve
     );
     const carveMode = sliceSpec ? 'none' : (useCarve ? 'preset' : 'none');
     const surfColorMode = appearance?.components?.surface?.colorMode || 'chain';
@@ -2832,7 +3308,11 @@ export class StudioEngine {
         return !rk || !hiddenSet.has(rk);
       });
     }
-    if (useCarve && bundle.cfg?.carveMode === 'pocket_window' && bundle.parsed.ligandAtoms?.length) {
+    if (
+      useCarve &&
+      (!bundle.cfg?.carveMode || bundle.cfg.carveMode === 'pocket_window' || bundle.cfg.carveMode === 'none') &&
+      bundle.parsed.ligandAtoms?.length
+    ) {
       const ligAtoms = bundle.parsed.ligandAtoms;
       let lx = 0;
       let ly = 0;
@@ -3226,9 +3706,61 @@ export class StudioEngine {
     });
   }
 
+  _resolveEffectiveAppearance(appearance = this.sceneAppearance) {
+    const norm = normalizeSceneAppearance(appearance);
+    if (norm.studioMode === 'artistic' || norm.scientificNeutralGuard === true) {
+      return resolveEffectiveStudioAppearance(norm, { forEngine: true });
+    }
+    return {
+      ...norm,
+      effectiveStudioMode: 'scientific',
+      artisticActive: false,
+      activeArtisticStyleId: null,
+      activeArtisticStyleName: null,
+      activeLegacyCinematicId: null,
+      scientificScalesAllowed: true,
+    };
+  }
+
+  _isFreestyleLiveOverlayOnlyChange(prevApp, nextApp) {
+    if (!prevApp || !nextApp) return false;
+    const prevEff = this._resolveEffectiveAppearance(prevApp);
+    const nextEff = this._resolveEffectiveAppearance(nextApp);
+    if (!prevEff.freestyleActive || !nextEff.freestyleActive) return false;
+    const stripOverlay = (eff) => {
+      const fs = eff.freestyleDraft;
+      if (!fs) return eff;
+      return {
+        ...eff,
+        freestyleDraft: {
+          ...fs,
+          postFx: {
+            toneMapping: fs.postFx?.toneMapping,
+            exposure: fs.postFx?.exposure,
+            includeLabels: fs.postFx?.includeLabels,
+          },
+          render: {
+            ...fs.render,
+            oidnCompareMode: 'after',
+            oidnSplitPos: 0.5,
+          },
+        },
+        artisticProfile: null,
+        scientificSnapshot: null,
+      };
+    };
+    return JSON.stringify(stripOverlay(prevEff)) === JSON.stringify(stripOverlay(nextEff));
+  }
+
   _isLightingOnlyAppearanceChange(prevApp, nextApp) {
     if (!prevApp || !nextApp) return false;
-    if (prevApp.presetId !== nextApp.presetId) return false;
+    const prevEff = this._resolveEffectiveAppearance(prevApp);
+    const nextEff = this._resolveEffectiveAppearance(nextApp);
+    if (prevEff.presetId !== nextEff.presetId) return false;
+    if (prevEff.effectiveStudioMode !== nextEff.effectiveStudioMode) return false;
+    if (prevEff.freestyleActive || nextEff.freestyleActive) return false;
+    if (prevEff.activeArtisticStyleId !== nextEff.activeArtisticStyleId) return false;
+    if (prevEff.activeLegacyCinematicId !== nextEff.activeLegacyCinematicId) return false;
     const strip = (app) => {
       const {
         lighting: _l,
@@ -3236,11 +3768,24 @@ export class StudioEngine {
         lightRig: _lr,
         background: _bg,
         backgroundHex: _bgh,
+        artisticProfile: ap,
+        scientificSnapshot: _snap,
         ...rest
       } = app;
+      if (ap && typeof ap === 'object') {
+        const {
+          lighting: _al,
+          shadowStrength: _ass,
+          lightRig: _alr,
+          background: _abg,
+          backgroundHex: _abgh,
+          ...apRest
+        } = ap;
+        return { ...rest, artisticProfile: apRest };
+      }
       return rest;
     };
-    return JSON.stringify(strip(prevApp)) === JSON.stringify(strip(nextApp));
+    return JSON.stringify(strip(prevEff)) === JSON.stringify(strip(nextEff));
   }
 
   _canSyncLightsInPlace(env) {
@@ -3335,15 +3880,20 @@ export class StudioEngine {
 
   _applyLightingOnlyUpdate(bundle) {
     const prevEnv = this.activeMatSet;
-    const env = resolveStudioEnvironment(this.sceneAppearance);
+    const effective = this._resolveEffectiveAppearance(this.sceneAppearance);
+    const env = resolveStudioEnvironment(effective);
+    const isTransparentNow = Boolean(
+      this.transparentBackground || effective?.background === 'transparent' || env.transparent
+    );
     const envChanged =
       !prevEnv ||
       prevEnv.hdri !== env.hdri ||
       prevEnv.envIntensity !== env.envIntensity ||
       prevEnv.bgColor !== env.bgColor ||
-      prevEnv.shadowStrength !== env.shadowStrength;
+      prevEnv.shadowStrength !== env.shadowStrength ||
+      Boolean(prevEnv.transparent) !== isTransparentNow;
 
-    this.activeMatSet = env;
+    this.activeMatSet = { ...env, transparent: isTransparentNow };
     if (!envChanged && this._canSyncLightsInPlace(env)) {
       this._syncLightsInPlace(this.activeBasis, env, bundle);
     } else {
@@ -3400,6 +3950,25 @@ export class StudioEngine {
         bundle.showCrystalReference = Boolean(
           bundle.hasCrystalReference && this.sceneAppearance.components.crystalLigand?.visible
         );
+
+        if (
+          !next.resetCamera &&
+          Boolean(this.activeSceneGroup && this.activeBasis && this.scene) &&
+          this._isFreestyleLiveOverlayOnlyChange(prevAppearance, nextAppearance)
+        ) {
+          const eff = this._resolveEffectiveAppearance(nextAppearance);
+          const fs = eff.freestyleDraft;
+          this._freestylePostFx = fs?.postFx || null;
+          if (fs?.render) {
+            this._oidnCompareMode = ['after', 'before', 'split'].includes(fs.render.oidnCompareMode)
+              ? fs.render.oidnCompareMode
+              : 'after';
+            this._oidnSplitPos = Math.max(0.05, Math.min(0.95, Number(fs.render.oidnSplitPos ?? 0.5)));
+          }
+          this._syncLiveCanvasPostFxPreview();
+          this._emitUpdate();
+          continue;
+        }
 
         const canFastLightUpdate =
           !next.resetCamera &&
@@ -3828,9 +4397,61 @@ export class StudioEngine {
     const aimPoint = lookTarget || anchor;
     const prevEnvTex = this.activeEnvTex;
     const prevEnvPmrem = this._activeEnvPMREM;
+    const prevGradBg = this._gradientBgTex;
+    this._gradientBgTex = null;
+
+    const hdriRotRad = ((Number(matSet.hdriRotationDeg ?? 0) || 0) * Math.PI) / 180;
+    const rotatedBasis =
+      Math.abs(hdriRotRad) > 1e-4
+        ? {
+            forward: basis.forward.clone().applyAxisAngle(basis.up, hdriRotRad).normalize(),
+            right: basis.right.clone().applyAxisAngle(basis.up, hdriRotRad).normalize(),
+            up: basis.up.clone(),
+          }
+        : basis;
+    const useCustomHdri = Boolean(matSet.hdriPreset === 'custom-file' && this._customHdriTex);
+    const isTransparentBg = Boolean(
+      this.transparentBackground ||
+        this.sceneAppearance?.background === 'transparent' ||
+        matSet.backgroundMode === 'transparent' ||
+        matSet.transparent
+    );
+    const applySceneBackground = (envTexForBg) => {
+      if (isTransparentBg) {
+        this.scene.background = null;
+        this.renderer?.setClearColor?.(0x000000, 0);
+      } else if (matSet.backgroundMode === 'hdri' || matSet.hdriVisible) {
+        this.scene.background = envTexForBg || new THREE.Color(matSet.bgColor);
+        this.renderer?.setClearColor?.(matSet.bgColor, 1);
+      } else if (matSet.backgroundMode === 'gradient') {
+        const gTex = createGradientBackgroundTexture(
+          matSet.backgroundGradientTop,
+          matSet.backgroundGradientBottom,
+          matSet.backgroundGradientAngleDeg,
+          this.renderBackend === 'webgpu' ? basis : null
+        );
+        this._gradientBgTex = gTex;
+        this.scene.background = gTex;
+        this.renderer?.setClearColor?.(matSet.bgColor, 1);
+      } else {
+        this.scene.background = new THREE.Color(matSet.bgColor);
+        this.renderer?.setClearColor?.(matSet.bgColor, 1);
+      }
+      if (prevGradBg && prevGradBg !== this._gradientBgTex) {
+        try {
+          prevGradBg.dispose();
+        } catch {}
+      }
+    };
+    if (this.scene.environmentRotation) {
+      this.scene.environmentRotation.set(0, hdriRotRad, 0);
+    }
+    if (this.scene.backgroundRotation) {
+      this.scene.backgroundRotation.set(0, hdriRotRad, 0);
+    }
 
     if (this.renderBackend === 'webgl2') {
-      const rawEnvTex = createStudioHDRI(matSet.hdri, basis);
+      const rawEnvTex = useCustomHdri ? this._customHdriTex : createStudioHDRI(matSet.hdri, rotatedBasis);
       let pmremTarget = null;
       if (this._pmremGenerator) {
         try {
@@ -3839,16 +4460,18 @@ export class StudioEngine {
           pmremTarget = null;
         }
       }
-      rawEnvTex.dispose();
+      if (!useCustomHdri) {
+        rawEnvTex.dispose();
+      }
       this.activeEnvTex = null;
       this._activeEnvPMREM = pmremTarget;
       this._lastEnvBasisForward = [basis.forward.x, basis.forward.y, basis.forward.z];
       this._lastEnvBasisUp = [basis.up.x, basis.up.y, basis.up.z];
       this.scene.environment = pmremTarget ? pmremTarget.texture : null;
       this.scene.environmentIntensity = (matSet.envIntensity ?? 1.0) * 0.85;
-      this.scene.background = new THREE.Color(matSet.bgColor);
+      applySceneBackground(pmremTarget ? pmremTarget.texture : null);
 
-      if (prevEnvTex) {
+      if (prevEnvTex && prevEnvTex !== this._customHdriTex) {
         prevEnvTex.dispose();
       }
       if (prevEnvPmrem && prevEnvPmrem !== pmremTarget) {
@@ -3867,11 +4490,15 @@ export class StudioEngine {
       const [skyColor, groundColor, baseHemiIntensity] =
         matSet.hdri === 'sculpted-studio'
           ? [0xfffbf4, 0x8f7a66, 0.36]
-          : matSet.hdri === 'light-lab'
-            ? [0xffffff, 0xd8e2ef, 0.65]
-            : matSet.hdri === 'dark-jewel'
-              ? [0xdbeafe, 0x162030, 0.42]
-              : [0xfff6eb, 0x2d3440, 0.48];
+          : matSet.hdri === 'flat-color'
+            ? [0xffffff, 0xf8fafc, 0.96]
+            : matSet.hdri === 'soft-depth'
+              ? [0xffffff, 0xe2e8f0, 0.56]
+              : matSet.hdri === 'light-lab'
+                ? [0xffffff, 0xd8e2ef, 0.65]
+                : matSet.hdri === 'dark-jewel'
+                  ? [0xdbeafe, 0x162030, 0.42]
+                  : [0xfff6eb, 0x2d3440, 0.48];
       const shStrength = Number.isFinite(Number(matSet.shadowStrength))
         ? Math.min(1.0, Math.max(0.0, Number(matSet.shadowStrength)))
         : 0.5;
@@ -3928,13 +4555,13 @@ export class StudioEngine {
       return;
     }
 
-    this.activeEnvTex = createStudioHDRI(matSet.hdri, basis);
+    this.activeEnvTex = useCustomHdri ? this._customHdriTex : createStudioHDRI(matSet.hdri, rotatedBasis);
     this._activeEnvPMREM = null;
     this._lastEnvBasisForward = [basis.forward.x, basis.forward.y, basis.forward.z];
     this._lastEnvBasisUp = [basis.up.x, basis.up.y, basis.up.z];
     this.scene.environment = this.activeEnvTex;
     this.scene.environmentIntensity = matSet.envIntensity;
-    this.scene.background = new THREE.Color(matSet.bgColor);
+    applySceneBackground(this.activeEnvTex);
 
     if (this.activeLights.length !== matSet.lights.length) {
       for (const l of this.activeLights) {
@@ -3976,7 +4603,7 @@ export class StudioEngine {
       this.pathTracer.updateEnvironment();
       this.pathTracer.updateLights();
     }
-    if (prevEnvTex) {
+    if (prevEnvTex && prevEnvTex !== this._customHdriTex && prevEnvTex !== this.activeEnvTex) {
       prevEnvTex.dispose();
     }
     if (prevEnvPmrem) {
@@ -3989,6 +4616,31 @@ export class StudioEngine {
    * realign the studio HDRI & lighting rig to the new view, update focusDistance, and reset
    * path-tracer accumulation (or re-render in WebGL2 fallback) without rebuilding BVHs.
    */
+  setUseOidn(enabled) {
+    const next = Boolean(enabled);
+    this.useOidn = next;
+    if (this.denoiser) {
+      this.denoiser.enabled = next;
+    }
+    this.oidnComplete = !next;
+    this.oidnProgress = 0;
+    this._oidnBeforeDataUrl = null;
+    if (this.renderBackend === 'webgpu' && this.pathTracer && !this._deviceLost) {
+      this.pathTracer.setDenoiser?.(next ? this.denoiser : null);
+      if (this.triangles > 0) {
+        this.complete = false;
+        this._needsPresentFrame = true;
+        this.renderCompletedMs = null;
+        this.renderStartMs = performance.now();
+        this.stage = 'rendering';
+        this.pathTracer.reset?.();
+        this.pathTracer.updateCamera();
+        this._emitUpdate();
+      }
+    }
+    return this.useOidn;
+  }
+
   applyCameraSnapshot(snapshot) {
     if (!snapshot || !this.camera || !this.controls) {
       return Promise.resolve(this.getCameraSnapshot());
@@ -4110,6 +4762,145 @@ export class StudioEngine {
     return Promise.resolve(immediate?.snapshot ?? null);
   }
 
+  _trackArtisticGeometry(geo, { windEnabled = false, role = null, targetId = null, windConfig = null } = {}) {
+    if (!geo) return null;
+    this._artisticGeometries.push(geo);
+    if (geo.userData?._windBase) {
+      geo.userData = {
+        ...geo.userData,
+        kiteWindEnabled: Boolean(windEnabled),
+        kiteWindTargetId: targetId || null,
+        kiteWindConfig: windConfig ? { ...windConfig } : null,
+      };
+      if (windEnabled) {
+        this._artisticWindGeometries.push(geo);
+      }
+    }
+    if (role) {
+      geo.userData = { ...(geo.userData || {}), kiteArtisticRole: role };
+    }
+    return geo;
+  }
+
+  _disposeArtisticGeometries({ rolePrefix = null } = {}) {
+    if (!Array.isArray(this._artisticGeometries) || this._artisticGeometries.length === 0) {
+      if (!rolePrefix) {
+        this._artisticGeometries = [];
+        this._artisticWindGeometries = [];
+      }
+      return;
+    }
+    if (!rolePrefix) {
+      for (const ag of this._artisticGeometries) {
+        if (ag?.boundsTree) ag.boundsTree = null;
+        if (ag?.userData?._windBase) ag.userData._windBase = null;
+        ag?.dispose?.();
+      }
+      this._artisticGeometries = [];
+      this._artisticWindGeometries = [];
+      return;
+    }
+    const kept = [];
+    const removedSet = new Set();
+    for (const ag of this._artisticGeometries) {
+      const r = String(ag?.userData?.kiteArtisticRole || '');
+      if (r.startsWith(rolePrefix)) {
+        removedSet.add(ag);
+        if (ag?.boundsTree) ag.boundsTree = null;
+        if (ag?.userData?._windBase) ag.userData._windBase = null;
+        ag?.dispose?.();
+      } else {
+        kept.push(ag);
+      }
+    }
+    this._artisticGeometries = kept;
+    this._artisticWindGeometries = this._artisticWindGeometries.filter((g) => !removedSet.has(g));
+  }
+
+  _resolveArtisticBudgetForEngine(profile, surfaceAreaApprox = 4000) {
+    const maxStorage = Number(this.gpuDiagnostics?.limits?.maxStorageBufferBindingSize || 134217728);
+    return resolveArtisticGeometryBudget(profile?.quality || 'balanced', {
+      surfaceAreaApprox,
+      maxStorageBufferBytes: maxStorage,
+      renderBackend: this.renderBackend,
+    });
+  }
+
+  /**
+   * Steps artistic wind animation cleanly to a deterministic phase (seconds) without
+   * rebuilding strand topology or touching scientific geometry. Frozen during static SPP.
+   * Supports BOTH Presets global wind AND Freestyle per-target wind (`F03 / U28`), respecting
+   * target `enabled`, `strength`, `speed`, `directionDeg`, `phaseSec`, `locked`, and `bypass`.
+   * Pass `phaseSec = null` to restore each target's frozen draft `phaseSec` cleanly on Stop.
+   */
+  setArtisticWindPhase(phaseSec = 0) {
+    const restoreFrozen = phaseSec === null;
+    const t = restoreFrozen ? null : Math.max(0, Number(phaseSec) || 0);
+    const eff = this._resolveEffectiveAppearance(this.sceneAppearance);
+    if (!eff.artisticActive) {
+      return false;
+    }
+
+    let moved = false;
+    let appliedPhase = 0;
+    if (eff.freestyleActive && eff.freestyleDraft) {
+      const fs = eff.freestyleDraft;
+      let anyTargetWind = false;
+      for (const geo of this._artisticWindGeometries) {
+        const tid = geo.userData?.kiteWindTargetId;
+        const tLayer = tid ? fs.targets?.[tid] : null;
+        if (!tLayer || tLayer.bypass || tLayer.locked || !tLayer.fiber?.enabled || !tLayer.fiber?.wind?.enabled) {
+          continue;
+        }
+        anyTargetWind = true;
+        const targetPhase = restoreFrozen ? Math.max(0, Number(tLayer.fiber.wind.phaseSec || 0)) : t;
+        const w = { ...tLayer.fiber.wind, enabled: true, phaseSec: targetPhase };
+        if (applyWindPhaseToGeometry(geo, w)) {
+          moved = true;
+          appliedPhase = targetPhase;
+        }
+      }
+      if (!anyTargetWind) {
+        return false;
+      }
+      this._artisticStats.windEnabled = true;
+      this._artisticStats.windPhaseSec = appliedPhase;
+    } else {
+      if (!eff.artisticProfile?.wind?.enabled) {
+        return false;
+      }
+      appliedPhase = restoreFrozen ? Math.max(0, Number(eff.artisticProfile.wind.phaseSec || 0)) : t;
+      const wind = { ...eff.artisticProfile.wind, phaseSec: appliedPhase };
+      for (const geo of this._artisticWindGeometries) {
+        if (applyWindPhaseToGeometry(geo, wind)) {
+          moved = true;
+        }
+      }
+      this._artisticStats.windPhaseSec = appliedPhase;
+    }
+
+    if (moved && !this._disposed && !this._deviceLost && this.triangles > 0) {
+      if (this.renderBackend === 'webgl2') {
+        this._renderWebGLNow();
+      } else if (this.pathTracer?.scene) {
+        this.complete = false;
+        this.oidnComplete = false;
+        this.oidnProgress = 0;
+        this.latestSamples = null;
+        this.renderStartMs = performance.now();
+        this.stage = 'rendering';
+        this._emitUpdate();
+        return this._enqueueSceneOp(async () => {
+          if (this._disposed || this._deviceLost || !this.pathTracer) return false;
+          await this.pathTracer.setScene(this.scene, this.camera);
+          this._emitUpdate();
+          return true;
+        });
+      }
+    }
+    return moved;
+  }
+
   _disposeActiveMaterials() {
     if (this.activeSceneGroup) {
       this.scene.remove(this.activeSceneGroup);
@@ -4132,6 +4923,7 @@ export class StudioEngine {
       }
       this._clippedMeshClones = [];
     }
+    this._disposeArtisticGeometries();
     for (const l of this.activeLights) {
       if (l.target) {
         this.scene.remove(l.target);
@@ -4191,7 +4983,484 @@ export class StudioEngine {
       const isSurfaceOnly = Boolean(
         appearance?.ligandStyle === 'surface' && bundle.activeLigandSurfaceGeo
       );
-      if (!isSurfaceOnly) {
+      const isArtisticStyle = Boolean(appearance?.artisticActive && appearance?.activeArtisticStyleId);
+      const isFreestyle = Boolean(appearance?.freestyleActive && appearance?.freestyleDraft);
+      if (!isSurfaceOnly && isFreestyle) {
+        const fs = appearance.freestyleDraft;
+        const atomLayer = fs.targets?.ligandAtoms;
+        const bondLayer = fs.targets?.ligandBonds;
+        const hasSolo = Object.values(fs.targets || {}).some((t) => t && t.solo);
+        const showAtoms = Boolean(atomLayer?.visible && (!hasSolo || atomLayer.solo));
+        const showBonds = Boolean(bondLayer?.visible && (!hasSolo || bondLayer.solo));
+        const activeAtoms = bundle.activePoseAtoms?.length ? bundle.activePoseAtoms : bundle.parsed.ligandAtoms;
+        const explicitBonds = this._activePoseMeta?.ligandTopology?.bonds || null;
+        const bondSegments =
+          appearance.ligandStyle === 'spacefill'
+            ? []
+            : collectVisualBondSegments(activeAtoms, { sameResidueOnly: false, explicitBonds });
+        const segOverride = atomLayer?.fiber?.enabled ? atomLayer.fiber.segments : null;
+        const budget = resolveArtisticGeometryBudget(fs.quality || 'balanced', {
+          surfaceAreaApprox: 4000,
+          maxStorageBufferBytes: this.gpuDiagnostics?.maxStorageBufferBindingSize || 134217728,
+          renderBackend: this.renderBackend,
+          segmentsOverride: segOverride,
+        });
+        const atomScale = appearance.ligandStyle === 'spacefill' ? 0.92 : 0.30;
+
+        const isOrigamiAtoms = Boolean(
+          !atomLayer?.bypass &&
+            (atomLayer?.texture?.kind === 'origami' ||
+              (atomLayer?.material?.presetId === 'paper' && atomLayer?.material?.flatShading))
+        );
+        const isOrigamiBonds = Boolean(
+          !bondLayer?.bypass &&
+            (bondLayer?.texture?.kind === 'origami' ||
+              (bondLayer?.material?.presetId === 'paper' && bondLayer?.material?.flatShading))
+        );
+        let origamiLigPair = null;
+        if ((showAtoms && isOrigamiAtoms) || (showBonds && isOrigamiBonds)) {
+          origamiLigPair = buildOrigamiLigandGeometries(activeAtoms, bondSegments, {
+            foldScale: atomLayer?.texture?.scale ?? bondLayer?.texture?.scale ?? 1.0,
+            atomScale: appearance.ligandStyle === 'spacefill' ? 0.92 : 0.42,
+            seed: atomLayer?.texture?.seed ?? fs.seed,
+            useSciColor: atomLayer?.material?.colorMode === 'cpk' || atomLayer?.material?.colorMode === 'scientific',
+          });
+        }
+
+        if (showAtoms && activeAtoms?.length) {
+          if (isOrigamiAtoms && origamiLigPair?.atomsGeo) {
+            const oGeo = origamiLigPair.atomsGeo;
+            this._trackArtisticGeometry(oGeo, { role: 'ligand-origami-atoms' });
+            const mat = createFreestyleMaterial(atomLayer, {
+              renderBackend: this.renderBackend,
+              useVertexColors: true,
+            });
+            const m = new THREE.Mesh(this._maybeClipMeshGeometry(oGeo, { isSurface: false, appearance }), mat);
+            m.name = 'LigandAtoms_Origami';
+            m.userData = { kiteComponent: 'ligand', kiteArtistic: true, kiteFreestyle: true, kiteMeshKey: m.name };
+            m.visibleToShadowRays = shadowsEnabled && !mat.transparent;
+            if (shadowsOn) { m.castShadow = !mat.transparent; m.receiveShadow = !mat.transparent; }
+            ligGroup.add(m);
+          } else {
+          const isFaceted = Boolean(atomLayer?.material?.flatShading);
+          const atomsByElem = buildLigandAtomsOnlyByElement(activeAtoms, {
+            style: appearance.ligandStyle,
+            atomScale,
+            sphereSegments: isFaceted ? [8, 5] : [28, 20],
+          });
+          for (const [elem, rawGeo] of atomsByElem) {
+            const useTex = Boolean(atomLayer?.texture?.enabled && atomLayer.texture.kind !== 'none' && !atomLayer.bypass);
+            const geo = useTex
+              ? applyFreestyleProceduralTextureToGeometry(rawGeo, atomLayer.texture, activeAtoms, {
+                  baseColorHex: atomLayer?.material?.albedo || null,
+                  modelMatrix: this._modelTransformMatrix,
+                })
+              : rawGeo;
+            if (geo !== rawGeo) rawGeo.dispose();
+            this._trackArtisticGeometry(geo, { role: 'ligand-atoms' });
+            const mat =
+              atomLayer?.bypass || atomLayer?.materialEnabled === false
+                ? createComponentMaterial(
+                    { ...ligSpec, material: 'satin-studio', colorMode: 'cpk' },
+                    { element: elem, componentId: 'ligand', renderBackend: this.renderBackend }
+                  )
+                : createFreestyleMaterial(atomLayer, {
+                    renderBackend: this.renderBackend,
+                    element: elem,
+                    useVertexColors: useTex,
+                  });
+            const m = new THREE.Mesh(this._maybeClipMeshGeometry(geo, { isSurface: false, appearance }), mat);
+            m.name = `Ligand_${elem}`;
+            m.userData = { kiteComponent: 'ligand', kiteElement: elem, kiteFreestyle: true, kiteMeshKey: m.name };
+            m.visibleToShadowRays = shadowsEnabled && !mat.transparent;
+            if (shadowsOn) { m.castShadow = !mat.transparent; m.receiveShadow = !mat.transparent; }
+            ligGroup.add(m);
+          }
+          }
+
+          const af = atomLayer?.fiber;
+          if (af?.enabled && !atomLayer?.bypass && af.kind && af.kind !== 'none' && Number(af.density ?? 0) > 0.001) {
+            if (af.kind === 'stitches') {
+              const stGeo = buildPlushAtomStitchesGeometry(activeAtoms, {
+                atomScale,
+                seamColor: af.tipColor || '#fff5f8',
+              });
+              if (stGeo) {
+                this._trackArtisticGeometry(stGeo, { role: 'ligand-stitch' });
+                const stMat = createFreestyleMaterial(atomLayer, { renderBackend: this.renderBackend, useVertexColors: true });
+                const sm = new THREE.Mesh(this._maybeClipMeshGeometry(stGeo, { isSurface: false, appearance }), stMat);
+                sm.name = 'LigandAtoms_FreestyleStitches';
+                sm.userData = { kiteComponent: 'ligand', kiteArtistic: true, kiteFreestyle: true, kiteMeshKey: sm.name };
+                ligGroup.add(sm);
+              }
+            } else {
+              const feltGeo = buildLigandFeltGeometry(
+                activeAtoms,
+                bondSegments,
+                {
+                  enabled: true,
+                  colorSource: af.cpkBlend > 0.5 ? 'scientific' : 'artistic',
+                  rootColor: af.rootColor,
+                  tipColor: af.tipColor,
+                  fiberLength: af.length,
+                  density: af.density,
+                  thickness: af.thickness,
+                  segments: af.segments,
+                  curl: af.curl,
+                  clumping: af.clumping,
+                  fuzziness: af.fuzziness,
+                },
+                {
+                  budget,
+                  wind: af.wind,
+                  seed: af.seed ?? fs.seed,
+                  atomScale,
+                  plushMode: af.kind === 'plush',
+                }
+              );
+              if (feltGeo) {
+                this._trackArtisticGeometry(feltGeo, {
+                  windEnabled: Boolean(af.wind?.enabled),
+                  role: 'ligand-felt',
+                  targetId: 'ligandAtoms',
+                  windConfig: af.wind,
+                });
+                const feltMat = new THREE.MeshPhysicalMaterial({
+                  color: new THREE.Color(0xffffff),
+                  vertexColors: true,
+                  roughness: Math.max(0.45, Number(atomLayer?.material?.roughness ?? 0.88)),
+                  metalness: Number(atomLayer?.material?.metalness ?? 0),
+                  sheen: Math.max(0.35, Number(atomLayer?.material?.sheen ?? 0.55)),
+                  sheenColor: new THREE.Color(af.tipColor || '#ffd2b5'),
+                  side: THREE.DoubleSide,
+                });
+                if (this.renderBackend === 'webgl2') {
+                  applyWebGL2VelvetFurShader(feltMat, { rimColor: af.tipColor || '#ffd2b5', rimStrength: 0.44, rimPower: 2.2, wrap: 0.65 });
+                }
+                const fm = new THREE.Mesh(this._maybeClipMeshGeometry(feltGeo, { isSurface: false, appearance }), feltMat);
+                fm.name = 'LigandAtoms_FreestyleFibers';
+                fm.userData = { kiteComponent: 'ligand', kiteArtistic: true, kiteFreestyle: true, kiteArtisticRole: 'ligand-felt', kiteMeshKey: fm.name };
+                fm.visibleToShadowRays = shadowsEnabled;
+                if (shadowsOn) {
+                  const hairShadow = this.renderBackend !== 'webgl2';
+                  fm.castShadow = hairShadow;
+                  fm.receiveShadow = hairShadow;
+                }
+                ligGroup.add(fm);
+                this._artisticStats.strandCount += Number(feltGeo.userData?.kiteStrandCount || 0);
+              }
+            }
+          }
+        }
+
+        if (showBonds && bondSegments.length > 0) {
+          const bf = bondLayer?.fiber;
+          if (bf?.enabled && !bondLayer?.bypass && bf.kind === 'yarn' && Number(bf.density ?? 1) > 0.001) {
+            const yarnGeo = buildBraidedYarnBondsGeometry(
+              bondSegments,
+              activeAtoms,
+              {
+                enabled: true,
+                freestyle: true,
+                rootColor: bf.rootColor,
+                tipColor: bf.tipColor,
+                yarnStrands: bf.yarnStrands,
+                yarnTwist: bf.yarnTwist,
+                yarnTwistDir: bf.yarnTwistDir,
+                yarnBraided: bf.yarnBraided,
+                cpkBlend: bf.cpkBlend,
+                thickness: bf.thickness,
+              },
+              { budget, seed: bf.seed ?? fs.seed, atomScale }
+            );
+            if (yarnGeo) {
+              this._trackArtisticGeometry(yarnGeo, { role: 'ligand-yarn' });
+              const yarnMat = createFreestyleMaterial(bondLayer, { renderBackend: this.renderBackend, useVertexColors: true });
+              const ym = new THREE.Mesh(this._maybeClipMeshGeometry(yarnGeo, { isSurface: false, appearance }), yarnMat);
+              ym.name = 'LigandBonds_FreestyleYarn';
+              ym.userData = { kiteComponent: 'ligand', kiteArtistic: true, kiteFreestyle: true, kiteArtisticRole: 'ligand-yarn', kiteMeshKey: ym.name };
+              ym.visibleToShadowRays = shadowsEnabled;
+              if (shadowsOn) { ym.castShadow = true; ym.receiveShadow = true; }
+              ligGroup.add(ym);
+              this._artisticStats.bondCount += bondSegments.length;
+            }
+          } else if (isOrigamiBonds && origamiLigPair?.bondsGeo) {
+            const obGeo = origamiLigPair.bondsGeo;
+            this._trackArtisticGeometry(obGeo, { role: 'ligand-origami-bonds' });
+            const mat = createFreestyleMaterial(bondLayer, { renderBackend: this.renderBackend, useVertexColors: true });
+            const bm = new THREE.Mesh(this._maybeClipMeshGeometry(obGeo, { isSurface: false, appearance }), mat);
+            bm.name = 'LigandBonds_Origami';
+            bm.userData = { kiteComponent: 'ligand', kiteArtistic: true, kiteFreestyle: true, kiteMeshKey: bm.name };
+            bm.visibleToShadowRays = shadowsEnabled && !mat.transparent;
+            if (shadowsOn) { bm.castShadow = !mat.transparent; bm.receiveShadow = !mat.transparent; }
+            ligGroup.add(bm);
+            this._artisticStats.bondCount += bondSegments.length;
+          } else {
+            if (origamiLigPair?.bondsGeo && !isOrigamiBonds) origamiLigPair.bondsGeo.dispose();
+            const bondsByElem = buildLigandBondsOnlyByElement(activeAtoms, {
+              bondRadius: 0.145,
+              explicitBonds,
+            });
+            for (const [elem, rawGeo] of bondsByElem) {
+              const useTex = Boolean(bondLayer?.texture?.enabled && bondLayer.texture.kind !== 'none' && !bondLayer.bypass);
+              const geo = useTex
+                ? applyFreestyleProceduralTextureToGeometry(rawGeo, bondLayer.texture, activeAtoms, {
+                    baseColorHex: bondLayer?.material?.albedo || null,
+                    modelMatrix: this._modelTransformMatrix,
+                  })
+                : rawGeo;
+              if (geo !== rawGeo) rawGeo.dispose();
+              this._trackArtisticGeometry(geo, { role: 'ligand-bonds' });
+              const mat =
+                bondLayer?.bypass || bondLayer?.materialEnabled === false
+                  ? createComponentMaterial(
+                      { ...ligSpec, material: 'satin-studio', colorMode: 'cpk' },
+                      { element: elem, componentId: 'ligand', renderBackend: this.renderBackend }
+                    )
+                  : createFreestyleMaterial(bondLayer, {
+                      renderBackend: this.renderBackend,
+                      element: elem,
+                      useVertexColors: useTex,
+                    });
+              const bm = new THREE.Mesh(this._maybeClipMeshGeometry(geo, { isSurface: false, appearance }), mat);
+              bm.name = `LigandBond_${elem}`;
+              bm.userData = { kiteComponent: 'ligand', kiteElement: elem, kiteFreestyle: true, kiteMeshKey: bm.name };
+              bm.visibleToShadowRays = shadowsEnabled && !mat.transparent;
+              if (shadowsOn) { bm.castShadow = !mat.transparent; bm.receiveShadow = !mat.transparent; }
+              ligGroup.add(bm);
+            }
+            this._artisticStats.bondCount += bondSegments.length;
+          }
+        }
+      } else if (!isSurfaceOnly && isArtisticStyle) {
+        const styleId = appearance.activeArtisticStyleId;
+        const styleDef = getArtisticStyleDef(styleId);
+        const profile = normalizeArtisticProfile(appearance.artisticProfile, styleId);
+        const atomTarget = profile.targets.ligandAtoms;
+        const bondTarget = profile.targets.ligandBonds;
+        const activeAtoms = bundle.activePoseAtoms?.length
+          ? bundle.activePoseAtoms
+          : bundle.parsed.ligandAtoms;
+        const explicitBonds = this._activePoseMeta?.ligandTopology?.bonds || null;
+        const bondSegments =
+          appearance.ligandStyle === 'spacefill'
+            ? []
+            : collectVisualBondSegments(activeAtoms, { sameResidueOnly: false, explicitBonds });
+        const budget = this._resolveArtisticBudgetForEngine(profile, 4000);
+        const atomScale = styleDef.ligandAtomsBase?.atomScale ?? 0.42;
+
+        // 1. Ligand Atoms layer (independent toggle & scientific/artistic color mixing)
+        if (styleDef.effectKind === 'origami' && atomTarget.enabled) {
+          const { atomsGeo, bondsGeo } = buildOrigamiLigandGeometries(activeAtoms, bondSegments, {
+            foldScale: profile.styleParams?.origamiFoldScale ?? 1.0,
+            atomScale,
+            seed: profile.seed,
+            useSciColor: atomTarget.colorSource === 'scientific',
+          });
+          if (atomsGeo) {
+            this._trackArtisticGeometry(atomsGeo, { role: 'ligand-origami-atoms' });
+            const mat = createArtisticMaterial(styleId, 'ligand-atoms', {
+              profile,
+              renderBackend: this.renderBackend,
+              useVertexColors: true,
+            });
+            const m = new THREE.Mesh(
+              this._maybeClipMeshGeometry(atomsGeo, { isSurface: false, appearance }),
+              mat
+            );
+            m.name = 'LigandAtoms_Origami';
+            m.userData = { kiteComponent: 'ligand', kiteArtistic: true, kiteMeshKey: m.name };
+            m.visibleToShadowRays = shadowsEnabled;
+            if (shadowsOn) { m.castShadow = true; m.receiveShadow = true; }
+            ligGroup.add(m);
+          }
+          if (bondsGeo && bondTarget.enabled && bondSegments.length > 0) {
+            this._trackArtisticGeometry(bondsGeo, { role: 'ligand-origami-bonds' });
+            const mat = createArtisticMaterial(styleId, 'ligand-bonds', {
+              profile,
+              renderBackend: this.renderBackend,
+              useVertexColors: true,
+            });
+            const m = new THREE.Mesh(
+              this._maybeClipMeshGeometry(bondsGeo, { isSurface: false, appearance }),
+              mat
+            );
+            m.name = 'LigandBonds_Origami';
+            m.userData = { kiteComponent: 'ligand', kiteArtistic: true, kiteMeshKey: m.name };
+            m.visibleToShadowRays = shadowsEnabled;
+            if (shadowsOn) { m.castShadow = true; m.receiveShadow = true; }
+            ligGroup.add(m);
+            this._artisticStats.bondCount += bondSegments.length;
+          } else if (bondsGeo) {
+            bondsGeo.dispose();
+          }
+        } else {
+          const isFacetedAtom = styleDef.effectKind === 'crystal-cave' && atomTarget.enabled;
+          const atomsByElem = buildLigandAtomsOnlyByElement(activeAtoms, {
+            style: appearance.ligandStyle,
+            atomScale: atomTarget.enabled ? atomScale : null,
+            sphereSegments: isFacetedAtom ? [8, 5] : [28, 20],
+          });
+          for (const [elem, geo] of atomsByElem) {
+            this._trackArtisticGeometry(geo, { role: 'ligand-atoms' });
+            const mat = ligSpec?.hasManualOverride
+              ? createComponentMaterial(ligSpec, {
+                  element: elem,
+                  componentId: 'ligand',
+                  renderBackend: this.renderBackend,
+                })
+              : atomTarget.enabled
+                ? createArtisticMaterial(styleId, 'ligand-atoms', {
+                    profile,
+                    renderBackend: this.renderBackend,
+                    element: elem,
+                    useScientificColor: atomTarget.colorSource === 'scientific',
+                  })
+                : createComponentMaterial(
+                    { ...ligSpec, material: 'satin-studio', colorMode: 'cpk' },
+                    { element: elem, componentId: 'ligand', renderBackend: this.renderBackend }
+                  );
+            const m = new THREE.Mesh(
+              this._maybeClipMeshGeometry(geo, { isSurface: false, appearance }),
+              mat
+            );
+            m.name = `Ligand_${elem}`;
+            m.userData = { kiteComponent: 'ligand', kiteElement: elem, kiteMeshKey: m.name };
+            m.visibleToShadowRays = shadowsEnabled && !mat.transparent;
+            if (shadowsOn) {
+              m.castShadow = !mat.transparent;
+              m.receiveShadow = !mat.transparent;
+            }
+            ligGroup.add(m);
+          }
+
+          // Felted wool fibers on Ligand Atoms for Fur & Wool and Plush
+          if (atomTarget.enabled && (styleDef.effectKind === 'fur-wool' || styleDef.effectKind === 'plush')) {
+            const feltGeo = buildLigandFeltGeometry(activeAtoms, bondSegments, atomTarget, {
+              budget,
+              wind: profile.wind,
+              seed: profile.seed,
+              atomScale,
+              terminalHighlightColor: styleDef.ligandAtomsBase?.terminalHighlightColor || '#f4efe6',
+              plushMode: styleDef.effectKind === 'plush',
+            });
+            if (feltGeo) {
+              this._trackArtisticGeometry(feltGeo, {
+                windEnabled: Boolean(profile.wind?.enabled),
+                role: 'ligand-felt',
+              });
+              const feltMat = createArtisticMaterial(styleId, 'ligand-felt', {
+                profile,
+                renderBackend: this.renderBackend,
+                useVertexColors: true,
+              });
+              const fm = new THREE.Mesh(
+                this._maybeClipMeshGeometry(feltGeo, { isSurface: false, appearance }),
+                feltMat
+              );
+              fm.name = 'LigandAtoms_ArtisticFelt';
+              fm.userData = { kiteComponent: 'ligand', kiteArtistic: true, kiteArtisticRole: 'ligand-felt', kiteMeshKey: fm.name };
+              fm.visibleToShadowRays = shadowsEnabled;
+              if (shadowsOn) {
+                const hairShadow = this.renderBackend !== 'webgl2';
+                fm.castShadow = hairShadow;
+                fm.receiveShadow = hairShadow;
+              }
+              ligGroup.add(fm);
+              this._artisticStats.strandCount += Number(feltGeo.userData?.kiteStrandCount || 0);
+            }
+            if (styleDef.effectKind === 'plush') {
+              const stitchGeo = buildPlushAtomStitchesGeometry(activeAtoms, {
+                atomScale,
+                seamColor: styleDef.ligandAtomsBase?.seamColor || '#fff5f8',
+              });
+              if (stitchGeo) {
+                this._trackArtisticGeometry(stitchGeo, { role: 'ligand-stitch' });
+                const stitchMat = createArtisticMaterial(styleId, 'ligand-stitch', {
+                  profile,
+                  renderBackend: this.renderBackend,
+                  useVertexColors: true,
+                });
+                const sm = new THREE.Mesh(
+                  this._maybeClipMeshGeometry(stitchGeo, { isSurface: false, appearance }),
+                  stitchMat
+                );
+                sm.name = 'LigandAtoms_ArtisticStitches';
+                sm.userData = { kiteComponent: 'ligand', kiteArtistic: true, kiteMeshKey: sm.name };
+                ligGroup.add(sm);
+              }
+            }
+          }
+
+          // 2. Ligand Bonds layer (continuous atom-to-atom braided yarn for Fur, or style-specific bonds)
+          if (bondSegments.length > 0) {
+            if (bondTarget.enabled && styleDef.effectKind === 'fur-wool') {
+              const yarnGeo = buildBraidedYarnBondsGeometry(bondSegments, activeAtoms, bondTarget, {
+                budget,
+                seed: profile.seed,
+                atomScale,
+              });
+              if (yarnGeo) {
+                this._trackArtisticGeometry(yarnGeo, { role: 'ligand-yarn' });
+                const yarnMat = createArtisticMaterial(styleId, 'ligand-yarn', {
+                  profile,
+                  renderBackend: this.renderBackend,
+                  useVertexColors: true,
+                });
+                const ym = new THREE.Mesh(
+                  this._maybeClipMeshGeometry(yarnGeo, { isSurface: false, appearance }),
+                  yarnMat
+                );
+                ym.name = 'LigandBonds_ArtisticYarn';
+                ym.userData = { kiteComponent: 'ligand', kiteArtistic: true, kiteArtisticRole: 'ligand-yarn', kiteMeshKey: ym.name };
+                ym.visibleToShadowRays = shadowsEnabled;
+                if (shadowsOn) { ym.castShadow = true; ym.receiveShadow = true; }
+                ligGroup.add(ym);
+                this._artisticStats.bondCount += bondSegments.length;
+              }
+            } else {
+              const bRad = bondTarget.enabled ? (styleDef.ligandBondsBase?.bondRadius ?? 0.145) : 0.155;
+              const bondsByElem = buildLigandBondsOnlyByElement(activeAtoms, {
+                bondRadius: bRad,
+                explicitBonds,
+              });
+              for (const [elem, geo] of bondsByElem) {
+                this._trackArtisticGeometry(geo, { role: 'ligand-bonds' });
+                const mat = ligSpec?.hasManualOverride
+                  ? createComponentMaterial(ligSpec, {
+                      element: elem,
+                      componentId: 'ligand',
+                      renderBackend: this.renderBackend,
+                    })
+                  : bondTarget.enabled
+                    ? createArtisticMaterial(styleId, 'ligand-bonds', {
+                        profile,
+                        renderBackend: this.renderBackend,
+                        element: elem,
+                        useScientificColor: bondTarget.colorSource === 'scientific',
+                      })
+                    : createComponentMaterial(
+                        { ...ligSpec, material: 'satin-studio', colorMode: 'cpk' },
+                        { element: elem, componentId: 'ligand', renderBackend: this.renderBackend }
+                      );
+                const bm = new THREE.Mesh(
+                  this._maybeClipMeshGeometry(geo, { isSurface: false, appearance }),
+                  mat
+                );
+                bm.name = `LigandBond_${elem}`;
+                bm.userData = { kiteComponent: 'ligand', kiteElement: elem, kiteMeshKey: bm.name };
+                bm.visibleToShadowRays = shadowsEnabled && !mat.transparent;
+                if (shadowsOn) {
+                  bm.castShadow = !mat.transparent;
+                  bm.receiveShadow = !mat.transparent;
+                }
+                ligGroup.add(bm);
+              }
+              this._artisticStats.bondCount += bondSegments.length;
+            }
+          }
+        }
+      } else if (!isSurfaceOnly) {
         const ligMap = bundle.activeLigandByElem || bundle.ligandByElem;
         for (const [elem, geo] of ligMap) {
           const mat = createComponentMaterial(ligSpec, {
@@ -4218,10 +5487,17 @@ export class StudioEngine {
         }
       }
       if (isSurfaceOnly) {
-        const surfMat = createLigandSurfaceMaterial(appearance, ligSpec.color, {
-          renderBackend: this.renderBackend,
-        });
+        const surfMat = isArtisticStyle
+          ? createArtisticMaterial(appearance.activeArtisticStyleId, 'ligand-atoms', {
+              profile: appearance.artisticProfile,
+              renderBackend: this.renderBackend,
+              useScientificColor: appearance.artisticProfile?.targets?.ligandAtoms?.colorSource === 'scientific',
+            })
+          : createLigandSurfaceMaterial(appearance, ligSpec.color, {
+              renderBackend: this.renderBackend,
+            });
         const usePolarityRamp =
+          !isArtisticStyle &&
           (appearance?.ligandSurfaceColorMode || 'polarity') === 'polarity' &&
           ligSpec.colorMode !== 'uniform';
         const surfGeo = this._maybeClipMeshGeometry(bundle.activeLigandSurfaceGeo, {
@@ -4251,12 +5527,16 @@ export class StudioEngine {
       }
     }
     if (emitCrystalRef) {
+      const fsCrysLayer = appearance?.freestyleActive ? appearance.freestyleDraft?.targets?.crystalLigand : null;
       for (const [elem, geo] of bundle.crystalRefByElem) {
-        const mat = createComponentMaterial(comp.crystalLigand, {
-          element: elem,
-          componentId: 'crystalLigand',
-          renderBackend: this.renderBackend,
-        });
+        const mat =
+          fsCrysLayer && !fsCrysLayer.bypass && fsCrysLayer.materialEnabled !== false
+            ? createFreestyleMaterial(fsCrysLayer, { element: elem, renderBackend: this.renderBackend })
+            : createComponentMaterial(comp.crystalLigand, {
+                element: elem,
+                componentId: 'crystalLigand',
+                renderBackend: this.renderBackend,
+              });
         const m = new THREE.Mesh(
           this._maybeClipMeshGeometry(geo, { isSurface: false, appearance }),
           mat
@@ -4276,10 +5556,14 @@ export class StudioEngine {
       }
     }
     if (emitHbonds) {
-      const hbondMat = createComponentMaterial(comp.hbonds, {
-        componentId: 'hbonds',
-        renderBackend: this.renderBackend,
-      });
+      const fsHbLayer = appearance?.freestyleActive ? appearance.freestyleDraft?.targets?.hbonds : null;
+      const hbondMat =
+        fsHbLayer && !fsHbLayer.bypass && fsHbLayer.materialEnabled !== false
+          ? createFreestyleMaterial(fsHbLayer, { renderBackend: this.renderBackend })
+          : createComponentMaterial(comp.hbonds, {
+              componentId: 'hbonds',
+              renderBackend: this.renderBackend,
+            });
       const m = new THREE.Mesh(
         this._maybeClipMeshGeometry(bundle.hbondGeometry, { isSurface: false, appearance }),
         hbondMat
@@ -4305,36 +5589,514 @@ export class StudioEngine {
     if (requestedSet.has('surface')) {
       const surfaceGeo = await this._ensureBundleSurface(bundle, appearance);
       if (surfaceGeo && (surfaceGeo.attributes?.position?.count ?? 0) > 0) {
-        const mat = createComponentMaterial(comp.surface, {
-          chainIndex: 0,
-          componentId: 'surface',
-          renderBackend: this.renderBackend,
-        });
-        const hasAoColors = Boolean(
-          surfaceGeo.getAttribute('color') &&
-            !['sasa', 'electrostatic', 'lipophilicity', 'plddt'].includes(comp.surface.colorMode) &&
-            comp.surface.material !== 'frosted-glass'
-        );
-        if (hasAoColors) {
-          mat.vertexColors = true;
+        const isFreestyleSurface = Boolean(appearance?.freestyleActive && appearance?.freestyleDraft);
+        const isArtisticSurface = Boolean(appearance?.artisticActive && appearance?.activeArtisticStyleId);
+        if (isFreestyleSurface) {
+          const fs = appearance.freestyleDraft;
+          const surfLayer = fs.targets?.proteinSurface;
+          const activeLigAtoms =
+            bundle.suppressCrystalLigand && !bundle.activePoseAtoms?.length
+              ? []
+              : bundle.activePoseAtoms?.length
+                ? bundle.activePoseAtoms
+                : bundle.parsed.ligandAtoms || [];
+          const surfAreaApprox =
+            Number(this.surfaceMetrics?.total_sasa_angstrom2 || 0) ||
+            Math.max(1200, (surfaceGeo.index ? surfaceGeo.index.count / 3 : surfaceGeo.attributes.position.count / 3) * 0.14);
+          const sf = surfLayer?.fiber;
+          const budget = resolveArtisticGeometryBudget(fs.quality || 'balanced', {
+            surfaceAreaApprox: surfAreaApprox,
+            maxStorageBufferBytes: this.gpuDiagnostics?.maxStorageBufferBindingSize || 134217728,
+            renderBackend: this.renderBackend,
+            segmentsOverride: sf?.enabled ? sf.segments : null,
+          });
+          this._artisticStats.requestedQuality = budget.requestedQuality;
+          this._artisticStats.appliedQuality = budget.appliedQuality;
+          this._artisticStats.budgetNotice = budget.notice;
+
+          const clippedBaseSurface = this._maybeClipMeshGeometry(surfaceGeo, { isSurface: true, appearance });
+          const bypassed = Boolean(surfLayer?.bypass || surfLayer?.materialEnabled === false);
+          const useTex = Boolean(!bypassed && surfLayer?.texture?.enabled && surfLayer.texture.kind !== 'none');
+
+          if (useTex && surfLayer.texture.kind === 'lava') {
+            const { crustGeo, magmaGeo } = buildLavaSurfaceLayers(
+              clippedBaseSurface,
+              { rootColor: surfLayer.texture.colorA, tipColor: surfLayer.texture.colorC },
+              {
+                crackGlow: surfLayer.texture.strength ?? 1.2,
+                seed: surfLayer.texture.seed ?? fs.seed,
+                objectSpace: surfLayer.texture.objectSpace !== false,
+                modelMatrix: this._modelTransformMatrix,
+              }
+            );
+            if (crustGeo) {
+              this._trackArtisticGeometry(crustGeo, { role: 'surface-lava-crust' });
+              const cMat = createFreestyleMaterial(surfLayer, { renderBackend: this.renderBackend, useVertexColors: true });
+              const cm = new THREE.Mesh(crustGeo, cMat);
+              cm.name = 'ProteinSurface';
+              cm.userData = { kiteComponent: 'surface', kiteArtistic: true, kiteFreestyle: true, kiteMeshKey: cm.name };
+              cm.visibleToShadowRays = shadowsEnabled;
+              if (shadowsOn) { cm.castShadow = true; cm.receiveShadow = true; }
+              added.push(cm);
+            }
+            if (magmaGeo) {
+              this._trackArtisticGeometry(magmaGeo, { role: 'surface-lava-magma' });
+              const mMat = new THREE.MeshStandardMaterial({
+                color: new THREE.Color(0xffffff),
+                vertexColors: true,
+                emissive: new THREE.Color(surfLayer.texture.colorC || '#ff5400'),
+                emissiveIntensity: Math.max(0.4, Number(surfLayer.texture.strength ?? 1.2)),
+                roughness: 0.28,
+              });
+              const mm = new THREE.Mesh(magmaGeo, mMat);
+              mm.name = 'ProteinSurface_FreestyleMagma';
+              mm.userData = { kiteComponent: 'surface', kiteArtistic: true, kiteFreestyle: true, kiteMeshKey: mm.name };
+              mm.visibleToShadowRays = false;
+              added.push(mm);
+            }
+          } else {
+            const finalSurfGeo = useTex
+              ? applyFreestyleProceduralTextureToGeometry(clippedBaseSurface, surfLayer.texture, activeLigAtoms, {
+                  baseColorHex: surfLayer?.material?.albedo || null,
+                  modelMatrix: this._modelTransformMatrix,
+                })
+              : clippedBaseSurface;
+            if (finalSurfGeo !== clippedBaseSurface) {
+              this._trackArtisticGeometry(finalSurfGeo, { role: 'surface-freestyle-tex' });
+            }
+            const isTrans = Number(surfLayer?.material?.transmission ?? 0) > 0.08;
+            const mat = bypassed
+              ? createComponentMaterial(
+                  { ...comp.surface, material: 'satin-studio' },
+                  { chainIndex: 0, componentId: 'surface', renderBackend: this.renderBackend }
+                )
+              : createFreestyleMaterial(surfLayer, {
+                  renderBackend: this.renderBackend,
+                  useVertexColors: useTex,
+                });
+            const isGlassSurf = isWebGL2
+              ? Boolean(mat.transparent)
+              : Boolean(
+                  isTrans &&
+                    Number(surfLayer?.material?.sssStrength ?? 0) <= 0.12 &&
+                    surfLayer?.material?.baseMaterialId !== 'organic-sss'
+                );
+            if (!useTex && finalSurfGeo.getAttribute('color') && !isGlassSurf) {
+              mat.vertexColors = true;
+            }
+            const baseMesh = new THREE.Mesh(finalSurfGeo, mat);
+            baseMesh.name = 'ProteinSurface';
+            baseMesh.userData = { kiteComponent: 'surface', kiteArtistic: true, kiteFreestyle: true, kiteMeshKey: baseMesh.name };
+            baseMesh.visibleToShadowRays = shadowsEnabled && !isGlassSurf && !mat.transparent;
+            if (shadowsOn) {
+              baseMesh.castShadow = !isGlassSurf && !mat.transparent;
+              baseMesh.receiveShadow = !isGlassSurf && !mat.transparent;
+            }
+            added.push(baseMesh);
+          }
+
+          if (!surfLayer?.bypass && sf?.enabled && sf.kind && sf.kind !== 'none' && Number(sf.density ?? 0) > 0.001) {
+            if (sf.kind === 'fur' || sf.kind === 'felt' || sf.kind === 'plush') {
+              const furGeo = buildSurfaceFurGeometry(
+                clippedBaseSurface,
+                activeLigAtoms,
+                {
+                  enabled: true,
+                  rootColor: sf.rootColor,
+                  tipColor: sf.tipColor,
+                  fiberLength: sf.length,
+                  density: sf.density,
+                  thickness: sf.thickness,
+                  segments: sf.segments,
+                  bend: sf.bend,
+                  curl: sf.curl,
+                  clumping: sf.clumping,
+                  fuzziness: sf.fuzziness,
+                  randomness: sf.randomness,
+                  surfaceAlign: sf.surfaceAlign,
+                  pocketClearance: sf.pocketClearance,
+                },
+                {
+                  budget,
+                  wind: sf.wind,
+                  seed: sf.seed ?? fs.seed,
+                  plushMode: sf.kind === 'plush',
+                  feltMode: sf.kind === 'felt',
+                }
+              );
+              if (furGeo) {
+                this._trackArtisticGeometry(furGeo, {
+                  windEnabled: Boolean(sf.wind?.enabled),
+                  role: 'surface-fur',
+                  targetId: 'proteinSurface',
+                  windConfig: sf.wind,
+                });
+                const furMat = new THREE.MeshPhysicalMaterial({
+                  color: new THREE.Color(0xffffff),
+                  vertexColors: true,
+                  roughness: Math.max(0.45, Number(surfLayer?.material?.roughness ?? 0.9)),
+                  metalness: Number(surfLayer?.material?.metalness ?? 0),
+                  sheen: Math.max(0.3, Number(surfLayer?.material?.sheen ?? 0.55)),
+                  sheenRoughness: Number(surfLayer?.material?.sheenRoughness ?? 0.65),
+                  sheenColor: new THREE.Color(sf.tipColor || '#7beee0'),
+                  side: THREE.DoubleSide,
+                });
+                if (this.renderBackend === 'webgl2') {
+                  applyWebGL2VelvetFurShader(furMat, { rimColor: sf.tipColor || '#7beee0', rimStrength: 0.48, rimPower: 2.2, wrap: 0.66 });
+                }
+                const furMesh = new THREE.Mesh(furGeo, furMat);
+                furMesh.name = 'ProteinSurface_FreestyleFur';
+                furMesh.userData = { kiteComponent: 'surface', kiteArtistic: true, kiteFreestyle: true, kiteArtisticRole: 'surface-fur', kiteMeshKey: furMesh.name };
+                furMesh.visibleToShadowRays = shadowsEnabled;
+                if (shadowsOn) {
+                  // WebGL2 hairline 0.068A strands skip PCF shadow-map self-casting to eliminate root acne speckles
+                  const hairShadow = this.renderBackend !== 'webgl2';
+                  furMesh.castShadow = hairShadow;
+                  furMesh.receiveShadow = hairShadow;
+                }
+                added.push(furMesh);
+                this._artisticStats.strandCount += Number(furGeo.userData?.kiteStrandCount || 0);
+              }
+            } else {
+              const effectMap = { moss: 'living-moss', crystal: 'crystal-cave', frost: 'frozen', stitches: 'plush' };
+              const ek = effectMap[sf.kind];
+              if (ek) {
+                const protGeo = buildSurfaceProtrusionGeometry(clippedBaseSurface, activeLigAtoms, ek, {
+                  paramValue: sf.density,
+                  budget,
+                  seed: sf.seed ?? fs.seed,
+                  rootColor: sf.rootColor,
+                  tipColor: sf.tipColor,
+                });
+                if (protGeo) {
+                  if (protGeo.userData?.kiteBudgetNotice) {
+                    this._artisticStats.budgetNotice = protGeo.userData.kiteBudgetNotice;
+                  }
+                  this._trackArtisticGeometry(protGeo, { role: `surface-freestyle-${sf.kind}` });
+                  const protMat = new THREE.MeshPhysicalMaterial({
+                    color: new THREE.Color(0xffffff),
+                    vertexColors: true,
+                    roughness: sf.kind === 'crystal' ? 0.08 : 0.88,
+                    metalness: sf.kind === 'crystal' ? 0.08 : 0.0,
+                    clearcoat: sf.kind === 'crystal' ? 1.0 : 0.0,
+                    sheen: sf.kind === 'moss' || sf.kind === 'frost' ? 0.65 : 0.0,
+                    flatShading: sf.kind === 'crystal',
+                    side: THREE.DoubleSide,
+                  });
+                  if (isWebGL2 && sf.kind === 'moss') {
+                    applyWebGL2VelvetFurShader(protMat, {
+                      rimColor: sf.tipColor || '#a6e35f',
+                      rimStrength: 0.42,
+                      rimPower: 2.3,
+                      wrap: 0.56,
+                    });
+                  }
+                  const pm = new THREE.Mesh(protGeo, protMat);
+                  pm.name = 'ProteinSurface_FreestyleProtrusions';
+                  pm.userData = { kiteComponent: 'surface', kiteArtistic: true, kiteFreestyle: true, kiteMeshKey: pm.name };
+                  pm.visibleToShadowRays = shadowsEnabled;
+                  if (shadowsOn) { pm.castShadow = true; pm.receiveShadow = true; }
+                  added.push(pm);
+                }
+              }
+            }
+          }
+        } else if (isArtisticSurface) {
+          const styleId = appearance.activeArtisticStyleId;
+          const styleDef = getArtisticStyleDef(styleId);
+          const profile = normalizeArtisticProfile(appearance.artisticProfile, styleId);
+          const surfTarget = profile.targets.proteinSurface;
+          const activeLigAtoms =
+            bundle.suppressCrystalLigand && !bundle.activePoseAtoms?.length
+              ? []
+              : bundle.activePoseAtoms?.length
+                ? bundle.activePoseAtoms
+                : bundle.parsed.ligandAtoms || [];
+          const surfAreaApprox = Number(this.surfaceMetrics?.total_sasa_angstrom2 || 0) ||
+            Math.max(1200, (surfaceGeo.index ? surfaceGeo.index.count / 3 : surfaceGeo.attributes.position.count / 3) * 0.14);
+          const budget = this._resolveArtisticBudgetForEngine(profile, surfAreaApprox);
+          this._artisticStats.requestedQuality = budget.requestedQuality;
+          this._artisticStats.appliedQuality = budget.appliedQuality;
+          this._artisticStats.budgetNotice = budget.notice;
+
+          const clippedBaseSurface = this._maybeClipMeshGeometry(surfaceGeo, { isSurface: true, appearance });
+
+          if (comp.surface?.hasManualOverride) {
+            // AR-02: Honor explicit Custom Material & Cover Lab override on Protein Surface base mesh!
+            const mat = createComponentMaterial(comp.surface, {
+              chainIndex: 0,
+              componentId: 'surface',
+              renderBackend: this.renderBackend,
+            });
+            const isGlassMat = comp.surface.material === 'frosted-glass' || mat.transmission > 0.08;
+            if (clippedBaseSurface.getAttribute('color') && !isGlassMat && !['sasa', 'electrostatic', 'lipophilicity', 'plddt'].includes(comp.surface.colorMode)) {
+              mat.vertexColors = true;
+            }
+            const m = new THREE.Mesh(clippedBaseSurface, mat);
+            m.name = 'ProteinSurface';
+            m.userData = { kiteComponent: 'surface', kiteArtistic: true, kiteManualOverride: true, kiteMeshKey: m.name };
+            m.visibleToShadowRays = shadowsEnabled && !isGlassMat && !mat.transparent;
+            if (shadowsOn) { m.castShadow = !isGlassMat && !mat.transparent; m.receiveShadow = !isGlassMat && !mat.transparent; }
+            added.push(m);
+            if (surfTarget.enabled && (styleDef.effectKind === 'fur-wool' || styleDef.effectKind === 'plush') && Number(surfTarget.density ?? 0) > 0.001) {
+              const furGeo = buildSurfaceFurGeometry(clippedBaseSurface, activeLigAtoms, surfTarget, {
+                budget,
+                wind: profile.wind,
+                seed: profile.seed,
+                plushMode: styleDef.effectKind === 'plush',
+              });
+              if (furGeo) {
+                this._trackArtisticGeometry(furGeo, { windEnabled: Boolean(profile.wind?.enabled), role: 'surface-fur' });
+                const furMat = createArtisticMaterial(styleId, 'surface-fur', { profile, renderBackend: this.renderBackend, useVertexColors: true });
+                const furMesh = new THREE.Mesh(furGeo, furMat);
+                furMesh.name = 'ProteinSurface_ArtisticFur';
+                furMesh.userData = { kiteComponent: 'surface', kiteArtistic: true, kiteArtisticRole: 'surface-fur', kiteMeshKey: furMesh.name };
+                furMesh.visibleToShadowRays = shadowsEnabled;
+                if (shadowsOn) {
+                  const hairShadow = this.renderBackend !== 'webgl2';
+                  furMesh.castShadow = hairShadow;
+                  furMesh.receiveShadow = hairShadow;
+                }
+                added.push(furMesh);
+                this._artisticStats.strandCount += Number(furGeo.userData?.kiteStrandCount || 0);
+              }
+            }
+          } else if (!surfTarget.enabled) {
+            // Protein Surface artistic layer toggled OFF -> clean neutral scientific surface
+            const mat = createComponentMaterial(
+              { ...comp.surface, material: 'matte-clay' },
+              { chainIndex: 0, componentId: 'surface', renderBackend: this.renderBackend }
+            );
+            if (clippedBaseSurface.getAttribute('color')) mat.vertexColors = true;
+            const m = new THREE.Mesh(clippedBaseSurface, mat);
+            m.name = 'ProteinSurface';
+            m.userData = { kiteComponent: 'surface', kiteMeshKey: m.name };
+            m.visibleToShadowRays = shadowsEnabled;
+            if (shadowsOn) { m.castShadow = true; m.receiveShadow = true; }
+            added.push(m);
+          } else if (styleDef.effectKind === 'carved-wood') {
+            const woodGeo = buildCarvedWoodSurfaceGeometry(clippedBaseSurface, surfTarget, {
+              grainScale: profile.styleParams?.woodGrainScale ?? 1.15,
+              seed: profile.seed,
+            });
+            this._trackArtisticGeometry(woodGeo, { role: 'surface-wood' });
+            const mat = createArtisticMaterial(styleId, 'surface-base', {
+              profile,
+              renderBackend: this.renderBackend,
+              useVertexColors: true,
+            });
+            const m = new THREE.Mesh(woodGeo, mat);
+            m.name = 'ProteinSurface';
+            m.userData = { kiteComponent: 'surface', kiteArtistic: true, kiteMeshKey: m.name };
+            m.visibleToShadowRays = shadowsEnabled;
+            if (shadowsOn) { m.castShadow = true; m.receiveShadow = true; }
+            added.push(m);
+          } else if (styleDef.effectKind === 'origami') {
+            const origGeo = buildOrigamiSurfaceGeometry(clippedBaseSurface, surfTarget, {
+              foldScale: profile.styleParams?.origamiFoldScale ?? 1.0,
+              seed: profile.seed,
+            });
+            this._trackArtisticGeometry(origGeo, { role: 'surface-origami' });
+            const mat = createArtisticMaterial(styleId, 'surface-base', {
+              profile,
+              renderBackend: this.renderBackend,
+              useVertexColors: true,
+            });
+            const m = new THREE.Mesh(origGeo, mat);
+            m.name = 'ProteinSurface';
+            m.userData = { kiteComponent: 'surface', kiteArtistic: true, kiteMeshKey: m.name };
+            m.visibleToShadowRays = shadowsEnabled;
+            if (shadowsOn) { m.castShadow = true; m.receiveShadow = true; }
+            added.push(m);
+          } else if (styleDef.effectKind === 'lava') {
+            const { crustGeo, magmaGeo } = buildLavaSurfaceLayers(clippedBaseSurface, surfTarget, {
+              crackGlow: profile.styleParams?.lavaCrackGlow ?? 1.35,
+              seed: profile.seed,
+            });
+            if (crustGeo) {
+              this._trackArtisticGeometry(crustGeo, { role: 'surface-lava-crust' });
+              const cMat = createArtisticMaterial(styleId, 'surface-base', {
+                profile,
+                renderBackend: this.renderBackend,
+                useVertexColors: true,
+              });
+              const cm = new THREE.Mesh(crustGeo, cMat);
+              cm.name = 'ProteinSurface';
+              cm.userData = { kiteComponent: 'surface', kiteArtistic: true, kiteMeshKey: cm.name };
+              cm.visibleToShadowRays = shadowsEnabled;
+              if (shadowsOn) { cm.castShadow = true; cm.receiveShadow = true; }
+              added.push(cm);
+            }
+            if (magmaGeo) {
+              this._trackArtisticGeometry(magmaGeo, { role: 'surface-lava-magma' });
+              const mMat = createArtisticMaterial(styleId, 'surface-protrusion', {
+                profile,
+                renderBackend: this.renderBackend,
+                useVertexColors: true,
+              });
+              const mm = new THREE.Mesh(magmaGeo, mMat);
+              mm.name = 'ProteinSurface_ArtisticMagma';
+              mm.userData = { kiteComponent: 'surface', kiteArtistic: true, kiteMeshKey: mm.name };
+              mm.visibleToShadowRays = false;
+              added.push(mm);
+            }
+          } else {
+            const isTransmissiveStyle =
+              styleDef.effectKind === 'frozen' ||
+              styleDef.effectKind === 'soap-bubble' ||
+              styleDef.effectKind === 'neon';
+            const useSciColor = surfTarget.colorSource === 'scientific';
+            const baseMat = useSciColor
+              ? createComponentMaterial(comp.surface, {
+                  chainIndex: 0,
+                  componentId: 'surface',
+                  renderBackend: this.renderBackend,
+                })
+              : createArtisticMaterial(styleId, 'surface-base', {
+                  profile,
+                  renderBackend: this.renderBackend,
+                  aoVertexColors: Boolean(clippedBaseSurface.getAttribute('color') && !isTransmissiveStyle),
+                });
+            if (clippedBaseSurface.getAttribute('color') && !isTransmissiveStyle && !['sasa', 'electrostatic', 'lipophilicity', 'plddt'].includes(comp.surface.colorMode)) {
+              baseMat.vertexColors = true;
+            }
+            const baseMesh = new THREE.Mesh(clippedBaseSurface, baseMat);
+            baseMesh.name = 'ProteinSurface';
+            baseMesh.userData = { kiteComponent: 'surface', kiteArtistic: true, kiteMeshKey: baseMesh.name };
+            baseMesh.visibleToShadowRays = shadowsEnabled && !isTransmissiveStyle && !baseMat.transparent;
+            if (shadowsOn) {
+              baseMesh.castShadow = !isTransmissiveStyle && !baseMat.transparent;
+              baseMesh.receiveShadow = !isTransmissiveStyle && !baseMat.transparent;
+            }
+            added.push(baseMesh);
+
+            // 3D wool/plush strands on clipped surface (clipped cleanly -> ZERO stray floating fibers!)
+            if (styleDef.effectKind === 'fur-wool' || styleDef.effectKind === 'plush') {
+              const effTarget =
+                styleDef.effectKind === 'plush'
+                  ? {
+                      ...surfTarget,
+                      density: Math.min(1.5, Number(profile.styleParams?.plushSeamDensity ?? 0.72) * 1.15),
+                    }
+                  : surfTarget;
+              const furGeo = buildSurfaceFurGeometry(clippedBaseSurface, activeLigAtoms, effTarget, {
+                budget,
+                wind: profile.wind,
+                seed: profile.seed,
+                plushMode: styleDef.effectKind === 'plush',
+              });
+              if (furGeo) {
+                this._trackArtisticGeometry(furGeo, {
+                  windEnabled: Boolean(profile.wind?.enabled),
+                  role: 'surface-fur',
+                });
+                const furMat = createArtisticMaterial(styleId, 'surface-fur', {
+                  profile,
+                  renderBackend: this.renderBackend,
+                  useVertexColors: true,
+                });
+                const furMesh = new THREE.Mesh(furGeo, furMat);
+                furMesh.name = 'ProteinSurface_ArtisticFur';
+                furMesh.userData = {
+                  kiteComponent: 'surface',
+                  kiteArtistic: true,
+                  kiteArtisticRole: 'surface-fur',
+                  kiteMeshKey: furMesh.name,
+                };
+                furMesh.visibleToShadowRays = shadowsEnabled;
+                if (shadowsOn) {
+                  const hairShadow = this.renderBackend !== 'webgl2';
+                  furMesh.castShadow = hairShadow;
+                  furMesh.receiveShadow = hairShadow;
+                }
+                added.push(furMesh);
+                this._artisticStats.strandCount += Number(furGeo.userData?.kiteStrandCount || 0);
+              }
+              if (styleDef.effectKind === 'plush') {
+                const seamGeo = buildSurfaceProtrusionGeometry(clippedBaseSurface, activeLigAtoms, 'plush', {
+                  paramValue: profile.styleParams?.plushSeamDensity ?? 0.72,
+                  budget,
+                  seed: profile.seed,
+                  tipColor: styleDef.surfaceBase?.seamColor || '#eef4ff',
+                });
+                if (seamGeo) {
+                  this._trackArtisticGeometry(seamGeo, { role: 'surface-plush-seams' });
+                  const seamMat = createArtisticMaterial(styleId, 'surface-protrusion', {
+                    profile,
+                    renderBackend: this.renderBackend,
+                    useVertexColors: true,
+                  });
+                  const sm = new THREE.Mesh(seamGeo, seamMat);
+                  sm.name = 'ProteinSurface_ArtisticSeams';
+                  sm.userData = { kiteComponent: 'surface', kiteArtistic: true, kiteMeshKey: sm.name };
+                  added.push(sm);
+                }
+              }
+            } else if (
+              styleDef.effectKind === 'frozen' ||
+              styleDef.effectKind === 'living-moss' ||
+              styleDef.effectKind === 'crystal-cave'
+            ) {
+              const pKey = styleDef.characteristicControl?.key;
+              const pVal = pKey ? profile.styleParams?.[pKey] : 0.75;
+              const protGeo = buildSurfaceProtrusionGeometry(clippedBaseSurface, activeLigAtoms, styleDef.effectKind, {
+                paramValue: pVal,
+                budget,
+                seed: profile.seed,
+                rootColor: surfTarget.rootColor || styleDef.surfaceBase.rootColor,
+                tipColor: surfTarget.tipColor || styleDef.surfaceBase.tipColor,
+              });
+              if (protGeo) {
+                if (protGeo.userData?.kiteBudgetNotice) {
+                  this._artisticStats.budgetNotice = protGeo.userData.kiteBudgetNotice;
+                }
+                this._trackArtisticGeometry(protGeo, { role: `surface-${styleDef.effectKind}` });
+                const protMat = createArtisticMaterial(styleId, 'surface-protrusion', {
+                  profile,
+                  renderBackend: this.renderBackend,
+                  useVertexColors: true,
+                });
+                const pm = new THREE.Mesh(protGeo, protMat);
+                pm.name = 'ProteinSurface_ArtisticProtrusions';
+                pm.userData = { kiteComponent: 'surface', kiteArtistic: true, kiteMeshKey: pm.name };
+                pm.visibleToShadowRays = shadowsEnabled && !isTransmissiveStyle;
+                if (shadowsOn) { pm.castShadow = !isTransmissiveStyle; pm.receiveShadow = true; }
+                added.push(pm);
+              }
+            }
+          }
+        } else {
+          const mat = createComponentMaterial(comp.surface, {
+            chainIndex: 0,
+            componentId: 'surface',
+            renderBackend: this.renderBackend,
+          });
+          const hasAoColors = Boolean(
+            surfaceGeo.getAttribute('color') &&
+              !['sasa', 'electrostatic', 'lipophilicity', 'plddt'].includes(comp.surface.colorMode) &&
+              comp.surface.material !== 'frosted-glass'
+          );
+          if (hasAoColors) {
+            mat.vertexColors = true;
+          }
+          const m = new THREE.Mesh(
+            this._maybeClipMeshGeometry(surfaceGeo, { isSurface: true, appearance }),
+            mat
+          );
+          m.name = 'ProteinSurface';
+          m.userData = {
+            kiteComponent: 'surface',
+            kiteMeshKey: m.name,
+          };
+          // Solid clay & volumetric SSS surfaces cast crisp shadows; only frosted-glass / transparent veils skip shadow rays.
+          m.visibleToShadowRays =
+            shadowsEnabled && !mat.transparent && mat.userData?.kiteMaterialId !== 'frosted-glass';
+          if (shadowsOn) {
+            m.castShadow = !mat.transparent && mat.userData?.kiteMaterialId !== 'frosted-glass';
+            m.receiveShadow = !mat.transparent && mat.userData?.kiteMaterialId !== 'frosted-glass';
+          }
+          added.push(m);
         }
-        const m = new THREE.Mesh(
-          this._maybeClipMeshGeometry(surfaceGeo, { isSurface: true, appearance }),
-          mat
-        );
-        m.name = 'ProteinSurface';
-        m.userData = {
-          kiteComponent: 'surface',
-          kiteMeshKey: m.name,
-        };
-        // Solid clay & volumetric SSS surfaces cast crisp shadows; only frosted-glass / transparent veils skip shadow rays.
-        m.visibleToShadowRays =
-          shadowsEnabled && !mat.transparent && mat.userData?.kiteMaterialId !== 'frosted-glass';
-        if (shadowsOn) {
-          m.castShadow = !mat.transparent && mat.userData?.kiteMaterialId !== 'frosted-glass';
-          m.receiveShadow = !mat.transparent && mat.userData?.kiteMaterialId !== 'frosted-glass';
-        }
-        added.push(m);
       }
     }
 
@@ -4345,16 +6107,34 @@ export class StudioEngine {
         comp.surface?.material !== 'frosted-glass'
     );
     if (requestedSet.has('cartoon') && !hidePresetSingleRibbon) {
+      const fsDraft = appearance?.freestyleActive ? appearance.freestyleDraft : null;
+      const fsCartoon = fsDraft?.targets?.cartoon;
+      const fsChainOvs = fsDraft?.chainOverrides || {};
       let cIdx = 0;
       if (bundle.ribbonsByChain) {
         for (const [chainId, geo] of bundle.ribbonsByChain.entries()) {
-          const mat = createComponentMaterial(comp.cartoon, {
-            chainIndex: cIdx,
-            componentId: 'cartoon',
-            renderBackend: this.renderBackend,
-          });
+          const chainLayer = fsChainOvs[chainId] || (fsDraft?.targets?.chain?.visible && fsDraft.activeChainId === chainId ? fsDraft.targets.chain : null);
+          const effLayer = chainLayer && !chainLayer.bypass ? chainLayer : (fsCartoon && !fsCartoon.bypass && fsCartoon.materialEnabled !== false ? fsCartoon : null);
+          const clippedRibbon = this._maybeClipMeshGeometry(geo, { isSurface: false, appearance });
+          const useRibbonTex = Boolean(effLayer?.texture?.enabled && effLayer.texture.kind && effLayer.texture.kind !== 'none');
+          const finalRibbonGeo = useRibbonTex
+            ? applyFreestyleProceduralTextureToGeometry(clippedRibbon, effLayer.texture, bundle.activePoseAtoms?.length ? bundle.activePoseAtoms : (bundle.parsed?.ligandAtoms || []), {
+                baseColorHex: effLayer?.material?.albedo || null,
+                modelMatrix: this._modelTransformMatrix,
+              })
+            : clippedRibbon;
+          if (finalRibbonGeo !== clippedRibbon) {
+            this._trackArtisticGeometry(finalRibbonGeo, { role: 'cartoon-freestyle-tex' });
+          }
+          const mat = effLayer
+            ? createFreestyleMaterial(effLayer, { chainIndex: cIdx, renderBackend: this.renderBackend, useVertexColors: useRibbonTex })
+            : createComponentMaterial(comp.cartoon, {
+                chainIndex: cIdx,
+                componentId: 'cartoon',
+                renderBackend: this.renderBackend,
+              });
           const m = new THREE.Mesh(
-            this._maybeClipMeshGeometry(geo, { isSurface: false, appearance }),
+            finalRibbonGeo,
             mat
           );
           m.name = `ProteinCartoon_${chainId}`;
@@ -4362,6 +6142,7 @@ export class StudioEngine {
             kiteComponent: 'cartoon',
             kiteChain: chainId,
             kiteMeshKey: m.name,
+            ...(chainLayer ? { kiteFreestyleChainOverride: chainId } : {}),
           };
           m.visibleToShadowRays = shadowsEnabled && !mat.transparent;
           if (shadowsOn) {
@@ -4404,19 +6185,62 @@ export class StudioEngine {
     }
 
     if (requestedSet.has('pocket') && bundle.pocketByElem) {
+      const fsDraft = appearance?.freestyleActive ? appearance.freestyleDraft : null;
+      const fsPocket = fsDraft?.targets?.pocket;
+      const fsSelRes = fsDraft?.targets?.selectedResidues;
+      const useSelRes = Boolean(fsSelRes?.visible && !fsSelRes.bypass && (fsDraft?.residueScope?.keys?.length || 0) > 0);
+      const invertSelRes = fsDraft?.residueScope?.mode === 'inverted';
+      const pocketBaseVisible = Boolean(comp.pocket?.visible);
       for (const [elem, geo] of bundle.pocketByElem) {
         const isOverride = String(elem).startsWith('C_OVR_');
         const ovHex = isOverride ? `#${elem.slice(6)}` : null;
+        const matchesSelMask = (isOverride && !invertSelRes) || (!isOverride && invertSelRes);
+        if (!pocketBaseVisible && useSelRes && !matchesSelMask) {
+          continue;
+        }
         const pocketSpec = isOverride
           ? { ...comp.pocket, colorMode: 'uniform', color: ovHex }
           : comp.pocket;
-        const mat = createComponentMaterial(pocketSpec, {
-          element: isOverride ? 'C' : elem,
-          componentId: 'pocket',
-          renderBackend: this.renderBackend,
-        });
+        const activePocketLayer =
+          useSelRes && matchesSelMask
+            ? fsSelRes
+            : fsPocket && !fsPocket.bypass && fsPocket.materialEnabled !== false && !isOverride
+              ? fsPocket
+              : null;
+        const clippedPocket = this._maybeClipMeshGeometry(geo, { isSurface: false, appearance });
+        const usePocketTex = Boolean(
+          activePocketLayer?.texture?.enabled && activePocketLayer.texture.kind && activePocketLayer.texture.kind !== 'none'
+        );
+        const finalPocketGeo = usePocketTex
+          ? applyFreestyleProceduralTextureToGeometry(
+              clippedPocket,
+              activePocketLayer.texture,
+              bundle.activePoseAtoms?.length ? bundle.activePoseAtoms : (bundle.parsed?.ligandAtoms || []),
+              {
+                baseColorHex: activePocketLayer?.material?.albedo || null,
+                modelMatrix: this._modelTransformMatrix,
+              }
+            )
+          : clippedPocket;
+        if (finalPocketGeo !== clippedPocket) {
+          this._trackArtisticGeometry(finalPocketGeo, { role: 'pocket-freestyle-tex' });
+        }
+        let mat;
+        if (activePocketLayer) {
+          mat = createFreestyleMaterial(activePocketLayer, {
+            element: isOverride ? 'C' : elem,
+            renderBackend: this.renderBackend,
+            useVertexColors: usePocketTex,
+          });
+        } else {
+          mat = createComponentMaterial(pocketSpec, {
+            element: isOverride ? 'C' : elem,
+            componentId: 'pocket',
+            renderBackend: this.renderBackend,
+          });
+        }
         const m = new THREE.Mesh(
-          this._maybeClipMeshGeometry(geo, { isSurface: false, appearance }),
+          finalPocketGeo,
           mat
         );
         m.name = isOverride ? `PocketOverride_${elem.slice(6)}` : `Pocket_${elem}`;
@@ -4436,14 +6260,40 @@ export class StudioEngine {
     }
 
     if (requestedSet.has('metals') && bundle.metalsByElem) {
+      const fsMetals = appearance?.freestyleActive ? appearance.freestyleDraft?.targets?.metals : null;
       for (const [elem, geo] of bundle.metalsByElem) {
-        const mat = createComponentMaterial(comp.metals, {
-          element: elem,
-          componentId: 'metals',
-          renderBackend: this.renderBackend,
-        });
+        const activeMetalsLayer = fsMetals && !fsMetals.bypass && fsMetals.materialEnabled !== false ? fsMetals : null;
+        const clippedMetal = this._maybeClipMeshGeometry(geo, { isSurface: false, appearance });
+        const useMetalTex = Boolean(
+          activeMetalsLayer?.texture?.enabled && activeMetalsLayer.texture.kind && activeMetalsLayer.texture.kind !== 'none'
+        );
+        const finalMetalGeo = useMetalTex
+          ? applyFreestyleProceduralTextureToGeometry(
+              clippedMetal,
+              activeMetalsLayer.texture,
+              bundle.activePoseAtoms?.length ? bundle.activePoseAtoms : (bundle.parsed?.ligandAtoms || []),
+              {
+                baseColorHex: activeMetalsLayer?.material?.albedo || null,
+                modelMatrix: this._modelTransformMatrix,
+              }
+            )
+          : clippedMetal;
+        if (finalMetalGeo !== clippedMetal) {
+          this._trackArtisticGeometry(finalMetalGeo, { role: 'metals-freestyle-tex' });
+        }
+        const mat = activeMetalsLayer
+          ? createFreestyleMaterial(activeMetalsLayer, {
+              element: elem,
+              renderBackend: this.renderBackend,
+              useVertexColors: useMetalTex,
+            })
+          : createComponentMaterial(comp.metals, {
+              element: elem,
+              componentId: 'metals',
+              renderBackend: this.renderBackend,
+            });
         const m = new THREE.Mesh(
-          this._maybeClipMeshGeometry(geo, { isSurface: false, appearance }),
+          finalMetalGeo,
           mat
         );
         m.name = `Metal_${elem}`;
@@ -4461,19 +6311,105 @@ export class StudioEngine {
       }
     }
 
+    if (this.renderBackend === 'webgl2') {
+      // Front-face depth prepass for translucent WebGL2 molecular shells (Soap Bubble, Frozen Ice, Frosted Glass)
+      // eliminates overlapping interior polygon clutter while letting opaque ligands inside shine through.
+      const withPrepass = [];
+      for (const m of added) {
+        if (m?.isMesh && m.userData?.kiteComponent === 'surface' && m.material?.transparent && !m.material?.depthWrite) {
+          const pre = createWebGL2DepthPrepassMesh(m);
+          if (pre) withPrepass.push(pre);
+        }
+        withPrepass.push(m);
+      }
+      return withPrepass;
+    }
+
     return added;
   }
 
   async _applySceneState(bundle, { resetCamera = true } = {}) {
     this.complete = false;
     this.oidnComplete = false;
+    this._oidnBeforeDataUrl = null;
     this.oidnProgress = 0;
     this.latestSamples = null;
     this.renderCompletedMs = null;
 
     this._disposeActiveMaterials();
-    const appearance = normalizeSceneAppearance(this.sceneAppearance);
-    this.sceneAppearance = appearance;
+    if (this._gradientBgTex) {
+      try { this._gradientBgTex.dispose(); } catch {}
+      this._gradientBgTex = null;
+    }
+    const storedAppearance = normalizeSceneAppearance(this.sceneAppearance);
+    this.sceneAppearance = storedAppearance;
+    const appearance = this._resolveEffectiveAppearance(storedAppearance);
+    this._artisticStats = {
+      active: Boolean(appearance.artisticActive),
+      mode: appearance.effectiveStudioMode || 'scientific',
+      subMode: appearance.effectiveArtisticSubMode || (appearance.artisticActive ? 'presets' : null),
+      freestyleActive: Boolean(appearance.freestyleActive),
+      styleId: appearance.activeArtisticStyleId || null,
+      styleName: appearance.activeArtisticStyleName || null,
+      strandCount: 0,
+      bondCount: 0,
+      requestedQuality: appearance.artisticActive
+        ? (appearance.freestyleDraft?.quality || appearance.artisticProfile?.quality || 'balanced')
+        : null,
+      appliedQuality: appearance.artisticActive
+        ? (appearance.freestyleDraft?.quality || appearance.artisticProfile?.quality || 'balanced')
+        : null,
+      budgetNotice: null,
+      windEnabled: Boolean(
+        appearance.artisticActive &&
+          (appearance.freestyleActive
+            ? Object.values(appearance.freestyleDraft?.targets || {}).some(
+                (t) => t && !t.bypass && t.fiber?.enabled && t.fiber?.wind?.enabled
+              )
+            : appearance.artisticProfile?.wind?.enabled)
+      ),
+      windPhaseSec: appearance.artisticActive
+        ? Number(
+            appearance.freestyleActive
+              ? (Object.values(appearance.freestyleDraft?.targets || {}).find(
+                  (t) => t && !t.bypass && t.fiber?.enabled && t.fiber?.wind?.enabled
+                )?.fiber?.wind?.phaseSec ?? 0)
+              : (appearance.artisticProfile?.wind?.phaseSec ?? 0)
+          )
+        : 0,
+    };
+    if (appearance.freestyleActive && appearance.freestyleDraft) {
+      const fs = appearance.freestyleDraft;
+      this.lightsPinnedToWorld = fs.lighting?.lockToCamera === false;
+      this._freestylePostFx = fs.postFx || null;
+      this.setCameraLocked(Boolean(fs.cameraOptics?.cameraLocked));
+      this._applyFreestyleRenderParams(fs.render, { resetPathTracer: false });
+      if (fs.lighting?.hdriPreset === 'custom-file' && fs.lighting.hdriCustomDataUrl) {
+        const key = `${fs.lighting.hdriCustomName || ''}:${fs.lighting.hdriCustomDataUrl.length}`;
+        if (this._customHdriKey !== key) {
+          try {
+            const tex = await loadCustomHdriTextureFromDataUrl(fs.lighting.hdriCustomDataUrl, fs.lighting.hdriCustomName || '');
+            if (tex) {
+              if (this._customHdriTex && this._customHdriTex !== tex) {
+                try { this._customHdriTex.dispose(); } catch {}
+              }
+              this._customHdriTex = tex;
+              this._customHdriKey = key;
+            }
+          } catch {
+            // Fall back cleanly to built-in HDRI without failing scene build
+          }
+        }
+      }
+    } else {
+      this._freestylePostFx = null;
+      this.setCameraLocked(false);
+    }
+    this._syncLiveCanvasPostFxPreview();
+    if (resetCamera) {
+      this._userManuallyOrbited = false;
+      this._preRevealCameraSnapshot = null;
+    }
     this._syncBundleResidueOverrides(bundle, appearance);
     const comp = appearance.components;
     const env = resolveStudioEnvironment(appearance);
@@ -4504,7 +6440,15 @@ export class StudioEngine {
     const requested = new Set();
     if (comp.surface?.visible) requested.add('surface');
     if (comp.cartoon?.visible) requested.add('cartoon');
-    if (comp.pocket?.visible) requested.add('pocket');
+    if (
+      comp.pocket?.visible ||
+      (appearance?.freestyleActive &&
+        appearance.freestyleDraft?.targets?.selectedResidues?.visible &&
+        !appearance.freestyleDraft?.targets?.selectedResidues?.bypass &&
+        (appearance.freestyleDraft?.residueScope?.keys?.length || 0) > 0)
+    ) {
+      requested.add('pocket');
+    }
     if (comp.metals?.visible) requested.add('metals');
 
     const builtMeshes = await this._collectComponentMeshes(bundle, appearance, requested);
@@ -4515,6 +6459,19 @@ export class StudioEngine {
     this.activeLigandGroup = ligGroup;
     if (ligGroup.children.length > 0) {
       group.add(ligGroup);
+    }
+
+    // F06 (U19): Apply any active model world transform (identity by default) so world-space vs object-space textures
+    // can be genuinely verified under real model rotation/translation on both WebGPU and WebGL2.
+    if (this._modelTransformMatrix) {
+      const pos = new THREE.Vector3();
+      const quat = new THREE.Quaternion();
+      const scl = new THREE.Vector3();
+      this._modelTransformMatrix.decompose(pos, quat, scl);
+      group.position.copy(pos);
+      group.quaternion.copy(quat);
+      group.scale.copy(scl);
+      group.updateMatrixWorld(true);
     }
 
     this.activeSceneGroup = group;
@@ -4826,8 +6783,13 @@ export class StudioEngine {
   _renderStudioFogOverlay() {
     const canvas = this._fogOverlayCanvas;
     if (!canvas || this._disposed) return;
-    const vo = normalizeViewOptics(this.sceneAppearance?.viewOptics);
-    const hasFog = vo.fogEnabled && (vo.fogFrontIntensity > 0.005 || vo.fogBackIntensity > 0.005);
+    // AR-01: Read resolved effective appearance so Scientific Quantitative Color Protection ALWAYS suppresses fog!
+    const eff = this._resolveEffectiveAppearance(this.sceneAppearance);
+    const vo = normalizeViewOptics(eff?.viewOptics);
+    const hasFog =
+      !eff?.quantitativeColorProtectionActive &&
+      vo.fogEnabled &&
+      (vo.fogFrontIntensity > 0.005 || vo.fogBackIntensity > 0.005);
     const hasScene = Boolean(this.activeSceneGroup && this.triangles > 0 && this.camera && this.controls);
 
     if (!hasFog || !hasScene) {
@@ -4874,7 +6836,13 @@ export class StudioEngine {
     const farDepth = vo.slabEnabled ? slabFar : camDist + vo.focusOffset + vo.fogClearHalfWidth + 32.0;
     const focusDepth = Math.max(0.5, camDist + vo.focusOffset);
 
-    const bgHex = Number.isFinite(this.activeMatSet?.bgColor) ? (this.activeMatSet.bgColor >>> 0) : 0xffffff;
+    const fsFogHex = eff?.freestyleDraft?.cameraOptics?.fogColor;
+    const bgHex =
+      typeof fsFogHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(fsFogHex)
+        ? parseInt(fsFogHex.slice(1), 16)
+        : Number.isFinite(this.activeMatSet?.bgColor)
+          ? (this.activeMatSet.bgColor >>> 0)
+          : 0xffffff;
     const fogR = ((bgHex >> 16) & 255) / 255;
     const fogG = ((bgHex >> 8) & 255) / 255;
     const fogB = (bgHex & 255) / 255;
@@ -5313,7 +7281,8 @@ export class StudioEngine {
       checksumOk: poseMeta.checksumOk ?? true,
       staticPose: Boolean(poseMeta.staticPose),
     };
-    await this._ensureLigandGeometryForAppearance(bundle, this.sceneAppearance);
+    const effectiveAppearance = this._resolveEffectiveAppearance(this.sceneAppearance);
+    await this._ensureLigandGeometryForAppearance(bundle, effectiveAppearance);
 
     if (prevLigGroup) {
       this.activeSceneGroup.remove(prevLigGroup);
@@ -5323,6 +7292,7 @@ export class StudioEngine {
         }
       });
     }
+    this._disposeArtisticGeometries({ rolePrefix: 'ligand-' });
 
     if (pocketChanged && this.activeSceneGroup) {
       const stalePocketMeshes = this.activeSceneGroup.children.filter(
@@ -5338,10 +7308,10 @@ export class StudioEngine {
           }
         }
       }
-      if (this.sceneAppearance?.components?.pocket?.visible) {
+      if (effectiveAppearance?.components?.pocket?.visible) {
         const nextPocketMeshes = await this._collectComponentMeshes(
           bundle,
-          this.sceneAppearance,
+          effectiveAppearance,
           new Set(['pocket'])
         );
         for (const pm of nextPocketMeshes) {
@@ -5352,8 +7322,10 @@ export class StudioEngine {
 
     if (
       this.activeSceneGroup &&
-      this.sceneAppearance?.components?.surface?.visible &&
-      this._resolveActiveSliceSpec(this.sceneAppearance)
+      effectiveAppearance?.components?.surface?.visible &&
+      (this._resolveActiveSliceSpec(effectiveAppearance) ||
+        (effectiveAppearance.artisticActive &&
+          ['fur-wool', 'living-moss', 'crystal-cave', 'plush'].includes(effectiveAppearance.activeArtisticStyleId)))
     ) {
       const staleSurfaceMeshes = this.activeSceneGroup.children.filter(
         (c) => c?.userData?.kiteComponent === 'surface'
@@ -5368,9 +7340,10 @@ export class StudioEngine {
           }
         }
       }
+      this._disposeArtisticGeometries({ rolePrefix: 'surface-' });
       const nextSurfaceMeshes = await this._collectComponentMeshes(
         bundle,
-        this.sceneAppearance,
+        effectiveAppearance,
         new Set(['surface'])
       );
       for (const sm of nextSurfaceMeshes) {
@@ -5378,7 +7351,7 @@ export class StudioEngine {
       }
     }
 
-    const nextLigGroup = this._buildLigandGroup(bundle, this.sceneAppearance);
+    const nextLigGroup = this._buildLigandGroup(bundle, effectiveAppearance);
     this.activeLigandGroup = nextLigGroup;
     if (nextLigGroup.children.length > 0) {
       this.activeSceneGroup.add(nextLigGroup);
@@ -5387,6 +7360,7 @@ export class StudioEngine {
 
     this.complete = false;
     this.oidnComplete = false;
+    this._oidnBeforeDataUrl = null;
     this.oidnProgress = 0;
     this.latestSamples = null;
     this.renderCompletedMs = null;
@@ -5566,6 +7540,7 @@ export class StudioEngine {
         });
         this.activeLigandGroup = null;
       }
+      this._disposeArtisticGeometries({ rolePrefix: 'ligand-' });
 
       const stalePocketMeshes = this.activeSceneGroup.children.filter(
         (c) => c?.userData?.kiteComponent === 'pocket' || c?.userData?.kiteComponent === 'pocketSticks'
@@ -5610,13 +7585,14 @@ export class StudioEngine {
       this._activePoseMeta = null;
       this.poseInfo = null;
 
+      const effectiveCleared = this._resolveEffectiveAppearance(this.sceneAppearance);
       if (canRestoreCrystal) {
-        this._syncBundleResidueOverrides(bundle, this.sceneAppearance);
-        await this._ensureLigandGeometryForAppearance(bundle, this.sceneAppearance);
-        if (this.sceneAppearance?.components?.pocket?.visible) {
+        this._syncBundleResidueOverrides(bundle, effectiveCleared);
+        await this._ensureLigandGeometryForAppearance(bundle, effectiveCleared);
+        if (effectiveCleared?.components?.pocket?.visible) {
           const nextPocketMeshes = await this._collectComponentMeshes(
             bundle,
-            this.sceneAppearance,
+            effectiveCleared,
             new Set(['pocket'])
           );
           for (const pm of nextPocketMeshes) {
@@ -5625,7 +7601,7 @@ export class StudioEngine {
         }
       }
 
-      const nextLigGroup = this._buildLigandGroup(bundle, this.sceneAppearance, {
+      const nextLigGroup = this._buildLigandGroup(bundle, effectiveCleared, {
         includeLigand: canRestoreCrystal,
         includeCrystalLigand: false,
         includeHbonds: canRestoreCrystal,
@@ -5708,7 +7684,8 @@ export class StudioEngine {
           }
         });
       }
-      const nextLigGroup = this._buildLigandGroup(bundle, this.sceneAppearance);
+      const effectiveCrys = this._resolveEffectiveAppearance(this.sceneAppearance);
+      const nextLigGroup = this._buildLigandGroup(bundle, effectiveCrys);
       this.activeLigandGroup = nextLigGroup;
       if (nextLigGroup.children.length > 0) {
         this.activeSceneGroup.add(nextLigGroup);
@@ -5794,9 +7771,19 @@ export class StudioEngine {
         })
       : rawResItems;
     const measItems = this._overlayLabels.measurements || [];
+    const eff = this._resolveEffectiveAppearance(this.sceneAppearance);
     const hasLabels = this._overlayLabels.visible && (resItems.length > 0 || measItems.length > 0);
-    const hasFogOverlay = Boolean(this._fogOverlayCanvas && this._fogOverlayCanvas.style.opacity !== '0' && this._fogOverlayCanvas.width > 0);
-    if ((!hasLabels && !hasFogOverlay) || typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    const hasFogOverlay =
+      !eff?.quantitativeColorProtectionActive &&
+      Boolean(this._fogOverlayCanvas && this._fogOverlayCanvas.style.opacity !== '0' && this._fogOverlayCanvas.width > 0);
+    const fsPostFx = eff?.freestyleActive ? eff.freestyleDraft?.postFx : null;
+    const hasPostFx = Boolean(fsPostFx && hasActiveFreestylePostFx(fsPostFx));
+    const isTransparentExport = Boolean(
+      this.transparentBackground ||
+        eff?.background === 'transparent' ||
+        this.sceneAppearance?.background === 'transparent'
+    );
+    if ((!hasLabels && !hasFogOverlay && !hasPostFx) || typeof document === 'undefined' || typeof document.createElement !== 'function') {
       return this.canvas.toDataURL('image/png');
     }
 
@@ -5808,7 +7795,7 @@ export class StudioEngine {
     const ctx = offscreen.getContext('2d');
     if (!ctx) return this.canvas.toDataURL('image/png');
 
-    if (!this.transparentBackground && this.sceneAppearance?.background !== 'transparent') {
+    if (!isTransparentExport) {
       const bgHex = Number.isFinite(this.activeMatSet?.bgColor) ? (this.activeMatSet.bgColor >>> 0) : 0xffffff;
       ctx.fillStyle = `#${bgHex.toString(16).padStart(6, '0')}`;
       ctx.fillRect(0, 0, w, h);
@@ -5816,6 +7803,9 @@ export class StudioEngine {
     ctx.drawImage(this.canvas, 0, 0, w, h);
     if (hasFogOverlay) {
       ctx.drawImage(this._fogOverlayCanvas, 0, 0, w, h);
+    }
+    if (hasPostFx) {
+      applyFreestylePostFxToCanvas(offscreen, fsPostFx, { transparentBackground: isTransparentExport });
     }
 
     if (!hasLabels) {
@@ -6040,15 +8030,29 @@ export class StudioEngine {
         }
       });
 
+      const detachedPrepass = [];
+      for (const ch of [...this.activeSceneGroup.children]) {
+        if (ch?.userData?.kiteInternalDepthPrepass) {
+          this.activeSceneGroup.remove(ch);
+          detachedPrepass.push(ch);
+        }
+      }
+
       const exp = new GLTFExporter();
-      return await new Promise((resolve, reject) => {
-        exp.parse(
-          this.activeSceneGroup,
-          (buf) => resolve(new Blob([buf], { type: 'model/gltf-binary' })),
-          (err) => reject(err),
-          { binary: true, onlyVisible: false }
-        );
-      });
+      try {
+        return await new Promise((resolve, reject) => {
+          exp.parse(
+            this.activeSceneGroup,
+            (buf) => resolve(new Blob([buf], { type: 'model/gltf-binary' })),
+            (err) => reject(err),
+            { binary: true, onlyVisible: false }
+          );
+        });
+      } finally {
+        for (const ch of detachedPrepass) {
+          this.activeSceneGroup.add(ch);
+        }
+      }
     } finally {
       for (const [mat, slot, origTex] of replacements) {
         mat[slot] = origTex;
@@ -6087,7 +8091,7 @@ export class StudioEngine {
       projection: 'perspective',
       orthoScale: 42,
     };
-    const appearance = normalizeSceneAppearance(this.sceneAppearance);
+    const appearance = this._resolveEffectiveAppearance(this.sceneAppearance);
     const vo = normalizeViewOptics(appearance.viewOptics);
     const env = resolveStudioEnvironment(appearance);
     const basis = this.activeBasis || computeBasisFromSnapshot(cam);
@@ -6122,9 +8126,16 @@ export class StudioEngine {
       };
     });
 
+    const artStyleDef = appearance.artisticActive && appearance.activeArtisticStyleId
+      ? getArtisticStyleDef(appearance.activeArtisticStyleId)
+      : null;
     return {
       complex_id: this.complexKey || '2HYY',
       preset_id: this.presetKey || appearance.presetId || 'active-scene',
+      visualization_mode: appearance.effectiveStudioMode || 'scientific',
+      artistic_style_id: appearance.activeArtisticStyleId || null,
+      artistic_style_name: appearance.activeArtisticStyleName || null,
+      artistic_fallback_note: artStyleDef ? artStyleDef.capabilities?.blender || null : null,
       background_hex: bgHex,
       lighting_preset: env.hdri || appearance.lighting || 'light-lab',
       env_intensity: Number(env.envIntensity ?? 1.0),
@@ -6163,6 +8174,7 @@ export class StudioEngine {
       renderBackend: this.renderBackend,
       fallbackReason: this.fallbackReason,
       gpu: this.gpuDiagnostics,
+      webgl2StudioEffects: this.renderBackend === 'webgl2' ? { ...this._webglStudioEffectsState } : null,
       oidn: {
         supported: this.renderBackend === 'webgpu',
         enabled: this.useOidn,
@@ -6189,11 +8201,29 @@ export class StudioEngine {
       rendererEpoch: this._rendererEpoch,
       lastGpuError: this.lastGpuError,
       surfaceMetrics: this.surfaceMetrics,
+      artistic: { ...this._artisticStats },
+      pocketOcclusion: this._lastPocketOcclusion,
+      canRestorePreReveal: Boolean(this._preRevealCameraSnapshot),
+      pathTracerParams: this.pathTracer
+        ? {
+            maxSamples: this.maxSamples,
+            maxBounces: this.pathTracer.maxBounces,
+            maxTransparentBounces: this.pathTracer.maxTransparentBounces,
+            maxSubsurfaceBounces: this.pathTracer.maxSubsurfaceBounces,
+            clampIndirect: this.pathTracer.clampIndirect,
+            filterGlossyFactor: this.pathTracer.filterGlossyFactor,
+            renderScale: this.pathTracer.renderScale,
+            previewScale: this.pathTracer.renderScale,
+            dynamicLowRes: this.pathTracer.dynamicLowRes,
+            adaptiveFrameBudget: this.pathTracer.adaptiveFrameBudget,
+            targetFrameTime: this.pathTracer.targetFrameTime,
+          }
+        : null,
     };
   }
 
   setMaxSamples(count) {
-    const n = Math.max(8, Math.min(512, Math.round(Number(count) || 96)));
+    const n = Math.max(1, Math.min(4096, Math.round(Number(count) || 96)));
     this.maxSamples = n;
     if (this.pathTracer) {
       this.pathTracer.maxSamples = n;
@@ -6338,20 +8368,662 @@ export class StudioEngine {
     return this.getCameraSnapshot();
   }
 
+  _applyFreestyleRenderParams(fsRender, { resetPathTracer = true } = {}) {
+    if (!fsRender || typeof fsRender !== 'object') return;
+    const spp = Math.max(1, Math.min(4096, Math.round(Number(fsRender.samples ?? this.maxSamples ?? 96))));
+    this.maxSamples = spp;
+    this._oidnCompareMode = ['after', 'before', 'split'].includes(fsRender.oidnCompareMode) ? fsRender.oidnCompareMode : 'after';
+    this._oidnSplitPos = Math.max(0.05, Math.min(0.95, Number(fsRender.oidnSplitPos ?? 0.5)));
+    let oidnChanged = false;
+    if (fsRender.oidnEnabled !== undefined && Boolean(fsRender.oidnEnabled) !== this.useOidn) {
+      this.useOidn = Boolean(fsRender.oidnEnabled);
+      oidnChanged = true;
+      if (this.denoiser) {
+        this.denoiser.enabled = this.useOidn;
+      }
+      this.oidnComplete = !this.useOidn;
+      this.oidnProgress = 0;
+      this._oidnBeforeDataUrl = null;
+      if (this.pathTracer && this.renderBackend === 'webgpu') {
+        this.pathTracer.setDenoiser?.(this.useOidn ? this.denoiser : null);
+      }
+    }
+    if (this.pathTracer) {
+      let needsReset = oidnChanged;
+      const setIfChanged = (prop, val) => {
+        if (val !== undefined && this.pathTracer[prop] !== val) {
+          this.pathTracer[prop] = val;
+          needsReset = true;
+        }
+      };
+      this.pathTracer.maxSamples = spp;
+      setIfChanged('maxBounces', Math.max(1, Math.min(16, Math.round(Number(fsRender.maxBounces ?? 10)))));
+      setIfChanged('maxTransparentBounces', Math.max(1, Math.min(32, Math.round(Number(fsRender.maxTransparentBounces ?? 16)))));
+      setIfChanged('maxSubsurfaceBounces', Math.max(0, Math.min(256, Math.round(Number(fsRender.maxSubsurfaceBounces ?? 128)))));
+      setIfChanged('clampIndirect', Math.max(0, Math.min(32, Number(fsRender.clampIndirect ?? 8))));
+      setIfChanged('filterGlossyFactor', Math.max(0, Math.min(2, Number(fsRender.filterGlossyFactor ?? 0.8))));
+      const rScale = Math.max(0.25, Math.min(1.0, Number(fsRender.previewScale ?? 1.0)));
+      if (this.pathTracer.renderScale !== rScale) {
+        this.pathTracer.renderScale = rScale;
+        needsReset = true;
+      }
+      const adapt = fsRender.adaptivePreview !== false;
+      this.pathTracer.dynamicLowRes = adapt;
+      this.pathTracer.adaptiveFrameBudget = adapt;
+      this.pathTracer.targetFrameTime = Math.max(8, Math.min(60, Math.round(Number(fsRender.adaptiveFrameBudgetMs ?? 18))));
+      if (resetPathTracer && needsReset && this.renderBackend === 'webgpu' && this.triangles > 0 && !this._deviceLost) {
+        this.complete = false;
+        this.oidnComplete = false;
+        this._oidnBeforeDataUrl = null;
+        this.oidnProgress = 0;
+        this.latestSamples = null;
+        this.renderCompletedMs = null;
+        this.renderStartMs = performance.now();
+        this.pathTracer.reset?.();
+      }
+    }
+    this._syncLiveCanvasPostFxPreview();
+  }
+
+  _ensureLivePostFxOverlays() {
+    if (
+      this._postFxBloomCanvas ||
+      typeof document === 'undefined' ||
+      typeof document.createElement !== 'function' ||
+      !this.canvas?.parentElement
+    ) {
+      return;
+    }
+    try {
+      const parent = this.canvas.parentElement;
+      const insertRef = this._labelLayerEl && this._labelLayerEl.parentElement === parent ? this._labelLayerEl : null;
+      const mountEl = (el) => {
+        if (insertRef) parent.insertBefore(el, insertRef);
+        else parent.appendChild(el);
+      };
+      const bloomCanvas = document.createElement('canvas');
+      bloomCanvas.className = 'kite-studio-bloom-overlay';
+      Object.assign(bloomCanvas.style, {
+        position: 'absolute',
+        inset: '0',
+        width: '100%',
+        height: '100%',
+        pointerEvents: 'none',
+        mixBlendMode: 'screen',
+        zIndex: '3',
+        opacity: '0',
+      });
+      const vigEl = document.createElement('div');
+      vigEl.className = 'kite-studio-vignette-overlay';
+      Object.assign(vigEl.style, {
+        position: 'absolute',
+        inset: '0',
+        pointerEvents: 'none',
+        zIndex: '4',
+        opacity: '0',
+      });
+      const oidnWrap = document.createElement('div');
+      oidnWrap.className = 'kite-studio-oidn-compare-overlay';
+      Object.assign(oidnWrap.style, {
+        position: 'absolute',
+        inset: '0',
+        pointerEvents: 'none',
+        zIndex: '5',
+        display: 'none',
+        overflow: 'hidden',
+      });
+      const oidnImg = document.createElement('img');
+      Object.assign(oidnImg.style, {
+        position: 'absolute',
+        inset: '0',
+        width: '100%',
+        height: '100%',
+        objectFit: 'fill',
+        pointerEvents: 'none',
+      });
+      const oidnDiv = document.createElement('div');
+      Object.assign(oidnDiv.style, {
+        position: 'absolute',
+        top: '0',
+        bottom: '0',
+        width: '2px',
+        background: '#38bdf8',
+        boxShadow: '0 0 8px rgba(56,189,248,0.85)',
+        pointerEvents: 'none',
+      });
+      oidnWrap.appendChild(oidnImg);
+      oidnWrap.appendChild(oidnDiv);
+      mountEl(bloomCanvas);
+      mountEl(vigEl);
+      mountEl(oidnWrap);
+      this._postFxBloomCanvas = bloomCanvas;
+      this._postFxVignetteEl = vigEl;
+      this._oidnCompareEl = oidnWrap;
+      this._oidnCompareImg = oidnImg;
+      this._oidnCompareDivider = oidnDiv;
+    } catch {
+      // Headless / minimal DOM mock without div/img support
+    }
+  }
+
+  _syncLiveCanvasPostFxPreview() {
+    if (!this.canvas?.style) return;
+    const p = this._freestylePostFx;
+    const needsOverlay =
+      Boolean(p && (Number(p.vignetteIntensity ?? 0) > 0.01 || (p.bloomEnabled && Number(p.bloomIntensity ?? 0) > 0.01))) ||
+      Boolean(this.useOidn && (this._oidnCompareMode || 'after') !== 'after');
+    if (needsOverlay) {
+      this._ensureLivePostFxOverlays();
+    }
+
+    // 1. CSS tonal grading (contrast, saturation, Kelvin white balance)
+    if (!p || !hasActiveFreestylePostFx(p)) {
+      this.canvas.style.filter = '';
+    } else {
+      const c = Math.max(0.5, Math.min(1.6, Number(p.contrast ?? 1.0)));
+      const s = Math.max(0.0, Math.min(2.0, Number(p.saturation ?? 1.0)));
+      const wbDelta = (6500 - Math.max(2500, Math.min(11000, Number(p.whiteBalanceK ?? 6500)))) / 4000;
+      const sepia = wbDelta > 0.05 ? Math.min(0.32, wbDelta * 0.28) : 0;
+      const hue = wbDelta < -0.05 ? Math.max(-22, wbDelta * 18) : 0;
+      const parts = [`contrast(${c.toFixed(2)})`, `saturate(${s.toFixed(2)})`];
+      if (sepia > 0.01) parts.push(`sepia(${sepia.toFixed(2)})`);
+      if (Math.abs(hue) > 0.5) parts.push(`hue-rotate(${hue.toFixed(1)}deg)`);
+      this.canvas.style.filter = parts.join(' ');
+    }
+
+    // 2. Live radial vignette overlay (exact immediate response while dragging fs-fx-vignette)
+    if (this._postFxVignetteEl) {
+      const vig = p ? Math.max(0, Math.min(1, Number(p.vignetteIntensity ?? 0))) : 0;
+      if (vig > 0.01) {
+        const edgeAlpha = Math.min(0.92, vig * 0.88).toFixed(3);
+        const midAlpha = (vig * 0.28).toFixed(3);
+        this._postFxVignetteEl.style.background = `radial-gradient(ellipse at center, rgba(0,0,0,0) 36%, rgba(0,0,0,${midAlpha}) 70%, rgba(0,0,0,${edgeAlpha}) 100%)`;
+        this._postFxVignetteEl.style.opacity = '1';
+      } else {
+        this._postFxVignetteEl.style.opacity = '0';
+        this._postFxVignetteEl.style.background = 'none';
+      }
+    }
+
+    // 3. Live bright-pass bloom overlay (driven by exact bloomThreshold & bloomIntensity!)
+    if (this._postFxBloomCanvas) {
+      const bloomOn = Boolean(p?.bloomEnabled && Number(p.bloomIntensity ?? 0) > 0.01);
+      if (bloomOn && this.canvas && this.canvas.width > 0 && this.canvas.height > 0) {
+        const bw = 240;
+        const bh = Math.max(120, Math.round((bw * this.canvas.height) / Math.max(1, this.canvas.width)));
+        if (this._postFxBloomCanvas.width !== bw || this._postFxBloomCanvas.height !== bh) {
+          this._postFxBloomCanvas.width = bw;
+          this._postFxBloomCanvas.height = bh;
+        }
+        const ctx = this._postFxBloomCanvas.getContext('2d', { willReadFrequently: true });
+        if (ctx) {
+          try {
+            if (this.renderBackend === 'webgpu' && this.pathTracer?.scene && this.triangles > 0 && !this._deviceLost) {
+              this.pathTracer.renderTo(null);
+            } else if (this.renderBackend === 'webgl2') {
+              this._renderWebGLNow();
+            }
+            ctx.clearRect(0, 0, bw, bh);
+            ctx.filter = 'none';
+            ctx.drawImage(this.canvas, 0, 0, bw, bh);
+            const img = ctx.getImageData(0, 0, bw, bh);
+            const d = img.data;
+            const thr = Math.max(0.15, Math.min(1.5, Number(p.bloomThreshold ?? 0.78))) * 255;
+            const gain = Math.max(0, Math.min(2.5, Number(p.bloomIntensity ?? 0.35))) * 1.45;
+            for (let i = 0; i < d.length; i += 4) {
+              const lum = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+              if (lum > thr) {
+                const k = Math.min(2.0, ((lum - thr) / Math.max(12, 255 - thr * 0.7)) * gain);
+                d[i] = Math.min(255, Math.round(d[i] * k));
+                d[i + 1] = Math.min(255, Math.round(d[i + 1] * k));
+                d[i + 2] = Math.min(255, Math.round(d[i + 2] * k));
+                d[i + 3] = 255;
+              } else {
+                d[i] = 0;
+                d[i + 1] = 0;
+                d[i + 2] = 0;
+                d[i + 3] = 0;
+              }
+            }
+            ctx.putImageData(img, 0, 0);
+            this._postFxBloomCanvas.style.filter = 'blur(10px)';
+            this._postFxBloomCanvas.style.opacity = String(Math.min(1, Number(p.bloomIntensity ?? 0.35)));
+          } catch {
+            this._postFxBloomCanvas.style.opacity = '0';
+          }
+        }
+      } else {
+        this._postFxBloomCanvas.style.opacity = '0';
+      }
+    }
+
+    // 4. Live OIDN Before / Split / After comparison curtain (driven by oidnCompareMode & oidnSplitPos!)
+    if (this._oidnCompareEl) {
+      const mode = this._oidnCompareMode || 'after';
+      if (mode === 'after' || !this.useOidn) {
+        this._oidnCompareEl.style.display = 'none';
+      } else {
+        this._oidnCompareEl.style.display = 'block';
+        const pct = Math.max(5, Math.min(95, Math.round((this._oidnSplitPos ?? 0.5) * 1000) / 10));
+        if (this._oidnCompareImg) {
+          if (this._oidnBeforeDataUrl) {
+            if (this._oidnCompareImg.src !== this._oidnBeforeDataUrl) {
+              this._oidnCompareImg.src = this._oidnBeforeDataUrl;
+            }
+            this._oidnCompareImg.style.display = 'block';
+            this._oidnCompareImg.style.clipPath = mode === 'split' ? `inset(0 ${100 - pct}% 0 0)` : 'none';
+          } else {
+            this._oidnCompareImg.style.display = 'none';
+          }
+        }
+        if (this._oidnCompareDivider) {
+          this._oidnCompareDivider.style.display = mode === 'split' ? 'block' : 'none';
+          this._oidnCompareDivider.style.left = `${pct}%`;
+        }
+      }
+    }
+  }
+
+  setCameraLocked(locked) {
+    this._cameraLocked = Boolean(locked);
+    if (this.controls) {
+      this.controls.enabled = !this._cameraLocked;
+    }
+    return this._cameraLocked;
+  }
+
+  setCameraRoll(rollDeg = 0) {
+    const nextRoll = Math.max(-180, Math.min(180, Number(rollDeg) || 0));
+    const delta = nextRoll - (this._cameraRollDeg || 0);
+    this._cameraRollDeg = nextRoll;
+    if (!this.camera || !this.controls || Math.abs(delta) < 1e-4) return this._cameraRollDeg;
+    const viewDir = new THREE.Vector3().subVectors(this.controls.target, this.camera.position).normalize();
+    const rad = (delta * Math.PI) / 180;
+    this.camera.up.applyAxisAngle(viewDir, rad).normalize();
+    this.camera.lookAt(this.controls.target);
+    this.camera.updateMatrixWorld(true);
+    this._cameraEpoch += 1;
+    if (this.renderBackend === 'webgl2') {
+      this._renderWebGLNow();
+    } else {
+      this._settleWebgpuCamera();
+    }
+    return this._cameraRollDeg;
+  }
+
+  pickFocusDistanceAtClientPoint(clientX, clientY) {
+    if (!this.canvas || !this.camera || !this.activeSceneGroup) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect || rect.width < 2 || rect.height < 2) return null;
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -(((clientY - rect.top) / rect.height) * 2 - 1);
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    const hits = raycaster.intersectObject(this.activeSceneGroup, true);
+    if (!hits || hits.length === 0) return null;
+    const hit = hits[0];
+    const dist = Math.max(0.5, Number(hit.distance));
+    this.trackOrbitCenterFocus = false;
+    this.focusWorldPoint = [hit.point.x, hit.point.y, hit.point.z];
+    if (this._perspCamera) {
+      this._perspCamera.focusDistance = dist;
+    }
+    if (this.renderBackend === 'webgpu' && this.pathTracer?.scene) {
+      this.pathTracer.updateCamera();
+      this.pathTracer.reset?.();
+      this.complete = false;
+      this.oidnComplete = false;
+    }
+    return {
+      distance: Number(dist.toFixed(2)),
+      point: [hit.point.x, hit.point.y, hit.point.z],
+      objectName: hit.object?.name || null,
+    };
+  }
+
+  clearCustomHdri() {
+    if (this._customHdriTex) {
+      try {
+        if (this.activeEnvTex === this._customHdriTex) {
+          this.activeEnvTex = null;
+        }
+        this._customHdriTex.dispose();
+      } catch {}
+      this._customHdriTex = null;
+    }
+    this._customHdriKey = null;
+  }
+
+  resetDocumentTransientState() {
+    this.clearCustomHdri();
+    this._preRevealCameraSnapshot = null;
+    this._oidnBeforeDataUrl = null;
+    this._pendingAppearance = null;
+    this._modelTransformMatrix.identity();
+    this._modelTransformEulerDeg = [0, 0, 0];
+    this._modelTransformOffset = [0, 0, 0];
+    if (this._sliceRebuildTimer) {
+      clearTimeout(this._sliceRebuildTimer);
+      this._sliceRebuildTimer = null;
+    }
+    this._hideLivePostFxOverlays?.();
+  }
+
   /**
-   * Focuses Studio camera onto the ligand binding pocket (centered at `[0, 0, 0]`) cleanly (KS-13).
+   * Rotates and/or translates the actual 3D molecular scene group relative to fixed world coordinates (F06 / U19).
+   * Object-space textures move rigidly with the transformed model; World-space textures re-sample against fixed
+   * world coordinates so the pattern visibly slides across the rotated/translated mesh on both WebGPU and WebGL2.
    */
-  focusPocketView({ radius = 14 } = {}) {
+  async setModelTransform({ rotationDeg = [0, 0, 0], translation = null, position = null } = {}) {
+    const offset = Array.isArray(translation) ? translation : Array.isArray(position) ? position : [0, 0, 0];
+    const rx = Number(rotationDeg?.[0] ?? 0) || 0;
+    const ry = Number(rotationDeg?.[1] ?? 0) || 0;
+    const rz = Number(rotationDeg?.[2] ?? 0) || 0;
+    const tx = Number(offset?.[0] ?? 0) || 0;
+    const ty = Number(offset?.[1] ?? 0) || 0;
+    const tz = Number(offset?.[2] ?? 0) || 0;
+    this._modelTransformEulerDeg = [rx, ry, rz];
+    this._modelTransformOffset = [tx, ty, tz];
+    const euler = new THREE.Euler((rx * Math.PI) / 180, (ry * Math.PI) / 180, (rz * Math.PI) / 180, 'XYZ');
+    const quat = new THREE.Quaternion().setFromEuler(euler);
+    this._modelTransformMatrix.compose(new THREE.Vector3(tx, ty, tz), quat, new THREE.Vector3(1, 1, 1));
+    const bundle = this.cachedBundles.get(this.complexKey);
+    if (bundle && !this._disposed) {
+      await this._enqueueSceneOp(async () => {
+        await this._applySceneState(bundle, { resetCamera: false });
+      });
+    }
+    return {
+      rotationDeg: [...this._modelTransformEulerDeg],
+      translation: [...this._modelTransformOffset],
+      position: [...this._modelTransformOffset],
+      elements: Array.from(this._modelTransformMatrix.elements),
+    };
+  }
+
+  async loadCustomHdriDataUrl(dataUrl, filename = '') {
+    const tex = await loadCustomHdriTextureFromDataUrl(dataUrl, filename);
+    if (!tex) throw new Error('Unable to load custom HDRI texture.');
+    if (this._customHdriTex && this._customHdriTex !== tex) {
+      try { this._customHdriTex.dispose(); } catch {}
+    }
+    this._customHdriTex = tex;
+    this._customHdriKey = `${filename}:${String(dataUrl || '').length}`;
+    if (this.activeBasis) {
+      this._applyLightingForBasis(this.activeBasis, { syncPathTracer: true });
+      if (this.renderBackend === 'webgl2') {
+        this._renderWebGLNow();
+      } else if (this.pathTracer?.scene) {
+        this.complete = false;
+        this.oidnComplete = false;
+        this.pathTracer.reset?.();
+      }
+    }
+    return { ok: true, filename: filename || 'custom.hdr', width: tex.image?.width || 0, height: tex.image?.height || 0 };
+  }
+
+  exportAuxiliaryPasses({ width = null, height = null, passes = ['albedo', 'normal', 'depth'] } = {}) {
+    if (!this.activeSceneGroup || !this.camera) return null;
+    const w = Math.max(160, Math.min(2048, Math.round(Number(width || this.canvas?.width || this._logicalWidth || 960))));
+    const h = Math.max(120, Math.min(2048, Math.round(Number(height || this.canvas?.height || this._logicalHeight || 640))));
+    const rawMap = renderStudioAuxiliaryPasses(this.activeSceneGroup, this.camera, { width: w, height: h, passes });
+    const outPasses = {};
+    for (const [k, dataUrl] of Object.entries(rawMap || {})) {
+      if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) continue;
+      const b64 = dataUrl.slice('data:image/png;base64,'.length);
+      let bytes = null;
+      try {
+        const bin = atob(b64);
+        bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      } catch {
+        bytes = new Uint8Array(0);
+      }
+      outPasses[k] = { dataUrl, bytes };
+    }
+    return {
+      width: w,
+      height: h,
+      passes: outPasses,
+      depthMeta: rawMap?.depthMeta || null,
+    };
+  }
+
+  /**
+   * Pure geometric sight-cone occlusion scorer (AR-03): evaluates 48 uniform Fibonacci-sphere
+   * view directions around the active ligand centroid to find the most open, unobstructed view
+   * into the binding pocket for ANY receptor-ligand complex (zero hardcoded PDB angles).
+   */
+  computeOpenPocketDirection(bundle = null, { preferredDir = null } = {}) {
+    const b = bundle || this.cachedBundles.get(this.complexKey);
+    if (!b?.parsed) return { available: false, reason: 'No active complex loaded.' };
+    const ligAtoms =
+      b.suppressCrystalLigand && !b.activePoseAtoms?.length
+        ? []
+        : b.activePoseAtoms?.length
+          ? b.activePoseAtoms
+          : b.parsed.ligandAtoms || [];
+    if (!ligAtoms.length) {
+      return { available: false, reason: 'Apo protein (no bound ligand to frame).' };
+    }
+    const protAtoms = b.parsed.proteinAtoms || [];
+    let lx = 0;
+    let ly = 0;
+    let lz = 0;
+    for (const a of ligAtoms) {
+      lx += Number(a.x) || 0;
+      ly += Number(a.y) || 0;
+      lz += Number(a.z) || 0;
+    }
+    lx /= ligAtoms.length;
+    ly /= ligAtoms.length;
+    lz /= ligAtoms.length;
+
+    const scoreDirection = (dx, dy, dz) => {
+      let occWeight = 0;
+      let blockingAtoms = 0;
+      // Compute direct physical line-of-sight occlusion fraction across ligand atoms (tight 2.35 Å ray cylinder)
+      let occludedLigAtoms = 0;
+      const rayRadiusSq = 2.35 * 2.35;
+      for (let li = 0; li < ligAtoms.length; li += 1) {
+        const la = ligAtoms[li];
+        const ax = Number(la.x) || 0;
+        const ay = Number(la.y) || 0;
+        const az = Number(la.z) || 0;
+        let blocked = false;
+        for (let pi = 0; pi < protAtoms.length; pi += 1) {
+          const pa = protAtoms[pi];
+          const rx = (Number(pa.x) || 0) - ax;
+          const ry = (Number(pa.y) || 0) - ay;
+          const rz = (Number(pa.z) || 0) - az;
+          const t = rx * dx + ry * dy + rz * dz;
+          if (t <= 1.8) continue;
+          const px = rx - dx * t;
+          const py = ry - dy * t;
+          const pz = rz - dz * t;
+          if (px * px + py * py + pz * pz < rayRadiusSq) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) occludedLigAtoms += 1;
+      }
+      // Also score wider soft-cone pocket mouth clearance for smooth framing around the ligand centroid
+      for (let i = 0; i < protAtoms.length; i += 1) {
+        const a = protAtoms[i];
+        const rx = (Number(a.x) || 0) - lx;
+        const ry = (Number(a.y) || 0) - ly;
+        const rz = (Number(a.z) || 0) - lz;
+        const t = rx * dx + ry * dy + rz * dz;
+        if (t <= 1.6) continue;
+        const px = rx - dx * t;
+        const py = ry - dy * t;
+        const pz = rz - dz * t;
+        const perp = Math.hypot(px, py, pz);
+        const coneR = Math.max(3.2, Math.min(9.5, 2.4 + t * 0.34));
+        if (perp < coneR) {
+          blockingAtoms += 1;
+          const radialWeight = 1.0 - perp / coneR;
+          const distWeight = 1.0 / (1.0 + t * 0.08);
+          occWeight += (0.5 + radialWeight) * distWeight;
+        }
+      }
+      const ratio = ligAtoms.length > 0 ? occludedLigAtoms / ligAtoms.length : 0;
+      return { occWeight: occWeight + ratio * 18.0, blockingAtoms, ratio };
+    };
+
+    // F09 (AR-03): Also measure real geometric occlusion from any active opaque ProteinSurface mesh
+    // (Scientific, Artistic Presets, and Freestyle) using camera-to-ligand rays so FrontSide molecular
+    // surfaces and closed cavities are reported honestly instead of claiming visible ligand!
+    const eff = this._resolveEffectiveAppearance(this.sceneAppearance);
+    const opaqueSurfaceMeshes = [];
+    const considerSurfaceObj = (obj) => {
+      if (!obj?.isMesh || !obj.visible) return;
+      const ud = obj.userData || {};
+      const isSurfaceLike =
+        ud.kiteComponent === 'surface' ||
+        ud.kiteTargetId === 'proteinSurface' ||
+        ud.kiteLayerRole === 'surface-base' ||
+        ud.kiteLayerRole === 'surface-fur' ||
+        ud.kiteLayerRole === 'surface-protrusion';
+      if (!isSurfaceLike) return;
+      const m = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+      const isTransparent = Boolean(
+        m?.transparent || Number(m?.transmission ?? 0) > 0.35 || Number(m?.opacity ?? 1) < 0.75
+      );
+      if (!isTransparent) {
+        opaqueSurfaceMeshes.push(obj);
+      }
+    };
+    if (this.activeSceneGroup) {
+      this.activeSceneGroup.updateMatrixWorld(true);
+      this.activeSceneGroup.traverse(considerSurfaceObj);
+    }
+    if (opaqueSurfaceMeshes.length === 0 && b?.surfaceMesh) {
+      b.surfaceMesh.updateMatrixWorld?.(true);
+      considerSurfaceObj(b.surfaceMesh);
+    }
+    const hasOpaqueSurface = opaqueSurfaceMeshes.length > 0;
+    const meshRaycaster = hasOpaqueSurface ? new THREE.Raycaster() : null;
+    const rayOrigin = new THREE.Vector3();
+    const rayDir = new THREE.Vector3();
+    const RAY_DIST = 200.0;
+    const scoreSurfaceRayOcclusion = (dx, dy, dz) => {
+      if (!meshRaycaster || !ligAtoms.length) return null;
+      // Cast from camera side (atom + dir * RAY_DIST) inward (-dir) toward each ligand atom
+      // so outward-facing FrontSide molecular surface triangles are intersected accurately.
+      rayDir.set(-dx, -dy, -dz).normalize();
+      let hitCount = 0;
+      const step = Math.max(1, Math.floor(ligAtoms.length / 24));
+      let tested = 0;
+      for (let li = 0; li < ligAtoms.length; li += step) {
+        const la = ligAtoms[li];
+        const ax = Number(la.x) || 0;
+        const ay = Number(la.y) || 0;
+        const az = Number(la.z) || 0;
+        rayOrigin.set(ax - rayDir.x * RAY_DIST, ay - rayDir.y * RAY_DIST, az - rayDir.z * RAY_DIST);
+        meshRaycaster.set(rayOrigin, rayDir);
+        meshRaycaster.near = 0.05;
+        meshRaycaster.far = RAY_DIST - 0.65;
+        const hits = meshRaycaster.intersectObjects(opaqueSurfaceMeshes, false);
+        if (hits.length > 0) hitCount += 1;
+        tested += 1;
+      }
+      return tested > 0 ? hitCount / tested : 0;
+    };
+
+    const pref =
+      preferredDir && Number.isFinite(preferredDir.x)
+        ? preferredDir.clone().normalize()
+        : this.activeBasis?.forward?.clone().normalize() || new THREE.Vector3(0, 0, 1);
+    const currentScore = scoreDirection(pref.x, pref.y, pref.z);
+    const currentMeshOcc = scoreSurfaceRayOcclusion(pref.x, pref.y, pref.z);
+    const effOccBefore = currentMeshOcc !== null ? Math.max(currentScore.ratio, currentMeshOcc) : currentScore.ratio;
+
+    const nDirs = 48;
+    const golden = Math.PI * (3 - Math.sqrt(5));
+    let bestDir = pref.clone();
+    let bestObj = Infinity;
+    let bestScore = currentScore;
+    let bestMeshOcc = currentMeshOcc;
+
+    for (let i = 0; i < nDirs; i += 1) {
+      const y = 1 - ((i + 0.5) / nDirs) * 2;
+      const r = Math.sqrt(Math.max(0, 1 - y * y));
+      const theta = i * golden;
+      const dx = Math.cos(theta) * r;
+      const dy = y;
+      const dz = Math.sin(theta) * r;
+      const sc = scoreDirection(dx, dy, dz);
+      const mOcc = hasOpaqueSurface ? scoreSurfaceRayOcclusion(dx, dy, dz) : null;
+      const combOcc = mOcc !== null ? Math.max(sc.ratio, mOcc) : sc.ratio;
+      const dotPref = dx * pref.x + dy * pref.y + dz * pref.z;
+      const horizonPenalty = Math.abs(dy) > 0.88 ? 0.6 : 0;
+      const obj = sc.occWeight + combOcc * 24.0 + (1.0 - dotPref) * 0.35 + horizonPenalty;
+      if (obj < bestObj) {
+        bestObj = obj;
+        bestScore = sc;
+        bestMeshOcc = mOcc;
+        bestDir.set(dx, dy, dz).normalize();
+      }
+    }
+
+    const effOccAfter = bestMeshOcc !== null ? Math.max(bestScore.ratio, bestMeshOcc) : bestScore.ratio;
+    const visibleRatioBefore = Number(Math.max(0, 1 - effOccBefore).toFixed(3));
+    const visibleRatioAfter = Number(Math.max(0, 1 - effOccAfter).toFixed(3));
+    const carveActive = Boolean(
+      eff?.freestyleActive
+        ? eff.freestyleDraft?.cameraOptics?.carveLigandCavity
+        : eff?.artisticActive
+          ? eff.artisticProfile?.carveLigandCavity
+          : eff?.surfaceCarve && eff.surfaceCarve !== 'none'
+    );
+    const surfaceOccluded = Boolean(hasOpaqueSurface && visibleRatioAfter < 0.25);
+
+    const result = {
+      available: true,
+      center: [lx, ly, lz],
+      direction: [bestDir.x, bestDir.y, bestDir.z],
+      occlusionBefore: Number(effOccBefore.toFixed(3)),
+      blockingAtomsBefore: currentScore.blockingAtoms,
+      occlusionAfter: Number(effOccAfter.toFixed(3)),
+      blockingAtomsAfter: bestScore.blockingAtoms,
+      visibleRatioBefore,
+      visibleRatioAfter,
+      hasOpaqueSurface,
+      surfaceOccluded,
+      suggestCarveCavity: Boolean(surfaceOccluded && !carveActive),
+      message: surfaceOccluded
+        ? `Opaque protein surface still occludes ${Math.round(effOccAfter * 100)}% of the ligand from the clearest camera angle (visible: ${Math.round(visibleRatioAfter * 100)}%). Enable "Expose ligand (carve cavity)" to open the pocket without altering scientific data.`
+        : null,
+    };
+    this._lastPocketOcclusion = result;
+    return result;
+  }
+
+  /**
+   * Explicitly frames the ligand binding pocket from the geometrically open cavity direction
+   * while saving the previous camera snapshot so `restorePreRevealView()` is 1-click reversible (AR-03).
+   */
+  revealPocketView({ radius = 14 } = {}) {
     if (!this.camera || !this.controls) return null;
+    const bundle = this.cachedBundles.get(this.complexKey);
+    const openInfo = this.computeOpenPocketDirection(bundle, {
+      preferredDir: this.activeBasis?.forward,
+    });
+    if (!openInfo.available) {
+      return { ok: false, available: false, reason: openInfo.reason, canRestore: Boolean(this._preRevealCameraSnapshot) };
+    }
+    this._preRevealCameraSnapshot = this.getCameraSnapshot();
     const vo = normalizeViewOptics(this.sceneAppearance?.viewOptics);
     const vHalfRad = (((vo.fovDeg || 36) * Math.PI) / 180) * 0.5;
     const pocketR = Math.max(7, Math.min(35, Number(radius) || 14));
     const dist = Math.max(18, pocketR / Math.max(0.15, Math.sin(vHalfRad) * 0.80));
-    const dir = this.activeBasis?.forward?.clone() || new THREE.Vector3(0.45, -0.15, 0.88).normalize();
-    const up = this.activeBasis?.up?.clone() || new THREE.Vector3(0, 1, 0);
-    const right = new THREE.Vector3().crossVectors(up, dir).normalize();
+    const dir = new THREE.Vector3(openInfo.direction[0], openInfo.direction[1], openInfo.direction[2]).normalize();
+    const refUp = Math.abs(dir.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    const right = new THREE.Vector3().crossVectors(refUp, dir).normalize();
     const orthoUp = new THREE.Vector3().crossVectors(dir, right).normalize();
-    const target = new THREE.Vector3(0, 0, 0);
+    const target = new THREE.Vector3(openInfo.center[0], openInfo.center[1], openInfo.center[2]);
     const pos = target.clone().addScaledVector(dir, dist);
     const basis = { forward: dir, right, up: orthoUp, target, pos };
     if (vo.projection === 'orthographic') {
@@ -6360,7 +9032,7 @@ export class StudioEngine {
         viewOptics: { ...vo, orthoScale: Math.max(14, Math.round(pocketR * 2.4)) },
       });
     }
-    this._applyCameraToControls(basis, { fovDeg: vo.fovDeg, focusToOrigin: true });
+    this._applyCameraToControls(basis, { fovDeg: vo.fovDeg, focusToOrigin: false });
     this._syncCameraProjectionParams(this.sceneAppearance?.viewOptics, { env: this.activeMatSet });
     this.activeBasis = basis;
     if (this.activeMatSet && !this.lightsPinnedToWorld) {
@@ -6374,7 +9046,89 @@ export class StudioEngine {
     }
     this._renderStudioOverlayLabels();
     this._renderStudioFogOverlay();
-    return this.getCameraSnapshot();
+    return {
+      ok: true,
+      available: true,
+      snapshot: this.getCameraSnapshot(),
+      direction: openInfo.direction,
+      occlusionBefore: openInfo.occlusionBefore,
+      occlusionAfter: openInfo.occlusionAfter,
+      visibleRatioBefore: openInfo.visibleRatioBefore,
+      visibleRatioAfter: openInfo.visibleRatioAfter,
+      hasOpaqueSurface: openInfo.hasOpaqueSurface,
+      surfaceOccluded: openInfo.surfaceOccluded,
+      suggestCarveCavity: openInfo.suggestCarveCavity,
+      message: openInfo.message,
+      blockingAtomsBefore: openInfo.blockingAtomsBefore,
+      blockingAtomsAfter: openInfo.blockingAtomsAfter,
+      canRestore: Boolean(this._preRevealCameraSnapshot),
+    };
+  }
+
+  async restorePreRevealView() {
+    if (!this._preRevealCameraSnapshot) return null;
+    const snap = this._preRevealCameraSnapshot;
+    this._preRevealCameraSnapshot = null;
+    return await this.applyCameraSnapshot(snap);
+  }
+
+  /**
+   * Focuses Studio camera onto the ligand binding pocket cleanly (KS-13 & AR-03).
+   * If the user has not manually orbited and the current camera direction is heavily occluded
+   * by the back of the protein shell, automatically selects the open-pocket viewing angle while
+   * storing the previous view for one-click Restore View.
+   */
+  focusPocketView({ radius = 14, autoRevealIfOccluded = true } = {}) {
+    if (!this.camera || !this.controls) return null;
+    const bundle = this.cachedBundles.get(this.complexKey);
+    const vo = normalizeViewOptics(this.sceneAppearance?.viewOptics);
+    const vHalfRad = (((vo.fovDeg || 36) * Math.PI) / 180) * 0.5;
+    const pocketR = Math.max(7, Math.min(35, Number(radius) || 14));
+    const dist = Math.max(18, pocketR / Math.max(0.15, Math.sin(vHalfRad) * 0.80));
+    let dir = this.activeBasis?.forward?.clone() || new THREE.Vector3(0.45, -0.15, 0.88).normalize();
+    let up = this.activeBasis?.up?.clone() || new THREE.Vector3(0, 1, 0);
+    let target = new THREE.Vector3(0, 0, 0);
+    let autoRevealed = false;
+    const openInfo = this.computeOpenPocketDirection(bundle, { preferredDir: dir });
+    if (openInfo.available) {
+      target.set(openInfo.center[0], openInfo.center[1], openInfo.center[2]);
+      if (autoRevealIfOccluded && !this._userManuallyOrbited && openInfo.occlusionBefore >= 0.55 && openInfo.occlusionAfter < openInfo.occlusionBefore * 0.65) {
+        this._preRevealCameraSnapshot = this.getCameraSnapshot();
+        dir = new THREE.Vector3(openInfo.direction[0], openInfo.direction[1], openInfo.direction[2]).normalize();
+        up = Math.abs(dir.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+        autoRevealed = true;
+      }
+    }
+    const right = new THREE.Vector3().crossVectors(up, dir).normalize();
+    const orthoUp = new THREE.Vector3().crossVectors(dir, right).normalize();
+    const pos = target.clone().addScaledVector(dir, dist);
+    const basis = { forward: dir, right, up: orthoUp, target, pos };
+    if (vo.projection === 'orthographic') {
+      this.sceneAppearance = normalizeSceneAppearance({
+        ...this.sceneAppearance,
+        viewOptics: { ...vo, orthoScale: Math.max(14, Math.round(pocketR * 2.4)) },
+      });
+    }
+    this._applyCameraToControls(basis, { fovDeg: vo.fovDeg, focusToOrigin: false });
+    this._syncCameraProjectionParams(this.sceneAppearance?.viewOptics, { env: this.activeMatSet });
+    this.activeBasis = basis;
+    if (this.activeMatSet && !this.lightsPinnedToWorld) {
+      this._updateLightTransformsForBasis(basis);
+    }
+    this._cameraEpoch += 1;
+    if (this.renderBackend === 'webgl2') {
+      this._renderWebGLNow();
+    } else {
+      this._settleWebgpuCamera();
+    }
+    this._renderStudioOverlayLabels();
+    this._renderStudioFogOverlay();
+    const snap = this.getCameraSnapshot();
+    if (snap) {
+      snap.autoRevealed = autoRevealed;
+      snap.pocketOcclusion = openInfo;
+    }
+    return snap;
   }
 
   /**
@@ -6439,12 +9193,25 @@ export class StudioEngine {
       }
     }
     if (!maxTex || !Number.isFinite(maxTex)) maxTex = 4096;
+    const effCap = this._resolveEffectiveAppearance(this.sceneAppearance);
+    const artStyleCap = effCap.artisticActive && effCap.activeArtisticStyleId
+      ? getArtisticStyleDef(effCap.activeArtisticStyleId)
+      : null;
     return {
       viewportWidth: vpW,
       viewportHeight: vpH,
       maxTextureDimension2D: Math.min(8192, maxTex),
       renderBackend: this.renderBackend,
       targetSamples: this.maxSamples,
+      studioMode: effCap.effectiveStudioMode || 'scientific',
+      artisticStyleId: effCap.activeArtisticStyleId || null,
+      artisticStyleName: effCap.activeArtisticStyleName || null,
+      artisticQuality: this._artisticStats?.appliedQuality || effCap.artisticProfile?.quality || null,
+      artisticStrandCount: Number(this._artisticStats?.strandCount || 0),
+      artisticBudgetNotice: this._artisticStats?.budgetNotice || null,
+      artisticBackendNote: artStyleCap
+        ? (this.renderBackend === 'webgl2' ? artStyleCap.capabilities?.webgl2 : artStyleCap.capabilities?.webgpu)
+        : null,
     };
   }
 
@@ -6520,6 +9287,7 @@ export class StudioEngine {
         (plan.background === 'white' && (this.transparentBackground || prevBg !== 'white')));
 
     let progressTimer = null;
+    this._exportingHighRes = true;
     try {
       onProgress?.({
         stage: `Preparing ${plan.width}×${plan.height} render…`,
@@ -6529,16 +9297,47 @@ export class StudioEngine {
       });
 
       if (bgChanged && prevAppearance) {
+        this.transparentBackground = plan.background === 'transparent';
         const nextApp = {
           ...prevAppearance,
           background: plan.background === 'transparent' ? 'transparent' : 'white',
         };
         if (plan.background === 'white') nextApp.backgroundHex = '#ffffff';
+        if (nextApp.studioMode === 'artistic' && nextApp.artisticProfile) {
+          nextApp.artisticProfile = {
+            ...nextApp.artisticProfile,
+            background: nextApp.background,
+            ...(plan.background === 'white' ? { backgroundHex: '#ffffff' } : {}),
+            ...(nextApp.artisticProfile.freestyle
+              ? {
+                  freestyle: {
+                    ...nextApp.artisticProfile.freestyle,
+                    lighting: {
+                      ...(nextApp.artisticProfile.freestyle.lighting || {}),
+                      backgroundMode: plan.background === 'transparent' ? 'transparent' : 'solid',
+                      ...(plan.background === 'white' ? { backgroundColor: '#ffffff' } : {}),
+                    },
+                  },
+                }
+              : {}),
+          };
+        }
         await this.setSceneAppearance(nextApp, { resetCamera: false });
+        if (plan.background === 'transparent' && this.scene) {
+          this.scene.background = null;
+          this.renderer?.setClearColor?.(0x000000, 0);
+          if (this.renderBackend === 'webgpu' && this.pathTracer?.scene) {
+            this.pathTracer.updateEnvironment?.();
+            this.pathTracer.reset?.();
+            this.complete = false;
+            this.oidnComplete = false;
+            this.oidnProgress = 0;
+          }
+        }
       }
 
-      if (Number.isFinite(samples) && Number(samples) >= 4 && this.renderBackend === 'webgpu') {
-        this.maxSamples = Math.max(4, Math.min(512, Math.round(Number(samples))));
+      if (Number.isFinite(samples) && Number(samples) >= 1 && this.renderBackend === 'webgpu') {
+        this.maxSamples = Math.max(1, Math.min(4096, Math.round(Number(samples))));
         if (this.pathTracer) this.pathTracer.maxSamples = this.maxSamples;
       }
 
@@ -6555,7 +9354,7 @@ export class StudioEngine {
         this.renderCompletedMs = null;
         this.renderStartMs = performance.now();
         this.pathTracer.reset?.();
-      } else if (this.renderBackend === 'webgpu' && (!this.complete || (this.denoiser && !this.oidnComplete))) {
+      } else if (this.renderBackend === 'webgpu' && (!this.complete || (this.useOidn && this.denoiser && !this.oidnComplete))) {
         // Wait for current viewport render to finish converging + denoising
       }
 
@@ -6573,7 +9372,7 @@ export class StudioEngine {
           const sampleFrac = Math.min(1, avg / tgt);
           let pct = 10 + Math.round(sampleFrac * 70);
           let stage = `Path tracing ${plan.width}×${plan.height} (${avg.toFixed(0)}/${tgt} spp)…`;
-          if (this.complete && this.denoiser && !this.oidnComplete) {
+          if (this.complete && this.useOidn && this.denoiser && !this.oidnComplete) {
             pct = 82 + Math.round(Math.min(1, Number(this.oidnProgress || 0)) * 14);
             stage = `Intel OIDN denoising ${plan.width}×${plan.height} (${Math.round((this.oidnProgress || 0) * 100)}%)…`;
           }
@@ -6628,6 +9427,8 @@ export class StudioEngine {
         backend: this.renderBackend,
       };
     } finally {
+      this._exportingHighRes = false;
+      this._needsPresentFrame = true;
       if (progressTimer) {
         clearInterval(progressTimer);
         progressTimer = null;
@@ -6673,7 +9474,7 @@ export class StudioEngine {
     }
     const isDone = () => {
       if (!this.complete || this._sceneBusy) return false;
-      if (this.denoiser && !this.oidnComplete && !this.oidnError) return false;
+      if (this.useOidn && this.denoiser && !this.oidnComplete && !this.oidnError) return false;
       return true;
     };
     if (isDone()) {
@@ -6724,6 +9525,7 @@ export class StudioEngine {
 
   getState() {
     const diag = this.getDiagnostics();
+    const eff = this._resolveEffectiveAppearance(this.sceneAppearance);
     return {
       renderBackend: this.renderBackend,
       fallbackReason: this.fallbackReason,
@@ -6740,8 +9542,10 @@ export class StudioEngine {
       targetSamples: this.maxSamples,
       poseInfo: this.poseInfo,
       surfaceMetrics: this.surfaceMetrics,
+      studioMode: this._artisticStats?.mode || this.sceneAppearance?.studioMode || 'scientific',
+      artistic: { ...this._artisticStats },
       ligandCentroid: this.getLigandCentroid(),
-      viewOptics: normalizeViewOptics(this.sceneAppearance?.viewOptics),
+      viewOptics: normalizeViewOptics(eff?.viewOptics ?? this.sceneAppearance?.viewOptics),
       diagnostics: diag,
     };
   }
@@ -6782,6 +9586,14 @@ export class StudioEngine {
       }
       this._fogOverlayCanvas = null;
     }
+    for (const elKey of ['_postFxBloomCanvas', '_postFxVignetteEl', '_oidnCompareEl']) {
+      if (this[elKey]?.parentElement) {
+        this[elKey].parentElement.removeChild(this[elKey]);
+      }
+      this[elKey] = null;
+    }
+    this._oidnCompareImg = null;
+    this._oidnCompareDivider = null;
     this._fogGl = null;
     this._fogGlState = null;
     this._perspCamera = null;
@@ -6816,10 +9628,15 @@ export class StudioEngine {
       this._canvasDoc = null;
     }
     this._disposeActiveMaterials();
+    if (this._gradientBgTex) {
+      try { this._gradientBgTex.dispose(); } catch {}
+      this._gradientBgTex = null;
+    }
     for (const b of this.cachedBundles.values()) {
       this._disposeBundle(b);
     }
     this.cachedBundles.clear();
+    this._disposeWebGL2Composer();
     this._pmremGenerator?.dispose?.();
     this._pmremGenerator = null;
     this.pathTracer?.dispose();

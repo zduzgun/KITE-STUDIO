@@ -3004,6 +3004,12 @@ export class MolstarViewer {
       this._superposePdbText = null;
       await this._removeStructureSubtree();
       await this._hideDockedPoseOverlay();
+      if (!mdMode && meta && Number.isFinite(Number(meta.mdFrameIndex))) {
+        this._mdFrameIndex = Math.max(0, Math.round(Number(meta.mdFrameIndex)));
+        if (Number.isFinite(Number(meta.mdTimePs))) {
+          this._mdTimePs = Number(meta.mdTimePs);
+        }
+      }
 
       this._loadedComplexId = resolvedComplexId;
       this._ligandRes = resolvedLigandRes;

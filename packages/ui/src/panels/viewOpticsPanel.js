@@ -149,6 +149,9 @@ export function renderViewOpticsCardHtml({ prefix, escapeHtml, initialOptics = n
             <span>Optical DoF</span>
           </label>
         </div>
+        <div id="${p}-vopt-fog-quant-notice" class="kite-art-notice ok" style="display:none;margin-top:4px;font-size:11px;">
+          Suppressed by Quantitative Color Protection (stored fog setting preserved).
+        </div>
         <div class="kite-tune-grid" style="margin-top:6px;">
           <div class="kite-field">
             <label for="${p}-vopt-fog-front">Front Fog (<span id="${p}-vopt-fog-front-val">${Math.round(vo.fogFrontIntensity * 100)}%</span>)</label>
@@ -245,6 +248,7 @@ export function createViewOpticsPanelController({
     slabCenter: q('vopt-slab-center'),
     slabCenterVal: q('vopt-slab-center-val'),
     fogEnabled: q('vopt-fog-enabled'),
+    fogQuantNotice: q('vopt-fog-quant-notice'),
     dofEnabled: q('vopt-dof-enabled'),
     fogFront: q('vopt-fog-front'),
     fogFrontVal: q('vopt-fog-front-val'),
@@ -265,11 +269,29 @@ export function createViewOpticsPanelController({
     sliceAtoms: q('vopt-slice-atoms'),
   };
 
+  let quantitativeFogProtected = false;
+
+  function setQuantitativeProtection(active) {
+    quantitativeFogProtected = Boolean(active);
+    if (els.fogQuantNotice) {
+      els.fogQuantNotice.style.display = quantitativeFogProtected ? '' : 'none';
+    }
+    const disableFog = quantitativeFogProtected;
+    if (els.fogEnabled) {
+      els.fogEnabled.disabled = disableFog;
+      els.fogEnabled.title = disableFog ? 'Suppressed by Quantitative Color Protection' : '';
+      if (disableFog) els.fogEnabled.checked = false;
+    }
+    if (els.fogFront) els.fogFront.disabled = disableFog;
+    if (els.fogBack) els.fogBack.disabled = disableFog;
+    if (els.fogClear) els.fogClear.disabled = disableFog;
+  }
+
   function sync(rawVo) {
     const vo = normalizeViewOptics(rawVo);
     const activeCount =
       (vo.slabEnabled ? 1 : 0) +
-      (vo.fogEnabled ? 1 : 0) +
+      (!quantitativeFogProtected && vo.fogEnabled ? 1 : 0) +
       (vo.sliceMode !== 'none' ? 1 : 0) +
       (vo.dofEnabled ? 1 : 0) +
       (vo.projection === 'orthographic' ? 1 : 0);
@@ -302,10 +324,20 @@ export function createViewOpticsPanelController({
     if (els.slabCenter) els.slabCenter.value = String(center);
     if (els.slabCenterVal) els.slabCenterVal.textContent = `${center >= 0 ? '+' : ''}${center.toFixed(1)} Å`;
 
-    if (els.fogEnabled) els.fogEnabled.checked = Boolean(vo.fogEnabled);
+    if (els.fogEnabled) {
+      els.fogEnabled.checked = Boolean(!quantitativeFogProtected && vo.fogEnabled);
+      els.fogEnabled.disabled = quantitativeFogProtected;
+    }
+    if (els.fogQuantNotice) {
+      els.fogQuantNotice.style.display = quantitativeFogProtected ? '' : 'none';
+    }
+    if (els.fogFront) els.fogFront.disabled = quantitativeFogProtected;
+    if (els.fogBack) els.fogBack.disabled = quantitativeFogProtected;
+    if (els.fogClear) els.fogClear.disabled = quantitativeFogProtected;
     if (els.dofEnabled) {
-      els.dofEnabled.checked = Boolean(vo.dofEnabled && !isOrtho);
-      els.dofEnabled.disabled = isOrtho;
+      const sciLocked = els.dofEnabled.dataset?.scientificDisabled === '1';
+      els.dofEnabled.checked = Boolean(!sciLocked && vo.dofEnabled && !isOrtho);
+      els.dofEnabled.disabled = isOrtho || sciLocked;
     }
     if (els.fogFront) els.fogFront.value = String(Math.round(vo.fogFrontIntensity * 100));
     if (els.fogFrontVal) els.fogFrontVal.textContent = `${Math.round(vo.fogFrontIntensity * 100)}%`;
@@ -466,5 +498,5 @@ export function createViewOpticsPanelController({
     });
   }
 
-  return { sync, setSideViewActive, bind };
+  return { sync, setSideViewActive, setQuantitativeProtection, bind };
 }

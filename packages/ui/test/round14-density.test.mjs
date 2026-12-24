@@ -364,7 +364,7 @@ test('Online DB, Mutant load & MedChem fetch/sync contracts prevent ReferenceErr
   const structFetchIdx = mainJs.indexOf('async function fetchOnlineStructureHandler(');
   assert.ok(structFetchIdx > 0);
   const structFetchBody = mainJs.slice(structFetchIdx, structFetchIdx + 1300);
-  assert.match(structFetchBody, /await selectComplex\(rep\.resolved_id\)/);
+  assert.match(structFetchBody, /await selectComplex\(rep\.resolved_id\b/);
   assert.match(structFetchBody, /activeSceneAppearance/);
   assert.match(structFetchBody, /await updateSceneAppearance\(nextApp\)/);
 

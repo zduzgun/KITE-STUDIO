@@ -8,7 +8,7 @@ import {
   resolveCartoonQualitySpec,
 } from '@kite-studio/scene';
 
-const VDW_RADII = {
+export const VDW_RADII = {
   H: 1.2, C: 1.7, N: 1.55, O: 1.52, F: 1.47,
   P: 1.8, S: 1.8, CL: 1.75, BR: 1.85, I: 1.98,
   ZN: 1.39, MG: 1.73, FE: 1.56, CU: 1.4, CA: 1.97, MN: 1.61, CO: 1.52, NI: 1.63, CD: 1.58,
@@ -2231,6 +2231,80 @@ function makeSphereAt(pos, radius, wSeg = 28, hSeg = 20) {
   return ensureIndexedWithUV(geo);
 }
 
+/**
+ * Collects full atom-to-atom visual bond segments BEFORE element-bucket half-cylinder splitting.
+ * Preserves any explicit Rust-provided bond records (including bond order 1/2/3) when available,
+ * otherwise reuses the existing Studio covalent distance rule without adding new chemistry logic.
+ *
+ * @param {Array<object>} atoms
+ * @param {{ sameResidueOnly?: boolean, explicitBonds?: Array<object> | null }} [options]
+ * @returns {Array<{ idxA: number, idxB: number, p1: THREE.Vector3, p2: THREE.Vector3, len: number, elemA: string, elemB: string, order: number }>}
+ */
+export function collectVisualBondSegments(
+  atoms,
+  { sameResidueOnly = false, explicitBonds = null } = {}
+) {
+  const segments = [];
+  if (!Array.isArray(atoms) || atoms.length < 2) return segments;
+
+  if (Array.isArray(explicitBonds) && explicitBonds.length > 0) {
+    const seen = new Set();
+    for (const b of explicitBonds) {
+      const i = Number(b?.a ?? b?.i ?? b?.from ?? b?.atom1 ?? b?.[0]);
+      const j = Number(b?.b ?? b?.j ?? b?.to ?? b?.atom2 ?? b?.[1]);
+      if (!Number.isInteger(i) || !Number.isInteger(j) || i === j) continue;
+      if (i < 0 || j < 0 || i >= atoms.length || j >= atoms.length) continue;
+      const lo = Math.min(i, j);
+      const hi = Math.max(i, j);
+      const key = `${lo}:${hi}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const a = atoms[lo];
+      const bb = atoms[hi];
+      if (sameResidueOnly && (a.chain !== bb.chain || a.resSeq !== bb.resSeq)) continue;
+      const len = Math.hypot(a.x - bb.x, a.y - bb.y, a.z - bb.z);
+      if (!Number.isFinite(len) || len <= 0.4) continue;
+      const rawOrder = Number(b?.order ?? b?.bond_order ?? b?.[2] ?? 1);
+      const order = rawOrder === 3 ? 3 : rawOrder === 2 ? 2 : 1;
+      segments.push({
+        idxA: lo,
+        idxB: hi,
+        p1: new THREE.Vector3(a.x, a.y, a.z),
+        p2: new THREE.Vector3(bb.x, bb.y, bb.z),
+        len,
+        elemA: a.elem || 'C',
+        elemB: bb.elem || 'C',
+        order,
+      });
+    }
+    if (segments.length > 0) return segments;
+  }
+
+  for (let i = 0; i < atoms.length; i++) {
+    const a = atoms[i];
+    const ra = COV_RADII[a.elem] || 0.76;
+    for (let j = i + 1; j < atoms.length; j++) {
+      const b = atoms[j];
+      if (sameResidueOnly && (a.chain !== b.chain || a.resSeq !== b.resSeq)) continue;
+      const dist = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+      const maxBond = ra + (COV_RADII[b.elem] || 0.76) + 0.44;
+      if (dist > 0.6 && dist <= maxBond) {
+        segments.push({
+          idxA: i,
+          idxB: j,
+          p1: new THREE.Vector3(a.x, a.y, a.z),
+          p2: new THREE.Vector3(b.x, b.y, b.z),
+          len: dist,
+          elemA: a.elem || 'C',
+          elemB: b.elem || 'C',
+          order: 1,
+        });
+      }
+    }
+  }
+  return segments;
+}
+
 export function buildBallAndStickByElement(
   atoms,
   {
@@ -2238,7 +2312,9 @@ export function buildBallAndStickByElement(
     bondRadius = 0.165,
     sameResidueOnly = false,
     fixedAtomRadius = null,
+    includeAtoms = true,
     includeBonds = true,
+    explicitBonds = null,
     sphereSegments = [28, 20],
     colorOverrideMap = null,
   } = {}
@@ -2267,31 +2343,24 @@ export function buildBallAndStickByElement(
   };
 
   const [wSeg, hSeg] = sphereSegments;
-  for (const a of atoms) {
-    const r =
-      fixedAtomRadius !== null && Number.isFinite(fixedAtomRadius)
-        ? fixedAtomRadius
-        : Math.max(0.16, (VDW_RADII[a.elem] || 1.7) * atomScale);
-    pushGeo(bucketForAtom(a), makeSphereAt(a, r, wSeg, hSeg));
+  if (includeAtoms) {
+    for (const a of atoms) {
+      const r =
+        fixedAtomRadius !== null && Number.isFinite(fixedAtomRadius)
+          ? fixedAtomRadius
+          : Math.max(0.16, (VDW_RADII[a.elem] || 1.7) * atomScale);
+      pushGeo(bucketForAtom(a), makeSphereAt(a, r, wSeg, hSeg));
+    }
   }
 
   if (includeBonds) {
-    for (let i = 0; i < atoms.length; i++) {
-      const a = atoms[i];
-      const ra = COV_RADII[a.elem] || 0.76;
-      for (let j = i + 1; j < atoms.length; j++) {
-        const b = atoms[j];
-        if (sameResidueOnly && (a.chain !== b.chain || a.resSeq !== b.resSeq)) continue;
-        const dist = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-        const maxBond = ra + (COV_RADII[b.elem] || 0.76) + 0.44;
-        if (dist > 0.6 && dist <= maxBond) {
-          const pa = new THREE.Vector3(a.x, a.y, a.z);
-          const pb = new THREE.Vector3(b.x, b.y, b.z);
-          const mid = new THREE.Vector3().addVectors(pa, pb).multiplyScalar(0.5);
-          pushGeo(bucketForAtom(a), makeCylinderBetween(pa, mid, bondRadius, 20, true));
-          pushGeo(bucketForAtom(b), makeCylinderBetween(mid, pb, bondRadius, 20, true));
-        }
-      }
+    const bondSegments = collectVisualBondSegments(atoms, { sameResidueOnly, explicitBonds });
+    for (const seg of bondSegments) {
+      const a = atoms[seg.idxA];
+      const b = atoms[seg.idxB];
+      const mid = new THREE.Vector3().addVectors(seg.p1, seg.p2).multiplyScalar(0.5);
+      pushGeo(bucketForAtom(a), makeCylinderBetween(seg.p1, mid, bondRadius, 20, true));
+      pushGeo(bucketForAtom(b), makeCylinderBetween(mid, seg.p2, bondRadius, 20, true));
     }
   }
 
@@ -2303,6 +2372,63 @@ export function buildBallAndStickByElement(
     }
   }
   return merged;
+}
+
+/**
+ * Builds atom-only meshes keyed by element (used when Artistic Visualization renders
+ * ligand atoms and ligand bonds as independently styled visual layers).
+ */
+export function buildLigandAtomsOnlyByElement(
+  atoms,
+  { style = 'ball-and-stick', atomScale = null, sphereSegments = [28, 20] } = {}
+) {
+  const normStyle = String(style || 'ball-and-stick').trim().toLowerCase();
+  if (normStyle === 'spacefill') {
+    return buildBallAndStickByElement(atoms, {
+      atomScale: atomScale ?? 1.0,
+      includeAtoms: true,
+      includeBonds: false,
+      sphereSegments: [32, 24],
+    });
+  }
+  if (normStyle === 'wire') {
+    return buildBallAndStickByElement(atoms, {
+      fixedAtomRadius: 0.066,
+      includeAtoms: true,
+      includeBonds: false,
+      sphereSegments: [16, 10],
+    });
+  }
+  if (normStyle === 'sticks' || normStyle === 'full-sticks') {
+    return buildBallAndStickByElement(atoms, {
+      fixedAtomRadius: normStyle === 'full-sticks' ? 0.175 : 0.21,
+      includeAtoms: true,
+      includeBonds: false,
+      sphereSegments: [24, 16],
+    });
+  }
+  return buildBallAndStickByElement(atoms, {
+    atomScale: atomScale ?? 0.38,
+    includeAtoms: true,
+    includeBonds: false,
+    sphereSegments,
+  });
+}
+
+/**
+ * Builds bond-only meshes keyed by element (used when Artistic Visualization renders
+ * artistic atoms paired with scientific/standard bonds or vice versa).
+ */
+export function buildLigandBondsOnlyByElement(
+  atoms,
+  { bondRadius = 0.155, explicitBonds = null } = {}
+) {
+  return buildBallAndStickByElement(atoms, {
+    bondRadius,
+    includeAtoms: false,
+    includeBonds: true,
+    explicitBonds,
+  });
 }
 
 /**

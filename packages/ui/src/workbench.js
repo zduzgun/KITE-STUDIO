@@ -115,6 +115,14 @@ import {
   createManualLightRigController,
 } from './panels/lightRigPanel.js';
 import {
+  renderStudioModeSwitcherHtml,
+  renderStudioModeCardsHtml,
+  createStudioArtisticPanelController,
+} from './panels/studioArtisticPanel.js';
+import {
+  createStudioFreestylePanelController,
+} from './panels/studioFreestylePanel.js';
+import {
   renderMdMovieCardHtml,
   attachMdMoviePanel,
 } from './panels/mdMoviePanel.js';
@@ -149,28 +157,48 @@ import {
   LIGAND_SURFACE_MODE_OPTIONS,
   MATERIAL_TEXTURE_DEFINITIONS,
   MATERIAL_TEXTURE_LIST,
+  NON_SCIENTIFIC_MATERIAL_IDS,
   RESIDUE_LABEL_FORMATS,
   SCENE_COMPONENT_IDS,
   SCENE_COMPONENT_META,
+  SCIENTIFIC_BACKGROUND_IDS,
+  SCIENTIFIC_BACKGROUND_LABELS,
+  SCIENTIFIC_LIGHTING_IDS,
+  SCIENTIFIC_LIGHTING_LABELS,
+  SCIENTIFIC_MATERIAL_LABELS,
+  SCIENTIFIC_PUBLICATION_PRESETS,
   STUDIO_BACKGROUND_OPTIONS,
   STUDIO_LIGHTING_OPTIONS,
   SURFACE_MODE_OPTIONS,
   SURFACE_QUALITY_OPTIONS,
+  applyArtisticStyleToAppearance,
+  applyClassicSubPresetInArtistic,
+  applyManualComponentOverrideInArtistic,
   applyMaterialSubPresetToComponent,
   createDefaultLightRig,
   createDefaultResidueOverrides,
   createDefaultSceneAppearance,
   createDefaultViewOptics,
+  enterFreestyleModeInAppearance,
   extractRepresentationsFromAppearance,
   getMaterialSubPresets,
+  isPresetScientificallyNeutral,
   mergeRepresentationsIntoAppearance,
+  normalizeArtisticProfile,
   normalizeResidueKey,
   normalizeResidueLabelConfig,
   normalizeResidueOverrides,
   normalizeSceneAppearance,
   normalizeViewOptics,
+  patchFreestyleDraftInAppearance,
+  recallLegacyCinematicInArtistic,
+  resetArtisticModeInAppearance,
+  resetScientificModeInAppearance,
   resolveCartoonQualitySpec,
+  resolveEffectiveStudioAppearance,
   resolveMaterialSubPreset,
+  switchArtisticSubModeInAppearance,
+  switchStudioModeInAppearance,
 } from '@kite-studio/scene';
 
 function readStoredWelcomeSceneId() {
@@ -668,6 +696,16 @@ export function createWorkbenchUI({
   onLevelStudioCamera,
   onStudioFullView,
   onStudioPocketView,
+  onStudioRevealPocket,
+  onStudioRestorePreReveal,
+  onFreestyleLoadCustomHdri,
+  onFreestyleToggleClickToFocus,
+  onFreestyleSetCameraRoll,
+  onFreestyleExportPng,
+  onFreestyleExportAuxPasses,
+  onFreestyleCaptureCameraSnapshot,
+  onFreestyleApplyCameraSnapshot,
+  onFreestyleCaptureCanvasDataUrl,
   onGetStudioPngCapabilities,
   onRenderHighResStudioPng,
   onCancelHighResStudioPng,
@@ -681,6 +719,10 @@ export function createWorkbenchUI({
   onSaveBlenderPng,
   onOpenBlenderResultWindow,
   onSceneAppearanceChange,
+  onStudioModeChange,
+  onStudioExposeLigandCavity,
+  onArtisticStyleChange,
+  onArtisticWindPhase,
   onViewOpticsChange,
   onAutoPocketSlab,
   onToggleSideView,
@@ -2167,6 +2209,8 @@ export function createWorkbenchUI({
 
           <!-- TAB 3: STUDIO RENDER (WebGPU Path Tracer + OIDN) -->
           <div class="kite-tab-panel" data-panel="studio" id="panel-studio">
+            ${renderStudioModeSwitcherHtml({ escapeHtml, initialMode: sceneAppearanceState.studioMode })}
+            ${renderStudioModeCardsHtml({ escapeHtml, initialAppearance: sceneAppearanceState })}
             <section class="kite-card highlight">
               <div class="kite-card-header">
                 <span class="kite-card-title">Active Scene &amp; Camera Sync</span>
@@ -2179,16 +2223,27 @@ export function createWorkbenchUI({
               <div class="kite-action-row" style="margin-top:4px;">
                 <button id="btn-studio-full-view" class="kite-btn sm" type="button" title="Frame entire protein cleanly with margin">Full View</button>
                 <button id="btn-studio-pocket-view" class="kite-btn sm" type="button" title="Focus Studio camera onto ligand binding pocket">Pocket View</button>
+                <button id="btn-studio-reveal-pocket" class="kite-btn soft sm" type="button" title="Automatically find an unobstructed open-pocket view of the ligand (AR-03)">Reveal Pocket</button>
+                <button id="btn-studio-restore-cam" class="kite-btn sm" type="button" style="display:none" title="Restore camera angle from before Reveal Pocket">Restore View</button>
+              </div>
+              <div id="studio-reveal-notice" class="kite-art-notice warn" style="display:none;margin-top:6px;">
+                <span id="studio-reveal-notice-text" style="flex:1;min-width:0;"></span>
+                <button id="btn-studio-reveal-expose-ligand" class="kite-chip xs active" type="button">Expose ligand (carve cavity)</button>
+                <button id="btn-studio-reveal-dismiss" class="kite-chip xs" type="button" title="Dismiss notice">×</button>
               </div>
               <div class="kite-prep-grid" style="margin-top:6px;">
                 <div class="kite-field">
                   <label for="studio-bg-select">Background</label>
-                  <select id="studio-bg-select" class="kite-select-sm">
-                    ${STUDIO_BACKGROUND_OPTIONS.map(
-                      (b) =>
-                        `<option value="${escapeHtml(b.id)}" ${b.id === sceneAppearanceState.background ? 'selected' : ''}>${escapeHtml(b.label)}</option>`
-                    ).join('')}
-                  </select>
+                  <div style="display:flex;gap:4px;align-items:center;">
+                    <select id="studio-bg-select" class="kite-select-sm" style="flex:1;">
+                      ${STUDIO_BACKGROUND_OPTIONS.map(
+                        (b) =>
+                          `<option value="${escapeHtml(b.id)}" ${b.id === sceneAppearanceState.background ? 'selected' : ''}>${escapeHtml(b.label)}</option>`
+                      ).join('')}
+                      <option value="custom" ${sceneAppearanceState.background === 'custom' ? 'selected' : ''}>Custom Artistic Color</option>
+                    </select>
+                    <input id="studio-bg-custom-color" class="kite-color-swatch" type="color" value="${escapeHtml(sceneAppearanceState.backgroundHex || '#0b1a36')}" title="Custom Background Color" style="display:none;flex-shrink:0;" />
+                  </div>
                 </div>
                 <div class="kite-field">
                   <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
@@ -2254,8 +2309,8 @@ export function createWorkbenchUI({
                 <button id="btn-browse-blender-bin" class="kite-btn sm" type="button">Browse…</button>
                 <button id="btn-detect-blender" class="kite-btn sm" type="button">Detect</button>
               </div>
-              <div class="kite-cap-info" style="margin-top:6px;">
-                Assign native Cycles/EEVEE shaders (Porcelain, Random-Walk SSS, Ghost/Glass, AO), Studio lights &amp; DPI print framing in KITE&#8217;s external Blender render window.
+              <div class="kite-cap-info" id="blender-card-desc" style="margin-top:6px;">
+                Export neutral publication geometry, ambient occlusion, shadows &amp; DPI print framing to KITE&#8217;s external Blender Cycles/EEVEE render window.
               </div>
               <div class="kite-action-row" style="margin-top:8px;">
                 <button id="btn-open-blender-studio" class="kite-btn primary sm" type="button" title="Stage scene geometry &amp; camera and open KITE Render with Blender window">Render with Blender&#8230; &#8599;</button>
@@ -2274,9 +2329,13 @@ export function createWorkbenchUI({
 
             <section class="kite-card" id="component-materials-card">
               <div class="kite-card-header">
-                <span class="kite-card-title">Component Materials &amp; Textures</span>
-                <span class="kite-badge accent" id="comp-mat-badge">${SCENE_COMPONENT_IDS.length} layers</span>
+                <span class="kite-card-title" id="comp-mat-card-title">Representation &amp; Coloring</span>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <span class="kite-badge accent" id="comp-mat-badge">${SCENE_COMPONENT_IDS.length} layers</span>
+                  <button id="btn-comp-mat-lab-toggle" class="kite-chip xs" type="button" style="display:none" aria-expanded="false">Expand Lab</button>
+                </div>
               </div>
+              <div id="comp-mat-card-body">
               <div class="kite-comp-list" id="comp-mat-list">
                 ${SCENE_COMPONENT_IDS.map((cid) => {
                   const meta = SCENE_COMPONENT_META[cid];
@@ -2326,7 +2385,7 @@ export function createWorkbenchUI({
                     <label for="comp-tune-roughness">Roughness (<span id="comp-tune-roughness-val">0.34</span>)</label>
                     <input id="comp-tune-roughness" class="kite-range" type="range" min="0" max="1" step="0.02" value="0.34" />
                   </div>
-                  <div class="kite-field">
+                  <div class="kite-field" id="comp-tune-metalness-field">
                     <label for="comp-tune-metalness">Metalness (<span id="comp-tune-metalness-val">0.04</span>)</label>
                     <input id="comp-tune-metalness" class="kite-range" type="range" min="0" max="1" step="0.02" value="0.04" />
                   </div>
@@ -2334,7 +2393,7 @@ export function createWorkbenchUI({
                     <label for="comp-tune-opacity">Opacity (<span id="comp-tune-opacity-val">1.00</span>)</label>
                     <input id="comp-tune-opacity" class="kite-range" type="range" min="0.05" max="1" step="0.05" value="1.00" />
                   </div>
-                  <div class="kite-field">
+                  <div class="kite-field" id="comp-tune-scale-field">
                     <label for="comp-tune-scale">Tex Scale (<span id="comp-tune-scale-val">1.5</span>)</label>
                     <input id="comp-tune-scale" class="kite-range" type="range" min="0.25" max="8" step="0.25" value="1.5" />
                   </div>
@@ -2465,18 +2524,25 @@ export function createWorkbenchUI({
                   </div>
                 </div>
               </div>
+              </div>
             </section>
 
-            <section class="kite-card">
+            <section class="kite-card" id="studio-style-presets-card">
               <div class="kite-card-header">
-                <span class="kite-card-title">Style Presets</span>
+                <span class="kite-card-title" id="studio-presets-card-title">Scientific Figure Presets</span>
                 <span class="kite-badge accent" id="preset-badge">${escapeHtml(initialPreset)}</span>
               </div>
               <div class="kite-preset-list" id="inspector-presets">
                 ${presets
                   .map(
                     (p) =>
-                      `<button class="kite-preset-item ${p.id === initialPreset ? 'active' : ''}" data-preset="${escapeHtml(p.id)}">${escapeHtml(p.label)}</button>`
+                      `<button class="kite-preset-item ${p.id === initialPreset ? 'active' : ''}" data-preset="${escapeHtml(p.id)}" data-preset-orig-label="${escapeHtml(p.label)}">${escapeHtml(p.id === 'active-scene' ? 'Active Scene' : p.label)}</button>`
+                  )
+                  .join('')}
+                ${SCIENTIFIC_PUBLICATION_PRESETS.filter((p) => p.id !== 'active-scene')
+                  .map(
+                    (p) =>
+                      `<button class="kite-preset-item ${p.id === initialPreset ? 'active' : ''}" data-preset="${escapeHtml(p.id)}" data-preset-orig-label="${escapeHtml(p.label)}" title="${escapeHtml(p.summary)}">${escapeHtml(p.label)}</button>`
                   )
                   .join('')}
               </div>
@@ -2488,6 +2554,12 @@ export function createWorkbenchUI({
               </div>
             </section>
 
+            <details class="kite-studio-diag-drawer" id="studio-diagnostics-drawer">
+              <summary class="kite-studio-diag-summary">
+                <span>Diagnostics (Developer)</span>
+                <span class="kite-badge">Pose · IPC · GPU</span>
+              </summary>
+              <div class="kite-studio-diag-body">
             <section class="kite-card">
               <div class="kite-card-header">
                 <span class="kite-card-title">Live Rust Pose Stream (30 Hz)</span>
@@ -2535,6 +2607,16 @@ export function createWorkbenchUI({
               <div class="kite-feature-row" id="webgpu-features-row">
                 <span class="kite-badge">Detecting GPU...</span>
               </div>
+              <div class="kite-field" style="margin:6px 0 8px 0;">
+                <label for="diag-studio-backend-pref" style="font-size:11px;color:#475569;">Studio Engine Preference</label>
+                <div style="display:flex;gap:6px;align-items:center;margin-top:3px;">
+                  <select id="diag-studio-backend-pref" class="kite-select-sm" style="flex:1;min-width:0;">
+                    <option value="auto">Auto (WebGPU Path Tracer -&gt; Three.js WebGL2 Studio)</option>
+                    <option value="webgl2">Universal Three.js WebGL2 Studio (60 FPS · All GPUs)</option>
+                  </select>
+                  <button id="btn-apply-studio-backend" class="kite-btn soft xs" type="button" title="Reload Studio with selected render backend">Apply</button>
+                </div>
+              </div>
               <div class="kite-kv-grid">
                 <span class="kite-kv-k">adapter</span>
                 <span class="kite-kv-v" id="diag-adapter">—</span>
@@ -2560,6 +2642,8 @@ export function createWorkbenchUI({
                 <span class="kite-kv-v" id="diag-devlost">0</span>
               </div>
             </section>
+              </div>
+            </details>
           </div>
 
           <!-- TAB 4: MD ANALYSIS (Phase 3 - Rust Trajectory Streaming & Analytics) -->
@@ -2932,6 +3016,14 @@ export function createWorkbenchUI({
           <!-- WebGPU Studio Render Viewport (Tab 3 Studio Render) -->
           <div class="kite-viewport-pane" id="pane-studio">
             <canvas id="viewport"></canvas>
+            <div id="studio-ab-overlay" class="kite-studio-ab-overlay" style="display:none">
+              <img id="studio-ab-img-a" class="kite-studio-ab-img" alt="Compare snapshot A" />
+              <img id="studio-ab-img-b" class="kite-studio-ab-img" alt="Compare snapshot B" />
+              <div id="studio-ab-divider" class="kite-studio-ab-divider"></div>
+              <span id="studio-ab-label-a" class="kite-studio-ab-tag left">A</span>
+              <span id="studio-ab-label-b" class="kite-studio-ab-tag right">B</span>
+            </div>
+            <svg id="studio-guides-overlay" class="kite-studio-guides-overlay" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" style="display:none"></svg>
             <div id="studio-label-layer" class="kite-studio-label-layer"></div>
             <div class="kite-viewport-top-actions">
               <button type="button" class="kite-sideview-pill-btn" id="btn-studio-sideview" aria-pressed="false" title="Toggle Chimera-style interactive Side View Slab &amp; Depth Fog HUD">Side View</button>
@@ -3333,12 +3425,47 @@ export function createWorkbenchUI({
   const btnLevelStudioCamera = mount.querySelector('#btn-level-studio-camera');
   const btnStudioFullView = mount.querySelector('#btn-studio-full-view');
   const btnStudioPocketView = mount.querySelector('#btn-studio-pocket-view');
+  const btnStudioRevealPocket = mount.querySelector('#btn-studio-reveal-pocket');
+  const btnStudioRestoreCam = mount.querySelector('#btn-studio-restore-cam');
+  const studioRevealNotice = mount.querySelector('#studio-reveal-notice');
+  const studioRevealNoticeText = mount.querySelector('#studio-reveal-notice-text');
+  const btnStudioRevealExposeLigand = mount.querySelector('#btn-studio-reveal-expose-ligand');
+  const btnStudioRevealDismiss = mount.querySelector('#btn-studio-reveal-dismiss');
+  const studioBgCustomColor = mount.querySelector('#studio-bg-custom-color');
+  const studioGuidesOverlay = mount.querySelector('#studio-guides-overlay');
+  const studioAbOverlay = mount.querySelector('#studio-ab-overlay');
+  const studioAbImgA = mount.querySelector('#studio-ab-img-a');
+  const studioAbImgB = mount.querySelector('#studio-ab-img-b');
+  const studioAbDivider = mount.querySelector('#studio-ab-divider');
   const studioBrowserHandoffBox = mount.querySelector('#studio-browser-handoff-box');
   const btnOpenBrowserStudio = mount.querySelector('#btn-open-browser-studio');
   const studioBrowserUrlRow = mount.querySelector('#studio-browser-url-row');
   const studioBrowserUrlInput = mount.querySelector('#studio-browser-url-input');
   const btnCopyBrowserUrl = mount.querySelector('#btn-copy-browser-url');
   const studioBrowserStatus = mount.querySelector('#studio-browser-status');
+  const diagStudioBackendPref = mount.querySelector('#diag-studio-backend-pref');
+  const btnApplyStudioBackend = mount.querySelector('#btn-apply-studio-backend');
+  if (diagStudioBackendPref) {
+    try {
+      const savedPref = globalThis.localStorage?.getItem?.('kite.studioBackendPref') || 'auto';
+      diagStudioBackendPref.value = savedPref === 'webgl2' ? 'webgl2' : 'auto';
+    } catch {
+      diagStudioBackendPref.value = 'auto';
+    }
+  }
+  btnApplyStudioBackend?.addEventListener('click', () => {
+    const nextPref = diagStudioBackendPref?.value === 'webgl2' ? 'webgl2' : 'auto';
+    try {
+      globalThis.localStorage?.setItem?.('kite.studioBackendPref', nextPref);
+    } catch {
+      // ignore storage restrictions
+    }
+    try {
+      globalThis.location?.reload?.();
+    } catch {
+      // ignore in headless test environments
+    }
+  });
   const blenderStatusBadge = mount.querySelector('#blender-status-badge');
   const blenderPathInfo = mount.querySelector('#blender-path-info');
   const blenderBinInput = mount.querySelector('#blender-bin-path');
@@ -3373,12 +3500,200 @@ export function createWorkbenchUI({
   const studioIncludeLabels = mount.querySelector('#studio-include-labels');
   const manualLightRigCtrl = createManualLightRigController({
     mount,
-    getAppearance: () => sceneAppearanceState,
+    getAppearance: () => resolveEffectiveStudioAppearance(sceneAppearanceState, { forEngine: false }),
     onUpdateLightRig: (nextRig) => {
-      sceneAppearanceState.lightRig = nextRig;
+      if (sceneAppearanceState.studioMode === 'artistic') {
+        sceneAppearanceState.artisticProfile = normalizeArtisticProfile({
+          ...sceneAppearanceState.artisticProfile,
+          lightRig: nextRig,
+        });
+      } else {
+        sceneAppearanceState.lightRig = nextRig;
+      }
       emitSceneAppearanceChange();
     },
   });
+  const studioArtisticCtrl = createStudioArtisticPanelController({
+    mount,
+    getAppearance: () => sceneAppearanceState,
+    onSwitchMode: (targetMode) => {
+      if (typeof onStudioModeChange === 'function') {
+        onStudioModeChange(targetMode);
+      } else {
+        sceneAppearanceState = switchStudioModeInAppearance(sceneAppearanceState, targetMode);
+        emitSceneAppearanceChange();
+      }
+    },
+    onSelectStyle: (styleId, opts) => {
+      if (typeof onArtisticStyleChange === 'function') {
+        onArtisticStyleChange(styleId, opts);
+      } else {
+        sceneAppearanceState = applyArtisticStyleToAppearance(sceneAppearanceState, styleId, opts);
+        emitSceneAppearanceChange();
+      }
+    },
+    onPatchArtisticProfile: (nextProfile) => {
+      const normalizedProfile = normalizeArtisticProfile(nextProfile);
+      sceneAppearanceState = normalizeSceneAppearance({
+        ...sceneAppearanceState,
+        studioMode: 'artistic',
+        surfaceCarve: normalizedProfile.carveLigandCavity ? sceneAppearanceState.surfaceCarve : 'none',
+        artisticProfile: normalizedProfile,
+      });
+      emitSceneAppearanceChange();
+    },
+    onResetScientific: () => {
+      sceneAppearanceState = resetScientificModeInAppearance(sceneAppearanceState);
+      emitSceneAppearanceChange();
+    },
+    onResetArtistic: () => {
+      sceneAppearanceState = resetArtisticModeInAppearance(sceneAppearanceState);
+      emitSceneAppearanceChange();
+    },
+    onShowHiddenLigand: () => {
+      const nextArt = normalizeArtisticProfile(sceneAppearanceState.artisticProfile);
+      nextArt.componentVisibility = { ...nextArt.componentVisibility, ligand: true };
+      nextArt.userTouchedVisibility = true;
+      sceneAppearanceState = normalizeSceneAppearance({
+        ...sceneAppearanceState,
+        studioMode: 'artistic',
+        artisticProfile: nextArt,
+      });
+      emitSceneAppearanceChange();
+    },
+    onRecallLegacyCinematic: () => {
+      sceneAppearanceState = recallLegacyCinematicInArtistic(sceneAppearanceState);
+      emitSceneAppearanceChange();
+    },
+    onSelectClassicPreset: (presetId) => {
+      sceneAppearanceState = recallLegacyCinematicInArtistic(sceneAppearanceState, presetId);
+      emitSceneAppearanceChange();
+    },
+    onApplyClassicSubPreset: (componentId, materialId, subPresetId) => {
+      sceneAppearanceState = applyClassicSubPresetInArtistic(sceneAppearanceState, componentId, materialId, subPresetId);
+      emitSceneAppearanceChange();
+    },
+    onEditInFreestyle: () => {
+      sceneAppearanceState = enterFreestyleModeInAppearance(sceneAppearanceState, { entryMode: 'current-look' });
+      emitSceneAppearanceChange();
+    },
+    onStepWindPhase: (phaseSec) => {
+      onArtisticWindPhase?.(phaseSec);
+    },
+  });
+  studioArtisticCtrl.bind();
+
+  function renderStudioGuidesOverlay(guideId) {
+    if (!studioGuidesOverlay) return;
+    if (!guideId || guideId === 'none') {
+      studioGuidesOverlay.style.display = 'none';
+      studioGuidesOverlay.innerHTML = '';
+      return;
+    }
+    const stroke = 'rgba(255,255,255,0.48)';
+    let lines = '';
+    if (guideId === 'thirds') {
+      lines =
+        `<line x1="33.33" y1="0" x2="33.33" y2="100" stroke="${stroke}" stroke-width="0.25"/>` +
+        `<line x1="66.67" y1="0" x2="66.67" y2="100" stroke="${stroke}" stroke-width="0.25"/>` +
+        `<line x1="0" y1="33.33" x2="100" y2="33.33" stroke="${stroke}" stroke-width="0.25"/>` +
+        `<line x1="0" y1="66.67" x2="100" y2="66.67" stroke="${stroke}" stroke-width="0.25"/>`;
+    } else if (guideId === 'golden') {
+      lines =
+        `<line x1="38.2" y1="0" x2="38.2" y2="100" stroke="${stroke}" stroke-width="0.25"/>` +
+        `<line x1="61.8" y1="0" x2="61.8" y2="100" stroke="${stroke}" stroke-width="0.25"/>` +
+        `<line x1="0" y1="38.2" x2="100" y2="38.2" stroke="${stroke}" stroke-width="0.25"/>` +
+        `<line x1="0" y1="61.8" x2="100" y2="61.8" stroke="${stroke}" stroke-width="0.25"/>`;
+    } else if (guideId === 'center-cross') {
+      lines =
+        `<line x1="50" y1="0" x2="50" y2="100" stroke="${stroke}" stroke-width="0.22" stroke-dasharray="1.5 1.5"/>` +
+        `<line x1="0" y1="50" x2="100" y2="50" stroke="${stroke}" stroke-width="0.22" stroke-dasharray="1.5 1.5"/>` +
+        `<circle cx="50" cy="50" r="3" fill="none" stroke="${stroke}" stroke-width="0.25"/>`;
+    } else if (guideId === 'safe-frame') {
+      lines = `<rect x="6" y="6" width="88" height="88" fill="none" stroke="${stroke}" stroke-width="0.3" stroke-dasharray="2 1.5"/>`;
+    }
+    studioGuidesOverlay.innerHTML = lines;
+    studioGuidesOverlay.style.display = 'block';
+  }
+
+  function renderStudioAbCompareOverlay({ mode = 'off', snapA = null, snapB = null, splitPos = 0.5 } = {}) {
+    if (!studioAbOverlay || !studioAbImgA || !studioAbImgB || !studioAbDivider) return;
+    if (mode === 'off' || (!snapA && !snapB)) {
+      studioAbOverlay.style.display = 'none';
+      return;
+    }
+    const pct = Math.max(5, Math.min(95, Math.round(Number(splitPos || 0.5) * 100)));
+    studioAbOverlay.style.display = 'block';
+    if (mode === 'a') {
+      studioAbImgA.src = snapA || '';
+      studioAbImgA.style.display = snapA ? 'block' : 'none';
+      studioAbImgA.style.clipPath = 'none';
+      studioAbImgB.style.display = 'none';
+      studioAbDivider.style.display = 'none';
+    } else if (mode === 'b') {
+      studioAbImgA.style.display = 'none';
+      studioAbImgB.src = snapB || '';
+      studioAbImgB.style.display = snapB ? 'block' : 'none';
+      studioAbImgB.style.clipPath = 'none';
+      studioAbDivider.style.display = 'none';
+    } else {
+      studioAbImgA.src = snapA || '';
+      studioAbImgA.style.display = snapA ? 'block' : 'none';
+      studioAbImgA.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+      studioAbImgB.src = snapB || '';
+      studioAbImgB.style.display = snapB ? 'block' : 'none';
+      studioAbImgB.style.clipPath = `inset(0 0 0 ${pct}%)`;
+      studioAbDivider.style.display = 'block';
+      studioAbDivider.style.left = `${pct}%`;
+    }
+  }
+
+  let lastStudioEngineState = null;
+  const studioFreestyleCtrl = createStudioFreestylePanelController({
+    mount,
+    getAppearance: () => sceneAppearanceState,
+    getChainIds: () => {
+      const chains = [...new Set([...sequenceResidueMap.values()].map((r) => r?.chain).filter(Boolean))];
+      return chains.length ? chains : ['A'];
+    },
+    getSelectedResidues: () => [...selectedResiduesList],
+    getEngineState: () => lastStudioEngineState,
+    captureCanvasDataUrl: () => onFreestyleCaptureCanvasDataUrl?.() || null,
+    captureCameraSnapshot: () => onFreestyleCaptureCameraSnapshot?.() || null,
+    onApplyCameraSnapshot: (snap) => onFreestyleApplyCameraSnapshot?.(snap),
+    onSwitchSubMode: (subMode) => {
+      sceneAppearanceState = switchArtisticSubModeInAppearance(sceneAppearanceState, subMode, {
+        entryMode: sceneAppearanceState?.artisticProfile?.freestyle ? 'resume' : 'current-look',
+      });
+      emitSceneAppearanceChange();
+    },
+    onEnterFreestyle: (entryMode) => {
+      sceneAppearanceState = enterFreestyleModeInAppearance(sceneAppearanceState, { entryMode });
+      emitSceneAppearanceChange();
+    },
+    onCommitDraft: (nextDraft, { markDirty = true } = {}) => {
+      sceneAppearanceState = patchFreestyleDraftInAppearance(sceneAppearanceState, nextDraft, { markDirty });
+      emitSceneAppearanceChange();
+    },
+    onLoadCustomHdri: (dataUrl, filename) => onFreestyleLoadCustomHdri?.(dataUrl, filename),
+    onToggleClickToFocus: (armed, onPicked) => onFreestyleToggleClickToFocus?.(armed, onPicked),
+    onSetCameraRoll: (deg) => onFreestyleSetCameraRoll?.(deg),
+    onSetCameraGuides: (guideId) => renderStudioGuidesOverlay(guideId),
+    onSetAbCompareOverlay: (cfg) => renderStudioAbCompareOverlay(cfg),
+    onFullView: () => onStudioFullView?.(),
+    onPocketView: () => onStudioPocketView?.(),
+    onRevealPocket: () => onStudioRevealPocket?.(),
+    onRestoreView: () => onStudioRestorePreReveal?.(),
+    onLevelCamera: () => onLevelStudioCamera?.(),
+    onExportPng: (opts) => onFreestyleExportPng?.(opts),
+    onExportAuxPasses: (opts) => onFreestyleExportAuxPasses?.(opts),
+    onStepWindPhase: (phaseSec) => onArtisticWindPhase?.(phaseSec),
+    onToggleWideInspector: (isWide) => {
+      const targetW = isWide ? Math.max(currentInspectorWidth, 560) : INSPECTOR_DEFAULT_WIDTH;
+      applyInspectorWidth(targetW, { persist: false, notify: true });
+    },
+  });
+  studioFreestyleCtrl.bind();
   const surfaceModeSelect = mount.querySelector('#surface-mode-select');
   const surfaceQualitySelect = mount.querySelector('#surface-quality-select');
   const surfaceProbeInput = mount.querySelector('#surface-probe-input');
@@ -3394,7 +3709,18 @@ export function createWorkbenchUI({
   const ligandSurfaceOpacity = mount.querySelector('#ligand-surface-opacity');
   const ligandSurfaceOpacityVal = mount.querySelector('#ligand-surface-opacity-val');
   const studioPresetApplyVis = mount.querySelector('#studio-preset-apply-vis');
+  const compMatCardTitle = mount.querySelector('#comp-mat-card-title');
+  const btnCompMatLabToggle = mount.querySelector('#btn-comp-mat-lab-toggle');
+  const compMatCardBody = mount.querySelector('#comp-mat-card-body');
+  const blenderCardDesc = mount.querySelector('#blender-card-desc');
+  const studioPresetsCardTitle = mount.querySelector('#studio-presets-card-title');
+  let compMatLabExpandedInArtistic = false;
+  btnCompMatLabToggle?.addEventListener('click', () => {
+    compMatLabExpandedInArtistic = !compMatLabExpandedInArtistic;
+    syncAppearanceControls();
+  });
   const compTuneTitle = mount.querySelector('#comp-tune-title');
+  const compTuneSubpresetsBox = mount.querySelector('#comp-tune-subpresets');
   const compTuneSubpresetTitle = mount.querySelector('#comp-tune-subpreset-title');
   const compTuneApplyColor = mount.querySelector('#comp-tune-apply-color');
   const compTuneSubpresetSelect = mount.querySelector('#comp-tune-subpreset-select');
@@ -3402,10 +3728,12 @@ export function createWorkbenchUI({
   const compTuneColormode = mount.querySelector('#comp-tune-colormode');
   const compTuneRoughness = mount.querySelector('#comp-tune-roughness');
   const compTuneRoughnessVal = mount.querySelector('#comp-tune-roughness-val');
+  const compTuneMetalnessField = mount.querySelector('#comp-tune-metalness-field');
   const compTuneMetalness = mount.querySelector('#comp-tune-metalness');
   const compTuneMetalnessVal = mount.querySelector('#comp-tune-metalness-val');
   const compTuneOpacity = mount.querySelector('#comp-tune-opacity');
   const compTuneOpacityVal = mount.querySelector('#comp-tune-opacity-val');
+  const compTuneScaleField = mount.querySelector('#comp-tune-scale-field');
   const compTuneScale = mount.querySelector('#comp-tune-scale');
   const compTuneScaleVal = mount.querySelector('#comp-tune-scale-val');
   const compTuneIorField = mount.querySelector('#comp-tune-ior-field');
@@ -7471,20 +7799,41 @@ export function createWorkbenchUI({
       sceneAppearanceState.ligandSurfaceColorMode = 'uniform';
       sceneAppearanceState.components.ligand.colorMode = 'uniform';
     }
+    if (sceneAppearanceState.studioMode === 'artistic') {
+      sceneAppearanceState = applyManualComponentOverrideInArtistic(
+        sceneAppearanceState,
+        cid,
+        { ...sceneAppearanceState.components[cid] }
+      );
+    }
     emitSceneAppearanceChange();
   }
 
   function syncTunePanel() {
     const cid = SCENE_COMPONENT_IDS.includes(activeTuneComponent) ? activeTuneComponent : 'surface';
     const meta = SCENE_COMPONENT_META[cid];
-    const comp = sceneAppearanceState.components[cid];
+    const effStudio = resolveEffectiveStudioAppearance(sceneAppearanceState, { forEngine: false });
+    const isArtisticMode = effStudio.effectiveStudioMode === 'artistic';
+    const comp = isArtisticMode ? sceneAppearanceState.components[cid] : effStudio.components[cid];
     const matDef = MATERIAL_TEXTURE_DEFINITIONS[comp.material] || MATERIAL_TEXTURE_DEFINITIONS['satin-studio'];
     const displayLabel =
       cid === 'ligand' && isRedockingActiveState() ? 'Redocked Ligand' : meta.label;
-    compTuneTitle.textContent = `${displayLabel} · ${matDef.label}`;
+    const matDisplayLabel = !isArtisticMode && SCIENTIFIC_MATERIAL_LABELS[comp.material]
+      ? SCIENTIFIC_MATERIAL_LABELS[comp.material]
+      : matDef.label;
+    compTuneTitle.textContent = `${displayLabel} · ${matDisplayLabel}`;
     mount.querySelectorAll('[data-comp-tune]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.compTune === cid);
     });
+    if (compTuneSubpresetsBox) {
+      compTuneSubpresetsBox.style.display = isArtisticMode ? '' : 'none';
+    }
+    if (compTuneMetalnessField) {
+      compTuneMetalnessField.style.display = isArtisticMode ? '' : 'none';
+    }
+    if (compTuneScaleField) {
+      compTuneScaleField.style.display = isArtisticMode ? '' : 'none';
+    }
     const subList = getMaterialSubPresets(comp.material);
     const activeSub = resolveMaterialSubPreset(
       comp.material,
@@ -7551,9 +7900,10 @@ export function createWorkbenchUI({
     compTuneScale.value = comp.textureScale.toFixed(2);
     compTuneScaleVal.textContent = comp.textureScale.toFixed(1);
     const showIor =
-      comp.material === 'frosted-glass' ||
-      comp.material === 'organic-sss' ||
-      comp.material === 'iridescent-pearl';
+      isArtisticMode &&
+      (comp.material === 'frosted-glass' ||
+        comp.material === 'organic-sss' ||
+        comp.material === 'iridescent-pearl');
     if (compTuneIorField) {
       compTuneIorField.style.display = showIor ? 'flex' : 'none';
     }
@@ -7584,7 +7934,7 @@ export function createWorkbenchUI({
         compTuneIorVal.textContent = `${curIor.toFixed(2)} · ${tag}`;
       }
     }
-    const isGlassMat = comp.material === 'frosted-glass';
+    const isGlassMat = isArtisticMode && comp.material === 'frosted-glass';
     if (compTuneGlassOptics) {
       compTuneGlassOptics.style.display = isGlassMat ? 'block' : 'none';
     }
@@ -7698,19 +8048,65 @@ export function createWorkbenchUI({
     if (analyzeCrystalMaterial) analyzeCrystalMaterial.value = crystComp.material;
     if (analyzeCrystalColormode) analyzeCrystalColormode.value = crystComp.colorMode;
     if (analyzeCrystalColor) analyzeCrystalColor.value = crystComp.color;
-    studioBgSelect.value = sceneAppearanceState.background;
-    studioLightingSelect.value = sceneAppearanceState.lighting;
-    const aoNum = Number(sceneAppearanceState.ambientOcclusion ?? 0.62);
+    const effStudio = resolveEffectiveStudioAppearance(sceneAppearanceState, { forEngine: false });
+    const isArtisticMode = effStudio.effectiveStudioMode === 'artistic';
+    const isFreestyleMode = Boolean(effStudio.freestyleActive);
+    if (studioBgSelect) {
+      for (const opt of studioBgSelect.options || []) {
+        if (opt.value === 'custom') {
+          opt.disabled = !isArtisticMode;
+          opt.hidden = !isArtisticMode;
+          opt.textContent = `Custom (${String(effStudio.backgroundHex || '#0b1a36').toUpperCase()})`;
+          continue;
+        }
+        const bgDef = STUDIO_BACKGROUND_OPTIONS.find((b) => b.id === opt.value);
+        const sciOk = SCIENTIFIC_BACKGROUND_IDS.includes(opt.value);
+        opt.disabled = !isArtisticMode && !sciOk;
+        opt.hidden = !isArtisticMode && !sciOk;
+        if (bgDef) {
+          opt.textContent = !isArtisticMode && SCIENTIFIC_BACKGROUND_LABELS[opt.value]
+            ? SCIENTIFIC_BACKGROUND_LABELS[opt.value]
+            : bgDef.label;
+        }
+      }
+      const bgVal = effStudio.background;
+      if (bgVal === 'custom' && isArtisticMode) {
+        studioBgSelect.value = 'custom';
+      } else if (STUDIO_BACKGROUND_OPTIONS.some((b) => b.id === bgVal)) {
+        studioBgSelect.value = bgVal;
+      }
+    }
+    if (studioBgCustomColor) {
+      studioBgCustomColor.style.display = isArtisticMode && effStudio.background === 'custom' ? '' : 'none';
+      if (/^#[0-9a-fA-F]{6}$/.test(String(effStudio.backgroundHex || ''))) {
+        studioBgCustomColor.value = effStudio.backgroundHex;
+      }
+    }
+    if (studioLightingSelect) {
+      for (const opt of studioLightingSelect.options || []) {
+        const lDef = STUDIO_LIGHTING_OPTIONS.find((l) => l.id === opt.value);
+        const sciOk = SCIENTIFIC_LIGHTING_IDS.includes(opt.value);
+        opt.disabled = !isArtisticMode && !sciOk;
+        opt.hidden = !isArtisticMode && !sciOk;
+        if (lDef) {
+          opt.textContent = !isArtisticMode && SCIENTIFIC_LIGHTING_LABELS[opt.value]
+            ? SCIENTIFIC_LIGHTING_LABELS[opt.value]
+            : lDef.label;
+        }
+      }
+      studioLightingSelect.value = effStudio.lighting;
+    }
+    const aoNum = Number(effStudio.ambientOcclusion ?? 0.62);
     if (studioAoSlider) studioAoSlider.value = aoNum.toFixed(2);
     if (studioAoVal) studioAoVal.textContent = `${Math.round(aoNum * 100)}%`;
-    if (studioCastShadows) studioCastShadows.checked = sceneAppearanceState.castShadows !== false;
-    const shStrNum = Number(sceneAppearanceState.shadowStrength ?? 0.5);
+    if (studioCastShadows) studioCastShadows.checked = effStudio.castShadows !== false;
+    const shStrNum = Number(effStudio.shadowStrength ?? 0.5);
     if (studioShadowStrength) {
       studioShadowStrength.value = shStrNum.toFixed(2);
-      studioShadowStrength.disabled = sceneAppearanceState.castShadows === false;
+      studioShadowStrength.disabled = effStudio.castShadows === false;
     }
     if (studioShadowStrengthVal) studioShadowStrengthVal.textContent = `${Math.round(shStrNum * 100)}%`;
-    studioIncludeLabels.checked = Boolean(sceneAppearanceState.includeLabels);
+    studioIncludeLabels.checked = Boolean(effStudio.includeLabels);
     if (surfaceModeSelect) surfaceModeSelect.value = sceneAppearanceState.surfaceMode || 'ses';
     if (surfaceQualitySelect) surfaceQualitySelect.value = sceneAppearanceState.surfaceQuality || 'high';
     if (surfaceProbeInput) {
@@ -7726,15 +8122,82 @@ export function createWorkbenchUI({
     if (cartoonSmoothInput) cartoonSmoothInput.value = cartSmoothStr;
     if (cartoonSmoothVal) cartoonSmoothVal.textContent = cartSmoothStr;
     renderSurfaceSasaReadout();
+    if (compMatCardTitle) {
+      compMatCardTitle.textContent = isArtisticMode
+        ? 'Custom Material & Cover Lab (12 × 72)'
+        : 'Representation & Coloring';
+    }
+    if (btnCompMatLabToggle) {
+      btnCompMatLabToggle.style.display = isArtisticMode ? '' : 'none';
+      btnCompMatLabToggle.textContent = compMatLabExpandedInArtistic ? 'Collapse Lab' : 'Expand Lab';
+      btnCompMatLabToggle.setAttribute('aria-expanded', compMatLabExpandedInArtistic ? 'true' : 'false');
+    }
+    if (compMatCardBody) {
+      compMatCardBody.style.display = !isArtisticMode || compMatLabExpandedInArtistic ? '' : 'none';
+    }
+    if (blenderCardDesc) {
+      blenderCardDesc.textContent = isArtisticMode
+        ? "Assign native Cycles/EEVEE cover shaders (Porcelain, Random-Walk SSS, Ghost/Glass, AO), dramatic studio lights & DPI print framing in KITE's external Blender render window."
+        : "Export neutral publication geometry, ambient occlusion, shadows & DPI print framing to KITE's external Blender Cycles/EEVEE render window.";
+    }
     for (const cid of SCENE_COMPONENT_IDS) {
-      const comp = sceneAppearanceState.components[cid];
+      const comp = effStudio.components[cid];
       const visEl = mount.querySelector(`[data-comp-vis="${cid}"]`);
       const matEl = mount.querySelector(`[data-comp-mat="${cid}"]`);
       const colEl = mount.querySelector(`[data-comp-color="${cid}"]`);
       if (visEl) visEl.checked = Boolean(comp.visible);
-      if (matEl) matEl.value = comp.material;
+      if (matEl) {
+        matEl.value = comp.material;
+        // MOD-04: In Scientific mode expose ONLY the 3 texture-free neutral publication shaders
+        for (const opt of matEl.options || []) {
+          const nonSci = NON_SCIENTIFIC_MATERIAL_IDS.includes(opt.value);
+          opt.disabled = !isArtisticMode && nonSci;
+          opt.hidden = !isArtisticMode && nonSci;
+          const mDef = MATERIAL_TEXTURE_DEFINITIONS[opt.value];
+          if (mDef) {
+            opt.textContent = !isArtisticMode && SCIENTIFIC_MATERIAL_LABELS[opt.value]
+              ? SCIENTIFIC_MATERIAL_LABELS[opt.value]
+              : mDef.label;
+          }
+        }
+      }
       if (colEl) colEl.value = comp.color;
     }
+    const compMatCard = mount.querySelector('#component-materials-card');
+    if (compMatCard) {
+      compMatCard.style.display = isFreestyleMode ? 'none' : '';
+    }
+    const stylePresetsCard = mount.querySelector('#studio-style-presets-card');
+    if (stylePresetsCard) {
+      stylePresetsCard.style.display = isFreestyleMode ? 'none' : '';
+      if (studioPresetsCardTitle) {
+        studioPresetsCardTitle.textContent = isArtisticMode
+          ? 'Legacy Cinematic Presets (7)'
+          : 'Scientific Figure Presets';
+      }
+      stylePresetsCard.querySelectorAll('[data-preset]').forEach((btn) => {
+        const pid = btn.dataset.preset;
+        const neutral = isPresetScientificallyNeutral(pid);
+        btn.style.display = isArtisticMode ? (neutral ? 'none' : '') : (neutral ? '' : 'none');
+      });
+    }
+    const studioDofChk = mount.querySelector('#studio-vopt-dof-enabled');
+    const studioDofRow = studioDofChk?.closest?.('.kite-check-label, .kite-vopt-group, .kite-check-row, .kite-field');
+    if (studioDofChk) {
+      studioDofChk.dataset.scientificDisabled = isArtisticMode ? '0' : '1';
+      studioDofChk.disabled = !isArtisticMode;
+      if (!isArtisticMode) studioDofChk.checked = false;
+    }
+    if (studioDofRow) {
+      studioDofRow.style.display = isArtisticMode ? '' : 'none';
+    }
+    if (studioSurfaceReadout) {
+      studioSurfaceReadout.style.display = isArtisticMode ? 'none' : '';
+    }
+    // AR-01: Visually lock & announce Quantitative Color Protection on Studio Depth Fog controls
+    studioViewOpticsCtrl?.setQuantitativeProtection?.(Boolean(effStudio.quantitativeColorProtectionActive));
+    studioArtisticCtrl.sync(sceneAppearanceState);
+    studioFreestyleCtrl.sync(sceneAppearanceState, { engineState: lastStudioEngineState });
     syncTunePanel();
     syncRedockingDisplay();
     syncViewOpticsAll();
@@ -8002,6 +8465,9 @@ export function createWorkbenchUI({
       delete nextComp.materialProfile;
     }
     sceneAppearanceState.components[cid] = nextComp;
+    if (sceneAppearanceState.studioMode === 'artistic') {
+      sceneAppearanceState = applyManualComponentOverrideInArtistic(sceneAppearanceState, cid, { ...nextComp });
+    }
     activeTuneComponent = cid;
     emitSceneAppearanceChange();
   }
@@ -8058,13 +8524,39 @@ export function createWorkbenchUI({
 
   studioBgSelect.addEventListener('change', () => {
     const opt = STUDIO_BACKGROUND_OPTIONS.find((b) => b.id === studioBgSelect.value);
-    sceneAppearanceState.background = studioBgSelect.value;
-    if (opt) sceneAppearanceState.backgroundHex = opt.hex;
+    if (sceneAppearanceState.studioMode === 'artistic') {
+      sceneAppearanceState.artisticProfile = normalizeArtisticProfile({
+        ...sceneAppearanceState.artisticProfile,
+        background: studioBgSelect.value,
+        ...(opt ? { backgroundHex: opt.hex } : {}),
+      });
+    } else {
+      sceneAppearanceState.background = studioBgSelect.value;
+      if (opt) sceneAppearanceState.backgroundHex = opt.hex;
+    }
     emitSceneAppearanceChange();
   });
+  studioBgCustomColor?.addEventListener('change', () => {
+    if (sceneAppearanceState.studioMode === 'artistic') {
+      sceneAppearanceState.artisticProfile = normalizeArtisticProfile({
+        ...sceneAppearanceState.artisticProfile,
+        background: 'custom',
+        backgroundHex: studioBgCustomColor.value,
+      });
+      emitSceneAppearanceChange();
+    }
+  });
   studioLightingSelect.addEventListener('change', () => {
-    sceneAppearanceState.lighting = studioLightingSelect.value;
-    sceneAppearanceState.lightRig = createDefaultLightRig(sceneAppearanceState.lighting);
+    if (sceneAppearanceState.studioMode === 'artistic') {
+      sceneAppearanceState.artisticProfile = normalizeArtisticProfile({
+        ...sceneAppearanceState.artisticProfile,
+        lighting: studioLightingSelect.value,
+        lightRig: createDefaultLightRig(studioLightingSelect.value),
+      });
+    } else {
+      sceneAppearanceState.lighting = studioLightingSelect.value;
+      sceneAppearanceState.lightRig = createDefaultLightRig(sceneAppearanceState.lighting);
+    }
     emitSceneAppearanceChange();
   });
   studioAoSlider?.addEventListener('input', () => {
@@ -8073,12 +8565,28 @@ export function createWorkbenchUI({
   });
   studioAoSlider?.addEventListener('change', () => {
     const v = Math.min(1, Math.max(0, Number(studioAoSlider.value) || 0));
-    sceneAppearanceState.ambientOcclusion = Math.round(v * 100) / 100;
+    const rounded = Math.round(v * 100) / 100;
+    if (sceneAppearanceState.studioMode === 'artistic') {
+      sceneAppearanceState.artisticProfile = normalizeArtisticProfile({
+        ...sceneAppearanceState.artisticProfile,
+        ambientOcclusion: rounded,
+      });
+    } else {
+      sceneAppearanceState.ambientOcclusion = rounded;
+    }
     if (studioAoVal) studioAoVal.textContent = `${Math.round(v * 100)}%`;
     emitSceneAppearanceChange();
   });
   studioCastShadows?.addEventListener('change', () => {
-    sceneAppearanceState.castShadows = Boolean(studioCastShadows.checked);
+    const checked = Boolean(studioCastShadows.checked);
+    if (sceneAppearanceState.studioMode === 'artistic') {
+      sceneAppearanceState.artisticProfile = normalizeArtisticProfile({
+        ...sceneAppearanceState.artisticProfile,
+        castShadows: checked,
+      });
+    } else {
+      sceneAppearanceState.castShadows = checked;
+    }
     emitSceneAppearanceChange();
   });
   studioShadowStrength?.addEventListener('input', () => {
@@ -8087,7 +8595,15 @@ export function createWorkbenchUI({
   });
   studioShadowStrength?.addEventListener('change', () => {
     const v = Math.min(1, Math.max(0, Number(studioShadowStrength.value) || 0));
-    sceneAppearanceState.shadowStrength = Math.round(v * 100) / 100;
+    const rounded = Math.round(v * 100) / 100;
+    if (sceneAppearanceState.studioMode === 'artistic') {
+      sceneAppearanceState.artisticProfile = normalizeArtisticProfile({
+        ...sceneAppearanceState.artisticProfile,
+        shadowStrength: rounded,
+      });
+    } else {
+      sceneAppearanceState.shadowStrength = rounded;
+    }
     if (studioShadowStrengthVal) studioShadowStrengthVal.textContent = `${Math.round(v * 100)}%`;
     emitSceneAppearanceChange();
   });
@@ -8099,15 +8615,30 @@ export function createWorkbenchUI({
     applyTuneSubPreset(compTuneSubpresetSelect.value);
   });
   studioIncludeLabels.addEventListener('change', () => {
-    sceneAppearanceState.includeLabels = Boolean(studioIncludeLabels.checked);
+    const checked = Boolean(studioIncludeLabels.checked);
+    if (sceneAppearanceState.studioMode === 'artistic') {
+      sceneAppearanceState.artisticProfile = normalizeArtisticProfile({
+        ...sceneAppearanceState.artisticProfile,
+        includeLabels: checked,
+      });
+    } else {
+      sceneAppearanceState.includeLabels = checked;
+    }
     emitSceneAppearanceChange();
   });
 
   mount.querySelectorAll('[data-comp-vis]').forEach((cb) => {
     cb.addEventListener('change', () => {
       const cid = cb.dataset.compVis;
-      if (sceneAppearanceState.components[cid]) {
-        sceneAppearanceState.components[cid].visible = Boolean(cb.checked);
+      const checked = Boolean(cb.checked);
+      if (sceneAppearanceState.studioMode === 'artistic') {
+        const curArt = normalizeArtisticProfile(sceneAppearanceState.artisticProfile);
+        curArt.componentVisibility = { ...curArt.componentVisibility, [cid]: checked };
+        curArt.userTouchedVisibility = true;
+        sceneAppearanceState.artisticProfile = curArt;
+        emitSceneAppearanceChange();
+      } else if (sceneAppearanceState.components[cid]) {
+        sceneAppearanceState.components[cid].visible = checked;
         emitSceneAppearanceChange();
       }
     });
@@ -8119,13 +8650,22 @@ export function createWorkbenchUI({
     });
   });
 
+  function commitLabComponentEdit(cid, mutatorFn) {
+    const comp = sceneAppearanceState.components[cid];
+    if (!comp) return;
+    mutatorFn(comp);
+    if (sceneAppearanceState.studioMode === 'artistic') {
+      sceneAppearanceState = applyManualComponentOverrideInArtistic(sceneAppearanceState, cid, { ...comp });
+    }
+    emitSceneAppearanceChange();
+  }
+
   mount.querySelectorAll('[data-comp-color]').forEach((inp) => {
     inp.addEventListener('input', () => {
       const cid = inp.dataset.compColor;
-      if (sceneAppearanceState.components[cid]) {
-        sceneAppearanceState.components[cid].color = inp.value;
-        emitSceneAppearanceChange();
-      }
+      commitLabComponentEdit(cid, (comp) => {
+        comp.color = inp.value;
+      });
     });
   });
 
@@ -8137,24 +8677,29 @@ export function createWorkbenchUI({
   });
 
   compTuneColormode.addEventListener('change', () => {
-    sceneAppearanceState.components[activeTuneComponent].colorMode = compTuneColormode.value;
-    emitSceneAppearanceChange();
+    commitLabComponentEdit(activeTuneComponent, (comp) => {
+      comp.colorMode = compTuneColormode.value;
+    });
   });
   compTuneRoughness.addEventListener('change', () => {
-    sceneAppearanceState.components[activeTuneComponent].roughness = Number(compTuneRoughness.value);
-    emitSceneAppearanceChange();
+    commitLabComponentEdit(activeTuneComponent, (comp) => {
+      comp.roughness = Number(compTuneRoughness.value);
+    });
   });
   compTuneMetalness.addEventListener('change', () => {
-    sceneAppearanceState.components[activeTuneComponent].metalness = Number(compTuneMetalness.value);
-    emitSceneAppearanceChange();
+    commitLabComponentEdit(activeTuneComponent, (comp) => {
+      comp.metalness = Number(compTuneMetalness.value);
+    });
   });
   compTuneOpacity.addEventListener('change', () => {
-    sceneAppearanceState.components[activeTuneComponent].opacity = Number(compTuneOpacity.value);
-    emitSceneAppearanceChange();
+    commitLabComponentEdit(activeTuneComponent, (comp) => {
+      comp.opacity = Number(compTuneOpacity.value);
+    });
   });
   compTuneScale.addEventListener('change', () => {
-    sceneAppearanceState.components[activeTuneComponent].textureScale = Number(compTuneScale.value);
-    emitSceneAppearanceChange();
+    commitLabComponentEdit(activeTuneComponent, (comp) => {
+      comp.textureScale = Number(compTuneScale.value);
+    });
   });
   compTuneIor?.addEventListener('input', () => {
     const v = Math.round(Math.min(2.4, Math.max(1.0, Number(compTuneIor.value) || 1.48)) * 100) / 100;
@@ -8177,39 +8722,36 @@ export function createWorkbenchUI({
     }
   });
   compTuneIor?.addEventListener('change', () => {
-    const comp = sceneAppearanceState.components[activeTuneComponent];
-    if (!comp) return;
     const v = Math.round(Math.min(2.4, Math.max(1.0, Number(compTuneIor.value) || 1.48)) * 100) / 100;
-    if (comp.material === 'organic-sss') {
-      comp.sssProfile = { ...(comp.sssProfile || {}), ior: v };
-    } else if (comp.material === 'iridescent-pearl') {
-      comp.materialProfile = { ...(comp.materialProfile || {}), iridescenceIOR: v };
-    } else {
-      comp.materialProfile = { ...(comp.materialProfile || {}), ior: v };
-    }
-    emitSceneAppearanceChange();
+    commitLabComponentEdit(activeTuneComponent, (comp) => {
+      if (comp.material === 'organic-sss') {
+        comp.sssProfile = { ...(comp.sssProfile || {}), ior: v };
+      } else if (comp.material === 'iridescent-pearl') {
+        comp.materialProfile = { ...(comp.materialProfile || {}), iridescenceIOR: v };
+      } else {
+        comp.materialProfile = { ...(comp.materialProfile || {}), ior: v };
+      }
+    });
   });
   compTuneFresnel?.addEventListener('input', () => {
     const v = Math.min(1, Math.max(0, Number(compTuneFresnel.value) || 0));
     if (compTuneFresnelVal) compTuneFresnelVal.textContent = `${Math.round(v * 100)}%`;
   });
   compTuneFresnel?.addEventListener('change', () => {
-    const comp = sceneAppearanceState.components[activeTuneComponent];
-    if (!comp) return;
     const v = Math.round(Math.min(1, Math.max(0, Number(compTuneFresnel.value) || 0)) * 100) / 100;
-    comp.materialProfile = { ...(comp.materialProfile || {}), fresnelFalloff: v };
-    emitSceneAppearanceChange();
+    commitLabComponentEdit(activeTuneComponent, (comp) => {
+      comp.materialProfile = { ...(comp.materialProfile || {}), fresnelFalloff: v };
+    });
   });
   compTuneTransmission?.addEventListener('input', () => {
     const v = Math.min(1, Math.max(0, Number(compTuneTransmission.value) || 0));
     if (compTuneTransmissionVal) compTuneTransmissionVal.textContent = `${Math.round(v * 100)}%`;
   });
   compTuneTransmission?.addEventListener('change', () => {
-    const comp = sceneAppearanceState.components[activeTuneComponent];
-    if (!comp) return;
     const v = Math.round(Math.min(1, Math.max(0, Number(compTuneTransmission.value) || 0)) * 100) / 100;
-    comp.materialProfile = { ...(comp.materialProfile || {}), transmission: v };
-    emitSceneAppearanceChange();
+    commitLabComponentEdit(activeTuneComponent, (comp) => {
+      comp.materialProfile = { ...(comp.materialProfile || {}), transmission: v };
+    });
   });
   compTuneThickness?.addEventListener('input', () => {
     const v = Math.min(6, Math.max(0, Number(compTuneThickness.value) || 0));
@@ -8218,22 +8760,20 @@ export function createWorkbenchUI({
     }
   });
   compTuneThickness?.addEventListener('change', () => {
-    const comp = sceneAppearanceState.components[activeTuneComponent];
-    if (!comp) return;
     const v = Math.round(Math.min(6, Math.max(0, Number(compTuneThickness.value) || 0)) * 10) / 10;
-    comp.materialProfile = { ...(comp.materialProfile || {}), thickness: v };
-    emitSceneAppearanceChange();
+    commitLabComponentEdit(activeTuneComponent, (comp) => {
+      comp.materialProfile = { ...(comp.materialProfile || {}), thickness: v };
+    });
   });
   compTuneDispersion?.addEventListener('input', () => {
     const v = Math.min(3, Math.max(0, Number(compTuneDispersion.value) || 0));
     if (compTuneDispersionVal) compTuneDispersionVal.textContent = v.toFixed(2);
   });
   compTuneDispersion?.addEventListener('change', () => {
-    const comp = sceneAppearanceState.components[activeTuneComponent];
-    if (!comp) return;
     const v = Math.round(Math.min(3, Math.max(0, Number(compTuneDispersion.value) || 0)) * 100) / 100;
-    comp.materialProfile = { ...(comp.materialProfile || {}), dispersion: v };
-    emitSceneAppearanceChange();
+    commitLabComponentEdit(activeTuneComponent, (comp) => {
+      comp.materialProfile = { ...(comp.materialProfile || {}), dispersion: v };
+    });
   });
 
   // Interaction filter chips
@@ -9025,6 +9565,12 @@ export function createWorkbenchUI({
   btnLevelStudioCamera?.addEventListener('click', () => onLevelStudioCamera?.());
   btnStudioFullView?.addEventListener('click', () => onStudioFullView?.());
   btnStudioPocketView?.addEventListener('click', () => onStudioPocketView?.());
+  btnStudioRevealPocket?.addEventListener('click', () => onStudioRevealPocket?.());
+  btnStudioRestoreCam?.addEventListener('click', () => onStudioRestorePreReveal?.());
+  btnStudioRevealExposeLigand?.addEventListener('click', () => onStudioExposeLigandCavity?.());
+  btnStudioRevealDismiss?.addEventListener('click', () => {
+    if (studioRevealNotice) studioRevealNotice.style.display = 'none';
+  });
   btnOpenBrowserStudio?.addEventListener('click', () => onOpenStudioInBrowser?.());
   btnCopyBrowserUrl?.addEventListener('click', async () => {
     const urlVal = studioBrowserUrlInput?.value || '';
@@ -11453,6 +11999,40 @@ export function createWorkbenchUI({
       sceneAppearanceState = mergeRepresentationsIntoAppearance(sceneAppearanceState, reps);
       syncAppearanceControls();
     },
+    setStudioSceneContext({ hasStructure = true, hasLigandAtoms = true } = {}) {
+      studioArtisticCtrl.sync(sceneAppearanceState, { hasStructure, hasLigandAtoms });
+    },
+    resetStudioDocumentSession() {
+      studioFreestyleCtrl.resetDocumentSession?.();
+      studioArtisticCtrl.resetDocumentSession?.();
+      if (studioRevealNotice) studioRevealNotice.style.display = 'none';
+    },
+    stopStudioWindPreview(opts = {}) {
+      studioFreestyleCtrl.stopWindPreview?.(opts);
+      studioArtisticCtrl.stopWindPreview?.(opts);
+    },
+    getStudioWindPreviewState() {
+      return {
+        freestyleRunning: Boolean(studioFreestyleCtrl.isWindPreviewRunning?.()),
+        presetsRunning: Boolean(studioArtisticCtrl.isWindPreviewRunning?.()),
+      };
+    },
+    setStudioRevealNotice(info) {
+      if (!studioRevealNotice) return;
+      if (!info || !info.surfaceOccluded) {
+        studioRevealNotice.style.display = 'none';
+        return;
+      }
+      if (studioRevealNoticeText) {
+        studioRevealNoticeText.textContent =
+          info.message ||
+          `Ligand remains enclosed by the opaque surface (${Math.round(Number(info.visibleRatioAfter || 0) * 100)}% visible).`;
+      }
+      if (btnStudioRevealExposeLigand) {
+        btnStudioRevealExposeLigand.style.display = info.suggestCarveCavity ? '' : 'none';
+      }
+      studioRevealNotice.style.display = 'flex';
+    },
     setSceneAppearance(appearance) {
       sceneAppearanceState = normalizeSceneAppearance(appearance);
       crystalOverlayVisible = Boolean(sceneAppearanceState.components?.crystalLigand?.visible ?? true);
@@ -11967,7 +12547,12 @@ export function createWorkbenchUI({
         : 'MISMATCH';
     },
     updateEngineState(state) {
+      lastStudioEngineState = state;
       const diag = state.diagnostics;
+      if (btnStudioRestoreCam) {
+        btnStudioRestoreCam.style.display = diag?.canRestorePreReveal ? '' : 'none';
+      }
+      studioFreestyleCtrl.updateTelemetry(state);
       const isWebGL2 = state.renderBackend === 'webgl2' || diag?.renderBackend === 'webgl2';
       const gpu = diag?.gpu;
       if (gpu) {
@@ -11988,10 +12573,11 @@ export function createWorkbenchUI({
           const reasonTitle = escapeHtml(
             state.fallbackReason || diag?.fallbackReason || 'WebGPU unavailable'
           );
+          const hasGtao = Array.isArray(gpu.features) && gpu.features.includes('webgl2-gtao');
           fRow.innerHTML = `
-            <span class="kite-badge warn" title="${reasonTitle}">WebGL2 Fallback</span>
-            <span class="kite-badge">PBR Raster</span>
-            <span class="kite-badge">No WebGPU</span>
+            <span class="kite-badge ok" title="${reasonTitle}">Three.js WebGL2 Studio</span>
+            <span class="kite-badge">Backlit SSS + Thin-Film</span>
+            <span class="kite-badge">${hasGtao ? 'GTAO Cavity AO' : 'PBR Raster'}</span>
           `;
         } else {
           fRow.innerHTML = `
@@ -12012,6 +12598,9 @@ export function createWorkbenchUI({
           ? `${s.avg.toFixed(1)}/${state.targetSamples} (${s.samplesPerSecond.toFixed(1)}/s)`
           : `0/${state.targetSamples}`;
       mount.querySelector('#diag-spp').textContent = sppStr;
+      if (state.artistic) {
+        studioArtisticCtrl.sync(sceneAppearanceState, { engineArtistic: state.artistic });
+      }
 
       const elapsedSec = (state.renderElapsedMs / 1000).toFixed(2);
       mount.querySelector('#diag-elapsed').textContent = `${elapsedSec} s`;
@@ -12019,10 +12608,10 @@ export function createWorkbenchUI({
 
       const oidnBadge = mount.querySelector('#oidn-badge');
       if (isWebGL2) {
-        oidnBadge.textContent = 'WebGL2 Fallback';
-        oidnBadge.className = 'kite-badge warn';
+        oidnBadge.textContent = 'WebGL2 Studio';
+        oidnBadge.className = 'kite-badge ok';
         oidnBadge.title =
-          'WebGPU unavailable; running real-time WebGL2 PBR renderer (OIDN requires WebGPU)';
+          'Running universal Three.js WebGL2 Studio engine (Backlit SSS, Velvet Fur, Thin-Film Glass, GTAO)';
       } else {
         oidnBadge.title = '';
         if (diag?.oidn?.error) {

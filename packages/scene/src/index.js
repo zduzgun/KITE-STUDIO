@@ -1,4 +1,6 @@
 export * from './sceneAppearance.js';
+export * from './artisticCatalog.js';
+export * from './freestyleSchema.js';
 
 const SOLVENT_OR_BUFFER_RESIDUES = new Set([
   'HOH', 'DOD', 'WAT', 'SO4', 'PO4', 'BME', 'GOL', 'EDO', 'PEG', 'ACT',

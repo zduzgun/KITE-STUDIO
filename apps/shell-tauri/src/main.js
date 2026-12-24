@@ -22,26 +22,46 @@ import {
 } from '@kite-studio/bridge';
 import {
   DEFAULT_RESIDUE_LABEL_CONFIG,
+  FREESTYLE_CONTROL_REGISTRY,
   VIEW_SHORTCUTS,
+  applyArtisticStyleToAppearance,
   applySssSurfacePresetToAppearance,
+  applyScientificPresetToAppearance,
   applyStylePresetToAppearance,
+  buildFreestyleShowcaseDraft,
   clampGridBox,
   createDefaultResidueOverrides,
   createDefaultSceneAppearance,
   createDefaultViewOptics,
+  createScientificNeutralProfile,
   crystalToStudioCamera,
+  enterFreestyleModeInAppearance,
   extractLigandAtomsFromPdb,
   extractRepresentationsFromAppearance,
+  extractScientificAppearanceForMolstar,
+  isPresetScientificallyNeutral,
   mergeRepresentationsIntoAppearance,
   normalizeBookmarkCameraSnapshot,
+  normalizeFreestyleDraft,
   normalizeResidueKey,
   normalizeResidueLabelConfig,
   normalizeResidueOverrides,
   normalizeSceneAppearance,
   normalizeViewOptics,
+  parseFreestyleLookFile,
+  patchFreestyleDraftInAppearance,
+  prepareSceneAppearanceForProjectSave,
+  recallLegacyCinematicInArtistic,
+  resetArtisticModeInAppearance,
+  resetArtisticStateForNewDocument,
+  resetScientificModeInAppearance,
+  resolveEffectiveStudioAppearance,
   resolveResidueLabels,
   resolveSceneAppearanceFromBookmark,
   resolveSurfaceQualitySpec,
+  serializeFreestyleLookFile,
+  switchArtisticSubModeInAppearance,
+  switchStudioModeInAppearance,
 } from '@kite-studio/scene';
 import {
   COMPLEX_CONFIGS,
@@ -89,7 +109,16 @@ const TARGET_SAMPLES = parseInt(params.get('samples') || '96', 10);
 const FIXED_WIDTH = parseInt(params.get('width') || '0', 10);
 const FIXED_HEIGHT = parseInt(params.get('height') || '0', 10);
 const USE_OIDN = params.get('oidn') !== '0';
-const FORCE_WEBGL2 = params.get('studioBackend') === 'webgl2';
+const STORED_STUDIO_BACKEND_PREF = (() => {
+  try {
+    return globalThis.localStorage?.getItem?.('kite.studioBackendPref') || 'auto';
+  } catch {
+    return 'auto';
+  }
+})();
+const FORCE_WEBGL2 =
+  params.get('studioBackend') === 'webgl2' ||
+  (params.get('studioBackend') !== 'webgpu' && STORED_STUDIO_BACKEND_PREF === 'webgl2');
 const HAS_HANDOFF_PARAM = params.get('handoff') === '1';
 const PARAM_TAB = params.get('tab');
 const VIEW_MODE = params.get('view') || '';
@@ -146,17 +175,20 @@ async function bootstrap() {
 
   let activeTab = initialTab;
   let activeComplex = INITIAL_COMPLEX;
+  const explicitLegacyPreset = Boolean(isWeek1SelfTest || HAS_PRESET_PARAM);
   let activePreset = HAS_PRESET_PARAM
     ? INITIAL_PRESET
-    : (isWeek1SelfTest || HIDE_HUD ? 'waxy-sss' : 'active-scene');
-  let activeSceneAppearance = applyStylePresetToAppearance(
-    createDefaultSceneAppearance(),
-    activePreset,
-    {
-      applyVisibility: Boolean(isWeek1SelfTest || HIDE_HUD || HAS_PRESET_PARAM),
-      preserveLighting: !Boolean(isWeek1SelfTest || HIDE_HUD || HAS_PRESET_PARAM),
-    }
-  );
+    : (isWeek1SelfTest ? 'waxy-sss' : 'active-scene');
+  let activeSceneAppearance = explicitLegacyPreset
+    ? applyStylePresetToAppearance(createDefaultSceneAppearance(), activePreset, {
+        applyVisibility: true,
+        preserveLighting: false,
+      })
+    : createScientificNeutralProfile(createDefaultSceneAppearance());
+  let studioDocumentEpoch = 0;
+  if (explicitLegacyPreset && !isPresetScientificallyNeutral(activePreset)) {
+    activeSceneAppearance = recallLegacyCinematicInArtistic(activeSceneAppearance, activePreset);
+  }
   if (PARAM_SURFACE_QUALITY || (PARAM_SURFACE_SMOOTHNESS !== null && PARAM_SURFACE_SMOOTHNESS !== '') || HIDE_HUD) {
     const smoothParsed =
       PARAM_SURFACE_SMOOTHNESS !== null && PARAM_SURFACE_SMOOTHNESS !== ''
@@ -886,6 +918,23 @@ async function bootstrap() {
     onLevelStudioCamera: () => levelStudioCamera(),
     onStudioFullView: () => fitStudioFullView(),
     onStudioPocketView: () => focusStudioPocketView(),
+    onStudioRevealPocket: () => revealStudioPocketView(),
+    onStudioRestorePreReveal: () => restoreStudioPreRevealView(),
+    onStudioExposeLigandCavity: () => exposeStudioLigandCavity(),
+    onFreestyleLoadCustomHdri: (dataUrl, filename) => loadStudioCustomHdri(dataUrl, filename),
+    onFreestyleToggleClickToFocus: (armed, onPicked) => toggleStudioClickToFocus(armed, onPicked),
+    onFreestyleSetCameraRoll: (deg) => setStudioCameraRoll(deg),
+    onFreestyleExportPng: (opts) => renderHighResStudioPng(opts),
+    onFreestyleExportAuxPasses: (opts) => exportStudioAuxiliaryPasses(opts),
+    onFreestyleCaptureCameraSnapshot: () => (studioInitialized ? engine.getCameraSnapshot?.() : null),
+    onFreestyleApplyCameraSnapshot: async (snap) => {
+      if (!snap) return false;
+      await ensureStudioReady();
+      const applied = await engine.applyCameraSnapshot?.(snap);
+      syncResidueLabels();
+      return applied;
+    },
+    onFreestyleCaptureCanvasDataUrl: () => (studioInitialized ? engine.exportPngDataUrl?.() : null),
     onGetStudioPngCapabilities: () => getStudioPngExportCapabilities(),
     onRenderHighResStudioPng: (opts, hooks) => renderHighResStudioPng(opts, hooks),
     onCancelHighResStudioPng: () => cancelHighResStudioPng(),
@@ -902,6 +951,9 @@ async function bootstrap() {
     onSaveBlenderPng: () => saveBlenderPng(),
     onOpenBlenderResultWindow: () => openBlenderResultWindow(),
     onSceneAppearanceChange: (app) => updateSceneAppearance(app),
+    onStudioModeChange: (mode) => switchStudioMode(mode),
+    onArtisticStyleChange: (styleId, opts) => selectArtisticStyle(styleId, opts),
+    onArtisticWindPhase: (phaseSec) => engine.setArtisticWindPhase?.(phaseSec),
     onViewOpticsChange: (vo, opts) => void applyViewOptics(vo, opts),
     onAutoPocketSlab: () => void autoFitPocketSlab(),
     onToggleSideView: ({ pane }) => refreshSideViewProfiles(pane),
@@ -1083,11 +1135,66 @@ async function bootstrap() {
     return err?.stack || err?.message || String(err);
   }
 
-  function reportError(err) {
+  let activeDeviceLossErrorMsg = null;
+  let studioRecoveryInFlight = null;
+  let clickToFocusCleanup = null;
+
+  function reportError(err, opts = {}) {
     const msg = formatError(err);
     console.error(msg);
     window.__KITE_ERROR__ = msg;
+    if (opts?.isDeviceLoss || /WebGPU device lost/i.test(msg)) {
+      activeDeviceLossErrorMsg = msg;
+    } else {
+      activeDeviceLossErrorMsg = null;
+    }
     ui.showError(msg);
+  }
+
+  function clearDeviceLossErrorIfCurrent() {
+    if (activeDeviceLossErrorMsg && window.__KITE_ERROR__ === activeDeviceLossErrorMsg) {
+      window.__KITE_ERROR__ = null;
+      activeDeviceLossErrorMsg = null;
+      ui.clearError?.();
+      return true;
+    }
+    return false;
+  }
+
+  async function performSingleFlightStudioRecovery(reason = 'manual') {
+    if (!studioInitialized) {
+      await ensureStudioReady();
+      return engine.getDiagnostics?.() || null;
+    }
+    if (studioRecoveryInFlight) {
+      return await studioRecoveryInFlight;
+    }
+    studioRecoveryInFlight = (async () => {
+      ui.stopStudioWindPreview?.({ restoreFrozen: false });
+      const res = await engine.recoverDevice({ reason });
+      if (res?.recovered && !engine._deviceLost) {
+        if (!engine.complexKey || studioComplexId !== engine.complexKey) {
+          studioComplexId = null;
+          studioLoadedEntityId = null;
+          studioLoadedPoseKey = null;
+          studioAppliedAppearanceJson = null;
+          await ensureStudioReady();
+        } else {
+          const targetJson = JSON.stringify(activeSceneAppearance);
+          if (studioAppliedAppearanceJson !== targetJson) {
+            await engine.setSceneAppearance?.(activeSceneAppearance, { resetCamera: false });
+            studioAppliedAppearanceJson = targetJson;
+          }
+        }
+        clearDeviceLossErrorIfCurrent();
+      }
+      return res;
+    })();
+    try {
+      return await studioRecoveryInFlight;
+    } finally {
+      studioRecoveryInFlight = null;
+    }
   }
 
   function captureCurrentCameraSnapshot() {
@@ -2267,11 +2374,8 @@ async function bootstrap() {
 
   async function ensureStudioEngine() {
     if (studioInitialized) {
-      if (engine._deviceLost) {
-        await engine.recoverDevice({ reason: 'studio_ready' });
-        studioComplexId = null;
-        studioLoadedEntityId = null;
-        studioLoadedPoseKey = null;
+      if (engine._deviceLost && !studioRecoveryInFlight) {
+        await performSingleFlightStudioRecovery('studio_ready');
       }
       return;
     }
@@ -2326,7 +2430,14 @@ async function bootstrap() {
         onViewOpticsSync: (nextVo) => {
           void applyViewOptics(nextVo, { replace: true, fromEngine: 'studio' });
         },
-        onError: (err) => reportError(err),
+        onError: (err) => {
+          const isDeviceLoss =
+            Boolean(engine._deviceLost) || /WebGPU device lost/i.test(String(err?.message || err || ''));
+          if (isDeviceLoss) {
+            ui.stopStudioWindPreview?.({ restoreFrozen: false });
+          }
+          reportError(err, { isDeviceLoss });
+        },
       });
       studioInitialized = true;
       ui.clearError();
@@ -2583,18 +2694,20 @@ async function bootstrap() {
       molstar.setResidueLabels?.(activeResidueLabels, activeResidueLabelConfig);
     }
     if (studioInitialized) {
+      const effStudioLbl = resolveEffectiveStudioAppearance(activeSceneAppearance, { forEngine: false });
+      const showStudioLbl = Boolean(effStudioLbl.includeLabels);
       const studioRes =
-        activeResidueLabelConfig.showInStudio && activeSceneAppearance.includeLabels
+        activeResidueLabelConfig.showInStudio && showStudioLbl
           ? activeResidueLabels
           : [];
-      const studioMeas = activeSceneAppearance.includeLabels ? activeMeasurements : [];
+      const studioMeas = showStudioLbl ? activeMeasurements : [];
       engine.setOverlayLabels?.({
         residueLabels: studioRes,
         measurements: studioMeas,
         style: activeResidueLabelConfig.style,
         fontSize: activeResidueLabelConfig.fontSize,
         color: activeResidueLabelConfig.color,
-        visible: activeSceneAppearance.includeLabels,
+        visible: showStudioLbl,
       });
     }
     return activeResidueLabels;
@@ -3492,7 +3605,7 @@ async function bootstrap() {
     ui.setWelcomeVisible?.(false);
     ui.setComplexOptions(complexInventory, rep.resolved_id);
     ui.addMultiProteinTarget?.(rep.resolved_id);
-    await selectComplex(rep.resolved_id);
+    await selectComplex(rep.resolved_id, { forceNewDocument: true });
     if (rep.is_alphafold) {
       const nextApp = normalizeSceneAppearance({
         ...activeSceneAppearance,
@@ -3630,7 +3743,11 @@ async function bootstrap() {
       }
       ui.setComplexOptions(complexInventory, res.summary.id);
       ui.addMultiProteinTarget?.(res.summary.id);
-      await selectComplex(res.summary.id);
+      // MOD-01: A newly uploaded independent receptor scene starts cleanly in Scientific mode.
+      if (!fileInfo?.preserveStudioMode && activeSceneAppearance.studioMode !== 'scientific') {
+        await switchStudioMode('scientific');
+      }
+      await selectComplex(res.summary.id, { forceNewDocument: true });
       return res;
     } catch (err) {
       reportError(err);
@@ -5683,11 +5800,21 @@ async function bootstrap() {
       }
       ui.setCrystalOverlayVisible?.(showCrystalOverlay);
       ui.setSceneAppearance(activeSceneAppearance);
+      const hasLigAtoms = Boolean(
+        activePose?.coords_centered?.length ||
+          activeLoadedPayload?.parsedComplex?.ligand_atoms?.length ||
+          Number(activeReceptorPrep?.ligand_atoms || 0) > 0
+      );
+      ui.setStudioSceneContext?.({
+        hasStructure: Boolean(activeComplex && activeLoadedPayload),
+        hasLigandAtoms: hasLigAtoms,
+      });
       if (syncMolstar && molstarInitialized) {
+        const sciForMolstar = extractScientificAppearanceForMolstar(activeSceneAppearance);
         if (typeof molstar.applySceneAppearance === 'function') {
-          await molstar.applySceneAppearance(activeSceneAppearance);
+          await molstar.applySceneAppearance(sciForMolstar);
         } else {
-          await molstar.setRepresentations?.(extractRepresentationsFromAppearance(activeSceneAppearance));
+          await molstar.setRepresentations?.(extractRepresentationsFromAppearance(sciForMolstar));
         }
         if (prevOverlay !== showCrystalOverlay && activePose) {
           const overlayOpts = getPoseOverlayOptions(activePose, activeDockingResult);
@@ -5703,7 +5830,8 @@ async function bootstrap() {
         }
       }
       syncResidueLabels();
-      if (activeSceneAppearance.components?.surface?.visible) {
+      const effNow = resolveEffectiveStudioAppearance(activeSceneAppearance, { forEngine: false });
+      if (effNow.scientificScalesAllowed && effNow.components?.surface?.visible) {
         void refreshSurfaceMetrics();
       }
       notifyBlenderStudioStale();
@@ -5711,6 +5839,45 @@ async function bootstrap() {
     } catch (err) {
       reportError(err);
     }
+    return activeSceneAppearance;
+  }
+
+  async function switchStudioMode(targetMode) {
+    const nextMode = String(targetMode || '').trim().toLowerCase() === 'artistic' ? 'artistic' : 'scientific';
+    if (nextMode === 'scientific') {
+      ui.stopStudioWindPreview?.({ restoreFrozen: false });
+    }
+    if (activeSceneAppearance.studioMode === nextMode) {
+      return activeSceneAppearance;
+    }
+    const nextApp = switchStudioModeInAppearance(activeSceneAppearance, nextMode);
+    await updateSceneAppearance(nextApp, { syncMolstar: false, syncStudio: true });
+    if (activeTab === 'studio') {
+      await ensureStudioReady();
+      const targetJson = JSON.stringify(activeSceneAppearance);
+      if (studioAppliedAppearanceJson !== targetJson) {
+        await engine.setSceneAppearance?.(activeSceneAppearance, { resetCamera: false });
+        studioAppliedAppearanceJson = targetJson;
+      }
+    }
+    bumpUiRevision();
+    return activeSceneAppearance;
+  }
+
+  async function selectArtisticStyle(styleId, opts = {}) {
+    const nextApp = applyArtisticStyleToAppearance(activeSceneAppearance, styleId, {
+      overrideVisibility: opts?.overrideVisibility !== false,
+    });
+    await updateSceneAppearance(nextApp, { syncMolstar: false, syncStudio: true });
+    if (activeTab === 'studio') {
+      await ensureStudioReady();
+      const targetJson = JSON.stringify(activeSceneAppearance);
+      if (studioAppliedAppearanceJson !== targetJson) {
+        await engine.setSceneAppearance?.(activeSceneAppearance, { resetCamera: false });
+        studioAppliedAppearanceJson = targetJson;
+      }
+    }
+    bumpUiRevision();
     return activeSceneAppearance;
   }
 
@@ -5918,9 +6085,203 @@ async function bootstrap() {
       await ensureStudioReady();
       const snapped = engine.focusPocketView?.(opts) || null;
       hasSyncedCamera = true;
-      ui.setStudioSyncStatus('Pocket View', 'ok');
+      ui.setStudioSyncStatus(snapped?.autoRevealed ? 'Pocket View (Revealed)' : 'Pocket View', 'ok');
       syncResidueLabels();
+      refreshSideViewProfiles('studio');
       return snapped;
+    } catch (err) {
+      reportError(err);
+      throw err;
+    }
+  }
+
+  async function revealStudioPocketView(opts = {}) {
+    try {
+      ui.clearError();
+      await ensureStudioReady();
+      const res = engine.revealPocketView?.(opts) || null;
+      if (res?.ok) {
+        hasSyncedCamera = true;
+        const visPct = Number.isFinite(res.visibleRatioAfter)
+          ? Math.round(res.visibleRatioAfter * 100)
+          : Number.isFinite(res.occlusionAfter)
+            ? Math.round((1 - res.occlusionAfter) * 100)
+            : null;
+        if (res.surfaceOccluded) {
+          ui.setStudioSyncStatus(
+            visPct != null ? `Pocket Occluded (${visPct}% visible)` : 'Pocket Occluded by Surface',
+            'warn'
+          );
+          ui.setStudioRevealNotice?.(res);
+        } else {
+          ui.setStudioSyncStatus(
+            visPct != null ? `Pocket Revealed (${visPct}% visible)` : 'Pocket Revealed',
+            'ok'
+          );
+          ui.setStudioRevealNotice?.(null);
+        }
+        syncResidueLabels();
+        refreshSideViewProfiles('studio');
+      } else {
+        ui.setStudioRevealNotice?.(null);
+        ui.setStudioSyncStatus(res?.available === false ? 'Apo (no ligand)' : 'Pocket View', 'warn');
+      }
+      return res;
+    } catch (err) {
+      reportError(err);
+      throw err;
+    }
+  }
+
+  async function exposeStudioLigandCavity() {
+    try {
+      ui.clearError();
+      await ensureStudioReady();
+      const cur = normalizeSceneAppearance(activeSceneAppearance);
+      let nextApp = cur;
+      if (cur.studioMode === 'artistic') {
+        const prof = cur.artisticProfile || {};
+        if (prof.subMode === 'freestyle' && prof.freestyle) {
+          const nextDraft = normalizeFreestyleDraft({
+            ...prof.freestyle,
+            cameraOptics: {
+              ...(prof.freestyle.cameraOptics || {}),
+              carveLigandCavity: true,
+            },
+          });
+          nextApp = patchFreestyleDraftInAppearance(cur, nextDraft, { markDirty: true });
+        } else {
+          nextApp = normalizeSceneAppearance({
+            ...cur,
+            artisticProfile: {
+              ...(cur.artisticProfile || {}),
+              carveLigandCavity: true,
+            },
+          });
+        }
+      } else {
+        // Scientific mode: make molecular surface semi-transparent so the enclosed ligand is visible without altering geometry
+        nextApp = normalizeSceneAppearance({
+          ...cur,
+          components: {
+            ...cur.components,
+            surface: {
+              ...(cur.components?.surface || {}),
+              opacity: Math.min(Number(cur.components?.surface?.opacity ?? 1), 0.32),
+            },
+          },
+        });
+      }
+      await updateSceneAppearance(nextApp, { syncMolstar: false, syncStudio: true });
+      const res = engine.revealPocketView?.({ rememberPrevious: false }) || null;
+      ui.setStudioRevealNotice?.(res?.surfaceOccluded ? res : null);
+      if (res?.ok && !res.surfaceOccluded) {
+        const visPct = Math.round(Number(res.visibleRatioAfter ?? 1) * 100);
+        ui.setStudioSyncStatus(`Ligand Exposed (${visPct}% visible)`, 'ok');
+      }
+      return { ok: true, reveal: res, appearance: activeSceneAppearance };
+    } catch (err) {
+      reportError(err);
+      return { ok: false, error: String(err?.message || err) };
+    }
+  }
+
+  async function restoreStudioPreRevealView() {
+    try {
+      ui.clearError();
+      await ensureStudioReady();
+      const res = (await engine.restorePreRevealView?.()) || null;
+      ui.setStudioRevealNotice?.(null);
+      if (res) {
+        ui.setStudioSyncStatus('View Restored', 'ok');
+        syncResidueLabels();
+        refreshSideViewProfiles('studio');
+      }
+      return res;
+    } catch (err) {
+      reportError(err);
+      throw err;
+    }
+  }
+
+  async function loadStudioCustomHdri(dataUrl, filename = 'custom.hdr') {
+    const epochAtStart = studioDocumentEpoch;
+    try {
+      ui.clearError();
+      await ensureStudioReady();
+      if (epochAtStart !== studioDocumentEpoch) {
+        return { ok: false, cancelled: true, error: 'Document changed during HDRI load' };
+      }
+      const res = await engine.loadCustomHdriDataUrl?.(dataUrl, filename);
+      if (epochAtStart !== studioDocumentEpoch) {
+        engine.clearCustomHdri?.();
+        return { ok: false, cancelled: true, error: 'Document changed during HDRI load' };
+      }
+      return res || { ok: false, error: 'Custom HDRI loader unavailable' };
+    } catch (err) {
+      if (epochAtStart === studioDocumentEpoch) reportError(err);
+      return { ok: false, error: String(err?.message || err) };
+    }
+  }
+
+  function toggleStudioClickToFocus(armed, onPicked) {
+    if (clickToFocusCleanup) {
+      clickToFocusCleanup();
+      clickToFocusCleanup = null;
+    }
+    const canvas = ui.canvas;
+    if (!armed || !canvas) return false;
+    const prevCursor = canvas.style.cursor;
+    canvas.style.cursor = 'crosshair';
+    const handlePointerDown = (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const picked = studioInitialized ? engine.pickFocusDistanceAtClientPoint?.(ev.clientX, ev.clientY) : null;
+      if (clickToFocusCleanup) {
+        clickToFocusCleanup();
+        clickToFocusCleanup = null;
+      }
+      onPicked?.(picked || null);
+    };
+    canvas.addEventListener('pointerdown', handlePointerDown, { capture: true });
+    clickToFocusCleanup = () => {
+      canvas.removeEventListener('pointerdown', handlePointerDown, { capture: true });
+      canvas.style.cursor = prevCursor || '';
+    };
+    return true;
+  }
+
+  async function setStudioCameraRoll(deg) {
+    try {
+      await ensureStudioReady();
+      const applied = engine.setCameraRoll?.(deg);
+      syncResidueLabels();
+      return applied;
+    } catch (err) {
+      reportError(err);
+      return null;
+    }
+  }
+
+  async function exportStudioAuxiliaryPasses(opts = {}) {
+    try {
+      ui.clearError();
+      await ensureStudioReady();
+      const out = await engine.exportAuxiliaryPasses?.(opts);
+      if (!out || !out.passes) return null;
+      const base = `kite_${engine.complexKey || activeComplex || 'scene'}_pass`;
+      if (!opts.skipDownload) {
+        for (const [passName, passData] of Object.entries(out.passes)) {
+          if (passData?.bytes?.byteLength) {
+            await downloadBinaryFile(`${base}_${passName}.png`, 'image/png', passData.bytes, {
+              filterName: 'PNG Image',
+              extensions: ['png'],
+            });
+          }
+        }
+      }
+      return out;
     } catch (err) {
       reportError(err);
       throw err;
@@ -6151,6 +6512,10 @@ async function bootstrap() {
   }
 
   function buildBlenderGeometryKey() {
+    const effVo = normalizeViewOptics(
+      resolveEffectiveStudioAppearance(activeSceneAppearance, { forEngine: true })?.viewOptics ??
+        activeSceneAppearance?.viewOptics
+    );
     return [
       activeComplex || '',
       activeDockingResult?.run_id ?? 0,
@@ -6163,17 +6528,21 @@ async function bootstrap() {
       activeSceneAppearance?.surfaceQuality || 'high',
       activeSceneAppearance?.surfaceSmoothness ?? 6,
       activeSceneAppearance?.surfaceProbeRadius ?? 1.4,
-      activeSceneAppearance?.viewOptics?.sliceMode || 'none',
-      activeSceneAppearance?.viewOptics?.sliceOffset ?? 0,
-      activeSceneAppearance?.viewOptics?.sliceThickness ?? 14,
-      activeSceneAppearance?.viewOptics?.sliceInvert ? 1 : 0,
-      activeSceneAppearance?.viewOptics?.sliceAffectAtoms ? 1 : 0,
+      effVo.sliceMode || 'none',
+      effVo.sliceOffset ?? 0,
+      effVo.sliceThickness ?? 14,
+      effVo.sliceInvert ? 1 : 0,
+      effVo.sliceAffectAtoms ? 1 : 0,
     ].join('|');
   }
 
   function notifyBlenderStudioStale() {
     if (!blenderStudioOpened || isWebEdition) return;
     blenderSceneRev += 1;
+    const effVo = normalizeViewOptics(
+      resolveEffectiveStudioAppearance(activeSceneAppearance, { forEngine: true })?.viewOptics ??
+        activeSceneAppearance?.viewOptics
+    );
     void bridge
       .updateBlenderRenderWindow({
         type: 'scene_stale',
@@ -6182,7 +6551,7 @@ async function bootstrap() {
         scene_rev: blenderSceneRev,
         geometry_key: buildBlenderGeometryKey(),
         appearance: normalizeSceneAppearance(activeSceneAppearance),
-        view_optics: normalizeViewOptics(activeSceneAppearance?.viewOptics),
+        view_optics: effVo,
       })
       .catch(() => {});
   }
@@ -6213,7 +6582,10 @@ async function bootstrap() {
       pose_label: currentPoseLabel(),
       camera: camSnap,
       appearance: normalizeSceneAppearance(activeSceneAppearance),
-      view_optics: normalizeViewOptics(activeSceneAppearance?.viewOptics),
+      view_optics: normalizeViewOptics(
+        resolveEffectiveStudioAppearance(activeSceneAppearance, { forEngine: true })?.viewOptics ??
+          activeSceneAppearance?.viewOptics
+      ),
       blender_bin_path: cfg.blender_bin_path || activeBlenderCapabilities?.resolved_path || null,
       capabilities: activeBlenderCapabilities,
     };
@@ -7561,6 +7933,7 @@ async function bootstrap() {
         fromMdSync: !promoteToLibrary,
         ephemeralPreview: !promoteToLibrary,
         preserveMolstarWorldCam: prevWorldCam,
+        mdFrameIndex: targetIdx,
       });
       if (targetTab === 'studio') {
         await sendToStudio();
@@ -8158,6 +8531,9 @@ async function bootstrap() {
           stride: cfg.stride,
           align_mode: currentMdAlignMode(),
           smooth_window: mdSmoothWindow,
+          visualization_mode: resolveEffectiveStudioAppearance(activeSceneAppearance, { forEngine: false }).effectiveStudioMode,
+          artistic_style_id: resolveEffectiveStudioAppearance(activeSceneAppearance, { forEngine: false }).activeArtisticStyleId,
+          artistic_style_name: resolveEffectiveStudioAppearance(activeSceneAppearance, { forEngine: false }).activeArtisticStyleName,
         },
       });
 
@@ -8613,7 +8989,7 @@ async function bootstrap() {
       camera: captureCurrentCameraSnapshot(),
       view_optics: normalizeViewOptics(activeSceneAppearance?.viewOptics),
       residue_overrides: normalizeResidueOverrides(activeSceneAppearance?.residueOverrides),
-      scene_appearance: normalizeSceneAppearance(activeSceneAppearance),
+      scene_appearance: prepareSceneAppearanceForProjectSave(activeSceneAppearance),
       residue_label_config: normalizeResidueLabelConfig(activeResidueLabelConfig),
     };
   }
@@ -8697,6 +9073,10 @@ async function bootstrap() {
     }
 
     molstarShowingMd = false;
+    // F01: Opening a confirmed .kiteproj archive ALWAYS begins a clean document session
+    // (wipes prior Undo/Redo, A/B snapshots, pending timers, custom HDRI, residue overrides, and pre-reveal state,
+    // even when opening another independent file containing the same PDB ID).
+    resetDocumentStudioSession({ resetAppearance: true });
     ui.setComplexOptions(complexInventory, targetComplex);
     await selectComplex(targetComplex, { fromProjectLoad: true });
 
@@ -8809,7 +9189,7 @@ async function bootstrap() {
       molstar.setCameraSnapshot?.(restoredCamera, activeLigandCentroid);
     }
 
-    const nextAppearance = resolveSceneAppearanceFromBookmark(activeSceneAppearance, bookmark, {
+    const nextAppearance = resolveSceneAppearanceFromBookmark(createDefaultSceneAppearance(), bookmark, {
       activeSceneSnapshot: lastActiveSceneAppearance,
     });
     await updateSceneAppearance(nextAppearance, {
@@ -9122,7 +9502,7 @@ async function bootstrap() {
     return activeTab;
   }
 
-  async function loadComplexIntoMolstar(id) {
+  async function loadComplexIntoMolstar(id, opts = {}) {
     await ensureMolstar();
     molstarShowingMd = false;
     const meta =
@@ -9137,20 +9517,50 @@ async function bootstrap() {
       rawPdb = await bridge.loadRawPdbText(id).catch(() => null);
     }
 
-    const molRes = await molstar.loadPdbText(rawPdb || activeLoadedPayload, {
+    const molMeta = {
       complexId: id,
       ligandRes,
       title,
-    });
+    };
+    if (Number.isFinite(Number(opts?.mdFrameIndex))) {
+      molMeta.mdFrameIndex = Math.max(0, Math.round(Number(opts.mdFrameIndex)));
+    }
+    const molRes = await molstar.loadPdbText(rawPdb || activeLoadedPayload, molMeta);
     if (Array.isArray(molRes?.ligandCentroid) && molRes.ligandCentroid.length === 3) {
       activeLigandCentroid = molRes.ligandCentroid;
     }
     molstar.resize();
   }
 
+  function resetDocumentStudioSession({ resetAppearance = false } = {}) {
+    studioDocumentEpoch += 1;
+    if (studioInitialized) {
+      engine.resetDocumentTransientState?.();
+    }
+    ui.resetStudioDocumentSession?.();
+    if (resetAppearance) {
+      activeSceneAppearance = resetArtisticStateForNewDocument(activeSceneAppearance);
+      activePreset = activeSceneAppearance.presetId;
+      if (activeSceneAppearance.presetId === 'active-scene') {
+        lastActiveSceneAppearance = normalizeSceneAppearance(activeSceneAppearance);
+      }
+      ui.setSceneAppearance(activeSceneAppearance);
+      ui.setViewOptics?.(activeSceneAppearance.viewOptics);
+    }
+  }
+
   async function selectComplex(id, options = {}) {
     if (!id) return;
+    const prevComplexId = activeComplex;
     const isEph = Boolean(options?.ephemeralPreview || isEphemeralComplexId(id));
+    const isDistinctPermanentComplex =
+      !isEph &&
+      !options?.fromProjectLoad &&
+      !options?.fromMdSync &&
+      !options?.preserveStudioMode &&
+      prevComplexId &&
+      String(prevComplexId).toUpperCase() !== String(id).toUpperCase();
+    const isNewDocument = Boolean(options?.forceNewDocument) || isDistinctPermanentComplex;
     if (!options?.fromMdSync && !options?.preserveMdSession) {
       mdActiveViewMode = false;
     }
@@ -9164,6 +9574,11 @@ async function bootstrap() {
       ui.clearError();
       ui.clearStereoConfirmPrompt?.();
       activeComplex = id;
+      if (isNewDocument) {
+        // AR-04 + F01: Switching to a different independent complex or starting a new document
+        // resets to clean Scientific default AND isolates Freestyle draft/Undo/Redo/A-B/HDRI/masks.
+        resetDocumentStudioSession({ resetAppearance: true });
+      }
       if (!isEph) {
         ui.setSelectedComplex(id);
       }
@@ -9268,7 +9683,7 @@ async function bootstrap() {
       }
 
       if (activeTab === 'docking' || activeTab === 'analyze' || molstarInitialized) {
-        await loadComplexIntoMolstar(id);
+        await loadComplexIntoMolstar(id, { mdFrameIndex: options?.mdFrameIndex });
         await molstar.applySceneAppearance?.(activeSceneAppearance);
         if (options?.preserveMolstarWorldCam) {
           molstar.setCameraSnapshot?.(options.preserveMolstarWorldCam, [0, 0, 0]);
@@ -9371,17 +9786,33 @@ async function bootstrap() {
       const applyVisibility = Boolean(opts?.applyVisibility);
       const preserveLighting = opts?.preserveLighting !== false;
       activePreset = presetId;
-      activeSceneAppearance = applyStylePresetToAppearance(activeSceneAppearance, presetId, {
-        applyVisibility,
-        activeSceneSnapshot: lastActiveSceneAppearance,
-        preserveLighting,
-      });
-      if (activeSceneAppearance.presetId === 'active-scene') {
+      if (!isPresetScientificallyNeutral(presetId)) {
+        activeSceneAppearance = recallLegacyCinematicInArtistic(activeSceneAppearance, presetId);
+      } else if (String(presetId || '').startsWith('sci-')) {
+        const sciBase =
+          activeSceneAppearance.studioMode === 'artistic'
+            ? switchStudioModeInAppearance(activeSceneAppearance, 'scientific')
+            : activeSceneAppearance;
+        activeSceneAppearance = applyScientificPresetToAppearance(sciBase, presetId, {
+          applyVisibility,
+        });
+      } else {
+        const sciBase =
+          activeSceneAppearance.studioMode === 'artistic'
+            ? switchStudioModeInAppearance(activeSceneAppearance, 'scientific')
+            : activeSceneAppearance;
+        activeSceneAppearance = applyStylePresetToAppearance(sciBase, presetId, {
+          applyVisibility,
+          activeSceneSnapshot: lastActiveSceneAppearance,
+          preserveLighting,
+        });
+      }
+      if (activeSceneAppearance.presetId === 'active-scene' && activeSceneAppearance.studioMode === 'scientific') {
         lastActiveSceneAppearance = normalizeSceneAppearance(activeSceneAppearance);
       }
       ui.setSceneAppearance(activeSceneAppearance);
       if (molstarInitialized) {
-        await molstar.applySceneAppearance?.(activeSceneAppearance);
+        await molstar.applySceneAppearance?.(extractScientificAppearanceForMolstar(activeSceneAppearance));
       }
       await ensureStudioReady();
       await engine.setSceneAppearance(activeSceneAppearance, {
@@ -9449,7 +9880,14 @@ async function bootstrap() {
             stats,
           });
         },
-        onError: (err) => reportError(err),
+        onError: (err) => {
+          const isDeviceLoss =
+            Boolean(engine._deviceLost) || /WebGPU device lost/i.test(String(err?.message || err || ''));
+          if (isDeviceLoss) {
+            ui.stopStudioWindPreview?.({ restoreFrozen: false });
+          }
+          reportError(err, { isDeviceLoss });
+        },
       }
     );
     activeStream = handle;
@@ -9792,6 +10230,14 @@ async function bootstrap() {
       getResidueLabels: () => [...activeResidueLabels],
       setSceneAppearance: (app) => updateSceneAppearance(app),
       getSceneAppearance: () => normalizeSceneAppearance(activeSceneAppearance),
+      setStudioMode: (mode) => switchStudioMode(mode),
+      getStudioMode: () => activeSceneAppearance?.studioMode || 'scientific',
+      setArtisticStyle: (styleId, opts = {}) => selectArtisticStyle(styleId, opts),
+      resetScientificStudioMode: () =>
+        updateSceneAppearance(resetScientificModeInAppearance(activeSceneAppearance), { syncMolstar: true, syncStudio: true }),
+      resetArtisticStudioMode: (styleId = 'fur-wool') =>
+        updateSceneAppearance(resetArtisticModeInAppearance(activeSceneAppearance, styleId), { syncMolstar: false, syncStudio: true }),
+      setArtisticWindPhase: (phaseSec = 0) => engine.setArtisticWindPhase?.(phaseSec) ?? false,
       setViewOptics: (vo, opts = {}) => applyViewOptics(vo, opts),
       getViewOptics: () => normalizeViewOptics(activeSceneAppearance?.viewOptics),
       autoFitPocketSlab: () => autoFitPocketSlab(),
@@ -9820,6 +10266,14 @@ async function bootstrap() {
       getBlenderConfig: () => ui.getBlenderConfig?.() ?? null,
       getMolstarStats: () => (molstarInitialized ? molstar.getStats() : null),
       getCameraSnapshot: () => captureCurrentCameraSnapshot(),
+      setCameraSnapshot: async (snap) => {
+        await ensureStudioReady();
+        return await engine.applyCameraSnapshot(snap);
+      },
+      setStudioOidn: async (enabled) => {
+        await ensureStudioReady();
+        return engine.setUseOidn?.(enabled) ?? false;
+      },
 
       // Phase 3 Tab 4 MD Analysis automation hooks
       openMdSession: (req) => openMdSession(req),
@@ -9862,6 +10316,8 @@ async function bootstrap() {
       stopMdStoryboardPreview: () => stopMdStoryboardPreview(),
       saveProject: (opts = {}) => saveProject(opts),
       openProject: (fileOrNull = null) => openProject(fileOrNull),
+      newProject: (complexId = null) => selectComplex(complexId || activeComplex || '3HTB', { forceNewDocument: true }),
+      getDocumentEpoch: () => studioDocumentEpoch,
       getProjectAudit: () => refreshProjectAudit(),
       getProjectAuditState: () => lastProjectAudit,
 
@@ -9904,18 +10360,71 @@ async function bootstrap() {
       exportStudioPngDataUrl: () => engine.exportPngDataUrl(),
       renderHighResStudioPng: (opts = {}, hooks = {}) => renderHighResStudioPng(opts, hooks),
       cancelHighResStudioPng: () => cancelHighResStudioPng(),
-      recoverStudioDevice: async (reason = 'manual') => {
-        await ensureStudioReady();
-        return await engine.recoverDevice({ reason });
-      },
+      recoverStudioDevice: async (reason = 'manual') => performSingleFlightStudioRecovery(reason),
       simulateStudioDeviceLostForTest: (reason = 'Simulated WebGPU device lost (KS-43 test)') => {
         if (!studioInitialized) return false;
+        ui.stopStudioWindPreview?.({ restoreFrozen: false });
         engine.simulateDeviceLostForTesting(reason);
         return true;
       },
       getStudioPngExportCapabilities: () => getStudioPngExportCapabilities(),
       fitStudioFullView: (opts = {}) => fitStudioFullView(opts),
       focusStudioPocketView: (opts = {}) => focusStudioPocketView(opts),
+      revealStudioPocketView: (opts = {}) => revealStudioPocketView(opts),
+      exposeStudioLigandCavity: () => exposeStudioLigandCavity(),
+      restoreStudioPreRevealView: () => restoreStudioPreRevealView(),
+      setStudioModelTransform: (opts = {}) => (studioInitialized ? engine.setModelTransform?.(opts) : null),
+      getStudioWindPreviewState: () => ui.getStudioWindPreviewState?.() || null,
+      enterFreestyleMode: (entryMode = 'current-look') =>
+        updateSceneAppearance(enterFreestyleModeInAppearance(activeSceneAppearance, { entryMode }), {
+          syncMolstar: false,
+          syncStudio: true,
+        }),
+      switchArtisticSubMode: (subMode = 'freestyle', opts = {}) =>
+        updateSceneAppearance(switchArtisticSubModeInAppearance(activeSceneAppearance, subMode, opts), {
+          syncMolstar: false,
+          syncStudio: true,
+        }),
+      setFreestyleDraft: (draft, opts = {}) =>
+        updateSceneAppearance(patchFreestyleDraftInAppearance(activeSceneAppearance, draft, opts), {
+          syncMolstar: false,
+          syncStudio: true,
+        }),
+      getFreestyleDraft: () => activeSceneAppearance?.artisticProfile?.freestyle || null,
+      applyFreestyleShowcase: (showcaseId) =>
+        updateSceneAppearance(
+          patchFreestyleDraftInAppearance(
+            enterFreestyleModeInAppearance(activeSceneAppearance, { entryMode: 'neutral' }),
+            buildFreestyleShowcaseDraft(showcaseId),
+            { markDirty: true }
+          ),
+          { syncMolstar: false, syncStudio: true }
+        ),
+      exportFreestyleLookJson: () => {
+        const draft =
+          activeSceneAppearance?.artisticProfile?.freestyle ||
+          enterFreestyleModeInAppearance(activeSceneAppearance, { entryMode: 'current-look' }).artisticProfile.freestyle;
+        return serializeFreestyleLookFile(draft);
+      },
+      importFreestyleLookJson: async (jsonText) => {
+        const parsed = parseFreestyleLookFile(jsonText);
+        if (!parsed.ok) return parsed;
+        await updateSceneAppearance(
+          patchFreestyleDraftInAppearance(
+            enterFreestyleModeInAppearance(activeSceneAppearance, { entryMode: 'neutral' }),
+            parsed.draft,
+            { markDirty: true }
+          ),
+          { syncMolstar: false, syncStudio: true }
+        );
+        return parsed;
+      },
+      loadStudioCustomHdri: (dataUrl, filename) => loadStudioCustomHdri(dataUrl, filename),
+      exportStudioAuxiliaryPasses: (opts = {}) => exportStudioAuxiliaryPasses(opts),
+      pickStudioFocusAtPoint: (clientX, clientY) =>
+        studioInitialized ? engine.pickFocusDistanceAtClientPoint?.(clientX, clientY) : null,
+      setStudioCameraRoll: (deg) => setStudioCameraRoll(deg),
+      getFreestyleControlRegistry: () => FREESTYLE_CONTROL_REGISTRY,
       getStudioProjectedBounds: () => engine.projectBoundsToNdc?.() || null,
       sendPocketToGridBox: (pocket) => sendPocketToGridBoxHandler(pocket),
       getWorkContext: () => snapshotWorkContext(),

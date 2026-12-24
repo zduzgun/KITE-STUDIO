@@ -1,4 +1,6 @@
 import {
+  SCIENTIFIC_LIGHT_RIG_TEMPLATE_IDS,
+  SCIENTIFIC_LIGHT_RIG_TEMPLATE_LABELS,
   STUDIO_LIGHT_RIG_TEMPLATES,
   STUDIO_LIGHT_SLOT_META,
   applyLightRigTemplate,
@@ -233,12 +235,15 @@ export function renderManualLightRigHtml({ escapeHtml, initialAppearance = null 
             <label for="light-rig-distance">Distance (<span id="light-rig-distance-val">${Math.round(slot.distance * 100)}%</span>)</label>
             <input id="light-rig-distance" class="kite-range" type="range" min="0.55" max="2.0" step="0.05" value="${slot.distance.toFixed(2)}" />
           </div>
-          <div class="kite-field span-2">
+          <div class="kite-field span-2" id="light-rig-color-field">
             <div class="kite-light-color-head">
               <label for="light-rig-kelvin">Color Temp (<span id="light-rig-kelvin-val">${initKelvin}K</span>)</label>
               <input id="light-rig-color" class="kite-color-swatch" type="color" value="${escapeHtml(slot.color)}" aria-label="Light Tint Color" />
             </div>
             <input id="light-rig-kelvin" class="kite-range" type="range" min="2700" max="10000" step="100" value="${initKelvin}" />
+          </div>
+          <div class="kite-field span-2" id="light-rig-sci-white-note" style="display:none;font-size:11px;color:#475569;padding:4px 6px;border-radius:6px;background:#f8fafc;border:1px solid #d6dde8;">
+            Neutral white illumination (#FFFFFF) is locked in Scientific mode to prevent color distortion.
           </div>
         </div>
       </div>
@@ -297,6 +302,8 @@ export function createManualLightRigController({
   const kelvinSlider = root.querySelector('#light-rig-kelvin');
   const kelvinVal = root.querySelector('#light-rig-kelvin-val');
   const colorInput = root.querySelector('#light-rig-color');
+  const colorField = root.querySelector('#light-rig-color-field');
+  const sciWhiteNote = root.querySelector('#light-rig-sci-white-note');
 
   let activeSlot = 0;
   let dragging = false;
@@ -326,7 +333,15 @@ export function createManualLightRigController({
   }
 
   function sync() {
-    const rig = getCurrentRig();
+    const app = getAppearance?.() || {};
+    const isArtistic = app.studioMode === 'artistic';
+    const rawRig = getCurrentRig();
+    const rig = isArtistic
+      ? rawRig
+      : {
+          ...rawRig,
+          lights: rawRig.lights.map((l) => ({ ...l, color: '#ffffff' })),
+        };
     const slot = rig.lights[activeSlot] || rig.lights[0];
 
     if (modeBadge) {
@@ -335,10 +350,21 @@ export function createManualLightRigController({
     }
 
     root.querySelectorAll('[data-light-rig-tpl]').forEach((btn) => {
-      const isAct = (!rig.enabled && btn.dataset.lightRigTpl === 'preset') ||
-        (rig.enabled && rig.template === btn.dataset.lightRigTpl);
+      const tplId = btn.dataset.lightRigTpl;
+      const allowedInSci = SCIENTIFIC_LIGHT_RIG_TEMPLATE_IDS.includes(tplId);
+      btn.style.display = !isArtistic && !allowedInSci ? 'none' : '';
+      const tplObj = STUDIO_LIGHT_RIG_TEMPLATES.find((t) => t.id === tplId);
+      if (tplObj) {
+        btn.textContent = !isArtistic && SCIENTIFIC_LIGHT_RIG_TEMPLATE_LABELS[tplId]
+          ? SCIENTIFIC_LIGHT_RIG_TEMPLATE_LABELS[tplId]
+          : tplObj.label;
+      }
+      const isAct = (!rig.enabled && tplId === 'preset') ||
+        (rig.enabled && rig.template === tplId);
       btn.classList.toggle('active', isAct);
     });
+    if (colorField) colorField.style.display = isArtistic ? '' : 'none';
+    if (sciWhiteNote) sciWhiteNote.style.display = isArtistic ? 'none' : '';
 
     root.querySelectorAll('[data-light-slot]').forEach((btn) => {
       const idx = Number(btn.dataset.lightSlot);

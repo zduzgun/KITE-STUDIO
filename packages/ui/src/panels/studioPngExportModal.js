@@ -68,6 +68,7 @@ export function renderStudioPngModalHtml() {
               </select>
             </div>
           </div>
+          <div id="studio-png-mode-banner" style="font-size:11px;line-height:1.4;padding:6px 9px;border-radius:6px;background:#eef5ff;border:1px solid #bfdbfe;color:#1e3a8a;font-weight:600;"></div>
           <div id="studio-png-plan-note" style="font-size:11px;line-height:1.4;padding:7px 9px;border-radius:6px;background:#f8fafc;border:1px solid #e2e8f0;color:#334155;"></div>
           <div id="studio-png-aspect-warn" style="display:none;font-size:11px;line-height:1.35;padding:6px 8px;border-radius:6px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;"></div>
           <div id="studio-png-error-box" style="display:none;font-size:11px;line-height:1.35;padding:6px 8px;border-radius:6px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;"></div>
@@ -106,6 +107,7 @@ export function bindStudioPngModal({
   const lockAspectChk = mount.querySelector('#studio-png-lock-aspect');
   const bgSel = mount.querySelector('#studio-png-bg');
   const dpiSel = mount.querySelector('#studio-png-dpi');
+  const modeBanner = mount.querySelector('#studio-png-mode-banner');
   const planNote = mount.querySelector('#studio-png-plan-note');
   const aspectWarn = mount.querySelector('#studio-png-aspect-warn');
   const errBox = mount.querySelector('#studio-png-error-box');
@@ -186,6 +188,24 @@ export function bindStudioPngModal({
       err = `Requested ${opt.width} × ${opt.height} px (${mp.toFixed(1)} MP) exceeds the safe 20 MP WebGPU buffer budget.`;
     }
 
+    if (modeBanner) {
+      const isArt = caps.studioMode === 'artistic';
+      if (isArt) {
+        const styleLbl = caps.artisticStyleName || caps.artisticStyleId || 'Artistic Style';
+        const qualLbl = caps.artisticQuality ? ` · Quality: ${caps.artisticQuality}` : '';
+        const strandLbl = caps.artisticStrandCount > 0 ? ` · ${caps.artisticStrandCount.toLocaleString()} strands` : '';
+        const noteExtra = caps.artisticBudgetNotice || (caps.renderBackend === 'webgl2' && caps.artisticBackendNote) || '';
+        modeBanner.style.background = '#f0fdf4';
+        modeBanner.style.borderColor = '#bbf7d0';
+        modeBanner.style.color = '#14532d';
+        modeBanner.innerHTML = `Mode: <strong>Artistic Visualization</strong> · ${styleLbl}${qualLbl}${strandLbl}${noteExtra ? `<br/><span style="font-weight:500;color:#166534;">${noteExtra}</span>` : ''}`;
+      } else {
+        modeBanner.style.background = '#eef5ff';
+        modeBanner.style.borderColor = '#bfdbfe';
+        modeBanner.style.color = '#1e3a8a';
+        modeBanner.innerHTML = `Mode: <strong>Scientific Visualization</strong> · Neutral publication profile (quantitative scales &amp; labels preserved)`;
+      }
+    }
     if (planNote) {
       planNote.innerHTML = `<strong>${opt.width} × ${opt.height} px</strong> (${mp.toFixed(2)} MP) · Physical print: <strong>${wMm} × ${hMm} mm</strong> at ${opt.dpi} DPI (DPI sets print metadata; pixel count controls detail).<br/>Viewport: ${vpW} × ${vpH} px · Max GPU texture: ${maxTex} px (${caps.renderBackend === 'webgpu' ? 'WebGPU Path Tracer + OIDN' : 'WebGL2 PBR'}).`;
     }

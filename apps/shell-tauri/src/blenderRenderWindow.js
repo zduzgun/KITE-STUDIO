@@ -211,6 +211,11 @@ export async function mountBlenderRenderWindow(mount, bridge) {
         </div>
       </header>
 
+      <div id="blender-artistic-disclosure" class="kite-mbs-artistic-disclosure" role="status" style="display:none;padding:7px 14px;background:#fef3c7;border-bottom:1px solid #f59e0b;color:#78350f;font-size:12px;line-height:1.4;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span style="font-weight:700;padding:1px 6px;border-radius:4px;background:#fde68a;border:1px solid #f59e0b;">Artistic Bridge Notice</span>
+        <span id="blender-artistic-disclosure-text"></span>
+      </div>
+
       <div class="kite-mbs-workspace">
         <aside class="kite-mbs-left">
           <section class="kite-mbs-panel-section">
@@ -736,6 +741,8 @@ export async function mountBlenderRenderWindow(mount, bridge) {
   const staleBanner = mount.querySelector('#mbs-stale-banner');
   const staleText = mount.querySelector('#mbs-stale-text');
   const btnUpdateScene = mount.querySelector('#mbs-btn-update-scene');
+  const artisticDisclosureEl = mount.querySelector('#blender-artistic-disclosure');
+  const artisticDisclosureText = mount.querySelector('#blender-artistic-disclosure-text');
 
   const btnEngCycles = mount.querySelector('#mbs-engine-cycles');
   const btnEngEevee = mount.querySelector('#mbs-engine-eevee');
@@ -3189,6 +3196,25 @@ export async function mountBlenderRenderWindow(mount, bridge) {
         const srcVis = payload.appearance.components[c.id]?.visible;
         if (srcVis !== undefined) recipe.components[c.id].visible = Boolean(srcVis);
       });
+    }
+    // AR-06: Permanent Artistic Blender disclosure banner (never overwritten by transient GLB footer status).
+    const isArtisticPayload =
+      payload.visualization_mode === 'artistic' || payload.appearance?.studioMode === 'artistic';
+    if (artisticDisclosureEl && artisticDisclosureText) {
+      if (isArtisticPayload) {
+        const subMode = payload.appearance?.artisticProfile?.subMode === 'freestyle' ? 'Freestyle' : 'Presets';
+        const styleLabel =
+          subMode === 'Freestyle'
+            ? `Freestyle (${payload.appearance?.artisticProfile?.freestyle?.name || 'Custom Look'})`
+            : payload.artistic_style_name || payload.appearance?.artisticProfile?.styleId || 'fur-wool';
+        const extraNote = payload.artistic_fallback_note ? ` ${payload.artistic_fallback_note}` : '';
+        artisticDisclosureText.textContent =
+          `Active Studio mode: Artistic - ${styleLabel}. Transferred geometry (base surface, ligand, and baked 3D strands/yarn/protrusions in GLB) is preserved, while WebGPU procedural shaders, custom SSS/iridescence/post-FX are simplified and shaded by native Blender Cycles/EEVEE LookRecipe shaders.${extraNote}`;
+        artisticDisclosureEl.style.display = 'flex';
+      } else {
+        artisticDisclosureEl.style.display = 'none';
+        artisticDisclosureText.textContent = '';
+      }
     }
 
     if (payload.stage_id) {

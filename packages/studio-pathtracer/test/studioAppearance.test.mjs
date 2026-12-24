@@ -12,6 +12,8 @@ import {
   STUDIO_STYLE_PRESETS,
   applyLightRigTemplate,
   createDefaultSceneAppearance,
+  createFreestyleDraftFromAppearance,
+  resolveEffectiveStudioAppearance,
   sphericalToStudioPos,
 } from '@kite-studio/scene';
 
@@ -46,9 +48,12 @@ const {
   computeBasisFromSnapshot,
   computeProteinStageMetrics,
   computeSurfaceCavityAo,
+  createArtisticMaterial,
   createCanvasTextureFromDataTexture,
   createComponentMaterial,
+  createFreestyleMaterial,
   createLigandSurfaceMaterial,
+  createWebGL2DepthPrepassMesh,
   extractPocketAndHBonds,
   fromParsedComplex,
   getProceduralTexturePair,
@@ -1544,6 +1549,190 @@ try {
     assert.equal(meta.height, 1080);
     assert.equal(meta.dpiX, 600);
     assert.equal(meta.dpiY, 600);
+  }
+
+  // 16. Universal Three.js WebGL2 Studio-Grade Shaders (Backlit SSS, Velvet Fur, Thin-Film Glass + Depth Prepass)
+  {
+    const threeClassic = await import('three');
+    const baseFrag = threeClassic.ShaderLib.physical.fragmentShader;
+    const runCompileHook = (mat) => {
+      assert.equal(typeof mat.onBeforeCompile, 'function', 'WebGL2 studio material must attach onBeforeCompile');
+      const shader = { uniforms: {}, fragmentShader: baseFrag };
+      mat.onBeforeCompile(shader, null);
+      return shader;
+    };
+
+    // 16a. Organic SSS (Honey Gel): Beer-Lambert amber core tint + backlit SSS shader while keeping transmission=0
+    const honeyMat = createComponentMaterial(
+      {
+        material: 'organic-sss',
+        colorMode: 'uniform',
+        color: '#fff4d9',
+        roughness: 0.16,
+        metalness: 0,
+        opacity: 1.0,
+        sssProfile: {
+          transmission: 0.88,
+          thickness: 6.2,
+          attenuationDistance: 1.95,
+          attenuationColor: '#e89c1a',
+          ior: 1.46,
+        },
+      },
+      { componentId: 'surface', renderBackend: 'webgl2' }
+    );
+    assert.equal(honeyMat.transmission, 0);
+    assert.equal(honeyMat.transparent, false);
+    assert.equal(honeyMat.userData.kiteWebGL2Shader, 'subsurface');
+    assert.ok(honeyMat.color.r > honeyMat.color.b * 1.45, 'WebGL2 Honey Gel must tint warm amber toward attenuationColor, not pale white');
+    const honeyShader = runCompileHook(honeyMat);
+    assert.ok(honeyShader.uniforms.uKiteSssColor, 'WebGL2 SSS shader must bind uKiteSssColor uniform');
+    assert.ok(honeyShader.fragmentShader.includes('kiteSssAccum'), 'WebGL2 SSS shader must inject backlit scatter loop');
+    honeyMat.dispose();
+
+    // 16b. Fur & Wool: Velvet Fresnel rim shader on WebGL2 strands
+    const furMat = createArtisticMaterial('fur-wool', 'surface-fur', { renderBackend: 'webgl2', useVertexColors: true });
+    assert.equal(furMat.userData.kiteWebGL2Shader, 'velvet-fur');
+    const furShader = runCompileHook(furMat);
+    assert.ok(furShader.uniforms.uKiteVelvetColor, 'WebGL2 Velvet Fur shader must bind uKiteVelvetColor');
+    assert.ok(furShader.fragmentShader.includes('kiteRim'), 'WebGL2 Velvet Fur shader must inject Fresnel velvet rim');
+    furMat.dispose();
+
+    // 16c. Soap Bubble: Thin-film spectral iridescence shader + FrontSide depth prepass helper
+    const bubbleMat = createArtisticMaterial('soap-bubble', 'surface-base', { renderBackend: 'webgl2' });
+    assert.equal(bubbleMat.transparent, true);
+    assert.equal(bubbleMat.depthWrite, false);
+    assert.equal(bubbleMat.userData.kiteWebGL2Shader, 'thin-film-glass');
+    const bubbleShader = runCompileHook(bubbleMat);
+    assert.ok(bubbleShader.uniforms.uKiteFilmIrid.value >= 0.99, 'WebGL2 Soap Bubble must bind full thin-film iridescence');
+    assert.ok(bubbleShader.fragmentShader.includes('kiteOpd'), 'WebGL2 Thin-Film Glass shader must compute spectral OPD');
+
+    const bubbleGeo = new THREE_WEBGPU.SphereGeometry(4, 12, 8);
+    const bubbleMesh = new THREE_WEBGPU.Mesh(bubbleGeo, bubbleMat);
+    bubbleMesh.name = 'ProteinSurface';
+    bubbleMesh.userData = { kiteComponent: 'surface' };
+    const prepass = createWebGL2DepthPrepassMesh(bubbleMesh);
+    assert.ok(prepass && prepass.userData.kiteInternalDepthPrepass === true);
+    assert.equal(prepass.material.colorWrite, false);
+    assert.equal(prepass.material.depthWrite, true);
+    assert.equal(prepass.renderOrder, 8);
+    assert.equal(bubbleMesh.renderOrder, 9);
+    assert.equal(bubbleMesh.material.depthFunc, THREE_WEBGPU.LessEqualDepth);
+    bubbleGeo.dispose();
+    bubbleMat.dispose();
+    prepass.material.dispose();
+
+    // 16d. Freestyle WebGL2 SSS & Glass hooks
+    const fsSssMat = createFreestyleMaterial(
+      { id: 'proteinSurface', material: { albedo: '#fff4d9', sssStrength: 0.85, sssColor: '#e89c1a', transmission: 0 } },
+      { renderBackend: 'webgl2' }
+    );
+    assert.equal(fsSssMat.userData.kiteWebGL2Shader, 'subsurface');
+    fsSssMat.dispose();
+
+    const fsGlassMat = createFreestyleMaterial(
+      { id: 'proteinSurface', material: { albedo: '#cceeff', transmission: 0.92, iridescence: 0.85, iridescenceThicknessNm: 480 } },
+      { renderBackend: 'webgl2' }
+    );
+    assert.equal(fsGlassMat.userData.kiteWebGL2Shader, 'thin-film-glass');
+    assert.equal(fsGlassMat.depthWrite, false);
+    fsGlassMat.dispose();
+
+    // 16e. F04 WebGL2 1:1 Presets -> Freestyle transfer parity:
+    //   (i) High-transmission Honey Gel (organic-sss) must stay opaque backlit SSS on WebGL2, matching Presets color
+    //   (ii) Directional webglIntensity across all 4 lighting rigs (including sculpted-studio w=8 Origami & light-lab w=28 Honey)
+    //        must match Presets 1:1 while preserving exact WebGPU area radiance.
+    const honeyPresetsApp = {
+      ...createDefaultSceneAppearance(),
+      studioMode: 'artistic',
+      artisticProfile: {
+        subMode: 'presets',
+        styleId: 'fur-wool',
+        lighting: 'light-lab',
+        backgroundHex: '#f8fafc',
+        shadowStrength: 0.54,
+        manualComponentOverrides: {
+          surface: {
+            material: 'organic-sss',
+            subPresetId: 'translucent-honey-gel',
+            colorMode: 'uniform',
+            color: '#f3cf7c',
+            roughness: 0.16,
+            metalness: 0.0,
+            opacity: 1.0,
+            sssProfile: {
+              transmission: 0.88,
+              thickness: 6.2,
+              attenuationDistance: 1.95,
+              attenuationColor: '#e89c1a',
+              ior: 1.46,
+              albedoLift: 0.22,
+              scatterStrength: 0.92,
+            },
+          },
+        },
+      },
+    };
+    const honeyDraft = createFreestyleDraftFromAppearance(honeyPresetsApp);
+    assert.equal(honeyDraft.targets.proteinSurface.material.baseMaterialId, 'organic-sss');
+    assert.equal(honeyDraft.targets.proteinSurface.material.rawAlbedo, '#f3cf7c');
+    const honeyFsMat = createFreestyleMaterial(honeyDraft.targets.proteinSurface, { renderBackend: 'webgl2' });
+    const honeyPresetsMat = createComponentMaterial(
+      honeyPresetsApp.artisticProfile.manualComponentOverrides.surface,
+      { componentId: 'surface', renderBackend: 'webgl2' }
+    );
+    assert.equal(honeyFsMat.userData.kiteWebGL2Shader, 'subsurface', 'F04: Honey Gel Freestyle must use WebGL2 backlit SSS, not thin-film glass');
+    assert.equal(honeyFsMat.transparent, false, 'F04: Honey Gel Freestyle must stay opaque on WebGL2');
+    assert.equal(honeyFsMat.opacity, 1.0);
+    assert.ok(
+      Math.abs(honeyFsMat.color.r - honeyPresetsMat.color.r) < 0.02 &&
+        Math.abs(honeyFsMat.color.g - honeyPresetsMat.color.g) < 0.02 &&
+        Math.abs(honeyFsMat.color.b - honeyPresetsMat.color.b) < 0.02,
+      `F04: Honey Gel WebGL2 color must match Presets 1:1 (fs=${honeyFsMat.color.getHexString()} vs pre=${honeyPresetsMat.color.getHexString()})`
+    );
+    honeyFsMat.dispose();
+    honeyPresetsMat.dispose();
+
+    for (const [styleId, lightingId] of [
+      ['origami', 'sculpted-studio'],
+      ['porcelain', 'light-lab'],
+      ['fur-wool', 'sculpted-studio'],
+      ['crystal-cave', 'dark-jewel'],
+      ['chocolate', 'warm-studio'],
+    ]) {
+      const preApp = resolveEffectiveStudioAppearance(
+        {
+          ...createDefaultSceneAppearance(),
+          studioMode: 'artistic',
+          artisticProfile: { subMode: 'presets', styleId, lighting: lightingId, shadowStrength: 0.54 },
+        },
+        { forEngine: true }
+      );
+      const fsDraft = createFreestyleDraftFromAppearance(preApp);
+      const fsApp = resolveEffectiveStudioAppearance(
+        {
+          ...preApp,
+          studioMode: 'artistic',
+          artisticProfile: { ...preApp.artisticProfile, subMode: 'freestyle', freestyle: fsDraft },
+        },
+        { forEngine: true }
+      );
+      const envPre = resolveStudioEnvironment(preApp);
+      const envFs = resolveStudioEnvironment(fsApp);
+      for (let li = 0; li < 3; li += 1) {
+        assert.ok(
+          Math.abs(envFs.lights[li].webglIntensity - envPre.lights[li].webglIntensity) <= Math.max(0.05, Math.abs(envPre.lights[li].webglIntensity) * 0.005),
+          `F04: ${styleId}/${lightingId} light[${li}] webglIntensity mismatch: fs=${envFs.lights[li].webglIntensity} vs pre=${envPre.lights[li].webglIntensity}`
+        );
+        assert.ok(
+          Math.abs(envFs.lights[li].intensity - envPre.lights[li].intensity) <= Math.max(0.08, Math.abs(envPre.lights[li].intensity) * 0.005),
+          `F04: ${styleId}/${lightingId} light[${li}] WebGPU intensity mismatch: fs=${envFs.lights[li].intensity} vs pre=${envPre.lights[li].intensity}`
+        );
+      }
+      if (styleId === 'porcelain') {
+        assert.equal(fsDraft.targets.proteinSurface.material.sssStrength, 0, 'F04: Porcelain transfer must not inject stray SSS');
+      }
+    }
   }
 
   console.log('PASS @kite-studio/studio-pathtracer WYSIWYG scene, 12 materials, procedural textures, WebGL2 fallback & labels suite');

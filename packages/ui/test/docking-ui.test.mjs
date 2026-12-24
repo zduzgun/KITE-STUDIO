@@ -2127,13 +2127,23 @@ test('Tab 2 Residue Labels controls, view shortcuts, and Tab 3 Per-Component Tex
   mount.querySelector('[data-preset="waxy-sss"]').click();
   assert.deepEqual(events.presets.at(-1), { p: 'waxy-sss', opts: { applyVisibility: false } });
 
+  // Scientific Visualization keeps neutral shader labels & hides decorative Real-World Finishes
+  mount.querySelector('[data-comp-tune="cartoon"]').click();
+  assert.equal(mount.querySelector('#comp-tune-title').textContent.includes('Soft Satin'), true);
+  assert.equal(mount.querySelector('#comp-tune-subpresets').style.display, 'none');
+
+  // Switching to Artistic Visualization unlocks Custom Material & Cover Lab (12x72 finishes) + cinematic lighting
+  mount.querySelector('#btn-studio-mode-artistic').click();
+  assert.equal(events.appearances.at(-1).studioMode, 'artistic');
+  assert.equal(mount.querySelector('#comp-tune-subpresets').style.display, '');
+
   // Changing top Lighting stays pinned when switching contextual material sub-presets inside Tune
   const lightSel = mount.querySelector('#studio-lighting-select');
   const tuneSubSel = mount.querySelector('#comp-tune-subpreset-select');
   assert.ok(lightSel && tuneSubSel);
   lightSel.value = 'sculpted-studio';
   lightSel.dispatchEvent('change');
-  assert.equal(events.appearances.at(-1).lighting, 'sculpted-studio');
+  assert.equal(events.appearances.at(-1).artisticProfile.lighting, 'sculpted-studio');
 
   // Tuning Protein Cartoon (Satin Studio) shows 6 real-world Satin finishes & preserves Chain palette when Apply tint is unchecked
   mount.querySelector('[data-comp-tune="cartoon"]').click();
@@ -2144,7 +2154,7 @@ test('Tab 2 Residue Labels controls, view shortcuts, and Tab 3 Per-Component Tex
   mount.querySelector('#comp-tune-subpreset-chips [data-mat-subpreset="silk-ribbon-satin"]').click();
   assert.equal(events.appearances.at(-1).components.cartoon.subPresetId, 'silk-ribbon-satin');
   assert.equal(events.appearances.at(-1).components.cartoon.color, prevCartoonColor);
-  assert.equal(events.appearances.at(-1).lighting, 'sculpted-studio');
+  assert.equal(events.appearances.at(-1).artisticProfile.lighting, 'sculpted-studio');
   assert.equal(lightSel.value, 'sculpted-studio');
 
   // Tuning Molecular Surface (Organic Waxy SSS) shows all 10 SSS presets directly in Tune & preserves Lighting
@@ -2156,15 +2166,16 @@ test('Tab 2 Residue Labels controls, view shortcuts, and Tab 3 Per-Component Tex
   tuneSubSel.dispatchEvent('change');
   assert.equal(events.appearances.at(-1).sssPresetId, 'translucent-honey-gel');
   assert.equal(events.appearances.at(-1).components.surface.subPresetId, 'translucent-honey-gel');
-  assert.equal(events.appearances.at(-1).lighting, 'sculpted-studio');
+  assert.equal(events.appearances.at(-1).artisticProfile.lighting, 'sculpted-studio');
   assert.equal(lightSel.value, 'sculpted-studio');
 
   mount.querySelector('#comp-tune-subpreset-chips [data-mat-subpreset="glazed-ivory-porcelain"]').click();
   assert.equal(events.appearances.at(-1).sssPresetId, 'glazed-ivory-porcelain');
-  assert.equal(events.appearances.at(-1).lighting, 'sculpted-studio');
+  assert.equal(events.appearances.at(-1).artisticProfile.lighting, 'sculpted-studio');
   assert.equal(lightSel.value, 'sculpted-studio');
 
-  // Shadow Strength slider updates shadowStrength and disables when Cast Shadows is unchecked
+  // Switch back to Scientific to verify neutral shadow Strength & Cast Shadows
+  mount.querySelector('#btn-studio-mode-scientific').click();
   const shadowSlider = mount.querySelector('#studio-shadow-strength');
   const shadowCb = mount.querySelector('#studio-cast-shadows');
   assert.ok(shadowSlider && shadowCb);
@@ -2179,7 +2190,8 @@ test('Tab 2 Residue Labels controls, view shortcuts, and Tab 3 Per-Component Tex
   shadowCb.dispatchEvent('change');
   assert.equal(shadowSlider.disabled, false);
 
-  // Glass material exposes IOR + Glass Optics (Fresnel Falloff, Transmission, Volume/Thin-Wall, Dispersion) inside Tune
+  // Glass material & IOR / Glass Optics live inside Artistic Visualization Custom Material Lab
+  mount.querySelector('#btn-studio-mode-artistic').click();
   const surfMatSel = mount.querySelector('[data-comp-mat="surface"]');
   surfMatSel.value = 'frosted-glass';
   surfMatSel.dispatchEvent('change');
@@ -3765,13 +3777,13 @@ test('Tab 3 Studio HUD switches cleanly between WebGPU OIDN and WebGL2 PBR Fallb
     },
   });
 
-  assert.equal(oidnBadge.textContent, 'WebGL2 Fallback');
-  assert.equal(oidnBadge.className, 'kite-badge warn');
+  assert.equal(oidnBadge.textContent, 'WebGL2 Studio');
+  assert.equal(oidnBadge.className, 'kite-badge ok');
   assert.match(pill.textContent, /WEBGL2 PBR \(NO WEBGPU\)/);
   assert.doesNotMatch(pill.textContent, /COMPLETE \(OIDN\)/);
   assert.equal(sppEl.textContent, 'WebGL2 PBR (1-pass)');
   assert.equal(storageEl.textContent, 'N/A (WebGL2)');
-  assert.match(featuresRow.textContent, /WebGL2 Fallback/);
+  assert.match(featuresRow.textContent, /Three\.js WebGL2 Studio/);
 
   ui.updateEngineState({
     renderBackend: 'webgpu',
@@ -6413,9 +6425,11 @@ test('Multi-Protein Batch Setup Wizard (4 steps), inline ligand import bar, apo 
   const wizSssSel = mount.querySelector('#wiz-out-3d-sss-preset');
   assert.ok(wizSssSel, 'Step 4 should expose 3D SSS Surface Finish selector');
   assert.equal(wizSssSel.value, 'warm-beeswax');
+  // Real-World SSS Surface Finish selector lives in Artistic Custom Material & Cover Lab
+  mount.querySelector('#btn-studio-mode-artistic').click();
   mount.querySelector('[data-comp-tune="surface"]').click();
   const tuneSssSel = mount.querySelector('#comp-tune-subpreset-select');
-  assert.ok(tuneSssSel, 'Tab 3 Tune should expose 10-preset SSS selector when Organic Waxy SSS is active');
+  assert.ok(tuneSssSel, 'Tab 3 Tune should expose 10-preset SSS selector when Organic Waxy SSS is active in Artistic Lab');
   assert.equal(tuneSssSel.value, 'warm-beeswax');
   const tuneSssChips = mount.querySelectorAll('#comp-tune-subpreset-chips [data-mat-subpreset]');
   assert.equal(tuneSssChips.length, 10, 'Tab 3 Tune should render all 10 SSS surface preset chips');
@@ -6524,11 +6538,21 @@ test('Tab 3 Manual Light Rig 2D Light Dome Pad, templates, per-light sliders & l
   assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true');
   assert.equal(Boolean(rigRoot.open), true);
 
+  // In Scientific mode: colored light controls & cinematic templates (Rembrandt / Backlit Glass) are hidden
+  assert.equal(mount.querySelector('#light-rig-color-field').style.display, 'none');
+  assert.equal(mount.querySelector('[data-light-rig-tpl="rembrandt"]').style.display, 'none');
+  assert.equal(mount.querySelector('[data-light-rig-tpl="backlit-glass"]').style.display, 'none');
+
+  // Switch to Artistic mode to test full colored 3-Point Light Dome, Backlit Glass, Rembrandt & dark-jewel
+  mount.querySelector('#btn-studio-mode-artistic').click();
+  assert.equal(mount.querySelector('#light-rig-color-field').style.display, '');
+  assert.equal(mount.querySelector('[data-light-rig-tpl="backlit-glass"]').style.display, '');
+
   // 1) Quick template selection ("Backlit Glass")
   mount.querySelector('[data-light-rig-tpl="backlit-glass"]').click();
   assert.equal(modeBadge.textContent, 'Backlit Glass');
-  assert.equal(emitted.at(-1).lightRig.enabled, true);
-  assert.equal(emitted.at(-1).lightRig.template, 'backlit-glass');
+  assert.equal(emitted.at(-1).artisticProfile.lightRig.enabled, true);
+  assert.equal(emitted.at(-1).artisticProfile.lightRig.template, 'backlit-glass');
 
   // 2) Switch to Rim slot (index 1) and disable it
   mount.querySelector('[data-light-slot="1"]').click();
@@ -6536,13 +6560,13 @@ test('Tab 3 Manual Light Rig 2D Light Dome Pad, templates, per-light sliders & l
   slotEnabled.checked = false;
   slotEnabled.dispatchEvent('change');
   assert.equal(modeBadge.textContent, 'Custom');
-  assert.equal(emitted.at(-1).lightRig.lights[1].enabled, false);
+  assert.equal(emitted.at(-1).artisticProfile.lightRig.lights[1].enabled, false);
 
   // 3) Dragging in the 2D Light Dome Pad moves active light (Rim) and re-enables it
   domeSvg.dispatchEvent('pointerdown', { clientX: 165, clientY: 75, pointerId: 1 });
   domeSvg.dispatchEvent('pointermove', { clientX: 172, clientY: 68, pointerId: 1 });
   domeSvg.dispatchEvent('pointerup', { clientX: 172, clientY: 68, pointerId: 1 });
-  const draggedRim = emitted.at(-1).lightRig.lights[1];
+  const draggedRim = emitted.at(-1).artisticProfile.lightRig.lights[1];
   assert.equal(draggedRim.enabled, true);
   assert.ok(draggedRim.azimuthDeg > 90 && draggedRim.azimuthDeg < 165, `Expected back-right azimuth, got ${draggedRim.azimuthDeg}`);
 
@@ -6550,48 +6574,48 @@ test('Tab 3 Manual Light Rig 2D Light Dome Pad, templates, per-light sliders & l
   const elev = mount.querySelector('#light-rig-elevation');
   elev.value = '-20';
   elev.dispatchEvent('input');
-  assert.equal(emitted.at(-1).lightRig.lights[1].elevationDeg, -20);
+  assert.equal(emitted.at(-1).artisticProfile.lightRig.lights[1].elevationDeg, -20);
 
   const inten = mount.querySelector('#light-rig-intensity');
   inten.value = '2.25';
   inten.dispatchEvent('input');
-  assert.equal(emitted.at(-1).lightRig.lights[1].intensity, 2.25);
+  assert.equal(emitted.at(-1).artisticProfile.lightRig.lights[1].intensity, 2.25);
 
   const size = mount.querySelector('#light-rig-size');
   size.value = '1.80';
   size.dispatchEvent('input');
-  assert.equal(emitted.at(-1).lightRig.lights[1].size, 1.8);
+  assert.equal(emitted.at(-1).artisticProfile.lightRig.lights[1].size, 1.8);
 
   const dist = mount.querySelector('#light-rig-distance');
   dist.value = '1.50';
   dist.dispatchEvent('input');
-  assert.equal(emitted.at(-1).lightRig.lights[1].distance, 1.5);
+  assert.equal(emitted.at(-1).artisticProfile.lightRig.lights[1].distance, 1.5);
 
   const kelvin = mount.querySelector('#light-rig-kelvin');
   kelvin.value = '3200';
   kelvin.dispatchEvent('input');
   assert.equal(mount.querySelector('#light-rig-kelvin-val').textContent, '3200K');
-  assert.match(emitted.at(-1).lightRig.lights[1].color, /^#[0-9a-f]{6}$/);
+  assert.match(emitted.at(-1).artisticProfile.lightRig.lights[1].color, /^#[0-9a-f]{6}$/);
 
   const col = mount.querySelector('#light-rig-color');
   col.value = '#38bdf8';
   col.dispatchEvent('change');
-  assert.equal(emitted.at(-1).lightRig.lights[1].color, '#38bdf8');
+  assert.equal(emitted.at(-1).artisticProfile.lightRig.lights[1].color, '#38bdf8');
 
   // 5) Reset returns rig to Auto preset mode
   mount.querySelector('#btn-light-rig-reset').click();
   assert.equal(modeBadge.textContent, 'Auto');
-  assert.equal(emitted.at(-1).lightRig.enabled, false);
-  assert.equal(emitted.at(-1).lightRig.template, 'preset');
+  assert.equal(emitted.at(-1).artisticProfile.lightRig.enabled, false);
+  assert.equal(emitted.at(-1).artisticProfile.lightRig.template, 'preset');
 
   // 6) Changing top Lighting preset resets manual lightRig cleanly to new preset dome defaults
   mount.querySelector('[data-light-rig-tpl="rembrandt"]').click();
-  assert.equal(emitted.at(-1).lightRig.enabled, true);
+  assert.equal(emitted.at(-1).artisticProfile.lightRig.enabled, true);
   const lightingSel = mount.querySelector('#studio-lighting-select');
   lightingSel.value = 'dark-jewel';
   lightingSel.dispatchEvent('change');
-  assert.equal(emitted.at(-1).lighting, 'dark-jewel');
-  assert.equal(emitted.at(-1).lightRig.enabled, false);
+  assert.equal(emitted.at(-1).artisticProfile.lighting, 'dark-jewel');
+  assert.equal(emitted.at(-1).artisticProfile.lightRig.enabled, false);
   assert.equal(modeBadge.textContent, 'Auto');
 });
 

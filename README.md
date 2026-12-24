@@ -30,7 +30,7 @@
 | --- | --- |
 | **Docking & Campaigns (`Tab 1`)** | Built-in **AutoDock Vina `v1.2.7`** (pure-Rust `.pdbqt` prep, `vina`/`vinardo`), optional external **`KITE Apex` / `Apex+` / `KITE Native` / `GNINA v1.3.3`**, **Single vs. Batch switcher**, **Multi-Protein Matrix (`M×N`)**, **4-Step Batch Setup Wizard** with protein groups & automated **Campaign Output Folder** (top-1 complexes, ligands, CSV/XLSX, 2D/3D renders, offline HTML report). |
 | **3D Analysis & 2D Diagrams (`Tab 2`)** | 60+ FPS **Mol\* 5.13.1**, `kite-ifp-v2` chemical contacts (H-bonds, halogen bonds, &pi;-stacking, salt bridges, metals), persistent multi-residue selection (`Shift+Click`, Hide/Isolate/Custom Sticks/Colors/Labels), RDKit-free **5-theme 2D pocket diagrams**, EDT `SES`/`SAS`/`vdW` surfaces + 192-point SASA, BLOSUM62 superposition, **View/Slice/Depth-Fog** & Side View HUD. |
-| **Studio Render (`Tab 3`)** | Camera-synced **Three.js WebGPU Path Tracer + Intel OIDN** (automatic WebGL2 PBR fallback + 1-click browser WebGPU handoff), **12 physical materials &times; 72 real-world finishes** (10 SSS porcelain/wax/hydrogel/jade + 6 calibrated thin-wall glass with `IOR`/`Fresnel`/`Dispersion`), **Manual 3-Point Light Rig & 2D Light Dome Pad** (<2 ms in-place updates, protein-anchored), textured surface-only ligands, cartoon smoothness, plus optional external **Blender Cycles / EEVEE** studio. |
+| **Studio Render (`Tab 3`)** | Camera-synced **Three.js WebGPU Path Tracer + Intel OIDN** plus **Universal Three.js WebGL2 Studio** (backlit SSS, velvet fur rim, thin-film glass + depth prepass, neutral GTAO & selective bloom for GPUs without WebGPU), **Scientific vs. Artistic (`Presets` + `Freestyle`)** modes, 12 curated artistic styles, **12 physical materials &times; 72 real-world finishes**, **Manual 3-Point Light Rig & 2D Light Dome Pad**, 53 Freestyle controls (`U01-U53`) + auxiliary passes, and optional external **Blender Cycles / EEVEE** studio. |
 | **MD & Affinity (`Tabs 4 & 5`)** | Streaming Rust `kite-md` `.xtc`/`.dcd`/`.pdb` trajectory player (PBC unwrap, Kabsch, RMSD/RMSF/Rg/SASA/H-bond/metal SVG plots), **Zero-GPL Dual-Engine MD Movie & Video Export** (`.mp4` H.264 / PNG `.zip` with Mol\* Fast 3D or WebGPU + OIDN, camera motion, HUD & animated mini-RMSD plot) + **Boltz-2 GPU Affinity** dual-head benchmarking (`Spearman ρ`, `Pearson r`, `Kendall τ_B`, `ROC-AUC`, `EF5%/10%`). |
 | **AI Co-Pilot & Provenance** | Built-in resizable **`Ctrl+K` Conversational AI Co-Pilot** (Claude, OpenAI, Gemini, Ollama/local endpoints with policy-gated approvals), **24-tool MCP + `kite-cli ctl` harness**, deterministic `replay --verify --strict`, and open SHA-256 content-addressed **`.kiteproj`** archives. |
 
@@ -41,7 +41,9 @@
 
 ## Quick Start
 
-> **Note:** Release `v0.3.5` — download cross-platform desktop installers from GitHub Releases or build from a cloned checkout below (Windows x64 verified on hardware; Linux and macOS artifacts remain unvalidated on physical hardware).
+> **Note:** Release `v0.3.6` - download cross-platform desktop installers (including a no-admin **Windows x64 Portable `.zip`**) from GitHub Releases or build from a cloned checkout below (Windows x64 verified on both RTX 4070 WebGPU and Intel HD Graphics 4600 WebGL2 Studio hardware; Linux and macOS artifacts remain unvalidated on physical hardware).
+>
+> **First-Launch Security Notice (Unsigned Open-Source Builds):** Prebuilt binaries are currently unsigned (verify downloads against `SHA256SUMS.txt`). On **Windows (SmartScreen)** click **More info -> Run anyway**; on **macOS (Gatekeeper)** open **System Settings -> Privacy & Security -> Open Anyway** or run `xattr -cr "/Applications/KITE Studio.app"` in Terminal.
 
 ### 1. Clone & Launch Desktop App
 
@@ -57,7 +59,7 @@ npm run tauri -- dev
 
 1. Click **ABL1 Kinase + Imatinib (`2HYY`)** on the Welcome Screen (or select it in the header bar alongside **T4 Lysozyme (`3HTB`)** and **DHFR + Methotrexate (`4DFR`)**).
 2. Open **2 Analyze & 3D**, click **`A:MET318` (`N–N3 · 2.94 Å`)** in the *Rust Interactions Table* to focus the kinase hinge residue in 3D Mol\*, and inspect the synchronized **2D Pocket Interaction Diagram** (click any diagram contact edge to highlight that pair across 2D and 3D).
-3. Click **Send View to Studio Render** to copy the exact camera framing into **3 Studio Render** and render a path-traced, OIDN-denoised figure locally on your GPU (requires a WebGPU-capable GPU).
+3. Click **Send View to Studio Render** to copy the exact camera framing into **3 Studio Render** and render a publication figure locally via WebGPU Path Tracing + Intel OIDN (or automatically via **Three.js WebGL2 Studio** on GPUs without WebGPU).
 
 <details>
 <summary>Preview: Scientific Welcome Screen (<code>2HYY</code> · <code>3HTB</code> · <code>4DFR</code> quick launch)</summary>
@@ -181,7 +183,7 @@ npm run tauri -- dev
 
 ## 2D Pocket Interaction Gallery
 
-KITE Studio generates 2D ligand–pocket diagrams without a Python or cheminformatics runtime (`crates/kite-studio-core/src/diagram2d.rs` + `packages/ui/src/diagram2d.js`), using template-based ring/scaffold layout (stereo wedges, bridged cages, and large macrocycles remain known `v0.3.5` layout constraints). All exports include an opaque white plate for legibility across light and dark themes and offer five customizable pastel palettes inspired by scientific illustration conventions (no journal endorsement implied).
+KITE Studio generates 2D ligand–pocket diagrams without a Python or cheminformatics runtime (`crates/kite-studio-core/src/diagram2d.rs` + `packages/ui/src/diagram2d.js`), using template-based ring/scaffold layout (stereo wedges, bridged cages, and large macrocycles remain known `v0.3.6` layout constraints). All exports include an opaque white plate for legibility across light and dark themes and offer five customizable pastel palettes inspired by scientific illustration conventions (no journal endorsement implied).
 
 <p align="center">
   <a href="docs/assets/diagrams/2HYY_imatinib_2d.svg">
@@ -279,7 +281,7 @@ For cover-grade structural figures requiring **Oren-Nayar `Diffuse Roughness` + 
 
 ---
 
-## Where KITE Studio Fits & Known Limitations (`v0.3.5`)
+## Where KITE Studio Fits & Known Limitations (`v0.3.6`)
 
 | Workflow Need | Recommended Tool |
 | --- | --- |
@@ -288,9 +290,9 @@ For cover-grade structural figures requiring **Oren-Nayar `Diffuse Roughness` + 
 | GUI workflow with bundled AutoDock Vina | **PyRx** |
 | **Permissively licensed desktop workbench linking multi-protein docking &rarr; contact inspection &rarr; 2D diagram &rarr; WebGPU/Cycles figure &rarr; streaming MD preview &rarr; AI Co-Pilot** | **KITE Studio** |
 
-**Not in `v0.3.5`:** In-process Python scripting API, full quantum-mechanical DFT/ab-initio or alchemical FEP+ dynamics, `.trr` / `.psf` / AMBER NetCDF trajectory readers, or hardware ray-tracing (`DXR`/`RTX`) acceleration (WebGPU compute path tracing only). (Bundled AutoDock Vina `v1.2.7` handles built-in docking via `fetch:vina`, while optional GPU 3-CNN and Boltz-2 affinity ensembles use external `kite` / `kite-apex-plus-aff` executables.)
+**Not in `v0.3.6`:** In-process Python scripting API, full quantum-mechanical DFT/ab-initio or alchemical FEP+ dynamics, `.trr` / `.psf` / AMBER NetCDF trajectory readers, or hardware ray-tracing (`DXR`/`RTX`) acceleration (WebGPU compute path tracing + Three.js WebGL2 Studio rasterization). (Bundled AutoDock Vina `v1.2.7` handles built-in docking via `fetch:vina`, while optional GPU 3-CNN and Boltz-2 affinity ensembles use external `kite` / `kite-apex-plus-aff` executables.)
 
-**Scientific Validation (`v0.3.5`):** Full 5-stage cross-validation benchmarks against **RDKit `2026.09.3`**, **wwPDB Validation XML** (`30` X-ray complexes), **C++ FreeSASA**, **PLIP `3.0.2`**, **MDTraj `1.11.2`** (`3 × 1,001` GROMACS trajectories), and **Biopython `1.89`** — plus calibration of all 4 exploratory discovery modules — are documented with exact reproduction commands in [`docs/08_SCIENTIFIC_VALIDATION_REPORT.md`](docs/08_SCIENTIFIC_VALIDATION_REPORT.md).
+**Scientific Validation (`v0.3.6`):** Full 5-stage cross-validation benchmarks against **RDKit `2026.09.3`**, **wwPDB Validation XML** (`30` X-ray complexes), **C++ FreeSASA**, **PLIP `3.0.2`**, **MDTraj `1.11.2`** (`3 × 1,001` GROMACS trajectories), and **Biopython `1.89`** — plus calibration of all 4 exploratory discovery modules — are documented with exact reproduction commands in [`docs/08_SCIENTIFIC_VALIDATION_REPORT.md`](docs/08_SCIENTIFIC_VALIDATION_REPORT.md).
 
 ---
 
@@ -399,11 +401,11 @@ npm run audit:licenses
 
 ---
 
-## Platform Status & Roadmap (`v0.3.5`)
+## Platform Status & Roadmap (`v0.3.6`)
 
-| Platform | Desktop Build | Tabs 1 / 2 / 4 | Tab 3 (WebGPU + OIDN) | Verification Status |
+| Platform | Desktop Build | Tabs 1 / 2 / 4 | Tab 3 (WebGPU + OIDN / WebGL2 Studio) | Verification Status |
 | --- | --- | --- | --- | --- |
-| **Windows 11 (x64)** | ✅ Release built locally | ✅ Tested | ✅ Tested (RTX 4070) | **Tested locally on hardware** |
+| **Windows 11 (x64)** | ✅ Installer + Portable ZIP | ✅ Tested | ✅ Tested (RTX 4070 WebGPU + Intel HD 4600 WebGL2 Studio) | **Tested locally on hardware** |
 | **Windows 10 (x64)** | Compatible target | Expected with WebView2 | Expected with WebGPU GPU | Untested on hardware |
 | **Linux (x64 · WebKitGTK 4.1 / WS Daemon)** | CI check configured | Pending hardware test | WebKitGTK falls back to WebGL2 PBR (`libEGL` limits WebGPU); use **WS Daemon + Chromium/Edge** for full Linux WebGPU path tracing | Acceptance testing pending |
 | **macOS (WKWebView)** | Draft release workflow configured | Pending hardware test | Untested on hardware | Acceptance testing pending |
@@ -421,7 +423,7 @@ If you use KITE Studio in academic work, please cite [`CITATION.cff`](CITATION.c
   title   = {KITE Studio: Open-Source Molecular Docking, Boltz-2 GPU Affinity, 2D/3D Structural Analysis, MD Trajectory, and WebGPU/Cycles Rendering Workbench},
   author  = {Düzgün, Zekeriya},
   year    = {2026},
-  version = {0.3.5},
+  version = {0.3.6},
   license = {Apache-2.0},
   url     = {https://github.com/zduzgun/KITE-STUDIO}
 }
