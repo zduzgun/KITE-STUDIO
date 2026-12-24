@@ -62,9 +62,9 @@ npm run tauri -- dev
 3. Click **Send View to Studio Render** to copy the exact camera framing into **3 Studio Render** and render a publication figure locally via WebGPU Path Tracing + Intel OIDN (or automatically via **Three.js WebGL2 Studio** on GPUs without WebGPU).
 
 <details>
-<summary>Preview: Scientific Welcome Screen (<code>2HYY</code> · <code>3HTB</code> · <code>4DFR</code> quick launch)</summary>
+<summary>Preview: Welcome Screen with animated binding-cavity screening card, built-in AutoDock Vina v1.2.7, Validation Summary &amp; Citation Guide (<code>2HYY</code> · <code>3HTB</code> · <code>4DFR</code>)</summary>
 <p align="center">
-  <img src="docs/assets/app/welcome_screen.png" alt="KITE Studio scientific Welcome Screen with isometric ABL1 active-site docking box and 4-engine pipeline" width="90%" />
+  <img src="docs/assets/app/welcome_screen.png" alt="KITE Studio v0.3.6 Welcome Screen with golden-ratio logo, animated protein binding cavity to 4-engine kite diagram, built-in AutoDock Vina v1.2.7, scientific validation summary, and citation guide" width="90%" />
 </p>
 </details>
 
@@ -149,13 +149,15 @@ npm run tauri -- dev
 
 ---
 
-### 3. Synchronized GPU Path Tracing & 3-Point Light Rig (`Tab 3: Studio Render`)
+### 3. Synchronized GPU Path Tracing, Artistic Freestyle Studio & 3-Point Light Rig (`Tab 3: Studio Render`)
 
 <p align="center">
-  <img src="docs/assets/app/tab3_studio_render.png" alt="Tab 3 Studio Render showing interactive 3-Point Light Dome Pad in Backlit Glass mode alongside live WebGPU + Intel OIDN Optical Ice Crystal Glass rendering of 2HYY" width="100%" />
+  <img src="docs/assets/app/tab3_studio_render.png" alt="Tab 3 Studio Render showing interactive 3-Point Light Dome Pad in Backlit Glass mode alongside live WebGPU + Intel OIDN Optical Ice Crystal Glass rendering of 2HYY" width="49%" />
+  <img src="docs/assets/app/tab3_studio_freestyle.png" alt="Tab 3 Studio Render in Artistic Visualization Freestyle Studio mode showing 10-target layer controls, A/B compare, and live Fur & Wool rendering of 3HTB on Universal WebGL2 Studio" width="49%" />
 </p>
 
-- **WYSIWYG Studio pipeline:** Imports the active Mol\* camera framing, crystal/docked/MD coordinates, residue overrides, View Optics (Slab/Slice/Depth Fog), and label overlays into Three.js `WebGPUPathTracer` + local Intel OIDN denoising (`oidn-webgpu` with Apache-2.0 neural weights; no `SharedArrayBuffer` / COOP-COEP required), with automatic WebGL2 PBR fallback and 1-click local browser WebGPU handoff.
+- **WYSIWYG Dual-Backend Studio pipeline:** Imports the active Mol\* camera framing, crystal/docked/MD coordinates, residue overrides, View Optics (Slab/Slice/Depth Fog), and label overlays into Three.js `WebGPUPathTracer` + local Intel OIDN denoising (`oidn-webgpu` with Apache-2.0 neural weights; no `SharedArrayBuffer` / COOP-COEP required), and automatically runs the **Universal Three.js WebGL2 Studio** engine (backlit Beer-Lambert SSS, velvet fiber rim, thin-film glass with depth prepass, neutral GTAO, and selective bloom) on GPUs without WebGPU plus 1-click local browser WebGPU handoff.
+- **Scientific vs. Artistic (`Presets (12)` + `Freestyle Studio`):** Keeps **Scientific Visualization** as the quantitative default (strictly disabling artistic shaders, depth fog, and decorative bloom on quantitative property scales), while **Artistic Visualization** unlocks 12 curated presets (*Fur & Wool*, *Frozen Ice*, *Chocolate*, *Carved Wood*, *Soap Bubble*, *Living Moss*, *Porcelain*, *Crystal Cave*, *Neon*, *Plush*, *Volcanic Lava*, *Origami*) and the full **Freestyle Studio** workspace (10 independent target layers with solo/lock/reorder, 53+ controls, procedural textures, 3D fibers/moss protrusions, A/B snapshot compare, 100-step Undo/Redo, and custom look JSON export).
 - **12 Physical Materials &times; 72 Real-World Finishes:** Independently style *Protein Cartoon* (with resolution `fast`/`high`/`ultra`/`pub` & backbone smoothness `0–10`), *Molecular Surface*, *Pocket Residues*, *Ligand* (including surface-only textured mode), *Crystal Reference*, *H-Bonds*, and *Metals / Cofactors*. Clicking **`Tune`** opens contextual real-world finishes for the selected material—including **10 Subsurface Scattering finishes** (*Warm Beeswax Sculpt*, *Glazed Ivory Porcelain*, *Alabaster Marble*, *Celadon Jade*, *Milky Bio-Hydrogel*, *Rose Quartz*, etc.) and **6 physically calibrated thin-wall Crystal Glass finishes** (*Lab Borosilicate*, *Clear Quartz*, *Optical Ice*, *Sea Glass*, *Smoked*, *Ghost Veil*) with `IOR (1.00–2.40)`, `Fresnel Falloff`, `Transmission`, `Volume Thickness`, and `Prism Dispersion` controls.
 - **Manual 3-Point Light Rig & Interactive 2D Light Dome Pad:** Click **`☀ 3-Point Dome`** beside `Lighting` to drag **`Key (K)`**, **`Rim (R)`**, and **`Fill (F)`** lights around a top-down protein dome (`Default`, `Rembrandt`, `Top Editorial`, `Backlit Glass`) and adjust `Elevation`, `Intensity`, flux-compensated `Softness / Size`, `Distance`, `Color Temp (2700K–10000K)` + tint swatch, and continuous `Shadow Strength (0–100%)`. Lights auto-scale to protein size, stay rigidly anchored to the protein during right-click pan/orbit, remain preserved across lower material/SSS presets, update in-place (<2 ms without BVH rebuild), persist in `.kiteproj`, and export directly to Blender.
 - **Optional Render with Blender (`Cycles` / `EEVEE`):** Launch the dedicated external *KITE Studio — Render with Blender* window powered by the declarative [`kite_blender_bridge.py`](crates/kite-studio-core/scripts/kite_blender_bridge.py) (`Apache-2.0 OR MIT`) bridge, featuring a persistent live viewport worker, 9 Blender-native Principled BSDF v2 / Cycles shader templates, AgX color management, physical `mm @ DPI` journal presets, and `.png` / `.tiff` / `.exr` / `.blend` export using your locally installed Blender binary.
@@ -248,7 +250,44 @@ Curated style presets plus **12 physical materials &times; 72 real-world finishe
   </tr>
 </table>
 
-> **Benchmark context:** Warm single-run totals recorded at **1440&times;1080 · 96 spp** on an **NVIDIA GeForce RTX 4070 Laptop GPU (8 GB)** using Publication watertight 3D EDT Connolly SES meshes (`1.40M–1.90M` triangles; one-time Rust EDT SES build `2.08–2.77 s`; combined path-tracing + OIDN readback wall time). Integrated GPUs were not benchmarked here.
+> **Benchmark context:** Warm single-run totals recorded at **1440&times;1080 · 96 spp** on an **NVIDIA GeForce RTX 4070 Laptop GPU (8 GB)** using Publication watertight 3D EDT Connolly SES meshes (`1.40M–1.90M` triangles; one-time Rust EDT SES build `2.08–2.77 s`; combined path-tracing + OIDN readback wall time).
+
+### Universal Three.js WebGL2 Studio &amp; Artistic Presets Gallery (No WebGPU Required)
+
+On laptops and lab workstations without hardware WebGPU support, KITE Studio runs the same **Scientific**, **Artistic Presets (12)**, and **Freestyle Studio** pipeline through its zero-dependency **Universal Three.js WebGL2 Studio** engine (`webgl2StudioShaders.js` + selective GTAO/bloom composer), supporting 1080p/4K export and transparent alpha PNGs:
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="33%">
+      <img src="docs/assets/renders/webgl2_01_3HTB_fur_wool.png" alt="Universal WebGL2 Studio Fur & Wool preset on 3HTB T4 Lysozyme" width="100%" /><br/>
+      <sub><strong>Fur &amp; Wool</strong> · <code>3HTB</code> (Velvet fiber rim &amp; 3D strands)</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <img src="docs/assets/renders/webgl2_02_3HTB_frozen_ice.png" alt="Universal WebGL2 Studio Frozen Ice preset on 3HTB T4 Lysozyme" width="100%" /><br/>
+      <sub><strong>Frozen Ice</strong> · <code>3HTB</code> (Depth-prepass frost shell &amp; amber ligand)</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <img src="docs/assets/renders/webgl2_03_3HTB_volcanic_lava.png" alt="Universal WebGL2 Studio Volcanic Lava preset on 3HTB T4 Lysozyme" width="100%" /><br/>
+      <sub><strong>Volcanic Lava</strong> · <code>3HTB</code> (Procedural magma veins &amp; selective bloom)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="33%">
+      <img src="docs/assets/renders/webgl2_04_3HTB_soap_bubble.png" alt="Universal WebGL2 Studio Soap Bubble preset on 3HTB T4 Lysozyme" width="100%" /><br/>
+      <sub><strong>Soap Bubble</strong> · <code>3HTB</code> (Thin-film iridescence &amp; internal cavity)</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <img src="docs/assets/renders/webgl2_05_3HTB_living_moss.png" alt="Universal WebGL2 Studio Living Moss preset on 3HTB T4 Lysozyme" width="100%" /><br/>
+      <sub><strong>Living Moss</strong> · <code>3HTB</code> (3D moss clusters &amp; soft organic rim)</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <img src="docs/assets/renders/webgl2_06_3HTB_crystal_cave.png" alt="Universal WebGL2 Studio Crystal Cave preset on 3HTB T4 Lysozyme" width="100%" /><br/>
+      <sub><strong>Crystal Cave</strong> · <code>3HTB</code> (Faceted crystal spikes &amp; specular glint)</sub>
+    </td>
+  </tr>
+</table>
+
+> **WebGL2 Studio hardware verification:** All six frames above were captured live from KITE Studio on a **2013 Intel HD Graphics 4600** integrated GPU (no WebGPU) at interactive WebGL2 Studio speeds (`1080p` Scientific PNG export `0.32 s`, `4K 300 DPI` Honey Gel `1.39 s`, `4K` transparent alpha `[0,0,0,0]` `2.92 s`).
 
 ### Photorealistic External Cycles Cover Gallery (Render with Blender · Cycles v3.0 `OPTIX`)
 
