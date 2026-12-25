@@ -629,12 +629,52 @@ export class StaticFallbackTransport {
         { id: 'soar', label: 'Soar (deep)', engines: ['kite3', 'qvina2', 'kite_ga'], is_default: false },
         { id: 'apex', label: 'Apex (max)', engines: ['kite3', 'qvina2', 'gnina', 'kite_ga'], is_default: false },
       ],
-      pipelines: ['dock', 'dock_native', 'gnina_original'],
+      pipelines: [
+        'dock',
+        'dock_native',
+        'gnina_original',
+        'vina',
+        'qvina2',
+        'qvina_w',
+        'smina',
+        'gnina_standalone',
+        'autodock_gpu',
+      ],
       pocket_formats: ['box_json', 'config_txt'],
       resource_presets: [60, 80, 100],
       default_calibration_path: null,
       calibration_available: false,
+      managed_engines: [],
     };
+  }
+
+  async listDockingEngines() {
+    return [
+      {
+        id: 'vina',
+        name: 'AutoDock Vina',
+        short_label: 'Vina 1.2.7',
+        pipeline: 'vina',
+        category: 'docking',
+        version: '1.2.7',
+        installed_version: null,
+        license: 'Apache-2.0',
+        is_permissive_license: true,
+        description: 'Bundled Apache-2.0 molecular docking engine (Desktop Edition).',
+        homepage_url: 'https://github.com/forlilab/AutoDock-Vina',
+        state: 'manual_download_only',
+        execution_mode: 'unavailable',
+        can_install: false,
+        can_uninstall: false,
+        requires_wsl2: false,
+        wsl2_available: false,
+        platform_note: 'Local binary docking requires KITE Studio Desktop.',
+        alternative_engines: [],
+        supports_gpu: false,
+        supports_cnn: false,
+        supports_batch: true,
+      },
+    ];
   }
 
   async getReceptorPrep(id, prepConfig = null) {

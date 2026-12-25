@@ -46,6 +46,10 @@ pub enum KiteErrorCode {
     StereoDefiningHLoss,
     InvalidDensityInput,
     DensityMapNotFound,
+    EngineInstallFailed,
+    EngineInstallCancelled,
+    EngineChecksumMismatch,
+    EngineUnsupportedPlatform,
 }
 
 impl KiteErrorCode {
@@ -91,6 +95,10 @@ impl KiteErrorCode {
             Self::StereoDefiningHLoss => "STEREO_DEFINING_H_LOSS",
             Self::InvalidDensityInput => "INVALID_DENSITY_INPUT",
             Self::DensityMapNotFound => "DENSITY_MAP_NOT_FOUND",
+            Self::EngineInstallFailed => "ENGINE_INSTALL_FAILED",
+            Self::EngineInstallCancelled => "ENGINE_INSTALL_CANCELLED",
+            Self::EngineChecksumMismatch => "ENGINE_CHECKSUM_MISMATCH",
+            Self::EngineUnsupportedPlatform => "ENGINE_UNSUPPORTED_PLATFORM",
         }
     }
 }

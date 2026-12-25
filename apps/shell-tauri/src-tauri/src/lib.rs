@@ -20,8 +20,10 @@ use kite_proto::{
     CopilotConfig, CopilotConfigView, CopilotModelListReport, CopilotProviderKind,
     CopilotProviderTestReport, CopilotStreamEvent, DensityContourRequest, DensityLoadRequest,
     DensityValidationReport, DockingCapabilities, DockingJobResult,
-    DockingJobSpec, DockingProgressEvent, GridBox, HydroSiteReport, HydroSiteRequest,
-    InteractionDiagram2dReport, InteractionRow,
+    DockingJobSpec, DockingProgressEvent, EngineCatalogEntry, EngineId,
+    EngineInstallProgressEvent, EngineInstallResult, EngineRegistryRefreshResult, GridBox,
+    HydroSiteReport, HydroSiteRequest,
+    InstallEngineRequest, InteractionDiagram2dReport, InteractionRow,
     KiteErrorCode, LigandLibraryItem, LocalCliFlavor, MdAlignMode, MdAnalysisReport,
     MdAnalyzeRequest, MdBindingEnergyReport, MdBindingEnergyRequest, MdComparisonReport,
     MdComparisonRequest, MdCrypticPocketReport, MdCrypticPocketRequest, MdEnsembleExportReport,
@@ -39,9 +41,9 @@ use kite_proto::{
     ProjectAuditSnapshot, ProjectInspectReport, ProjectSaveRequest, ReceptorPrepReport,
     ResolvedMatrixPlan, RGroupDesignReport, RGroupMutateRequest,
     RunExternalDockerAffinityReport, RunExternalDockerAffinityRequest,
-    RuntimeManifest,
+    RuntimeManifest, SetEngineBinaryOverrideRequest,
     StagedBlenderScene, StructuredError, SuperposeRequest, SuperposeResult, UiRelayClientMsg,
-    UniversalScoreBatchReport, UniversalScoreBatchRequest, UploadLigandsRequest,
+    UninstallEngineRequest, UniversalScoreBatchReport, UniversalScoreBatchRequest, UploadLigandsRequest,
     UploadLigandsResponse, UploadReceptorRequest, UploadedReceptorResponse, WorkbenchUiState,
 };
 use kite_studio_core::{ExternalReferencePolicy, StudioCore};
@@ -1191,6 +1193,78 @@ async fn get_docking_capabilities(
 }
 
 #[tauri::command]
+async fn list_docking_engines(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<EngineCatalogEntry>, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.list_docking_engines())
+        .await
+        .map_err(|e| join_err_to_structured("Engine catalog worker join error", e))
+}
+
+#[tauri::command]
+async fn install_docking_engine(
+    req: InstallEngineRequest,
+    on_progress: Channel<EngineInstallProgressEvent>,
+    state: tauri::State<'_, AppState>,
+) -> Result<EngineInstallResult, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core.install_docking_engine(req, move |event| {
+            let _ = on_progress.send(event);
+        })
+    })
+    .await
+    .map_err(|e| join_err_to_structured("Engine installer worker join error", e))?
+    .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+fn cancel_engine_install(
+    engine_id: EngineId,
+    state: tauri::State<'_, AppState>,
+) -> bool {
+    state.core.cancel_engine_install(engine_id)
+}
+
+#[tauri::command]
+async fn uninstall_docking_engine(
+    req: UninstallEngineRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<EngineCatalogEntry, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.uninstall_docking_engine(req.engine_id))
+        .await
+        .map_err(|e| join_err_to_structured("Engine uninstaller worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn set_engine_binary_override(
+    req: SetEngineBinaryOverrideRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<EngineCatalogEntry, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core.set_engine_binary_override(req.engine_id, req.binary_path.as_deref())
+    })
+    .await
+    .map_err(|e| join_err_to_structured("Engine binary override worker join error", e))?
+    .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn refresh_docking_engine_registry(
+    state: tauri::State<'_, AppState>,
+) -> Result<EngineRegistryRefreshResult, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.refresh_docking_engine_registry())
+        .await
+        .map_err(|e| join_err_to_structured("Engine registry refresh worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
 fn inspect_receptor_prep(
     id: String,
     state: tauri::State<'_, AppState>,
@@ -1858,21 +1932,24 @@ async fn pick_binary_file(
     kind: String,
     window: tauri::WebviewWindow,
 ) -> Result<Option<String>, StructuredError> {
-    let trimmed = kind.trim();
-    let is_vina = trimmed.eq_ignore_ascii_case("vina");
-    let is_blender = trimmed.eq_ignore_ascii_case("blender");
-    let is_msa = trimmed.eq_ignore_ascii_case("msa_a3m");
+    let trimmed = kind.trim().to_ascii_lowercase();
+    let is_msa = trimmed == "msa_a3m";
+    let title = match trimmed.as_str() {
+        "msa_a3m" => "Select Local MSA Alignment (.a3m / .a3m.gz)",
+        "vina" => "Select AutoDock Vina Executable (vina)",
+        "qvina2" => "Select QuickVina 2 Executable (qvina2)",
+        "qvina_w" => "Select QuickVina-W Executable (qvina-w)",
+        "smina" => "Select smina Executable (smina)",
+        "gnina_standalone" | "gnina" => "Select GNINA Executable (gnina)",
+        "boltz2_affinity" => "Select Boltz-2 Affinity Executable (kite-affinity / kite-apex-plus-aff)",
+        "autodock_gpu" => "Select AutoDock-GPU Executable (autodock_gpu)",
+        "autogrid4" => "Select AutoGrid4 Executable (autogrid4)",
+        "blender" => "Select Blender Executable (blender)",
+        _ => "Select KITE Apex Executable (kite)",
+    };
     let dialog = rfd::AsyncFileDialog::new()
         .set_parent(&window)
-        .set_title(if is_msa {
-            "Select Local MSA Alignment (.a3m / .a3m.gz)"
-        } else if is_vina {
-            "Select AutoDock Vina Executable (vina)"
-        } else if is_blender {
-            "Select Blender Executable (blender)"
-        } else {
-            "Select KITE Apex Executable (kite)"
-        });
+        .set_title(title);
     #[cfg(windows)]
     let dialog = if is_msa {
         dialog.add_filter("MSA Alignments", &["a3m", "gz"])
@@ -2950,6 +3027,12 @@ pub fn run() {
             request_blender_studio_action,
             open_blender_blend_file,
             get_docking_capabilities,
+            list_docking_engines,
+            install_docking_engine,
+            cancel_engine_install,
+            uninstall_docking_engine,
+            set_engine_binary_override,
+            refresh_docking_engine_registry,
             list_complexes,
             load_complex_frame,
             inspect_receptor_prep,

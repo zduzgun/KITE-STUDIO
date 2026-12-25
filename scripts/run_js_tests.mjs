@@ -12,6 +12,7 @@ const TEST_FILES = [
   'packages/studio-pathtracer/test/mdMovie.test.mjs',
   'packages/ui/test/diagram2d.test.mjs',
   'packages/ui/test/docking-ui.test.mjs',
+  'packages/ui/test/engine-installer.test.mjs',
   'packages/ui/test/round3-integrity.test.mjs',
   'packages/ui/test/round4-integrity.test.mjs',
   'packages/ui/test/round6-integrity.test.mjs',

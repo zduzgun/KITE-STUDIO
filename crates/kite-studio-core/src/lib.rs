@@ -9,6 +9,7 @@ pub mod campaign;
 pub mod compare;
 pub mod density;
 pub mod diagram2d;
+pub mod engine_manager;
 pub mod export;
 pub mod formats;
 pub mod hydrosite;
@@ -46,8 +47,11 @@ use kite_proto::{
     BatchDockingSpec, BatchExportFormat, BatchProgressEvent, ChemblBioactivityReport,
     ChemblTargetSearchRequest, ComplexSequenceReport, ComplexSummary, DensityContourRequest,
     DensityLoadRequest, DensityValidationReport, DockingCapabilities, DockingJobResult,
-    DockingJobSpec, DockingProgressEvent, FrameKind, GridBox, HydroSiteReport, HydroSiteRequest,
-    InteractionDiagram2dReport, InteractionKind, InteractionRow, KiteErrorCode, LigandLibraryItem,
+    DockingJobSpec, DockingProgressEvent, EngineCatalogEntry, EngineId,
+    EngineInstallProgressEvent, EngineInstallResult, EngineRegistryRefreshResult, FrameKind,
+    GridBox, HydroSiteReport,
+    HydroSiteRequest, InstallEngineRequest, InteractionDiagram2dReport, InteractionKind,
+    InteractionRow, KiteErrorCode, LigandLibraryItem,
     LigandTargetMode,
     MdAlignMode, MdAnalysisReport, MdAnalyzeRequest, MdBindingEnergyReport, MdBindingEnergyRequest,
     MdBindingScoreEngine, MdComparisonReport, MdComparisonRequest, MdCrypticPocketReport,
@@ -383,6 +387,18 @@ pub enum CoreError {
 
     #[error("density map {map_key:?} is not in cache — load or fetch the map first")]
     DensityMapNotFound { map_key: String },
+
+    #[error("failed to install docking engine {engine_id:?}: {reason}")]
+    EngineInstallFailed { engine_id: String, reason: String },
+
+    #[error("docking engine installation cancelled for {0:?}")]
+    EngineInstallCancelled(String),
+
+    #[error("integrity verification failed for docking engine {engine_id:?}: {reason}")]
+    EngineChecksumMismatch { engine_id: String, reason: String },
+
+    #[error("docking engine {engine_id:?} is unsupported on this platform: {reason}")]
+    EngineUnsupportedPlatform { engine_id: String, reason: String },
 }
 
 impl CoreError {
@@ -631,6 +647,30 @@ impl CoreError {
                 field: Some("map_key".to_string()),
                 detail: Some(map_key.clone()),
             },
+            Self::EngineInstallFailed { engine_id, reason } => StructuredError {
+                code: KiteErrorCode::EngineInstallFailed,
+                message: self.to_string(),
+                field: Some("engine_id".to_string()),
+                detail: Some(format!("engine_id={engine_id}; reason={reason}")),
+            },
+            Self::EngineInstallCancelled(engine_id) => StructuredError {
+                code: KiteErrorCode::EngineInstallCancelled,
+                message: self.to_string(),
+                field: Some("engine_id".to_string()),
+                detail: Some(engine_id.clone()),
+            },
+            Self::EngineChecksumMismatch { engine_id, reason } => StructuredError {
+                code: KiteErrorCode::EngineChecksumMismatch,
+                message: self.to_string(),
+                field: Some("sha256".to_string()),
+                detail: Some(format!("engine_id={engine_id}; reason={reason}")),
+            },
+            Self::EngineUnsupportedPlatform { engine_id, reason } => StructuredError {
+                code: KiteErrorCode::EngineUnsupportedPlatform,
+                message: self.to_string(),
+                field: Some("engine_id".to_string()),
+                detail: Some(format!("engine_id={engine_id}; reason={reason}")),
+            },
         }
     }
 }
@@ -874,6 +914,7 @@ pub struct StudioCore {
     pub(crate) project_session: Arc<RwLock<ProjectSessionState>>,
     registry: Arc<RwLock<registry::SessionRegistry>>,
     batch_state: Arc<apex::batch::BatchRuntimeState>,
+    engine_manager: Arc<engine_manager::EngineManager>,
     blender_state: Arc<blender::BlenderBridgeState>,
     md_sessions: Arc<RwLock<BTreeMap<String, Arc<MdSession>>>>,
     md_counter: Arc<AtomicU64>,
@@ -900,6 +941,7 @@ impl StudioCore {
             })),
             registry: Arc::new(RwLock::new(registry::SessionRegistry::new())),
             batch_state: Arc::new(apex::batch::BatchRuntimeState::new()),
+            engine_manager: Arc::new(engine_manager::EngineManager::new()),
             blender_state: Arc::new(blender::BlenderBridgeState::new()),
             md_sessions: Arc::new(RwLock::new(BTreeMap::new())),
             md_counter: Arc::new(AtomicU64::new(1)),
@@ -1343,6 +1385,8 @@ impl StudioCore {
             defaults.search_engines.push("kite2".to_string());
         }
 
+        let managed_engines = self.engine_manager.list_engines(self.bundled_bin_dir());
+
         DockingCapabilities {
             detected_cpu_cores,
             kite_bin_path_env_set,
@@ -1361,8 +1405,62 @@ impl StudioCore {
             profiles_detail,
             default_calibration_path: Some(cal_path.display().to_string()),
             calibration_available,
+            managed_engines,
             ..defaults
         }
+    }
+
+    /// Returns the managed docking engine manager instance.
+    pub fn engine_manager(&self) -> &engine_manager::EngineManager {
+        &self.engine_manager
+    }
+
+    /// Lists all catalog docking and affinity engines with live host availability state.
+    pub fn list_docking_engines(&self) -> Vec<EngineCatalogEntry> {
+        self.engine_manager.list_engines(self.bundled_bin_dir())
+    }
+
+    /// Installs a verified managed docking engine with cooperative cancellation and live progress.
+    pub fn install_docking_engine<F>(
+        &self,
+        req: InstallEngineRequest,
+        on_progress: F,
+    ) -> Result<EngineInstallResult, CoreError>
+    where
+        F: FnMut(EngineInstallProgressEvent),
+    {
+        self.engine_manager
+            .install_engine(req, self.bundled_bin_dir(), on_progress)
+    }
+
+    /// Cancels an active docking engine installation if one is running.
+    pub fn cancel_engine_install(&self, engine_id: EngineId) -> bool {
+        self.engine_manager.cancel_install(engine_id)
+    }
+
+    /// Uninstalls a user-managed docking engine from the per-user engines directory.
+    pub fn uninstall_docking_engine(
+        &self,
+        engine_id: EngineId,
+    ) -> Result<EngineCatalogEntry, CoreError> {
+        self.engine_manager
+            .uninstall_engine(engine_id, self.bundled_bin_dir())
+    }
+
+    /// Sets or clears a user-specified local executable override for a docking engine.
+    pub fn set_engine_binary_override(
+        &self,
+        engine_id: EngineId,
+        binary_path: Option<&str>,
+    ) -> Result<EngineCatalogEntry, CoreError> {
+        self.engine_manager
+            .set_binary_override(engine_id, binary_path, self.bundled_bin_dir())
+    }
+
+    /// Refreshes the pinned docking engine catalog from the allowlisted `zduzgun/kite-engines` release feed.
+    pub fn refresh_docking_engine_registry(&self) -> Result<EngineRegistryRefreshResult, CoreError> {
+        self.engine_manager
+            .refresh_registry_from_remote(self.bundled_bin_dir(), None)
     }
 
     /// Returns runtime metadata, protocol version, and fixture inventory summary.

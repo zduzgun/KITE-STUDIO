@@ -337,6 +337,7 @@ async fn daemon_upload_list_batch_run_export_ws_and_auth_round_trip() {
             profile: ExecutionProfile::ExternalBinary,
             kite_bin_path: Some(mock_bin.display().to_string()),
             vina_bin_path: None,
+            engine_bin_path: None,
             protocol: ExternalBinaryProtocol::KiteCli,
             timeout_secs: 60,
             pocket_format: PocketFormat::BoxJson,

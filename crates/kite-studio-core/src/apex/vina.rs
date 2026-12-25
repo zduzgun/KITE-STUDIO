@@ -176,6 +176,9 @@ pub fn discover_vina_binaries(bundled_bin_dir: Option<&Path>) -> Vec<DiscoveredA
     if let Some(bdir) = bundled_bin_dir {
         candidates.push((bdir.to_path_buf(), "bundled_resource_bin"));
     }
+    let managed_vina_dir =
+        crate::engine_manager::managed_engine_dir(kite_proto::EngineId::AutoDockVina);
+    candidates.push((managed_vina_dir, "managed_engine_dir"));
 
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -600,7 +603,10 @@ pub fn write_vina_receptor_pdbqt(
         }
     }
 
-    out.push_str("END\n");
+    // Use TER (not END): Vina 1.1.2-derived parsers (QuickVina 2, QuickVina-W, smina)
+    // reject trailing `END` tags in rigid receptor PDBQT files, while Vina 1.2.7 and
+    // AutoGrid4 accept `TER` (matching AutoDockTools / Meeko receptor PDBQT output).
+    out.push_str("TER\n");
     fs::write(path, out)
         .map_err(|source| working_dir_io_error("Write staged receptor PDBQT", path, source))
 }
@@ -1499,7 +1505,7 @@ fn vina_scoring_arg(sf: ScoringFunction) -> &'static str {
     }
 }
 
-fn write_vina_config_txt(
+pub(crate) fn write_vina_config_txt(
     path: &Path,
     grid_box: &GridBox,
     scoring_arg: &str,
@@ -1674,7 +1680,7 @@ fn vina_citations(scoring_arg: &str) -> Vec<ApexCitation> {
     cites
 }
 
-fn build_vina_multi_pose_sdf(
+pub(crate) fn build_vina_multi_pose_sdf(
     temp_dir: &Path,
     mol_name: &str,
     complex: &ParsedComplex,
@@ -1709,7 +1715,7 @@ fn build_vina_multi_pose_sdf(
     Ok(out)
 }
 
-fn build_vina_top1_complex_pdb(
+pub(crate) fn build_vina_top1_complex_pdb(
     complex: &ParsedComplex,
     inputs: &PreppedDockingInputs,
     top_pose: &DockingPoseRow,

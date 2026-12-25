@@ -999,7 +999,13 @@ pub(crate) fn build_per_case_batch_cli_args(
             args.push(case_dir.display().to_string());
             args
         }
-        ApexPipeline::Dock | ApexPipeline::AutoDockVina => {
+        ApexPipeline::Dock
+        | ApexPipeline::AutoDockVina
+        | ApexPipeline::QuickVina2
+        | ApexPipeline::QuickVinaW
+        | ApexPipeline::Smina
+        | ApexPipeline::GninaStandalone
+        | ApexPipeline::AutoDockGpu => {
             let mut args = vec![
                 "dock".to_string(),
                 "--mode".to_string(),
@@ -1074,13 +1080,18 @@ where
     if !matches!(
         spec.pipeline,
         ApexPipeline::AutoDockVina
+            | ApexPipeline::QuickVina2
+            | ApexPipeline::QuickVinaW
+            | ApexPipeline::Smina
+            | ApexPipeline::GninaStandalone
+            | ApexPipeline::AutoDockGpu
             | ApexPipeline::Dock
             | ApexPipeline::DockNative
             | ApexPipeline::GninaOriginal
     ) {
         return Err(CoreError::InvalidDockingConfig {
             field: "pipeline".to_string(),
-            reason: "batch virtual screening supports 'dock' (KITE Apex), 'dock_native' (KITE3 Native), 'gnina_original' (GNINA v1.3.3), and 'vina' pipelines"
+            reason: "batch virtual screening supports 'dock', 'dock_native', 'gnina_original', 'vina', 'qvina2', 'qvina_w', 'smina', 'gnina_standalone', and 'autodock_gpu' pipelines"
                 .to_string(),
         });
     }
@@ -1185,10 +1196,68 @@ where
         );
     }
 
+    if spec.pipeline.is_vina_family_external() {
+        let stage_a_report = crate::apex::vina_family::run_vina_family_batch_docking(
+            crate::apex::vina::VinaBatchRunInput {
+                core,
+                session,
+                bundle: &bundle,
+                snapshot: &snapshot,
+                metals: &metals,
+                stored_ligands: &stored_ligands,
+                spec: &spec,
+                batch_id: &batch_id,
+                cancel_flag,
+                batch_start,
+            },
+            &mut on_progress,
+        )?;
+        idem_guard.committed = true;
+        return finalize_stage_a_with_optional_stage_b(
+            core,
+            session,
+            stage_a_report,
+            &spec,
+            on_progress,
+        );
+    }
+
+    if spec.pipeline == ApexPipeline::AutoDockGpu {
+        let stage_a_report = crate::apex::autodock_gpu::run_autodock_gpu_batch_docking(
+            crate::apex::vina::VinaBatchRunInput {
+                core,
+                session,
+                bundle: &bundle,
+                snapshot: &snapshot,
+                metals: &metals,
+                stored_ligands: &stored_ligands,
+                spec: &spec,
+                batch_id: &batch_id,
+                cancel_flag,
+                batch_start,
+            },
+            &mut on_progress,
+        )?;
+        idem_guard.committed = true;
+        return finalize_stage_a_with_optional_stage_b(
+            core,
+            session,
+            stage_a_report,
+            &spec,
+            on_progress,
+        );
+    }
+
     let cli_mode = match spec.pipeline {
         ApexPipeline::DockNative => "dock-native",
         ApexPipeline::GninaOriginal => "gnina-original",
-        ApexPipeline::Dock | ApexPipeline::AutoDockVina => profile_cli_name(spec.profile)?,
+        ApexPipeline::Dock
+        | ApexPipeline::AutoDockVina
+        | ApexPipeline::QuickVina2
+        | ApexPipeline::QuickVinaW
+        | ApexPipeline::Smina
+        | ApexPipeline::GninaStandalone
+        | ApexPipeline::AutoDockGpu => profile_cli_name(spec.profile)?,
     };
     let calibration_path_resolved: Option<PathBuf> =
         if spec.pipeline == ApexPipeline::Dock && spec.runtime.use_calibration {
@@ -1254,7 +1323,13 @@ where
         };
     let pocket_fmt = match spec.pipeline {
         ApexPipeline::DockNative | ApexPipeline::GninaOriginal => PocketFormat::BoxJson,
-        ApexPipeline::Dock | ApexPipeline::AutoDockVina => spec.execution.pocket_format,
+        ApexPipeline::Dock
+        | ApexPipeline::AutoDockVina
+        | ApexPipeline::QuickVina2
+        | ApexPipeline::QuickVinaW
+        | ApexPipeline::Smina
+        | ApexPipeline::GninaStandalone
+        | ApexPipeline::AutoDockGpu => spec.execution.pocket_format,
     };
     let (pocket_path, pocket_text) =
         write_pocket_file(&temp_guard.path, &spec.grid_box, pocket_fmt)?;

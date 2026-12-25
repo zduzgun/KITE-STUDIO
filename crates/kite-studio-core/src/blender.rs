@@ -465,6 +465,7 @@ fn probe_blender_version(state: &BlenderBridgeState, bin: &Path) -> Option<Strin
     version
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn scan_blender_foundation_root(root: &Path, out: &mut Vec<PathBuf>) {
     if !root.is_dir() {
         return;

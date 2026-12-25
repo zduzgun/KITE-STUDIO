@@ -10,6 +10,12 @@ import {
   bindTab5AffinityPanel,
 } from './panels/tab5AffinityPanel.js';
 import {
+  bindEngineInstallerActions,
+  getEngineStatusDotClass,
+  renderInlineEngineInstallCardHtml,
+  renderManagedEnginesListHtml,
+} from './panels/engineInstallerCard.js';
+import {
   renderPoseComparisonCardHtml,
   bindPoseComparisonPanel,
 } from './panels/poseComparisonPanel.js';
@@ -55,7 +61,10 @@ import {
   formatPoseScoreSummary,
   getNativeScoreUnitMeta,
   isBatchRowPoseAvailable,
+  isEngineReadyState,
+  isVinaStylePipeline,
   pipelineSupportsUserSeed,
+  pipelineToEngineId,
   resolveMolstarPosePillLabel,
 } from '@kite-studio/bridge';
 import {
@@ -310,6 +319,16 @@ function dockIdleRunLabel(pipeline) {
       return 'Run GNINA v1.3.3 Original';
     case 'vina':
       return 'Run AutoDock Vina';
+    case 'qvina2':
+      return 'Run QuickVina 2';
+    case 'qvina_w':
+      return 'Run QuickVina-W';
+    case 'smina':
+      return 'Run smina';
+    case 'gnina_standalone':
+      return 'Run GNINA v1.3';
+    case 'autodock_gpu':
+      return 'Run AutoDock-GPU';
     default:
       return 'Run KITE Apex Docking';
   }
@@ -323,6 +342,16 @@ function dockBusyRunLabel(pipeline) {
       return 'Running GNINA v1.3.3...';
     case 'vina':
       return 'Running AutoDock Vina...';
+    case 'qvina2':
+      return 'Running QuickVina 2...';
+    case 'qvina_w':
+      return 'Running QuickVina-W...';
+    case 'smina':
+      return 'Running smina...';
+    case 'gnina_standalone':
+      return 'Running GNINA v1.3...';
+    case 'autodock_gpu':
+      return 'Running AutoDock-GPU...';
     default:
       return 'Running KITE Apex CLI...';
   }
@@ -336,6 +365,16 @@ function dockInitialStageLabel(pipeline) {
       return 'Starting GNINA v1.3.3 Original...';
     case 'vina':
       return 'Starting AutoDock Vina...';
+    case 'qvina2':
+      return 'Starting QuickVina 2...';
+    case 'qvina_w':
+      return 'Starting QuickVina-W...';
+    case 'smina':
+      return 'Starting smina...';
+    case 'gnina_standalone':
+      return 'Starting GNINA v1.3...';
+    case 'autodock_gpu':
+      return 'Starting AutoDock-GPU...';
     default:
       return 'Starting KITE Apex CLI...';
   }
@@ -592,6 +631,12 @@ export function createWorkbenchUI({
   onDownloadArtifact,
   onPickBinaryFile,
   onBinaryPathChange,
+  onInstallDockingEngine,
+  onCancelEngineInstall,
+  onUninstallDockingEngine,
+  onSetEngineBinaryOverride,
+  onRefreshEngineRegistry,
+  onRefreshCapabilities,
   onUploadReceptor,
   onUploadLigands,
   onRemoveLigand,
@@ -1231,17 +1276,28 @@ export function createWorkbenchUI({
                 <span class="kite-badge accent" id="dock-engine-badge">KITE Apex</span>
               </div>
 
-              <div class="kite-chip-row compact" id="dock-engine-chips" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:8px;">
-                <button class="kite-chip sm active" data-dock-pipeline="dock" type="button">KITE Apex</button>
-                <button class="kite-chip sm" data-dock-pipeline="dock_native" type="button">KITE Native</button>
-                <button class="kite-chip sm" data-dock-pipeline="gnina_original" type="button">GNINA v1.3.3</button>
-                <button class="kite-chip sm" data-dock-pipeline="vina" type="button">Vina 1.2.7</button>
+              <div class="kite-chip-row compact" id="dock-engine-chips" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:6px;">
+                <button class="kite-chip sm kite-chip-engine active" data-dock-pipeline="dock" type="button"><span class="kite-engine-dot unknown" data-engine-dot="kite_apex" aria-hidden="true"></span><span>KITE Apex</span></button>
+                <button class="kite-chip sm kite-chip-engine" data-dock-pipeline="dock_native" type="button"><span class="kite-engine-dot unknown" data-engine-dot="kite_apex" aria-hidden="true"></span><span>KITE Native</span></button>
+                <button class="kite-chip sm kite-chip-engine" data-dock-pipeline="gnina_original" type="button"><span class="kite-engine-dot unknown" data-engine-dot="kite_apex" aria-hidden="true"></span><span>GNINA (KITE)</span></button>
+                <button class="kite-chip sm kite-chip-engine" data-dock-pipeline="vina" type="button"><span class="kite-engine-dot unknown" data-engine-dot="vina" aria-hidden="true"></span><span>Vina 1.2.7</span></button>
+                <button class="kite-chip sm kite-chip-engine" data-dock-pipeline="qvina2" type="button"><span class="kite-engine-dot unknown" data-engine-dot="qvina2" aria-hidden="true"></span><span>QuickVina 2</span></button>
+                <button class="kite-chip sm kite-chip-engine" data-dock-pipeline="qvina_w" type="button"><span class="kite-engine-dot unknown" data-engine-dot="qvina_w" aria-hidden="true"></span><span>QuickVina-W</span></button>
+                <button class="kite-chip sm kite-chip-engine" data-dock-pipeline="smina" type="button"><span class="kite-engine-dot unknown" data-engine-dot="smina" aria-hidden="true"></span><span>smina</span></button>
+                <button class="kite-chip sm kite-chip-engine" data-dock-pipeline="gnina_standalone" type="button"><span class="kite-engine-dot unknown" data-engine-dot="gnina_standalone" aria-hidden="true"></span><span>GNINA v1.3</span></button>
+                <button class="kite-chip sm kite-chip-engine" data-dock-pipeline="autodock_gpu" type="button" style="grid-column:1 / -1;"><span class="kite-engine-dot unknown" data-engine-dot="autodock_gpu" aria-hidden="true"></span><span>AutoDock-GPU (OpenCL / CUDA)</span></button>
               </div>
+              <div id="dock-engine-installer-slot"></div>
               <select id="dock-pipeline-select" class="kite-select-sm" style="display:none;" aria-hidden="true">
                 <option value="dock" selected>KITE Apex Ensemble (dock)</option>
                 <option value="dock_native">Native Search Only (dock-native)</option>
                 <option value="gnina_original">GNINA v1.3.3 Original (gnina-original)</option>
                 <option value="vina">AutoDock Vina v1.2.7 (vina)</option>
+                <option value="qvina2">QuickVina 2 (qvina2)</option>
+                <option value="qvina_w">QuickVina-W (qvina_w)</option>
+                <option value="smina">smina (smina)</option>
+                <option value="gnina_standalone">GNINA v1.3 Standalone (gnina_standalone)</option>
+                <option value="autodock_gpu">AutoDock-GPU (autodock_gpu)</option>
               </select>
 
               <div id="dock-mode-preset-section">
@@ -1304,6 +1360,31 @@ export function createWorkbenchUI({
                 </div>
               </div>
 
+              <div id="dock-adgpu-controls" style="display:none;margin-top:4px;margin-bottom:6px;">
+                <div class="kite-param-grid two" style="margin-bottom:5px;">
+                  <div class="kite-field">
+                    <label for="dock-adgpu-devnum-select">OpenCL / CUDA Device</label>
+                    <select id="dock-adgpu-devnum-select" class="kite-select-sm" title="1-indexed OpenCL/CUDA device number (--devnum)">
+                      <option value="1" selected>GPU Device #1 (Default)</option>
+                      <option value="2">GPU Device #2</option>
+                      <option value="3">GPU Device #3</option>
+                      <option value="4">GPU Device #4</option>
+                    </select>
+                  </div>
+                  <div class="kite-field">
+                    <label for="dock-adgpu-nrun-input">LGA Runs (<code>--nrun</code>)</label>
+                    <input id="dock-adgpu-nrun-input" type="number" min="1" max="1000" value="20" />
+                  </div>
+                </div>
+                <div class="kite-field">
+                  <label for="dock-autogrid-bin-path">AutoGrid4 Binary Override (optional)</label>
+                  <div style="display:flex;gap:4px;align-items:center;">
+                    <input id="dock-autogrid-bin-path" class="kite-text-input mono" style="flex:1;min-width:0;" type="text" placeholder="Auto-detect autogrid4 next to AutoDock-GPU or PATH" />
+                    <button id="btn-browse-autogrid-bin" class="kite-btn sm"${desktopOnly} type="button" title="Browse for autogrid4 executable">Browse</button>
+                  </div>
+                </div>
+              </div>
+
               <div class="kite-param-grid three" style="margin-bottom:6px;">
                 <div class="kite-field">
                   <label for="dock-modes-input">Top N Poses</label>
@@ -1328,7 +1409,32 @@ export function createWorkbenchUI({
               </div>
 
               <div id="dock-batch-tuning-wrap" style="display:none;">
-                <div class="kite-param-grid three" style="margin-bottom:6px;">
+                <div id="dock-adgpu-controls" style="display:none;margin-top:4px;margin-bottom:6px;">
+                <div class="kite-param-grid two" style="margin-bottom:5px;">
+                  <div class="kite-field">
+                    <label for="dock-adgpu-devnum-select">OpenCL / CUDA Device</label>
+                    <select id="dock-adgpu-devnum-select" class="kite-select-sm" title="1-indexed OpenCL/CUDA device number (--devnum)">
+                      <option value="1" selected>GPU Device #1 (Default)</option>
+                      <option value="2">GPU Device #2</option>
+                      <option value="3">GPU Device #3</option>
+                      <option value="4">GPU Device #4</option>
+                    </select>
+                  </div>
+                  <div class="kite-field">
+                    <label for="dock-adgpu-nrun-input">LGA Runs (<code>--nrun</code>)</label>
+                    <input id="dock-adgpu-nrun-input" type="number" min="1" max="1000" value="20" />
+                  </div>
+                </div>
+                <div class="kite-field">
+                  <label for="dock-autogrid-bin-path">AutoGrid4 Binary Override (optional)</label>
+                  <div style="display:flex;gap:4px;align-items:center;">
+                    <input id="dock-autogrid-bin-path" class="kite-text-input mono" style="flex:1;min-width:0;" type="text" placeholder="Auto-detect autogrid4 next to AutoDock-GPU or PATH" />
+                    <button id="btn-browse-autogrid-bin" class="kite-btn sm"${desktopOnly} type="button" title="Browse for autogrid4 executable">Browse</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="kite-param-grid three" style="margin-bottom:6px;">
                   <div class="kite-field" id="dock-batch-jobs-field">
                     <label for="batch-jobs-select">Parallel Jobs</label>
                     <select id="batch-jobs-select" class="kite-select-sm" title="Parallel ligand jobs (--jobs)">
@@ -1357,6 +1463,14 @@ export function createWorkbenchUI({
               <details id="dock-advanced-details" class="kite-details">
                 <summary>Advanced Engine, Paths &amp; Diagnostics</summary>
                 <div class="kite-mono-meta" id="dock-cap-info" style="margin-bottom:6px;">Probing docking binaries...</div>
+                <details id="dock-managed-engines-details" class="kite-details" style="margin-bottom:6px;">
+                  <summary>Managed Engines (Install / Update / Uninstall)</summary>
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">
+                    <span class="kite-mono-meta" id="dock-registry-refresh-status">Pinned manifest v1</span>
+                    <button id="btn-refresh-engine-registry" class="kite-btn sm soft"${desktopOnly} type="button" title="Fetch verified SHA-256 engine catalog from zduzgun/kite-engines">Check Registry Updates</button>
+                  </div>
+                  <div id="dock-managed-engines-slot"></div>
+                </details>
                 ${renderTierCapabilitiesHtml()}
 
                 <div class="kite-check-row" style="margin-bottom:6px;align-items:center;justify-content:space-between;">
@@ -3307,6 +3421,12 @@ export function createWorkbenchUI({
   const dockKiteBinInput = mount.querySelector('#dock-kite-bin-path');
   const btnBrowseKiteBin = mount.querySelector('#btn-browse-kite-bin');
   const dockCapInfo = mount.querySelector('#dock-cap-info');
+  const dockEngineInstallerSlot = mount.querySelector('#dock-engine-installer-slot');
+  const dockManagedEnginesSlot = mount.querySelector('#dock-managed-engines-slot');
+  const btnRefreshEngineRegistry = mount.querySelector('#btn-refresh-engine-registry');
+  const dockRegistryRefreshStatus = mount.querySelector('#dock-registry-refresh-status');
+  let engineCatalog = [];
+  const engineInstallProgress = new Map();
   const btnApexDoctor = mount.querySelector('#btn-apex-doctor');
   const btnApexCalibrate = mount.querySelector('#btn-apex-calibrate');
   const btnApexCite = mount.querySelector('#btn-apex-cite');
@@ -3326,6 +3446,11 @@ export function createWorkbenchUI({
   const btnDockScorerBoltzStd = mount.querySelector('#btn-dock-scorer-boltz-std');
   const dockVinaControls = mount.querySelector('#dock-vina-controls');
   const dockVinaScoringSelect = mount.querySelector('#dock-vina-scoring-select');
+  const dockAdgpuControls = mount.querySelector('#dock-adgpu-controls');
+  const dockAdgpuDevnumSelect = mount.querySelector('#dock-adgpu-devnum-select');
+  const dockAdgpuNrunInput = mount.querySelector('#dock-adgpu-nrun-input');
+  const dockAutogridBinInput = mount.querySelector('#dock-autogrid-bin-path');
+  const btnBrowseAutogridBin = mount.querySelector('#btn-browse-autogrid-bin');
   const dockExhaustivenessInput = mount.querySelector('#dock-exhaustiveness-input');
   const dockVinaBinInput = mount.querySelector('#dock-vina-bin-path');
   const btnBrowseVinaBin = mount.querySelector('#btn-browse-vina-bin');
@@ -3891,9 +4016,13 @@ export function createWorkbenchUI({
   const tab5AffinityPanel = bindTab5AffinityPanel({
     mount,
     escapeHtml,
+    isWebEdition,
     onRunDoctor: onTab5Doctor || onApexDoctor,
     onPickAffinityPath,
     onPickBinaryFile,
+    onInstallEngine: (engineId, opts) => handleInstallEngine(engineId, opts),
+    onCancelEngineInstall: (engineId) => handleCancelEngineInstall(engineId),
+    onBrowseEngineBinary: (engineId) => handleBrowseEngineBinary(engineId),
     onRunApexPlusAffinity: onTab5RunApexPlus,
     onRunUniversalScoreBatch: onTab5RunUniversalScoreBatch,
     onRescoreActiveRun: onTab5RescoreActiveRun || onRunApexRescore,
@@ -4165,10 +4294,205 @@ export function createWorkbenchUI({
     return picked.length > 0 ? picked : null;
   }
 
+  function findCatalogEntryById(engineId) {
+    return engineCatalog.find((e) => e.id === engineId) || null;
+  }
+
+  function renderEngineInstallerUI() {
+    mount.querySelectorAll('[data-engine-dot]').forEach((dot) => {
+      const id = dot.dataset.engineDot;
+      const entry = findCatalogEntryById(id);
+      dot.className = `kite-engine-dot ${getEngineStatusDotClass(entry)}`;
+    });
+
+    const selectedEngineId = pipelineToEngineId(dockPipeline);
+    const selectedEntry = findCatalogEntryById(selectedEngineId);
+    if (dockEngineInstallerSlot) {
+      dockEngineInstallerSlot.innerHTML = renderInlineEngineInstallCardHtml(
+        selectedEntry,
+        engineInstallProgress.get(selectedEngineId) || null,
+        { isWebEdition, allowAlternatives: true }
+      );
+    }
+    if (dockManagedEnginesSlot) {
+      dockManagedEnginesSlot.innerHTML = renderManagedEnginesListHtml(
+        engineCatalog,
+        engineInstallProgress,
+        { isWebEdition }
+      );
+    }
+    tab5AffinityPanel?.setEngineCatalog?.(engineCatalog, engineInstallProgress);
+  }
+
+  async function handleInstallEngine(engineId, opts = {}) {
+    if (!onInstallDockingEngine) return;
+    engineInstallProgress.set(engineId, {
+      active: true,
+      percent: 2,
+      message: 'Preparing download...',
+      error: '',
+    });
+    renderEngineInstallerUI();
+    try {
+      await onInstallDockingEngine(
+        {
+          engine_id: engineId,
+          use_wsl2: Boolean(opts?.use_wsl2),
+        },
+        (evt) => {
+          if (!evt) return;
+          engineInstallProgress.set(engineId, {
+            active: evt.stage !== 'complete' && evt.stage !== 'cancelled' && evt.stage !== 'failed',
+            percent: Number(evt.percent ?? 0),
+            message: evt.message || evt.stage || 'Installing...',
+            error: '',
+          });
+          renderEngineInstallerUI();
+        }
+      );
+      engineInstallProgress.delete(engineId);
+      await onRefreshCapabilities?.();
+    } catch (err) {
+      const msg = err?.message || String(err || 'Installation failed');
+      const isCancelled =
+        err?.code === 'ENGINE_INSTALL_CANCELLED' || /cancel/i.test(msg);
+      if (isCancelled) {
+        engineInstallProgress.delete(engineId);
+      } else {
+        engineInstallProgress.set(engineId, {
+          active: false,
+          percent: 0,
+          message: '',
+          error: msg,
+        });
+      }
+      renderEngineInstallerUI();
+    }
+  }
+
+  async function handleCancelEngineInstall(engineId) {
+    try {
+      await onCancelEngineInstall?.(engineId);
+    } catch (_) {}
+  }
+
+  async function handleUninstallEngine(engineId) {
+    if (!onUninstallDockingEngine) return;
+    try {
+      await onUninstallDockingEngine(engineId);
+      engineInstallProgress.delete(engineId);
+      await onRefreshCapabilities?.();
+    } catch (err) {
+      engineInstallProgress.set(engineId, {
+        active: false,
+        percent: 0,
+        message: '',
+        error: err?.message || String(err || 'Uninstall failed'),
+      });
+      renderEngineInstallerUI();
+    }
+  }
+
+  async function handleBrowseEngineBinary(engineId) {
+    if (!onPickBinaryFile) return;
+    const picked = await onPickBinaryFile(engineId);
+    if (!picked) return;
+    try {
+      if (onSetEngineBinaryOverride) {
+        await onSetEngineBinaryOverride(engineId, picked);
+      }
+      if (engineId === 'vina' && dockVinaBinInput) {
+        dockVinaBinInput.value = picked;
+        onBinaryPathChange?.('vina', picked);
+      } else if (engineId === 'kite_apex' && dockKiteBinInput) {
+        dockKiteBinInput.value = picked;
+        onBinaryPathChange?.('kite', picked);
+      }
+      engineInstallProgress.delete(engineId);
+      await onRefreshCapabilities?.();
+    } catch (err) {
+      engineInstallProgress.set(engineId, {
+        active: false,
+        percent: 0,
+        message: '',
+        error: err?.message || String(err || 'Invalid binary path'),
+      });
+      renderEngineInstallerUI();
+    }
+  }
+
+  async function handleClearEngineOverride(engineId) {
+    if (!onSetEngineBinaryOverride) return;
+    try {
+      await onSetEngineBinaryOverride(engineId, null);
+      engineInstallProgress.delete(engineId);
+      await onRefreshCapabilities?.();
+    } catch (_) {}
+  }
+
+  function handleSwitchAlternativeEngine(altEngineId) {
+    const pipelineMap = {
+      vina: 'vina',
+      qvina2: 'qvina2',
+      qvina_w: 'qvina_w',
+      smina: 'smina',
+      kite_apex: 'dock',
+    };
+    const nextPipe = pipelineMap[altEngineId];
+    if (!nextPipe) return;
+    dockUserTouchedPipeline = true;
+    dockPipeline = nextPipe;
+    syncDockProfileAndPipeline();
+    notifyDockingSettingsChanged(`switched to ${nextPipe}`);
+  }
+
+  const engineActionHandlers = {
+    onInstall: (id, opts) => handleInstallEngine(id, opts),
+    onCancel: (id) => handleCancelEngineInstall(id),
+    onUninstall: (id) => handleUninstallEngine(id),
+    onBrowse: (id) => handleBrowseEngineBinary(id),
+    onClearOverride: (id) => handleClearEngineOverride(id),
+    onSwitchAlternative: (altId) => handleSwitchAlternativeEngine(altId),
+  };
+  bindEngineInstallerActions(dockEngineInstallerSlot, engineActionHandlers);
+  bindEngineInstallerActions(dockManagedEnginesSlot, engineActionHandlers);
+
+  btnRefreshEngineRegistry?.addEventListener('click', async () => {
+    if (!onRefreshEngineRegistry) return;
+    btnRefreshEngineRegistry.disabled = true;
+    if (dockRegistryRefreshStatus) {
+      dockRegistryRefreshStatus.textContent = 'Checking zduzgun/kite-engines...';
+    }
+    try {
+      const res = await onRefreshEngineRegistry();
+      if (Array.isArray(res?.engines)) {
+        engineCatalog = res.engines;
+      }
+      await onRefreshCapabilities?.();
+      if (dockRegistryRefreshStatus) {
+        const shaShort = res?.manifest_sha256 ? res.manifest_sha256.slice(0, 10) : '';
+        dockRegistryRefreshStatus.textContent = `Updated (${res?.installable_count ?? 0} installable${shaShort ? ` · ${shaShort}…` : ''})`;
+      }
+    } catch (err) {
+      if (dockRegistryRefreshStatus) {
+        dockRegistryRefreshStatus.textContent =
+          err?.message || 'Remote registry unavailable (using pinned manifest)';
+      }
+    } finally {
+      btnRefreshEngineRegistry.disabled = false;
+    }
+  });
+
   function syncScorerChips() {
     const isVina = dockPipeline === 'vina';
+    const isSmina = dockPipeline === 'smina';
+    const isQvina2 = dockPipeline === 'qvina2';
+    const isQvinaW = dockPipeline === 'qvina_w';
+    const isGninaStandalone = dockPipeline === 'gnina_standalone';
+    const isAutoDockGpu = dockPipeline === 'autodock_gpu';
     const isNative = dockPipeline === 'dock_native';
-    const isGnina = dockPipeline === 'gnina_original';
+    const isGnina = dockPipeline === 'gnina_original' || isGninaStandalone;
+    const supportsVinardo = isVina || isSmina;
     const vinaSf = dockVinaScoringSelect?.value === 'vinardo' ? 'vinardo' : 'vina_empirical';
     const affCfg = affinityPanel.getAffinityConfig();
     const affOn = Boolean(affCfg?.enabled);
@@ -4177,16 +4501,24 @@ export function createWorkbenchUI({
     if (btnDockScorerBase) {
       btnDockScorerBase.textContent = isVina
         ? 'Vina Empirical'
-        : isNative
-          ? 'KITE3 Physical'
-          : isGnina
-            ? 'GNINA 3-CNN'
-            : '3-CNN Ensemble';
-      btnDockScorerBase.classList.toggle('active', isVina ? vinaSf !== 'vinardo' : !affOn);
+        : isSmina
+          ? 'smina (Vina)'
+          : isQvina2
+            ? 'QuickVina 2'
+            : isQvinaW
+              ? 'QuickVina-W'
+              : isAutoDockGpu
+                ? 'AutoDock4 FF'
+                : isNative
+                  ? 'KITE3 Physical'
+                  : isGnina
+                    ? 'GNINA CNN'
+                    : '3-CNN Ensemble';
+      btnDockScorerBase.classList.toggle('active', supportsVinardo ? vinaSf !== 'vinardo' : !affOn);
     }
     if (btnDockScorerVinardo) {
-      btnDockScorerVinardo.style.display = isVina ? '' : 'none';
-      btnDockScorerVinardo.classList.toggle('active', isVina && vinaSf === 'vinardo');
+      btnDockScorerVinardo.style.display = supportsVinardo ? '' : 'none';
+      btnDockScorerVinardo.classList.toggle('active', supportsVinardo && vinaSf === 'vinardo');
     }
     if (btnDockScorerBoltzHybrid) {
       btnDockScorerBoltzHybrid.classList.toggle('active', affOn && affMode === 'hybrid');
@@ -4199,6 +4531,10 @@ export function createWorkbenchUI({
   function syncDockProfileAndPipeline() {
     const isDock = dockPipeline === 'dock';
     const isVina = dockPipeline === 'vina';
+    const isVinaStyle = isVinaStylePipeline(dockPipeline);
+    const isAutoDockGpu = dockPipeline === 'autodock_gpu';
+    const supportsVinardoSelect = dockPipeline === 'vina' || dockPipeline === 'smina';
+    const isGninaStandalone = dockPipeline === 'gnina_standalone';
     mount.querySelectorAll('[data-dock-pipeline]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.dockPipeline === dockPipeline);
     });
@@ -4224,29 +4560,53 @@ export function createWorkbenchUI({
       dockPipelineSelect.value = dockPipeline;
     }
     if (dockKiteBinSection) {
-      dockKiteBinSection.style.display = isVina ? 'none' : 'block';
+      dockKiteBinSection.style.display = isVinaStyle || isAutoDockGpu ? 'none' : 'block';
     }
     if (dockModePresetSection) {
       dockModePresetSection.style.display = isDock ? 'block' : 'none';
     }
     if (dockVinaControls) {
-      dockVinaControls.style.display = isVina ? 'block' : 'none';
+      dockVinaControls.style.display = isVinaStyle ? 'block' : 'none';
+    }
+    if (dockAdgpuControls) {
+      dockAdgpuControls.style.display = isAutoDockGpu ? 'block' : 'none';
+    }
+    const vinaScoringField = dockVinaScoringSelect?.closest?.('.kite-field');
+    if (vinaScoringField) {
+      vinaScoringField.style.display = supportsVinardoSelect ? '' : 'none';
     }
     if (dockCnnDeviceField) {
-      dockCnnDeviceField.style.display = isVina || dockPipeline === 'dock_native' ? 'none' : '';
+      dockCnnDeviceField.style.display =
+        (isVinaStyle && !isGninaStandalone) || isAutoDockGpu || dockPipeline === 'dock_native'
+          ? 'none'
+          : '';
     }
     if (dockCpuBudgetField) {
       dockCpuBudgetField.style.display = isDock ? '' : 'none';
     }
     if (dockActiveGenerators) {
+      const exh = readNumericInput(dockExhaustivenessInput, 8);
       if (dockPipeline === 'dock_native') {
         dockActiveGenerators.textContent = 'kite3 (physical)';
       } else if (dockPipeline === 'gnina_original') {
         dockActiveGenerators.textContent = 'gnina v1.3.3 (original parity)';
       } else if (isVina) {
         const sf = dockVinaScoringSelect?.value === 'vinardo' ? 'vinardo' : 'vina';
-        const exh = readNumericInput(dockExhaustivenessInput, 8);
         dockActiveGenerators.textContent = `AutoDock Vina (${sf} · exh ${exh})`;
+      } else if (dockPipeline === 'qvina2') {
+        dockActiveGenerators.textContent = `QuickVina 2 (MC+BFGS · exh ${exh})`;
+      } else if (dockPipeline === 'qvina_w') {
+        dockActiveGenerators.textContent = `QuickVina-W (wide/blind · exh ${exh})`;
+      } else if (dockPipeline === 'smina') {
+        const sf = dockVinaScoringSelect?.value === 'vinardo' ? 'vinardo' : 'vina';
+        dockActiveGenerators.textContent = `smina (${sf} · exh ${exh})`;
+      } else if (isGninaStandalone) {
+        const dev = String(dockDeviceSelect?.value || 'auto').toUpperCase();
+        dockActiveGenerators.textContent = `GNINA v1.3 Standalone (${dev} · exh ${exh})`;
+      } else if (isAutoDockGpu) {
+        const devnum = readNumericInput(dockAdgpuDevnumSelect, 1);
+        const nrun = readNumericInput(dockAdgpuNrunInput, 20);
+        dockActiveGenerators.textContent = `AutoDock-GPU (Device #${devnum} · ${nrun} LGA runs)`;
       } else {
         const capMatch = Array.isArray(lastCapabilities?.profiles_detail)
           ? lastCapabilities.profiles_detail.find((p) => p.id === dockProfile)
@@ -4268,19 +4628,20 @@ export function createWorkbenchUI({
     if (dockSeedInput) {
       dockSeedInput.disabled = !seedSupported;
       dockSeedInput.title = seedSupported
-        ? 'RNG seed passed directly to AutoDock Vina (0 = random)'
+        ? 'RNG seed passed directly to the docking engine (0 = random)'
         : 'KITE Apex CLI manages its own internal docking seed (e.g. 20261201) and does not accept --seed on dock; actual effective_seed is recorded in RunManifest.';
     }
     if (dockSeedLabel) {
-      dockSeedLabel.textContent = seedSupported ? 'Seed (Vina)' : 'Seed (Engine)';
+      dockSeedLabel.textContent = seedSupported ? 'Seed' : 'Seed (Engine)';
     }
     if (dockSeedHint) {
       dockSeedHint.style.display = seedSupported ? 'none' : 'block';
     }
     if (prepLigStripHNote) {
-      prepLigStripHNote.textContent = isVina
-        ? 'AutoDock Vina honors Strip H: unchecked retains explicit polar H coordinates in PDBQT; checked strips explicit H (stereo-defining H still requires explicit confirmation).'
-        : 'KITE Apex requires heavy-atom SDF: unchecking Strip H rejects ligands with explicit H instead of silently stripping; stereo-defining H (e.g. C=N–H) blocks by default unless confirmed.';
+      prepLigStripHNote.textContent =
+        isVinaStyle || isAutoDockGpu
+          ? 'Vina-family & AutoDock-GPU engines honor Strip H: unchecked retains explicit polar H coordinates in PDBQT; checked strips explicit H (stereo-defining H still requires explicit confirmation).'
+          : 'KITE Apex requires heavy-atom SDF: unchecking Strip H rejects ligands with explicit H instead of silently stripping; stereo-defining H (e.g. C=N–H) blocks by default unless confirmed.';
     }
     if (dockCalibrationWrap) {
       dockCalibrationWrap.style.display = dockUseCalibrationChk?.checked ? 'flex' : 'none';
@@ -4290,6 +4651,7 @@ export function createWorkbenchUI({
     }
     const badgeEl = mount.querySelector('#dock-engine-badge');
     if (badgeEl && !lastDockingResult && !btnRunDocking?.disabled) {
+      const catEntry = findCatalogEntryById(pipelineToEngineId(dockPipeline));
       if (isVina) {
         const hasVina = Boolean(
           readOptionalText(dockVinaBinInput) || lastCapabilities?.resolved_vina_bin_path
@@ -4297,6 +4659,14 @@ export function createWorkbenchUI({
         badgeEl.textContent =
           lastCapabilities?.vina_binary_version || (hasVina ? 'Vina Ready' : 'No Vina');
         badgeEl.className = `kite-badge ${hasVina ? 'ok' : 'warn'}`;
+      } else if (isVinaStyle || isAutoDockGpu) {
+        const ready = Boolean(catEntry && isEngineReadyState(catEntry.state));
+        badgeEl.textContent = ready
+          ? `${catEntry.short_label} Ready${catEntry.execution_mode === 'wsl2' ? ' (WSL2)' : ''}`
+          : catEntry?.state === 'unsupported_platform'
+            ? 'Unsupported OS'
+            : 'Install Needed';
+        badgeEl.className = `kite-badge ${ready ? 'ok' : 'warn'}`;
       } else {
         const manualKite = getEffectiveBinPath();
         if (lastCapabilities?.binary_version) {
@@ -4314,6 +4684,7 @@ export function createWorkbenchUI({
         }
       }
     }
+    renderEngineInstallerUI();
     syncScorerChips();
     syncBatchEngineSummary();
     campaignWizard?.onEngineChanged?.();
@@ -4337,6 +4708,23 @@ export function createWorkbenchUI({
       const exh = readNumericInput(dockExhaustivenessInput, 8);
       const thrLabel = threadsVal > 0 ? `${threadsVal} CPUs/job` : 'Auto CPUs';
       dockBatchEngineSummary.textContent = `Batch Plan: Vina 1.2.7 (${sf}) · exh ${exh} · ${jobsLabel} × ${thrLabel} · ${posesLabel}${affTag}`;
+    } else if (dockPipeline === 'qvina2' || dockPipeline === 'qvina_w' || dockPipeline === 'smina') {
+      const exh = readNumericInput(dockExhaustivenessInput, 8);
+      const thrLabel = threadsVal > 0 ? `${threadsVal} CPUs/job` : 'Auto CPUs';
+      const engLabel =
+        dockPipeline === 'qvina2'
+          ? 'QuickVina 2'
+          : dockPipeline === 'qvina_w'
+            ? 'QuickVina-W'
+            : `smina (${dockVinaScoringSelect?.value === 'vinardo' ? 'Vinardo' : 'Vina'})`;
+      dockBatchEngineSummary.textContent = `Batch Plan: ${engLabel} · exh ${exh} · ${jobsLabel} × ${thrLabel} · ${posesLabel}${affTag}`;
+    } else if (dockPipeline === 'gnina_standalone') {
+      const exh = readNumericInput(dockExhaustivenessInput, 8);
+      dockBatchEngineSummary.textContent = `Batch Plan: GNINA v1.3 Standalone · ${devRaw} · exh ${exh} · ${posesLabel}${affTag}`;
+    } else if (dockPipeline === 'autodock_gpu') {
+      const devnum = readNumericInput(dockAdgpuDevnumSelect, 1);
+      const nrun = readNumericInput(dockAdgpuNrunInput, 20);
+      dockBatchEngineSummary.textContent = `Batch Plan: AutoDock-GPU (Device #${devnum} · ${nrun} LGA runs) · shared AutoGrid4 maps · ${posesLabel}${affTag}`;
     } else if (dockPipeline === 'dock_native') {
       dockBatchEngineSummary.textContent = `Batch Plan: KITE3 Native (physical) · ${posesLabel} · per-ligand search${affTag}`;
     } else if (dockPipeline === 'gnina_original') {
@@ -4445,6 +4833,8 @@ export function createWorkbenchUI({
       ? Boolean(dockAllPosesChk.checked)
       : Boolean(dockExportAllPoses);
     const isVina = livePipeline === 'vina';
+    const isSmina = livePipeline === 'smina';
+    const isVinaStyle = isVinaStylePipeline(livePipeline);
     const vinaBinPath = readOptionalText(dockVinaBinInput);
     return {
       ligand_id: liveLigandId,
@@ -4456,9 +4846,12 @@ export function createWorkbenchUI({
       profile: dockProfile,
       search: { ...presetSearch },
       scoring: {
-        scoring_function: isVina
-          ? dockVinaScoringSelect?.value || 'vina_empirical'
-          : 'apex_consensus',
+        scoring_function:
+          isVina || isSmina
+            ? dockVinaScoringSelect?.value || 'vina_empirical'
+            : isVinaStyle
+              ? 'vina_empirical'
+              : 'apex_consensus',
         vdw_dispersion: true,
         hbond: true,
         hydrophobic: true,
@@ -4476,6 +4869,16 @@ export function createWorkbenchUI({
         cuda_visible_devices: readOptionalText(dockCudaDevicesInput),
         cnn_model_dir: readOptionalText(dockCnnModelDirInput),
         mmff94_data_path: readOptionalText(dockMmff94DataInput),
+        gpu_device_index:
+          livePipeline === 'autodock_gpu'
+            ? Math.max(1, Math.min(16, Math.trunc(readNumericInput(dockAdgpuDevnumSelect, 1))))
+            : null,
+        autogrid_bin_path:
+          livePipeline === 'autodock_gpu' ? readOptionalText(dockAutogridBinInput) : null,
+        autodock_nrun:
+          livePipeline === 'autodock_gpu'
+            ? Math.max(1, Math.min(1000, Math.trunc(readNumericInput(dockAdgpuNrunInput, 20))))
+            : null,
       },
       prep: readPrepConfig(),
       prepared_inputs: {
@@ -7299,6 +7702,23 @@ export function createWorkbenchUI({
     notifyDockingSettingsChanged('exhaustiveness changed');
   });
 
+  dockAdgpuDevnumSelect?.addEventListener('change', () => {
+    syncDockProfileAndPipeline();
+    notifyDockingSettingsChanged('AutoDock-GPU device changed');
+  });
+  dockAdgpuNrunInput?.addEventListener('change', () => {
+    syncDockProfileAndPipeline();
+    notifyDockingSettingsChanged('AutoDock-GPU nrun changed');
+  });
+  btnBrowseAutogridBin?.addEventListener('click', async () => {
+    if (!onPickBinaryFile || !dockAutogridBinInput) return;
+    const picked = await onPickBinaryFile('autogrid4');
+    if (picked) {
+      dockAutogridBinInput.value = picked;
+      notifyDockingSettingsChanged('AutoGrid4 binary path changed');
+    }
+  });
+
   dockSeedInput?.addEventListener('input', () => {
     notifyDockingSettingsChanged('docking seed changed');
   });
@@ -7419,7 +7839,7 @@ export function createWorkbenchUI({
     btn.addEventListener('click', () => {
       const kind = btn.dataset.dockScorer;
       if (kind === 'base') {
-        if (dockPipeline === 'vina' && dockVinaScoringSelect) {
+        if ((dockPipeline === 'vina' || dockPipeline === 'smina') && dockVinaScoringSelect) {
           dockVinaScoringSelect.value = 'vina_empirical';
         } else {
           affinityPanel.setAffinityEnabledAndMode({ enabled: false, openDetails: false });
@@ -7427,7 +7847,7 @@ export function createWorkbenchUI({
         syncDockProfileAndPipeline();
         notifyDockingSettingsChanged('pose scorer changed');
       } else if (kind === 'vinardo') {
-        if (dockPipeline === 'vina' && dockVinaScoringSelect) {
+        if ((dockPipeline === 'vina' || dockPipeline === 'smina') && dockVinaScoringSelect) {
           dockVinaScoringSelect.value = 'vinardo';
         }
         syncDockProfileAndPipeline();
@@ -11470,8 +11890,15 @@ export function createWorkbenchUI({
           }
         }
       }
+      if (Array.isArray(caps?.managed_engines)) {
+        engineCatalog = caps.managed_engines;
+      }
       affinityPanel.renderCapabilitiesTiers(lastCapabilities, lastDoctorReport);
       tab5AffinityPanel.setCapabilities(lastCapabilities, lastDoctorReport);
+      syncDockProfileAndPipeline();
+    },
+    setEngineCatalog(entries) {
+      engineCatalog = Array.isArray(entries) ? entries : [];
       syncDockProfileAndPipeline();
     },
     setDoctorReport(report) {

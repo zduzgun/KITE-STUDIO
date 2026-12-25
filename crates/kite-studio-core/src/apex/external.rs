@@ -781,9 +781,14 @@ where
 
     let pocket_fmt = match spec.pipeline {
         ApexPipeline::Dock => spec.execution.pocket_format,
-        ApexPipeline::DockNative | ApexPipeline::GninaOriginal | ApexPipeline::AutoDockVina => {
-            PocketFormat::BoxJson
-        }
+        ApexPipeline::DockNative
+        | ApexPipeline::GninaOriginal
+        | ApexPipeline::AutoDockVina
+        | ApexPipeline::QuickVina2
+        | ApexPipeline::QuickVinaW
+        | ApexPipeline::Smina
+        | ApexPipeline::GninaStandalone
+        | ApexPipeline::AutoDockGpu => PocketFormat::BoxJson,
     };
     let (pocket_path, pocket_text) = write_pocket_file(&temp_guard.path, &spec.grid_box, pocket_fmt)?;
 
@@ -880,10 +885,16 @@ where
             args.push(pocket_path.display().to_string());
             args.push(out_dir.display().to_string());
         }
-        ApexPipeline::AutoDockVina => {
+        ApexPipeline::AutoDockVina
+        | ApexPipeline::QuickVina2
+        | ApexPipeline::QuickVinaW
+        | ApexPipeline::Smina
+        | ApexPipeline::GninaStandalone
+        | ApexPipeline::AutoDockGpu => {
             return Err(CoreError::InvalidDockingConfig {
                 field: "pipeline".to_string(),
-                reason: "AutoDock Vina pipeline must execute through apex::vina".to_string(),
+                reason: "Vina-family and GPU pipelines must execute through their dedicated runners"
+                    .to_string(),
             });
         }
     }

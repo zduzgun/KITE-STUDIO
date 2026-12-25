@@ -16,3 +16,4 @@ export * from './panels/densityStudioPanel.js';
 export * from './panels/hydrositePanel.js';
 export * from './panels/trustShieldPanel.js';
 export * from './panels/onlineHubModal.js';
+export * from './panels/engineInstallerCard.js';

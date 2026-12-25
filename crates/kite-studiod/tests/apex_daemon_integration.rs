@@ -203,6 +203,7 @@ $$$$
         profile: ExecutionProfile::ExternalBinary,
         kite_bin_path: Some(mock_bin_str.clone()),
         vina_bin_path: None,
+        engine_bin_path: None,
         protocol: ExternalBinaryProtocol::KiteCli,
         timeout_secs: 120,
         pocket_format: PocketFormat::ConfigTxt,

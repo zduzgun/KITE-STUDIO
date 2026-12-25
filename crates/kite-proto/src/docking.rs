@@ -6,6 +6,7 @@ use crate::affinity::{
     AffinityConfig, ApexBinaryTier, Boltz2AffinityRunSummary, Boltz2GpuEngineInfo,
     PoseAffinityMetrics, PoseOrigin,
 };
+use crate::engine_manager::EngineCatalogEntry;
 use crate::frame::PROTOCOL_VERSION;
 
 /// Summary metadata for a molecular complex fixture.
@@ -110,7 +111,7 @@ impl KiteProfile {
     }
 }
 
-/// KITE Apex CLI docking pipeline subcommand.
+/// Docking pipeline subcommand or standalone Vina-family / GPU docking backend.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApexPipeline {
@@ -120,6 +121,38 @@ pub enum ApexPipeline {
     GninaOriginal,
     #[serde(rename = "vina")]
     AutoDockVina,
+    #[serde(rename = "qvina2")]
+    QuickVina2,
+    #[serde(rename = "qvina_w")]
+    QuickVinaW,
+    #[serde(rename = "smina")]
+    Smina,
+    #[serde(rename = "gnina_standalone")]
+    GninaStandalone,
+    #[serde(rename = "autodock_gpu")]
+    AutoDockGpu,
+}
+
+impl ApexPipeline {
+    /// Returns `true` for standalone Vina-family external engines (`qvina2`, `qvina_w`, `smina`, `gnina_standalone`).
+    pub const fn is_vina_family_external(self) -> bool {
+        matches!(
+            self,
+            Self::QuickVina2 | Self::QuickVinaW | Self::Smina | Self::GninaStandalone
+        )
+    }
+
+    /// Returns `true` when the docking backend honors a user-controlled CLI `--seed` parameter.
+    pub const fn supports_user_seed(self) -> bool {
+        matches!(
+            self,
+            Self::AutoDockVina
+                | Self::QuickVina2
+                | Self::QuickVinaW
+                | Self::Smina
+                | Self::GninaStandalone
+        )
+    }
 }
 
 /// Pocket definition file format passed to `kite dock`.
@@ -278,6 +311,15 @@ pub struct RuntimeConfig {
     pub cnn_model_dir: Option<String>,
     #[serde(default)]
     pub mmff94_data_path: Option<String>,
+    /// 1-indexed OpenCL/CUDA GPU device number (`--devnum`) for AutoDock-GPU.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_device_index: Option<u32>,
+    /// Optional explicit `autogrid4` binary override path for AutoDock-GPU grid generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autogrid_bin_path: Option<String>,
+    /// Number of Lamarckian Genetic Algorithm runs (`--nrun`) for AutoDock-GPU (default 20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autodock_nrun: Option<u32>,
 }
 
 impl Default for RuntimeConfig {
@@ -292,6 +334,9 @@ impl Default for RuntimeConfig {
             cuda_visible_devices: None,
             cnn_model_dir: None,
             mmff94_data_path: None,
+            gpu_device_index: None,
+            autogrid_bin_path: None,
+            autodock_nrun: None,
         }
     }
 }
@@ -456,6 +501,8 @@ pub struct ExecutionConfig {
     pub kite_bin_path: Option<String>,
     #[serde(default)]
     pub vina_bin_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_bin_path: Option<String>,
     #[serde(default)]
     pub protocol: ExternalBinaryProtocol,
     #[serde(default = "default_timeout_secs")]
@@ -470,6 +517,7 @@ impl Default for ExecutionConfig {
             profile: ExecutionProfile::Auto,
             kite_bin_path: None,
             vina_bin_path: None,
+            engine_bin_path: None,
             protocol: ExternalBinaryProtocol::KiteCli,
             timeout_secs: default_timeout_secs(),
             pocket_format: PocketFormat::BoxJson,
@@ -1105,6 +1153,8 @@ pub struct DockingCapabilities {
     pub default_calibration_path: Option<String>,
     #[serde(default)]
     pub calibration_available: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub managed_engines: Vec<EngineCatalogEntry>,
 }
 
 impl Default for DockingCapabilities {
@@ -1206,11 +1256,17 @@ impl Default for DockingCapabilities {
                 "dock_native".to_string(),
                 "gnina_original".to_string(),
                 "vina".to_string(),
+                "qvina2".to_string(),
+                "qvina_w".to_string(),
+                "smina".to_string(),
+                "gnina_standalone".to_string(),
+                "autodock_gpu".to_string(),
             ],
             pocket_formats: vec!["box_json".to_string(), "config_txt".to_string()],
             resource_presets: vec![60, 80, 100],
             default_calibration_path: None,
             calibration_available: false,
+            managed_engines: Vec::new(),
         }
     }
 }
@@ -1591,7 +1647,17 @@ mod tests {
         assert_eq!(caps.profiles.len(), 4);
         assert_eq!(
             caps.pipelines,
-            vec!["dock", "dock_native", "gnina_original", "vina"]
+            vec![
+                "dock",
+                "dock_native",
+                "gnina_original",
+                "vina",
+                "qvina2",
+                "qvina_w",
+                "smina",
+                "gnina_standalone",
+                "autodock_gpu"
+            ]
         );
 
         let doctor = ApexDoctorReport {

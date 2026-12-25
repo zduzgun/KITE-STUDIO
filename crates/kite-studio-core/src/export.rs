@@ -970,8 +970,12 @@ fn native_score_unit_for_engine(source_engine: &str, pipeline: ApexPipeline) -> 
     if eng.is_empty() {
         return match pipeline {
             ApexPipeline::AutoDockVina => "kcal/mol (Vina)",
+            ApexPipeline::QuickVina2 => "kcal/mol (QuickVina 2)",
+            ApexPipeline::QuickVinaW => "kcal/mol (QuickVina-W)",
+            ApexPipeline::Smina => "kcal/mol (smina)",
             ApexPipeline::DockNative => "KITE3 score",
-            ApexPipeline::GninaOriginal => "kcal/mol (GNINA/Vina)",
+            ApexPipeline::GninaOriginal | ApexPipeline::GninaStandalone => "kcal/mol (GNINA/Vina)",
+            ApexPipeline::AutoDockGpu => "kcal/mol (AutoDock4)",
             ApexPipeline::Dock => "engine score",
         };
     }
@@ -980,9 +984,12 @@ fn native_score_unit_for_engine(source_engine: &str, pipeline: ApexPipeline) -> 
     } else if eng == "vina"
         || eng == "vinardo"
         || eng == "qvina2"
+        || eng == "qvina_w"
         || eng == "qvina"
         || eng == "gnina"
         || eng == "smina"
+        || eng == "smina_vinardo"
+        || eng == "autodock_gpu"
     {
         "kcal/mol"
     } else if eng == "kite3" {
@@ -993,7 +1000,14 @@ fn native_score_unit_for_engine(source_engine: &str, pipeline: ApexPipeline) -> 
 }
 
 fn affinity_source_for_pose(pose: &DockingPoseRow, pipeline: ApexPipeline) -> &'static str {
-    if pipeline == ApexPipeline::AutoDockVina {
+    if matches!(
+        pipeline,
+        ApexPipeline::AutoDockVina
+            | ApexPipeline::QuickVina2
+            | ApexPipeline::QuickVinaW
+            | ApexPipeline::Smina
+            | ApexPipeline::AutoDockGpu
+    ) {
         "vina_kcal_mol"
     } else if pipeline == ApexPipeline::DockNative {
         "kite3_native_score"

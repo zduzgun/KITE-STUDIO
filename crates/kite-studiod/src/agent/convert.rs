@@ -58,6 +58,11 @@ pub(crate) fn contains_forbidden_override_keys(val: &Value) -> Option<&'static s
 pub(crate) fn parse_pipeline(raw: &str) -> Result<ApexPipeline, (StatusCode, StructuredError)> {
     match raw {
         "vina" => Ok(ApexPipeline::AutoDockVina),
+        "qvina2" => Ok(ApexPipeline::QuickVina2),
+        "qvina_w" => Ok(ApexPipeline::QuickVinaW),
+        "smina" => Ok(ApexPipeline::Smina),
+        "gnina_standalone" => Ok(ApexPipeline::GninaStandalone),
+        "autodock_gpu" => Ok(ApexPipeline::AutoDockGpu),
         "dock" => Ok(ApexPipeline::Dock),
         "dock_native" => Ok(ApexPipeline::DockNative),
         "gnina_original" => Ok(ApexPipeline::GninaOriginal),

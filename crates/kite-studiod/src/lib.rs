@@ -987,6 +987,7 @@ fn core_error_response(err: CoreError) -> Response {
         | CoreError::MdSessionNotFound(_)
         | CoreError::DensityMapNotFound { .. } => StatusCode::NOT_FOUND,
         CoreError::BatchCancelled(_)
+        | CoreError::EngineInstallCancelled(_)
         | CoreError::RevisionConflict(_)
         | CoreError::StaleProjectSession { .. } => StatusCode::CONFLICT,
         CoreError::RequiresLiveWindow(_) => StatusCode::PRECONDITION_REQUIRED,
@@ -994,11 +995,14 @@ fn core_error_response(err: CoreError) -> Response {
         CoreError::SessionLost(_) => StatusCode::GONE,
         CoreError::NoLigandAtoms(_)
         | CoreError::UnsupportedComputeDevice(_)
+        | CoreError::EngineUnsupportedPlatform { .. }
+        | CoreError::EngineChecksumMismatch { .. }
         | CoreError::ProjectIntegrityFailed(_)
         | CoreError::StereoDefiningHydrogenLoss { .. } => {
             StatusCode::UNPROCESSABLE_ENTITY
         }
-        CoreError::ExternalBinaryFailed { .. } => StatusCode::BAD_GATEWAY,
+        CoreError::ExternalBinaryFailed { .. }
+        | CoreError::EngineInstallFailed { .. } => StatusCode::BAD_GATEWAY,
         CoreError::UnavailableKiteBinary(_) => StatusCode::SERVICE_UNAVAILABLE,
         CoreError::Io { .. }
         | CoreError::WorkingDirIo { .. }

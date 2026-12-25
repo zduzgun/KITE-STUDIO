@@ -9,6 +9,10 @@ import {
   renderDualHeadBasinSvg,
 } from '../affinityCharts.js';
 import { PROFILE_GENERATOR_NAMES } from '@kite-studio/bridge';
+import {
+  bindEngineInstallerActions,
+  renderInlineEngineInstallCardHtml,
+} from './engineInstallerCard.js';
 
 /**
  * Single source of truth for Tab 5 Assay Endpoint Policy selector options (KS-40 / KS-46).
@@ -77,6 +81,7 @@ export function renderTab5InspectorHtml({ isWebEdition = false, desktopOnly = ''
       <div class="kite-action-row" style="margin-top:8px;">
         <button id="btn-aff5-doctor" class="kite-btn soft sm" type="button">Verify GPU &amp; Weights (Doctor)</button>
       </div>
+      <div id="aff5-engine-installer-slot"></div>
     </section>
 
     <section class="kite-card" id="aff5-mode-card">
@@ -435,9 +440,13 @@ export function renderTab5WorkbenchDockHtml() {
 export function bindTab5AffinityPanel({
   mount,
   escapeHtml,
+  isWebEdition = false,
   onRunDoctor,
   onPickAffinityPath,
   onPickBinaryFile,
+  onInstallEngine,
+  onCancelEngineInstall,
+  onBrowseEngineBinary,
   onRunApexPlusAffinity,
   onRunUniversalScoreBatch,
   onRescoreActiveRun,
@@ -463,6 +472,28 @@ export function bindTab5AffinityPanel({
   const weightsPathEl = mount.querySelector('#aff5-weights-path');
   const btnBrowseWeights = mount.querySelector('#btn-aff5-browse-weights');
   const btnDoctor = mount.querySelector('#btn-aff5-doctor');
+  const aff5InstallerSlot = mount.querySelector('#aff5-engine-installer-slot');
+  let boltz2CatalogEntry = null;
+  let boltz2InstallProgress = null;
+
+  function renderBoltz2InstallerCard() {
+    if (!aff5InstallerSlot) return;
+    if (!boltz2CatalogEntry) {
+      aff5InstallerSlot.innerHTML = '';
+      return;
+    }
+    aff5InstallerSlot.innerHTML = renderInlineEngineInstallCardHtml(
+      boltz2CatalogEntry,
+      boltz2InstallProgress,
+      { isWebEdition, allowAlternatives: false }
+    );
+  }
+
+  bindEngineInstallerActions(aff5InstallerSlot, {
+    onInstall: (engineId, opts) => onInstallEngine?.(engineId, opts),
+    onCancel: (engineId) => onCancelEngineInstall?.(engineId),
+    onBrowse: (engineId) => onBrowseEngineBinary?.(engineId),
+  });
 
   const runBadge = mount.querySelector('#aff5-run-status-badge');
   const modeButtons = Array.from(mount.querySelectorAll('[data-aff5-mode]'));
@@ -1898,7 +1929,16 @@ export function bindTab5AffinityPanel({
       if (coldTextEl) {
         coldTextEl.textContent = gpu?.cold_ready_s != null ? `${Number(gpu.cold_ready_s).toFixed(2)} s` : '—';
       }
+      const managed = Array.isArray(caps?.managed_engines) ? caps.managed_engines : [];
+      boltz2CatalogEntry = managed.find((e) => e.id === 'boltz2_affinity') || null;
+      renderBoltz2InstallerCard();
       syncUiVis();
+    },
+    setEngineCatalog(entries, progressMap = null) {
+      const list = Array.isArray(entries) ? entries : [];
+      boltz2CatalogEntry = list.find((e) => e.id === 'boltz2_affinity') || boltz2CatalogEntry;
+      boltz2InstallProgress = progressMap?.get?.('boltz2_affinity') || null;
+      renderBoltz2InstallerCard();
     },
     resetEndpointPolicy() {
       if (endpointFamilyEl) endpointFamilyEl.value = '';

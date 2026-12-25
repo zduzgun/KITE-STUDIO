@@ -140,6 +140,60 @@ export class TauriTransport {
     return this._invoke('pick_copilot_path', { mode: String(mode || 'folder') });
   }
 
+  async listDockingEngines() {
+    return this._invoke('list_docking_engines');
+  }
+
+  async installDockingEngine(req, onProgress = null) {
+    const { invoke, Channel } = await this._core().catch((err) => {
+      throw normalizeBridgeError(err);
+    });
+    const onProgressChannel = new Channel();
+    onProgressChannel.onmessage = (evt) => {
+      if (evt) onProgress?.(evt);
+    };
+    const payload =
+      typeof req === 'string'
+        ? { engine_id: req, use_wsl2: false, wsl_distro: null, force_reinstall: false }
+        : {
+            engine_id: String(req?.engine_id ?? req?.engineId ?? ''),
+            use_wsl2: Boolean(req?.use_wsl2 ?? req?.useWsl2 ?? false),
+            wsl_distro: req?.wsl_distro ?? req?.wslDistro ?? null,
+            force_reinstall: Boolean(req?.force_reinstall ?? req?.forceReinstall ?? false),
+          };
+    try {
+      return await invoke('install_docking_engine', {
+        req: payload,
+        onProgress: onProgressChannel,
+      });
+    } catch (err) {
+      throw normalizeBridgeError(err);
+    }
+  }
+
+  async cancelEngineInstall(engineId) {
+    return this._invoke('cancel_engine_install', { engineId: String(engineId || '') });
+  }
+
+  async uninstallDockingEngine(engineId) {
+    return this._invoke('uninstall_docking_engine', {
+      req: { engine_id: String(engineId || '') },
+    });
+  }
+
+  async setEngineBinaryOverride(engineId, binaryPath = null) {
+    return this._invoke('set_engine_binary_override', {
+      req: {
+        engine_id: String(engineId || ''),
+        binary_path: binaryPath ? String(binaryPath) : null,
+      },
+    });
+  }
+
+  async refreshDockingEngineRegistry() {
+    return this._invoke('refresh_docking_engine_registry');
+  }
+
   async getManifest() {
     return this._invoke('get_runtime_manifest');
   }

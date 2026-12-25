@@ -50,7 +50,98 @@ export const ApexPipeline = Object.freeze({
   DockNative: 'dock_native',
   GninaOriginal: 'gnina_original',
   AutoDockVina: 'vina',
+  QuickVina2: 'qvina2',
+  QuickVinaW: 'qvina_w',
+  Smina: 'smina',
+  GninaStandalone: 'gnina_standalone',
+  AutoDockGpu: 'autodock_gpu',
 });
+
+export const EngineId = Object.freeze({
+  AutoDockVina: 'vina',
+  QuickVina2: 'qvina2',
+  QuickVinaW: 'qvina_w',
+  Smina: 'smina',
+  GninaStandalone: 'gnina_standalone',
+  KiteApex: 'kite_apex',
+  Boltz2Affinity: 'boltz2_affinity',
+  AutoDockGpu: 'autodock_gpu',
+});
+
+export const EngineInstallState = Object.freeze({
+  Bundled: 'bundled',
+  Installed: 'installed',
+  SystemPath: 'system_path',
+  CustomPath: 'custom_path',
+  AvailableToInstall: 'available_to_install',
+  AvailableViaWsl2: 'available_via_wsl2',
+  Wsl2Required: 'wsl2_required',
+  UnsupportedPlatform: 'unsupported_platform',
+  ManualDownloadOnly: 'manual_download_only',
+  UpdateAvailable: 'update_available',
+});
+
+export const EngineExecutionMode = Object.freeze({
+  Native: 'native',
+  Wsl2: 'wsl2',
+  Unavailable: 'unavailable',
+});
+
+/**
+ * Maps a docking pipeline key to its owning catalog EngineId.
+ * @param {string} pipeline
+ */
+export function pipelineToEngineId(pipeline) {
+  switch (String(pipeline || '').trim().toLowerCase()) {
+    case ApexPipeline.AutoDockVina:
+      return EngineId.AutoDockVina;
+    case ApexPipeline.QuickVina2:
+      return EngineId.QuickVina2;
+    case ApexPipeline.QuickVinaW:
+      return EngineId.QuickVinaW;
+    case ApexPipeline.Smina:
+      return EngineId.Smina;
+    case ApexPipeline.GninaStandalone:
+      return EngineId.GninaStandalone;
+    case ApexPipeline.AutoDockGpu:
+      return EngineId.AutoDockGpu;
+    case ApexPipeline.Dock:
+    case ApexPipeline.DockNative:
+    case ApexPipeline.GninaOriginal:
+    default:
+      return EngineId.KiteApex;
+  }
+}
+
+/**
+ * Returns whether the pipeline is a Vina-family / standalone engine using Vina-style parameters
+ * (exhaustiveness, CPU threads, user seed) rather than KITE Apex presets.
+ * @param {string} pipeline
+ */
+export function isVinaStylePipeline(pipeline) {
+  const p = String(pipeline || '').trim().toLowerCase();
+  return (
+    p === ApexPipeline.AutoDockVina ||
+    p === ApexPipeline.QuickVina2 ||
+    p === ApexPipeline.QuickVinaW ||
+    p === ApexPipeline.Smina ||
+    p === ApexPipeline.GninaStandalone
+  );
+}
+
+/**
+ * Returns true if an EngineInstallState means the binary is ready to execute.
+ * @param {string} state
+ */
+export function isEngineReadyState(state) {
+  return (
+    state === EngineInstallState.Bundled ||
+    state === EngineInstallState.Installed ||
+    state === EngineInstallState.SystemPath ||
+    state === EngineInstallState.CustomPath ||
+    state === EngineInstallState.UpdateAvailable
+  );
+}
 
 export const PocketFormat = Object.freeze({
   BoxJson: 'box_json',
@@ -326,6 +417,10 @@ export const KiteErrorCode = Object.freeze({
   StereoDefiningHLoss: 'STEREO_DEFINING_H_LOSS',
   InvalidDensityInput: 'INVALID_DENSITY_INPUT',
   DensityMapNotFound: 'DENSITY_MAP_NOT_FOUND',
+  EngineInstallFailed: 'ENGINE_INSTALL_FAILED',
+  EngineInstallCancelled: 'ENGINE_INSTALL_CANCELLED',
+  EngineChecksumMismatch: 'ENGINE_CHECKSUM_MISMATCH',
+  EngineUnsupportedPlatform: 'ENGINE_UNSUPPORTED_PLATFORM',
 });
 
 const VALID_ERROR_CODES = new Set(Object.values(KiteErrorCode));
@@ -420,7 +515,8 @@ export const PROFILE_ENGINE_PRESETS = Object.freeze({
  * @param {string} pipeline
  */
 export function pipelineSupportsUserSeed(pipeline) {
-  return String(pipeline || '').trim().toLowerCase() === ApexPipeline.AutoDockVina;
+  const p = String(pipeline || '').trim().toLowerCase();
+  return isVinaStylePipeline(p) || p === ApexPipeline.AutoDockGpu;
 }
 
 /**
@@ -445,13 +541,36 @@ export function getNativeScoreUnitMeta(sourceEngine, pipeline = null) {
     eng === 'vina' ||
     eng === 'vinardo' ||
     eng === 'qvina2' ||
+    eng === 'qvina_w' ||
     eng === 'qvina' ||
     eng === 'gnina' ||
     eng === 'smina' ||
+    eng === 'smina_vinardo' ||
+    eng === 'autodock_gpu' ||
     pipe === ApexPipeline.AutoDockVina ||
-    pipe === ApexPipeline.GninaOriginal
+    pipe === ApexPipeline.QuickVina2 ||
+    pipe === ApexPipeline.QuickVinaW ||
+    pipe === ApexPipeline.Smina ||
+    pipe === ApexPipeline.GninaOriginal ||
+    pipe === ApexPipeline.GninaStandalone ||
+    pipe === ApexPipeline.AutoDockGpu
   ) {
-    const tag = eng === 'vinardo' ? 'Vinardo' : eng === 'qvina2' ? 'QVina2' : eng === 'gnina' ? 'GNINA' : 'Vina';
+    const tag =
+      eng === 'vinardo'
+        ? 'Vinardo'
+        : eng === 'smina_vinardo'
+          ? 'smina (Vinardo)'
+          : eng === 'smina' || pipe === ApexPipeline.Smina
+            ? 'smina'
+            : eng === 'qvina_w' || pipe === ApexPipeline.QuickVinaW
+              ? 'QuickVina-W'
+              : eng === 'qvina2' || pipe === ApexPipeline.QuickVina2
+                ? 'QuickVina 2'
+                : eng === 'gnina' || pipe === ApexPipeline.GninaOriginal || pipe === ApexPipeline.GninaStandalone
+                  ? 'GNINA'
+                  : eng === 'autodock_gpu' || pipe === ApexPipeline.AutoDockGpu
+                    ? 'AutoDock-GPU'
+                    : 'Vina';
     return {
       label: `Native (${tag})`,
       shortLabel: tag,
@@ -504,13 +623,20 @@ export function formatPoseScoreSummary(pose, result = null) {
   const hasNative = pose.native_score != null && Number.isFinite(Number(pose.native_score));
   const hasAff = pose.affinity_kcal != null && Number.isFinite(Number(pose.affinity_kcal));
 
-  if (pipeline === ApexPipeline.AutoDockVina) {
+  if (
+    pipeline === ApexPipeline.AutoDockVina ||
+    pipeline === ApexPipeline.QuickVina2 ||
+    pipeline === ApexPipeline.QuickVinaW ||
+    pipeline === ApexPipeline.Smina ||
+    pipeline === ApexPipeline.AutoDockGpu
+  ) {
     const val = hasNative ? Number(pose.native_score) : Number(pose.affinity_kcal ?? 0);
+    const label = nativeMeta.shortLabel || 'Vina';
     return {
-      compactPill: `Vina ${val.toFixed(2)} kcal/mol`,
-      badgeMetric: `Vina ${val.toFixed(2)} kcal/mol`,
-      affinitySourceLabel: 'Vina empirical ΔG (kcal/mol)',
-      affinityTooltip: 'Empirical AutoDock Vina / Vinardo binding affinity (kcal/mol)',
+      compactPill: `${label} ${val.toFixed(2)} kcal/mol`,
+      badgeMetric: `${label} ${val.toFixed(2)} kcal/mol`,
+      affinitySourceLabel: `${label} empirical ΔG (kcal/mol)`,
+      affinityTooltip: `Empirical ${label} binding affinity (kcal/mol)`,
       nativeMeta,
     };
   }
@@ -869,6 +995,9 @@ export function createDefaultDockingConfig() {
       cuda_visible_devices: null,
       cnn_model_dir: null,
       mmff94_data_path: null,
+      gpu_device_index: null,
+      autogrid_bin_path: null,
+      autodock_nrun: null,
     },
     prep: createDefaultPrepConfig(),
     prepared_inputs: createDefaultPreparedInputsConfig(),
@@ -876,6 +1005,7 @@ export function createDefaultDockingConfig() {
       profile: ExecutionProfile.Auto,
       kite_bin_path: null,
       vina_bin_path: null,
+      engine_bin_path: null,
       protocol: ExternalBinaryProtocol.KiteCli,
       timeout_secs: 600,
       pocket_format: PocketFormat.BoxJson,
@@ -1160,6 +1290,21 @@ export function normalizeDockingSpec(input = {}) {
     mmff94_data_path: normalizeOptionalString(
       rawRuntime.mmff94_data_path ?? rawRuntime.mmff94DataPath
     ),
+    gpu_device_index:
+      rawRuntime.gpu_device_index !== undefined && rawRuntime.gpu_device_index !== null && rawRuntime.gpu_device_index !== ''
+        ? Number(rawRuntime.gpu_device_index)
+        : rawRuntime.gpuDeviceIndex !== undefined && rawRuntime.gpuDeviceIndex !== null && rawRuntime.gpuDeviceIndex !== ''
+          ? Number(rawRuntime.gpuDeviceIndex)
+          : null,
+    autogrid_bin_path: normalizeOptionalString(
+      rawRuntime.autogrid_bin_path ?? rawRuntime.autogridBinPath
+    ),
+    autodock_nrun:
+      rawRuntime.autodock_nrun !== undefined && rawRuntime.autodock_nrun !== null && rawRuntime.autodock_nrun !== ''
+        ? Number(rawRuntime.autodock_nrun)
+        : rawRuntime.autodockNrun !== undefined && rawRuntime.autodockNrun !== null && rawRuntime.autodockNrun !== ''
+          ? Number(rawRuntime.autodockNrun)
+          : null,
   };
 
   const prep = normalizePrepConfig(src.prep);
@@ -1220,10 +1365,22 @@ export function normalizeDockingSpec(input = {}) {
             ? src.vinaBinPath
             : defaults.execution.vina_bin_path;
 
+  const rawEngineBinPath =
+    rawExec.engine_bin_path !== undefined
+      ? rawExec.engine_bin_path
+      : rawExec.engineBinPath !== undefined
+        ? rawExec.engineBinPath
+        : src.engine_bin_path !== undefined
+          ? src.engine_bin_path
+          : src.engineBinPath !== undefined
+            ? src.engineBinPath
+            : defaults.execution.engine_bin_path;
+
   const execution = {
     profile: String(rawExec.profile ?? defaults.execution.profile).toLowerCase(),
     kite_bin_path: normalizeOptionalString(rawBinPath),
     vina_bin_path: normalizeOptionalString(rawVinaBinPath),
+    engine_bin_path: normalizeOptionalString(rawEngineBinPath),
     protocol: String(rawExec.protocol ?? defaults.execution.protocol).toLowerCase(),
     timeout_secs:
       rawExec.timeout_secs !== undefined
@@ -1310,7 +1467,7 @@ export function validateDockingSpecClient(spec) {
   if (!VALID_PIPELINES.has(spec.pipeline)) {
     throw new KiteStudioError({
       code: KiteErrorCode.InvalidDockingConfig,
-      message: `Unsupported pipeline "${spec.pipeline}" (expected dock, dock_native, gnina_original, or vina)`,
+      message: `Unsupported pipeline "${spec.pipeline}" (expected dock, dock_native, gnina_original, vina, qvina2, qvina_w, smina, gnina_standalone, or autodock_gpu)`,
       field: 'pipeline',
     });
   }
@@ -1521,6 +1678,28 @@ export function validateDockingSpecClient(spec) {
       code: KiteErrorCode.InvalidDockingConfig,
       message: `Unsupported compute_device "${rt.compute_device}"`,
       field: 'runtime.compute_device',
+    });
+  }
+  if (
+    rt.gpu_device_index !== null &&
+    rt.gpu_device_index !== undefined &&
+    (!Number.isInteger(rt.gpu_device_index) || rt.gpu_device_index < 1 || rt.gpu_device_index > 16)
+  ) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InvalidDockingConfig,
+      message: `runtime.gpu_device_index must be an integer in 1..=16 (got ${rt.gpu_device_index})`,
+      field: 'runtime.gpu_device_index',
+    });
+  }
+  if (
+    rt.autodock_nrun !== null &&
+    rt.autodock_nrun !== undefined &&
+    (!Number.isInteger(rt.autodock_nrun) || rt.autodock_nrun < 1 || rt.autodock_nrun > 1000)
+  ) {
+    throw new KiteStudioError({
+      code: KiteErrorCode.InvalidDockingConfig,
+      message: `runtime.autodock_nrun must be an integer in 1..=1000 (got ${rt.autodock_nrun})`,
+      field: 'runtime.autodock_nrun',
     });
   }
 

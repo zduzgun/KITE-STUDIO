@@ -666,6 +666,21 @@ async function bootstrap() {
     onApexTypeRaw: (req) => runApexTypeRaw(req),
     onApexVerifyScores: (req) => runApexVerifyScores(req),
     onPickBinaryFile: (kind) => bridge.pickBinaryFile?.(kind) ?? Promise.resolve(null),
+    onInstallDockingEngine: (req, onProgress) =>
+      bridge.installDockingEngine(req, onProgress),
+    onCancelEngineInstall: (engineId) => bridge.cancelEngineInstall(engineId),
+    onUninstallDockingEngine: (engineId) => bridge.uninstallDockingEngine(engineId),
+    onSetEngineBinaryOverride: (engineId, binaryPath) =>
+      bridge.setEngineBinaryOverride(engineId, binaryPath),
+    onRefreshEngineRegistry: () => bridge.refreshDockingEngineRegistry(),
+    onRefreshCapabilities: async () => {
+      const caps = await bridge.getDockingCapabilities().catch(() => activeCapabilities);
+      if (caps) {
+        activeCapabilities = caps;
+        ui.setCapabilities(caps);
+      }
+      return caps;
+    },
     onBinaryPathChange: (kind, path) => {
       try {
         const storage = globalThis.localStorage;

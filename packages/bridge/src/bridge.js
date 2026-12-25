@@ -711,6 +711,62 @@ export class KiteBridge {
     }
     return Promise.resolve(null);
   }
+
+  listDockingEngines() {
+    return this.transport.listDockingEngines?.() ?? Promise.resolve([]);
+  }
+
+  installDockingEngine(req, onProgress = null) {
+    if (typeof this.transport.installDockingEngine === 'function') {
+      return this.transport.installDockingEngine(req, onProgress);
+    }
+    return Promise.reject(
+      new KiteStudioError({
+        code: KiteErrorCode.RequiresLiveWindow,
+        message: 'One-click docking engine installation requires the desktop Tauri application.',
+      })
+    );
+  }
+
+  cancelEngineInstall(engineId) {
+    return this.transport.cancelEngineInstall?.(engineId) ?? Promise.resolve(false);
+  }
+
+  uninstallDockingEngine(engineId) {
+    if (typeof this.transport.uninstallDockingEngine === 'function') {
+      return this.transport.uninstallDockingEngine(engineId);
+    }
+    return Promise.reject(
+      new KiteStudioError({
+        code: KiteErrorCode.RequiresLiveWindow,
+        message: 'Managed engine removal requires the desktop Tauri application.',
+      })
+    );
+  }
+
+  setEngineBinaryOverride(engineId, binaryPath = null) {
+    if (typeof this.transport.setEngineBinaryOverride === 'function') {
+      return this.transport.setEngineBinaryOverride(engineId, binaryPath);
+    }
+    return Promise.reject(
+      new KiteStudioError({
+        code: KiteErrorCode.RequiresLiveWindow,
+        message: 'Engine binary path configuration requires the desktop Tauri application.',
+      })
+    );
+  }
+
+  refreshDockingEngineRegistry() {
+    if (typeof this.transport.refreshDockingEngineRegistry === 'function') {
+      return this.transport.refreshDockingEngineRegistry();
+    }
+    return Promise.reject(
+      new KiteStudioError({
+        code: KiteErrorCode.RequiresLiveWindow,
+        message: 'Remote engine registry refresh requires the desktop Tauri application.',
+      })
+    );
+  }
 }
 
 export function createKiteBridge(options) {

@@ -213,9 +213,13 @@ pub(crate) fn parse_apex_output_directory(
             .or_else(|| run_engine_fallback.clone())
             .unwrap_or_else(|| match pipeline {
                 ApexPipeline::DockNative => "kite3".to_string(),
-                ApexPipeline::GninaOriginal => "gnina".to_string(),
+                ApexPipeline::GninaOriginal | ApexPipeline::GninaStandalone => "gnina".to_string(),
                 ApexPipeline::Dock => "kite".to_string(),
                 ApexPipeline::AutoDockVina => "vina".to_string(),
+                ApexPipeline::QuickVina2 => "qvina2".to_string(),
+                ApexPipeline::QuickVinaW => "qvina_w".to_string(),
+                ApexPipeline::Smina => "smina".to_string(),
+                ApexPipeline::AutoDockGpu => "autodock_gpu".to_string(),
             });
 
         let engine_rank = r_eng_rank
@@ -383,6 +387,11 @@ pub(crate) fn parse_apex_output_directory(
         ApexPipeline::DockNative => "dock-native",
         ApexPipeline::GninaOriginal => "gnina-original",
         ApexPipeline::AutoDockVina => "vina",
+        ApexPipeline::QuickVina2 => "qvina2",
+        ApexPipeline::QuickVinaW => "qvina_w",
+        ApexPipeline::Smina => "smina",
+        ApexPipeline::GninaStandalone => "gnina_standalone",
+        ApexPipeline::AutoDockGpu => "autodock_gpu",
     };
     let compute_backend = match cpu_workers {
         Some(w) => format!("{cnn_device} ({w} CPU workers)"),

@@ -65,8 +65,14 @@ fn classify_device_string(raw: &str) -> (ComputeDeviceClass, Option<String>) {
 }
 
 fn resolve_docking_device(result: &DockingJobResult) -> (ComputeDeviceClass, String, Option<String>) {
-    if result.pipeline == ApexPipeline::AutoDockVina || result.pipeline == ApexPipeline::DockNative
-    {
+    if matches!(
+        result.pipeline,
+        ApexPipeline::AutoDockVina
+            | ApexPipeline::QuickVina2
+            | ApexPipeline::QuickVinaW
+            | ApexPipeline::Smina
+            | ApexPipeline::DockNative
+    ) {
         let label = if !result.compute_backend.trim().is_empty() {
             result.compute_backend.trim().to_string()
         } else {
@@ -254,7 +260,14 @@ pub fn build_run_manifest(
 
     let reproducibility_grade = if !has_pinned_primary {
         ReproducibilityGrade::ExternalUnpinned
-    } else if result.pipeline == ApexPipeline::AutoDockVina && result.boltz2_affinity.is_none() {
+    } else if matches!(
+        result.pipeline,
+        ApexPipeline::AutoDockVina
+            | ApexPipeline::QuickVina2
+            | ApexPipeline::QuickVinaW
+            | ApexPipeline::Smina
+    ) && result.boltz2_affinity.is_none()
+    {
         ReproducibilityGrade::ExactDeterministic
     } else {
         match (dock_dev_class, affinity_dev_class) {
@@ -273,7 +286,12 @@ pub fn build_run_manifest(
     };
 
     let seed_source = match result.pipeline {
-        ApexPipeline::AutoDockVina => {
+        ApexPipeline::AutoDockVina
+        | ApexPipeline::QuickVina2
+        | ApexPipeline::QuickVinaW
+        | ApexPipeline::Smina
+        | ApexPipeline::GninaStandalone
+        | ApexPipeline::AutoDockGpu => {
             if spec.seed > 0 && result.seed == spec.seed {
                 "user_cli"
             } else {

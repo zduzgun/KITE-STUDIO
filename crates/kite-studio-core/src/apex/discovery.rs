@@ -475,6 +475,12 @@ fn collect_search_dirs(
     if let Some(bdir) = bundled_bin_dir {
         dirs.push((bdir.to_path_buf(), "bundled_bin_dir"));
     }
+    // Scan user-managed per-engine installation directories (`engines/<id>/`).
+    let managed_kite_dir = crate::engine_manager::managed_engine_dir(kite_proto::EngineId::KiteApex);
+    dirs.push((managed_kite_dir, "managed_engine_dir"));
+    let managed_aff_dir =
+        crate::engine_manager::managed_engine_dir(kite_proto::EngineId::Boltz2Affinity);
+    dirs.push((managed_aff_dir, "managed_engine_dir"));
     for dir in &user_cfg.extra_bin_dirs {
         let trimmed = dir.trim();
         if !trimmed.is_empty() {
@@ -547,7 +553,18 @@ fn discover_binaries_for_stems(
     let user_cfg = load_user_paths_config();
     let mut raw_candidates: Vec<(PathBuf, &'static str)> = Vec::new();
 
+    let managed_state =
+        crate::engine_manager::registry::load_installed_state(&crate::engine_manager::default_engines_root_dir());
     if is_primary_dock {
+        if let Some(ovr) = managed_state
+            .overrides
+            .get(&kite_proto::EngineId::KiteApex)
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            raw_candidates.push((PathBuf::from(ovr), "managed_override"));
+        }
         if let Ok(env_val) = std::env::var("KITE_BIN_PATH") {
             let trimmed = env_val.trim();
             if !trimmed.is_empty() {
@@ -558,6 +575,15 @@ fn discover_binaries_for_stems(
             raw_candidates.push((PathBuf::from(cfg_bin), "paths.json"));
         }
     } else {
+        if let Some(ovr) = managed_state
+            .overrides
+            .get(&kite_proto::EngineId::Boltz2Affinity)
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            raw_candidates.push((PathBuf::from(ovr), "managed_override"));
+        }
         if let Ok(env_val) = std::env::var("KITE_AFFINITY_BIN_PATH") {
             let trimmed = env_val.trim();
             if !trimmed.is_empty() {

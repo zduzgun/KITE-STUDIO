@@ -1,6 +1,7 @@
 //! KITE Apex CLI docking coordinator (routes 100% of docking, rescoring, and diagnostics to external `kite`).
 
 pub mod affinity_stats;
+pub mod autodock_gpu;
 pub mod batch;
 pub mod commands;
 pub mod discovery;
@@ -8,6 +9,7 @@ pub mod external;
 pub(crate) mod parse;
 pub mod prep;
 pub mod vina;
+pub mod vina_family;
 pub(crate) mod writers;
 
 use kite_proto::{
@@ -209,6 +211,22 @@ pub fn validate_docking_spec(
             }
         }
     }
+    if let Some(dev) = spec.runtime.gpu_device_index {
+        if !(1..=16).contains(&dev) {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "runtime.gpu_device_index".to_string(),
+                reason: format!("runtime.gpu_device_index must be in 1..=16, got {dev}"),
+            });
+        }
+    }
+    if let Some(nrun) = spec.runtime.autodock_nrun {
+        if !(1..=1000).contains(&nrun) {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "runtime.autodock_nrun".to_string(),
+                reason: format!("runtime.autodock_nrun must be in 1..=1000, got {nrun}"),
+            });
+        }
+    }
     if !(1..=7200).contains(&spec.execution.timeout_secs) {
         return Err(CoreError::InvalidDockingConfig {
             field: "execution.timeout_secs".to_string(),
@@ -257,6 +275,43 @@ where
                 Ok(res)
             } else {
                 vina::run_vina_docking_with_progress(core, &spec, on_progress)
+            }
+        }
+        ApexPipeline::QuickVina2
+        | ApexPipeline::QuickVinaW
+        | ApexPipeline::Smina
+        | ApexPipeline::GninaStandalone => {
+            if let Some(aff) = spec.affinity.as_ref().filter(|a| a.enabled) {
+                let _ = external::resolve_affinity_binary(None, core.bundled_bin_dir())?;
+                let mut res =
+                    vina_family::run_vina_family_docking_with_progress(core, &spec, on_progress)?;
+                commands::rescore::rescore_docking_job_result(
+                    core,
+                    &mut res,
+                    aff,
+                    None,
+                    &spec.prep,
+                )?;
+                Ok(res)
+            } else {
+                vina_family::run_vina_family_docking_with_progress(core, &spec, on_progress)
+            }
+        }
+        ApexPipeline::AutoDockGpu => {
+            if let Some(aff) = spec.affinity.as_ref().filter(|a| a.enabled) {
+                let _ = external::resolve_affinity_binary(None, core.bundled_bin_dir())?;
+                let mut res =
+                    autodock_gpu::run_autodock_gpu_docking_with_progress(core, &spec, on_progress)?;
+                commands::rescore::rescore_docking_job_result(
+                    core,
+                    &mut res,
+                    aff,
+                    None,
+                    &spec.prep,
+                )?;
+                Ok(res)
+            } else {
+                autodock_gpu::run_autodock_gpu_docking_with_progress(core, &spec, on_progress)
             }
         }
         ApexPipeline::Dock | ApexPipeline::DockNative | ApexPipeline::GninaOriginal => {
