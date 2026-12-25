@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.8] - 2026-12-25
+
+### One-Click KITE Apex Setup, Pure-Rust MMFF94 Compiler & Multi-Engine UX Polish
+- **One-Click `KITE Apex` Engine Installation & Registry Hardening (`crates/kite-studio-core/resources/engine-registry.v1.json`, `engine_manager/`):** Added pinned `zduzgun/kite-engines` `v2026.12.25` SHA-256 artifacts for `KITE Apex v1.0.0-alpha.4` across `macOS Universal (arm64+x86_64)`, `Linux x86_64`, and `Windows x86_64`, and hardened `EngineManager::load_manifest()` + `merge_remote_manifest()` so older `registry-cache.v1.json` files never hide newly embedded engine artifacts.
+- **Pure-Rust RDKit MMFF94 Compiler & Classic KITE Apex 3-CNN Model Readiness (`crates/kite-studio-core/src/engine_manager/kite_models.rs`, `crates/kite-proto/src/engine_manager.rs`, `apps/shell-tauri`):** Added a zero-Python, zero-redistribution local compiler that downloads pinned upstream RDKit `Release_2025_09_4/Code/ForceField/MMFF/Params.cpp` (SHA-256 verified) directly on the user's machine to emit exact `mmff94-rdkit-2025.09.4.json` automatically on `KITE Apex` install (or via one-click **Prepare MMFF94**). Added SHA-256 verification and folder linking (**Link Models Folder…**) for the three GNINA v1.3.3 `.logits.opset17.onnx` weights with automatic `KITE_CNN_MODEL_DIR` / `KITE_MMFF94_DATA` injection while keeping **`KITE Native` (`dock-native`)** green and ready out of the box.
+- **Strictly Inline Tab 1 Engine UX & Capability Gating (`packages/ui/src/panels/engineInstallerCard.js`, `workbench.js`, `theme.css`):** Replaced raw uninstalled-engine errors with an inline, engine-aware primary CTA (`Install <Engine>` / `Link KITE Apex Models Folder…` / `Prepare KITE MMFF94 Data` -> `Run <Engine>`) inside the left Docking Engine card with zero separate floating popups; gated `Apex+`, `KITE2 (Apex+)`, and Boltz-2 controls when running Classic `kite` or non-`dock` engines (`QuickVina 2`, `QuickVina-W`, `Vina 1.2.7`), prevented stuck `0% · Running` states on validation errors, fixed mid-token version wrapping in inline cards, and updated empty-state table copy for all 9 engines.
+- **WS Daemon & MCP Engine Parity (`packages/bridge/src/transports/wsTransport.js`, `crates/kite-studiod/src/lib.rs`, `crates/kite-studiod/src/agent/schema.rs`):** Fixed a WebSocket docking protocol bug where `WsTransport.runDockingJob()` sent a string `request_id` instead of a `u64` integer, added `/api/engines/*` HTTP routes for full WS/browser parity with Tauri Desktop, and updated the MCP `kite_dock` tool schema to advertise all 9 docking pipelines.
+
 ## [0.3.7] - 2026-12-25
 
 ### Modular Docking Engine Manager, Vina-Family & AutoDock-GPU Drivers (`zduzgun/kite-engines`)

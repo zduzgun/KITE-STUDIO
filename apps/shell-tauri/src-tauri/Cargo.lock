@@ -1813,7 +1813,7 @@ dependencies = [
 
 [[package]]
 name = "kite-md"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "kite-proto",
  "serde",
@@ -1823,7 +1823,7 @@ dependencies = [
 
 [[package]]
 name = "kite-proto"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "serde",
  "serde_json",
@@ -1832,7 +1832,7 @@ dependencies = [
 
 [[package]]
 name = "kite-studio-core"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "kite-md",
  "kite-proto",
@@ -1843,7 +1843,7 @@ dependencies = [
 
 [[package]]
 name = "kite-studio-desktop"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "kite-proto",
  "kite-studio-core",
@@ -1858,7 +1858,7 @@ dependencies = [
 
 [[package]]
 name = "kite-studiod"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "axum",
  "getrandom 0.3.4",
