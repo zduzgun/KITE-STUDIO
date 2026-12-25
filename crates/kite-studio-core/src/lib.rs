@@ -1463,6 +1463,21 @@ impl StudioCore {
             .refresh_registry_from_remote(self.bundled_bin_dir(), None)
     }
 
+    /// Generates `mmff94-rdkit-2025.09.4.json` locally from pinned upstream RDKit `Params.cpp`.
+    pub fn prepare_kite_apex_mmff94(&self) -> Result<EngineCatalogEntry, CoreError> {
+        self.engine_manager
+            .prepare_kite_apex_mmff94(self.bundled_bin_dir())
+    }
+
+    /// Links or clears a verified local folder containing the three GNINA v1.3.3 ONNX logits models.
+    pub fn set_kite_apex_models_dir(
+        &self,
+        models_dir: Option<&str>,
+    ) -> Result<EngineCatalogEntry, CoreError> {
+        self.engine_manager
+            .set_kite_apex_models_dir(models_dir, self.bundled_bin_dir())
+    }
+
     /// Returns runtime metadata, protocol version, and fixture inventory summary.
     pub fn runtime_manifest(&self) -> RuntimeManifest {
         RuntimeManifest {

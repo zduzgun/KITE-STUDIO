@@ -767,6 +767,30 @@ export class KiteBridge {
       })
     );
   }
+
+  prepareKiteApexMmff94() {
+    if (typeof this.transport.prepareKiteApexMmff94 === 'function') {
+      return this.transport.prepareKiteApexMmff94();
+    }
+    return Promise.reject(
+      new KiteStudioError({
+        code: KiteErrorCode.RequiresLiveWindow,
+        message: 'Preparing local MMFF94 data requires the desktop application or local companion.',
+      })
+    );
+  }
+
+  setKiteApexModelsDir(modelsDir = null) {
+    if (typeof this.transport.setKiteApexModelsDir === 'function') {
+      return this.transport.setKiteApexModelsDir(modelsDir);
+    }
+    return Promise.reject(
+      new KiteStudioError({
+        code: KiteErrorCode.RequiresLiveWindow,
+        message: 'Linking KITE Apex models requires the desktop application or local companion.',
+      })
+    );
+  }
 }
 
 export function createKiteBridge(options) {

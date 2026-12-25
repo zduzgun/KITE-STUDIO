@@ -360,7 +360,7 @@ export class WsTransport {
     validateDockingSpecClient(normalized);
     if (typeof WebSocket === 'function' && typeof onProgress === 'function') {
       try {
-        const requestId = `dock_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+        const requestId = Date.now() * 1000 + Math.floor(Math.random() * 1000);
         return await new Promise((resolve, reject) => {
           const wsUrl = this.token
             ? `${this.wsBase}/ws?token=${encodeURIComponent(this.token)}`
@@ -1127,6 +1127,70 @@ export class WsTransport {
       await this._throwHttpError(resp, '/api/project/inspect');
     }
     return resp.json();
+  }
+
+  async listDockingEngines() {
+    return this._getJson('/api/engines/list');
+  }
+
+  async installDockingEngine(req, onProgress = null) {
+    const payload =
+      typeof req === 'string'
+        ? { engine_id: req, use_wsl2: false, wsl_distro: null, force_reinstall: false }
+        : {
+            engine_id: String(req?.engine_id ?? req?.engineId ?? ''),
+            use_wsl2: Boolean(req?.use_wsl2 ?? req?.useWsl2 ?? false),
+            wsl_distro: req?.wsl_distro ?? req?.wslDistro ?? null,
+            force_reinstall: Boolean(req?.force_reinstall ?? req?.forceReinstall ?? false),
+          };
+    onProgress?.({
+      engine_id: payload.engine_id,
+      stage: 'downloading',
+      percent: 15,
+      message: `Downloading ${payload.engine_id}...`,
+    });
+    const res = await this._postJson('/api/engines/install', payload);
+    onProgress?.({
+      engine_id: payload.engine_id,
+      stage: 'complete',
+      percent: 100,
+      message: `${payload.engine_id} installed`,
+    });
+    return res;
+  }
+
+  async cancelEngineInstall(engineId) {
+    const res = await this._postJson('/api/engines/cancel', {
+      engine_id: String(engineId || ''),
+    });
+    return Boolean(res?.cancelled);
+  }
+
+  async uninstallDockingEngine(engineId) {
+    return this._postJson('/api/engines/uninstall', {
+      engine_id: String(engineId || ''),
+    });
+  }
+
+  async setEngineBinaryOverride(engineId, binaryPath = null) {
+    return this._postJson('/api/engines/override', {
+      engine_id: String(engineId || ''),
+      binary_path: binaryPath ? String(binaryPath) : null,
+    });
+  }
+
+  async refreshDockingEngineRegistry() {
+    return this._postJson('/api/engines/refresh', {});
+  }
+
+  async prepareKiteApexMmff94() {
+    return this._postJson('/api/engines/kite-mmff94', {});
+  }
+
+  async setKiteApexModelsDir(modelsDir = null) {
+    return this._postJson('/api/engines/kite-models', {
+      models_dir: modelsDir ? String(modelsDir) : null,
+    });
   }
 
   async benchBinaryRoundTrip(sizeBytes = 4194304) {

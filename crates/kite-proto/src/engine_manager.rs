@@ -135,6 +135,31 @@ pub enum EngineExecutionMode {
     Unavailable,
 }
 
+/// Runtime data asset readiness for external engines requiring model/parameter files (e.g. KITE Apex Classic).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KiteApexRuntimeAssets {
+    /// `true` for Classic KITE Apex binaries that load external MMFF94 + 3 GNINA ONNX models;
+    /// `false` for self-contained binaries (`kite-apex-aff` / `kite-apex-plus-aff`) with embedded weights.
+    pub requires_external_models: bool,
+    pub mmff94_ready: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mmff94_path: Option<String>,
+    pub cnn_models_found: usize,
+    pub cnn_models_required: usize,
+    pub cnn_models_ready: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cnn_model_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_cnn_models: Vec<String>,
+}
+
+/// Request payload for linking or clearing a local KITE Apex ONNX models folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetKiteApexModelsRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models_dir: Option<String>,
+}
+
 /// Catalog entry combining pinned manifest metadata with live host discovery state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineCatalogEntry {
@@ -187,6 +212,8 @@ pub struct EngineCatalogEntry {
     pub supports_cnn: bool,
     #[serde(default)]
     pub supports_batch: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_assets: Option<KiteApexRuntimeAssets>,
 }
 
 /// Live progress update emitted while installing a managed docking engine.

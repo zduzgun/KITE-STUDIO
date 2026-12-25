@@ -187,7 +187,7 @@ pub fn agent_tool_definitions() -> Value {
                     "ligand_id": { "type": "string" },
                     "ligand_ids": { "type": "array", "items": { "type": "string" } },
                     "batch": { "type": "boolean" },
-                    "pipeline": { "type": "string", "enum": ["vina", "dock", "dock_native", "gnina_original"], "default": "vina" },
+                    "pipeline": { "type": "string", "enum": ["vina", "qvina2", "qvina_w", "smina", "gnina_standalone", "autodock_gpu", "dock", "dock_native", "gnina_original"], "default": "vina" },
                     "scoring": { "type": "string", "enum": ["vina", "vinardo", "apex_consensus", "chem_plp"], "default": "vinardo" },
                     "profile": { "type": "string", "enum": ["hop", "cruise", "soar", "apex", "apex+", "apex_plus"], "default": "apex" },
                     "affinity": affinity_schema(),

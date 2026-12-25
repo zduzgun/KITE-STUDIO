@@ -41,7 +41,7 @@ use kite_proto::{
     ProjectAuditSnapshot, ProjectInspectReport, ProjectSaveRequest, ReceptorPrepReport,
     ResolvedMatrixPlan, RGroupDesignReport, RGroupMutateRequest,
     RunExternalDockerAffinityReport, RunExternalDockerAffinityRequest,
-    RuntimeManifest, SetEngineBinaryOverrideRequest,
+    RuntimeManifest, SetEngineBinaryOverrideRequest, SetKiteApexModelsRequest,
     StagedBlenderScene, StructuredError, SuperposeRequest, SuperposeResult, UiRelayClientMsg,
     UninstallEngineRequest, UniversalScoreBatchReport, UniversalScoreBatchRequest, UploadLigandsRequest,
     UploadLigandsResponse, UploadReceptorRequest, UploadedReceptorResponse, WorkbenchUiState,
@@ -1265,6 +1265,31 @@ async fn refresh_docking_engine_registry(
 }
 
 #[tauri::command]
+async fn prepare_kite_apex_mmff94(
+    state: tauri::State<'_, AppState>,
+) -> Result<EngineCatalogEntry, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.prepare_kite_apex_mmff94())
+        .await
+        .map_err(|e| join_err_to_structured("KITE Apex MMFF94 prep worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn set_kite_apex_models_dir(
+    req: SetKiteApexModelsRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<EngineCatalogEntry, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core.set_kite_apex_models_dir(req.models_dir.as_deref())
+    })
+    .await
+    .map_err(|e| join_err_to_structured("KITE Apex models link worker join error", e))?
+    .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
 fn inspect_receptor_prep(
     id: String,
     state: tauri::State<'_, AppState>,
@@ -1933,6 +1958,14 @@ async fn pick_binary_file(
     window: tauri::WebviewWindow,
 ) -> Result<Option<String>, StructuredError> {
     let trimmed = kind.trim().to_ascii_lowercase();
+    if trimmed == "kite_models_dir" {
+        return Ok(rfd::AsyncFileDialog::new()
+            .set_parent(&window)
+            .set_title("Select KITE Apex ONNX Models Folder")
+            .pick_folder()
+            .await
+            .map(|h| strip_windows_verbatim_path(h.path().to_path_buf()).display().to_string()));
+    }
     let is_msa = trimmed == "msa_a3m";
     let title = match trimmed.as_str() {
         "msa_a3m" => "Select Local MSA Alignment (.a3m / .a3m.gz)",
@@ -3033,6 +3066,8 @@ pub fn run() {
             uninstall_docking_engine,
             set_engine_binary_override,
             refresh_docking_engine_registry,
+            prepare_kite_apex_mmff94,
+            set_kite_apex_models_dir,
             list_complexes,
             load_complex_frame,
             inspect_receptor_prep,

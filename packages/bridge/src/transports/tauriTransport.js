@@ -194,6 +194,18 @@ export class TauriTransport {
     return this._invoke('refresh_docking_engine_registry');
   }
 
+  async prepareKiteApexMmff94() {
+    return this._invoke('prepare_kite_apex_mmff94');
+  }
+
+  async setKiteApexModelsDir(modelsDir = null) {
+    return this._invoke('set_kite_apex_models_dir', {
+      req: {
+        models_dir: modelsDir ? String(modelsDir) : null,
+      },
+    });
+  }
+
   async getManifest() {
     return this._invoke('get_runtime_manifest');
   }

@@ -242,6 +242,11 @@ pub(crate) fn classify_binary_tier(
     (ApexBinaryTier::ClassicApex, false)
 }
 
+/// Returns the cached [`ApexBinaryTier`] for a resolved `kite` executable without re-probing.
+pub(crate) fn probe_binary_tier(path: &Path) -> ApexBinaryTier {
+    probe_binary_metadata(path).tier
+}
+
 fn probe_binary_metadata(path: &Path) -> CachedProbe {
     let (mtime, file_len) = binary_fingerprint(path);
     let cache = PROBE_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));

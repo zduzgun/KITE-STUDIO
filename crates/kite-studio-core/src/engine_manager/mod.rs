@@ -3,6 +3,7 @@
 //! installation (`~/Library/Application Support/KITE-STUDIO/engines/`, `%LOCALAPPDATA%\KITE-STUDIO\engines\`,
 //! `~/.local/share/kite-studio/engines/`), cancellation, uninstall, binary overrides, and WSL2 bridging.
 
+pub mod kite_models;
 pub mod registry;
 pub mod wsl_bridge;
 
@@ -14,11 +15,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use kite_proto::{
-    EngineCatalogEntry, EngineExecutionMode, EngineId, EngineInstallProgressEvent,
-    EngineInstallResult, EngineInstallState, EngineRegistryRefreshResult, InstallEngineRequest,
+    ApexBinaryTier, EngineCatalogEntry, EngineExecutionMode, EngineId,
+    EngineInstallProgressEvent, EngineInstallResult, EngineInstallState,
+    EngineRegistryRefreshResult, InstallEngineRequest,
 };
 
-use crate::apex::discovery::{discover_affinity_binaries, discover_kite_binaries};
+use crate::apex::discovery::{discover_affinity_binaries, discover_kite_binaries, probe_binary_tier};
 use crate::apex::external::{clean_display_path, run_command_with_timeout};
 use crate::apex::vina::discover_vina_binaries;
 use crate::{current_epoch_ms, CoreError};
@@ -93,6 +95,26 @@ pub fn managed_engine_dir(engine_id: EngineId) -> PathBuf {
     default_engines_root_dir().join(engine_id.as_str())
 }
 
+/// Resolves persisted or adjacent KITE Apex runtime asset paths (`cnn_model_dir`, `mmff94_path`)
+/// from the default per-user engines root so external `kite` invocations pick up linked models.
+pub fn resolve_default_kite_apex_asset_paths(
+    kite_binary_path: Option<&Path>,
+) -> (Option<PathBuf>, Option<PathBuf>) {
+    let root = default_engines_root_dir();
+    let state = load_installed_state(&root);
+    let assets = kite_models::inspect_kite_apex_assets(
+        true,
+        kite_binary_path,
+        &root,
+        state.kite_apex_cnn_model_dir.as_deref(),
+        state.kite_apex_mmff94_path.as_deref(),
+    );
+    (
+        assets.cnn_model_dir.map(PathBuf::from),
+        assets.mmff94_path.map(PathBuf::from),
+    )
+}
+
 /// Thread-safe docking engine manager owned by [`crate::StudioCore`].
 #[derive(Debug)]
 pub struct EngineManager {
@@ -151,6 +173,9 @@ impl EngineManager {
         if let Some(cached) =
             load_cached_registry_manifest(&self.engines_root, self.allow_loopback_http)
         {
+            if let Ok(embedded) = load_embedded_registry_manifest() {
+                return Ok(merge_remote_manifest(&embedded, cached));
+            }
             return Ok(cached);
         }
         load_embedded_registry_manifest()
@@ -615,6 +640,26 @@ impl EngineManager {
         } else {
             EngineExecutionMode::Native
         };
+
+        // For Classic KITE Apex, automatically generate the local RDKit MMFF94 data file on the
+        // user's machine (pure Rust, zero redistribution) so it is ready immediately after install.
+        if req.engine_id == EngineId::KiteApex {
+            on_progress(EngineInstallProgressEvent {
+                engine_id: req.engine_id,
+                stage: "preparing_mmff94".to_string(),
+                percent: 97,
+                bytes_downloaded: verified_bytes,
+                total_bytes: expected_bytes_opt,
+                message: "Preparing local MMFF94 parameter table (RDKit Params.cpp)...".to_string(),
+            });
+            let models_dir = final_engine_dir.join("models");
+            let _ = kite_models::prepare_mmff94_in_dir(
+                &models_dir,
+                self.allow_loopback_http,
+                None,
+            );
+        }
+
         let probed_version = probe_generic_engine_version(
             &final_binary_path,
             exec_mode,
@@ -714,6 +759,81 @@ impl EngineManager {
         }
 
         self.get_engine_entry(engine_id, bundled_bin_dir)
+    }
+
+    /// Downloads the pinned upstream RDKit `Params.cpp` and compiles `mmff94-rdkit-2025.09.4.json`
+    /// locally into `<engines_root>/kite_apex/models/`, returning the refreshed `kite_apex` entry.
+    pub fn prepare_kite_apex_mmff94(
+        &self,
+        bundled_bin_dir: Option<&Path>,
+    ) -> Result<EngineCatalogEntry, CoreError> {
+        let target_dir = self.engines_root.join(EngineId::KiteApex.as_str()).join("models");
+        let mmff_path =
+            kite_models::prepare_mmff94_in_dir(&target_dir, self.allow_loopback_http, None)?;
+        {
+            let _guard = self
+                .state_lock
+                .lock()
+                .map_err(|_| CoreError::EngineInstallFailed {
+                    engine_id: EngineId::KiteApex.as_str().to_string(),
+                    reason: "engine state lock poisoned".to_string(),
+                })?;
+            let mut state = load_installed_state(&self.engines_root);
+            state.kite_apex_mmff94_path = Some(clean_display_path(&mmff_path));
+            save_installed_state(&self.engines_root, &state)?;
+        }
+        self.get_engine_entry(EngineId::KiteApex, bundled_bin_dir)
+    }
+
+    /// Validates and persists (or clears) a local folder containing the three SHA-256 verified
+    /// GNINA v1.3.3 ONNX logits models for Classic KITE Apex, also preparing MMFF94 if needed.
+    pub fn set_kite_apex_models_dir(
+        &self,
+        models_dir: Option<&str>,
+        bundled_bin_dir: Option<&Path>,
+    ) -> Result<EngineCatalogEntry, CoreError> {
+        let cleaned = models_dir.map(str::trim).filter(|s| !s.is_empty());
+        let resolved_pair = if let Some(raw) = cleaned {
+            let (cnn_dir, sibling_mmff) =
+                kite_models::validate_and_resolve_models_dir(Path::new(raw))?;
+            let final_mmff = if let Some(m) = sibling_mmff {
+                Some(m)
+            } else {
+                let target_dir = self
+                    .engines_root
+                    .join(EngineId::KiteApex.as_str())
+                    .join("models");
+                kite_models::prepare_mmff94_in_dir(&target_dir, self.allow_loopback_http, None).ok()
+            };
+            Some((
+                clean_display_path(&cnn_dir),
+                final_mmff.as_deref().map(clean_display_path),
+            ))
+        } else {
+            None
+        };
+
+        {
+            let _guard = self
+                .state_lock
+                .lock()
+                .map_err(|_| CoreError::EngineInstallFailed {
+                    engine_id: EngineId::KiteApex.as_str().to_string(),
+                    reason: "engine state lock poisoned".to_string(),
+                })?;
+            let mut state = load_installed_state(&self.engines_root);
+            if let Some((cnn_dir, maybe_mmff)) = resolved_pair {
+                state.kite_apex_cnn_model_dir = Some(cnn_dir);
+                if let Some(mmff) = maybe_mmff {
+                    state.kite_apex_mmff94_path = Some(mmff);
+                }
+            } else {
+                state.kite_apex_cnn_model_dir = None;
+            }
+            save_installed_state(&self.engines_root, &state)?;
+        }
+
+        self.get_engine_entry(EngineId::KiteApex, bundled_bin_dir)
     }
 
     fn build_catalog_entry(
@@ -858,6 +978,23 @@ impl EngineManager {
             entry.platform_notes.get(os_key).cloned()
         };
 
+        let runtime_assets = if entry.id == EngineId::KiteApex {
+            resolved_binary_path.as_deref().map(|bin_str| {
+                let bin_path = Path::new(bin_str);
+                let tier = probe_binary_tier(bin_path);
+                let requires_external = tier == ApexBinaryTier::ClassicApex;
+                kite_models::inspect_kite_apex_assets(
+                    requires_external,
+                    Some(bin_path),
+                    &self.engines_root,
+                    installed_state.kite_apex_cnn_model_dir.as_deref(),
+                    installed_state.kite_apex_mmff94_path.as_deref(),
+                )
+            })
+        } else {
+            None
+        };
+
         EngineCatalogEntry {
             id: entry.id,
             name: entry.name.clone(),
@@ -894,6 +1031,7 @@ impl EngineManager {
             supports_gpu: entry.supports_gpu,
             supports_cnn: entry.supports_cnn,
             supports_batch: entry.supports_batch,
+            runtime_assets,
         }
     }
 }

@@ -36,7 +36,9 @@ use kite_proto::{
     ChemblTargetSearchRequest, ComplexSequenceReport,
     ComplexSummary, DensityContourRequest, DensityLoadRequest, DensityValidationReport,
     DockingCapabilities, DockingJobResult, DockingJobSpec, DockingProgressEvent,
-    GridBox, HydroSiteReport, HydroSiteRequest, InteractionDiagram2dReport, InteractionRow, KiteErrorCode, LigandLibraryItem,
+    EngineCatalogEntry, EngineId, EngineInstallResult, EngineRegistryRefreshResult,
+    GridBox, HydroSiteReport, HydroSiteRequest, InstallEngineRequest,
+    InteractionDiagram2dReport, InteractionRow, KiteErrorCode, LigandLibraryItem,
     MdAlignMode, MdAnalysisReport, MdAnalyzeRequest, MdBindingEnergyReport, MdBindingEnergyRequest,
     MdComparisonReport, MdComparisonRequest, MdCrypticPocketReport, MdCrypticPocketRequest,
     MdEnsembleExportReport, MdEnsembleExportRequest, MdExportKind, MdGeometrySeriesReport,
@@ -53,8 +55,9 @@ use kite_proto::{
     ProjectInspectReport, ProjectLoadResponse, ProjectSaveRequest, ReceptorPrepReport,
     ResolvedMatrixPlan, RGroupDesignReport, RGroupMutateRequest,
     RunExternalDockerAffinityReport, RunExternalDockerAffinityRequest,
-    RuntimeManifest,
+    RuntimeManifest, SetEngineBinaryOverrideRequest, SetKiteApexModelsRequest,
     StagedBlenderScene, StructuredError, SuperposeRequest, SuperposeResult,
+    UninstallEngineRequest,
     UniversalScoreBatchReport, UniversalScoreBatchRequest, UploadLigandsRequest,
     UploadLigandsResponse, UploadReceptorRequest, UploadedReceptorResponse,
     WholeReceptorBoxRequest,
@@ -418,6 +421,14 @@ fn build_router_full(
         .route("/api/md/sessions/{id}/export/{kind}", get(handle_md_export))
         .route("/api/md/sessions/{id}/snapshot/{index}", post(handle_md_snapshot))
         .route("/api/dock/capabilities", get(handle_dock_capabilities))
+        .route("/api/engines/list", get(handle_engines_list))
+        .route("/api/engines/install", post(handle_engines_install))
+        .route("/api/engines/cancel", post(handle_engines_cancel))
+        .route("/api/engines/uninstall", post(handle_engines_uninstall))
+        .route("/api/engines/override", post(handle_engines_override))
+        .route("/api/engines/refresh", post(handle_engines_refresh))
+        .route("/api/engines/kite-mmff94", post(handle_engines_prepare_mmff94))
+        .route("/api/engines/kite-models", post(handle_engines_set_kite_models))
         .route("/api/dock/run", post(handle_dock_run))
         .route("/api/dock/batch/run", post(handle_batch_dock_run))
         .route("/api/dock/batch/rescore", post(handle_batch_dock_rescore))
@@ -1716,6 +1727,101 @@ async fn handle_set_grid_box(
     match state.core.set_grid_box(&payload.id, payload.grid_box) {
         Ok(grid_box) => Json::<GridBox>(grid_box).into_response(),
         Err(err) => core_error_response(err),
+    }
+}
+
+#[derive(Deserialize)]
+struct CancelEngineInstallPayload {
+    engine_id: EngineId,
+}
+
+async fn handle_engines_list(State(state): State<DaemonState>) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.list_docking_engines()).await {
+        Ok(list) => Json::<Vec<EngineCatalogEntry>>(list).into_response(),
+        Err(join_err) => internal_join_error("Engine list worker join error", join_err),
+    }
+}
+
+async fn handle_engines_install(
+    State(state): State<DaemonState>,
+    Json(req): Json<InstallEngineRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.install_docking_engine(req, |_| {})).await {
+        Ok(Ok(res)) => Json::<EngineInstallResult>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(join_err) => internal_join_error("Engine install worker join error", join_err),
+    }
+}
+
+async fn handle_engines_cancel(
+    State(state): State<DaemonState>,
+    Json(req): Json<CancelEngineInstallPayload>,
+) -> Response {
+    let cancelled = state.core.cancel_engine_install(req.engine_id);
+    Json(serde_json::json!({ "cancelled": cancelled })).into_response()
+}
+
+async fn handle_engines_uninstall(
+    State(state): State<DaemonState>,
+    Json(req): Json<UninstallEngineRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.uninstall_docking_engine(req.engine_id)).await {
+        Ok(Ok(entry)) => Json::<EngineCatalogEntry>(entry).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(join_err) => internal_join_error("Engine uninstall worker join error", join_err),
+    }
+}
+
+async fn handle_engines_override(
+    State(state): State<DaemonState>,
+    Json(req): Json<SetEngineBinaryOverrideRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || {
+        core.set_engine_binary_override(req.engine_id, req.binary_path.as_deref())
+    })
+    .await
+    {
+        Ok(Ok(entry)) => Json::<EngineCatalogEntry>(entry).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(join_err) => internal_join_error("Engine override worker join error", join_err),
+    }
+}
+
+async fn handle_engines_refresh(State(state): State<DaemonState>) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.refresh_docking_engine_registry()).await {
+        Ok(Ok(res)) => Json::<EngineRegistryRefreshResult>(res).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(join_err) => internal_join_error("Engine refresh worker join error", join_err),
+    }
+}
+
+async fn handle_engines_prepare_mmff94(State(state): State<DaemonState>) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.prepare_kite_apex_mmff94()).await {
+        Ok(Ok(entry)) => Json::<EngineCatalogEntry>(entry).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(join_err) => internal_join_error("KITE MMFF94 prep worker join error", join_err),
+    }
+}
+
+async fn handle_engines_set_kite_models(
+    State(state): State<DaemonState>,
+    Json(req): Json<SetKiteApexModelsRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || {
+        core.set_kite_apex_models_dir(req.models_dir.as_deref())
+    })
+    .await
+    {
+        Ok(Ok(entry)) => Json::<EngineCatalogEntry>(entry).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(join_err) => internal_join_error("KITE models link worker join error", join_err),
     }
 }
 

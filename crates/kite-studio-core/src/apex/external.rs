@@ -145,6 +145,32 @@ pub(crate) fn configure_kite_command(
         }
     }
 
+    // Automatically inject managed/linked KITE Apex model paths when not overridden by request or env.
+    let explicit_cnn = runtime
+        .and_then(|rt| rt.cnn_model_dir.as_deref())
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty())
+        || std::env::var_os("KITE_CNN_MODEL_DIR").is_some_and(|v| !v.is_empty());
+    let explicit_mmff = runtime
+        .and_then(|rt| rt.mmff94_data_path.as_deref())
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty())
+        || std::env::var_os("KITE_MMFF94_DATA").is_some_and(|v| !v.is_empty());
+    if !explicit_cnn || !explicit_mmff {
+        let (auto_cnn, auto_mmff) =
+            crate::engine_manager::resolve_default_kite_apex_asset_paths(Some(bin));
+        if !explicit_cnn {
+            if let Some(dir) = auto_cnn {
+                cmd.env("KITE_CNN_MODEL_DIR", dir);
+            }
+        }
+        if !explicit_mmff {
+            if let Some(mmff) = auto_mmff {
+                cmd.env("KITE_MMFF94_DATA", mmff);
+            }
+        }
+    }
+
     cmd
 }
 

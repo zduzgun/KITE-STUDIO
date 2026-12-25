@@ -1169,6 +1169,21 @@ body.kite-resizing-inspector * {
   z-index: 30;
 }
 
+.kite-engine-install-card.is-attention {
+  border-color: var(--kite-accent, #0b63ce);
+  box-shadow: 0 0 0 3px rgba(11, 99, 206, 0.16);
+}
+
+.kite-btn.lg.is-engine-setup {
+  background: #eef4fc;
+  color: #0b63ce;
+  border: 1px solid #bfd4f2;
+}
+
+.kite-btn.lg.is-engine-setup:hover:not(:disabled) {
+  background: #e0ecfb;
+}
+
 /* M4: KITE Apex & Selectable Components (Light-Mode Scientific Tokens) */
 .kite-section-label {
   font-size: 10.5px;
@@ -8442,14 +8457,26 @@ body.kite-resizing-inspector * {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.kite-eic-head > .kite-badge {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .kite-eic-title-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   min-width: 0;
+}
+
+.kite-eic-title-row .kite-mono-meta {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .kite-eic-title {

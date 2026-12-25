@@ -24,7 +24,11 @@ import {
 } from '../../bridge/src/dockingConfig.js';
 import {
   formatEngineBytes,
+  getEngineModelSetupNeeds,
   getEngineStatusDotClass,
+  getPrimaryDockButtonMeta,
+  inferMissingEngineIdFromError,
+  renderBottomEngineActionBannerHtml,
   renderInlineEngineInstallCardHtml,
   renderManagedEnginesListHtml,
 } from '../src/panels/engineInstallerCard.js';
@@ -185,6 +189,184 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
   assert.match(managedHtml, /data-eic-uninstall="qvina2"/);
   assert.match(managedHtml, /Bundled/);
   assert.equal(formatEngineBytes(1171704), '1.1 MB');
+
+  // 2b. Missing-engine error inference, smart primary Install button, and bottom action banner
+  assert.equal(
+    inferMissingEngineIdFromError(
+      '[UNAVAILABLE_KITE_BINARY] unavailable KITE binary: No KITE Apex (`kite`) executable found.'
+    ),
+    EngineId.KiteApex
+  );
+  assert.equal(
+    inferMissingEngineIdFromError(
+      '[UNAVAILABLE_KITE_BINARY] QuickVina 2 binary not found',
+      EngineId.AutoDockVina
+    ),
+    EngineId.QuickVina2
+  );
+  assert.equal(
+    inferMissingEngineIdFromError(
+      '[UNAVAILABLE_KITE_BINARY] AutoGrid4 executable not found next to AutoDock-GPU'
+    ),
+    EngineId.AutoDockGpu
+  );
+  assert.equal(
+    inferMissingEngineIdFromError('[INVALID_PDB] Malformed ATOM coordinate line 14'),
+    null
+  );
+
+  // Smart primary Run/Install button transforms for uninstalled repo-installable engines
+  const installCta = getPrimaryDockButtonMeta(installableEntry, null, 'Run QuickVina 2');
+  assert.equal(installCta.mode, 'install');
+  assert.equal(installCta.disabled, false);
+  assert.match(installCta.label, /Install QuickVina 2 \(2\.0 MB\)/);
+
+  const busyCta = getPrimaryDockButtonMeta(
+    installableEntry,
+    { active: true, percent: 62 },
+    'Run QuickVina 2'
+  );
+  assert.equal(busyCta.mode, 'installing');
+  assert.equal(busyCta.disabled, true);
+  assert.match(busyCta.label, /Installing QuickVina 2… 62%/);
+
+  const readyCta = getPrimaryDockButtonMeta(readyEntry, null, 'Run Vina 1.2.7');
+  assert.equal(readyCta.mode, 'run');
+  assert.equal(readyCta.label, 'Run Vina 1.2.7');
+
+  const kiteApexManual = {
+    id: EngineId.KiteApex,
+    name: 'KITE Apex CLI',
+    short_label: 'KITE Apex',
+    version: '1.0.0',
+    license: 'Apache-2.0',
+    is_permissive_license: true,
+    description: 'Consensus docking suite',
+    state: EngineInstallState.ManualDownloadOnly,
+    can_install: false,
+    can_uninstall: false,
+    platform_note: 'Browse an existing local kite executable or use bundled Vina 1.2.7.',
+    alternative_engines: ['vina', 'qvina2'],
+  };
+  const setupCta = getPrimaryDockButtonMeta(kiteApexManual, null, 'Run KITE Apex Docking');
+  assert.equal(setupCta.mode, 'setup');
+  assert.match(setupCta.label, /Install \/ Link KITE Apex/);
+
+  // Bottom actionable banner for installable engine shows 1-click Install from repo
+  const bannerInstallHtml = renderBottomEngineActionBannerHtml(installableEntry);
+  assert.match(bannerInstallHtml, /data-eic-install="qvina2"/);
+  assert.match(bannerInstallHtml, /zduzgun\/kite-engines/);
+  assert.match(bannerInstallHtml, /data-eic-dismiss-banner="1"/);
+
+  // Bottom actionable banner for private/unlinked engine shows Check Repo Updates + Browse + Use Alt
+  const bannerManualHtml = renderBottomEngineActionBannerHtml(kiteApexManual);
+  assert.match(bannerManualHtml, /data-eic-refresh-registry="kite_apex"/);
+  assert.match(bannerManualHtml, /data-eic-browse="kite_apex"/);
+  assert.match(bannerManualHtml, /data-eic-switch-alt="vina"/);
+  assert.doesNotMatch(bannerManualHtml, /UNAVAILABLE_KITE_BINARY/);
+
+  // Just-installed banner flips cleanly to Run Now CTA
+  const bannerReadyHtml = renderBottomEngineActionBannerHtml(
+    { ...installableEntry, state: EngineInstallState.Installed, can_install: false },
+    null,
+    { justInstalled: true }
+  );
+  assert.match(bannerReadyHtml, /data-eic-run-now="qvina2"/);
+  assert.match(bannerReadyHtml, /Run QuickVina 2/);
+
+  // 2c. Classic KITE Apex runtime models readiness: KITE Native stays ready while 3-CNN modes show inline setup
+  const kiteApexMissingModels = {
+    id: EngineId.KiteApex,
+    name: 'KITE Apex CLI',
+    short_label: 'KITE Apex',
+    version: '1.0.0-alpha.4',
+    installed_version: '1.0.0-alpha.4',
+    license: 'Apache-2.0',
+    is_permissive_license: true,
+    description: 'Consensus docking suite',
+    state: EngineInstallState.Installed,
+    can_install: false,
+    can_uninstall: true,
+    runtime_assets: {
+      requires_external_models: true,
+      mmff94_ready: false,
+      mmff94_path: null,
+      cnn_models_found: 0,
+      cnn_models_required: 3,
+      cnn_models_ready: false,
+      cnn_model_dir: null,
+      missing_cnn_models: [
+        'dense_1_3.logits.opset17.onnx',
+        'dense_1_3_PT_KD_3.logits.opset17.onnx',
+        'crossdock_default2018_KD_4.logits.opset17.onnx',
+      ],
+    },
+  };
+  assert.equal(getEngineModelSetupNeeds(kiteApexMissingModels, 'dock_native').needsSetup, false);
+  assert.equal(getEngineStatusDotClass(kiteApexMissingModels, { pipeline: 'dock_native' }), 'ready');
+  assert.equal(
+    getPrimaryDockButtonMeta(kiteApexMissingModels, null, 'Run KITE Native Docking', {
+      pipeline: 'dock_native',
+    }).mode,
+    'run'
+  );
+  assert.equal(
+    renderInlineEngineInstallCardHtml(kiteApexMissingModels, null, { pipeline: 'dock_native' }),
+    ''
+  );
+
+  assert.equal(getEngineModelSetupNeeds(kiteApexMissingModels, 'dock').needsSetup, true);
+  assert.equal(getEngineStatusDotClass(kiteApexMissingModels, { pipeline: 'dock' }), 'missing');
+  const linkModelsCta = getPrimaryDockButtonMeta(
+    kiteApexMissingModels,
+    null,
+    'Run KITE Apex Docking',
+    { pipeline: 'dock' }
+  );
+  assert.equal(linkModelsCta.mode, 'link_models');
+  assert.match(linkModelsCta.label, /Link KITE Apex Models Folder/);
+
+  const modelsCardHtml = renderInlineEngineInstallCardHtml(kiteApexMissingModels, null, {
+    pipeline: 'dock',
+  });
+  assert.match(modelsCardHtml, /data-engine-models-card="1"/);
+  assert.match(modelsCardHtml, /data-eic-prepare-mmff94="kite_apex"/);
+  assert.match(modelsCardHtml, /data-eic-link-models="kite_apex"/);
+  assert.match(modelsCardHtml, /data-eic-switch-alt="dock_native"/);
+  assert.match(modelsCardHtml, /GNINA ONNX: 0\/3/);
+
+  // Only MMFF94 missing (all 3 ONNX ready) -> primary CTA offers 1-click MMFF94 prep
+  const kiteApexOnlyMmffMissing = {
+    ...kiteApexMissingModels,
+    runtime_assets: {
+      ...kiteApexMissingModels.runtime_assets,
+      cnn_models_found: 3,
+      cnn_models_ready: true,
+      missing_cnn_models: [],
+    },
+  };
+  assert.equal(
+    getPrimaryDockButtonMeta(kiteApexOnlyMmffMissing, null, 'Run KITE Apex Docking', {
+      pipeline: 'dock',
+    }).mode,
+    'prepare_mmff94'
+  );
+  // gnina_original only needs ONNX, not MMFF94
+  assert.equal(getEngineModelSetupNeeds(kiteApexOnlyMmffMissing, 'gnina_original').needsSetup, false);
+
+  // Error inference routes raw MMFF94 & CNN model errors cleanly to kite_apex
+  assert.equal(
+    inferMissingEngineIdFromError(
+      '[EXTERNAL_BINARY_FAILED] KITE3: Cannot read MMFF94 data at .../mmff94-rdkit-2025.09.4.json'
+    ),
+    EngineId.KiteApex
+  );
+  assert.equal(
+    inferMissingEngineIdFromError(
+      '[EXTERNAL_BINARY_FAILED] KITE3: Cannot read CNN model .../dense_1_3.logits.opset17.onnx'
+    ),
+    EngineId.KiteApex
+  );
 }
 
 // 3. Workbench & Tab 5 integration wiring check
@@ -197,6 +379,8 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
     'id="dock-engine-installer-slot"',
     'id="dock-managed-engines-slot"',
     'id="btn-refresh-engine-registry"',
+    'focusInlineEngineInstallerCard',
+    "livePipeline === 'dock'",
     'data-dock-pipeline="qvina2"',
     'data-dock-pipeline="qvina_w"',
     'data-dock-pipeline="smina"',

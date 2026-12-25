@@ -11,7 +11,10 @@ import {
 } from './panels/tab5AffinityPanel.js';
 import {
   bindEngineInstallerActions,
+  getEngineModelSetupNeeds,
   getEngineStatusDotClass,
+  getPrimaryDockButtonMeta,
+  inferMissingEngineIdFromError,
   renderInlineEngineInstallCardHtml,
   renderManagedEnginesListHtml,
 } from './panels/engineInstallerCard.js';
@@ -52,6 +55,7 @@ import {
   getWelcomeSceneById,
 } from './welcomeScenes.js';
 import {
+  EngineInstallState,
   MD_ANALYZE_PARAM_LIMITS,
   PROFILE_ENGINE_PRESETS,
   PROFILE_GENERATOR_NAMES,
@@ -66,6 +70,7 @@ import {
   pipelineSupportsUserSeed,
   pipelineToEngineId,
   resolveMolstarPosePillLabel,
+  supportsUniversalRescore,
 } from '@kite-studio/bridge';
 import {
   renderMdContactsChartSvg,
@@ -636,6 +641,8 @@ export function createWorkbenchUI({
   onUninstallDockingEngine,
   onSetEngineBinaryOverride,
   onRefreshEngineRegistry,
+  onPrepareKiteApexMmff94,
+  onSetKiteApexModelsDir,
   onRefreshCapabilities,
   onUploadReceptor,
   onUploadLigands,
@@ -1409,32 +1416,7 @@ export function createWorkbenchUI({
               </div>
 
               <div id="dock-batch-tuning-wrap" style="display:none;">
-                <div id="dock-adgpu-controls" style="display:none;margin-top:4px;margin-bottom:6px;">
-                <div class="kite-param-grid two" style="margin-bottom:5px;">
-                  <div class="kite-field">
-                    <label for="dock-adgpu-devnum-select">OpenCL / CUDA Device</label>
-                    <select id="dock-adgpu-devnum-select" class="kite-select-sm" title="1-indexed OpenCL/CUDA device number (--devnum)">
-                      <option value="1" selected>GPU Device #1 (Default)</option>
-                      <option value="2">GPU Device #2</option>
-                      <option value="3">GPU Device #3</option>
-                      <option value="4">GPU Device #4</option>
-                    </select>
-                  </div>
-                  <div class="kite-field">
-                    <label for="dock-adgpu-nrun-input">LGA Runs (<code>--nrun</code>)</label>
-                    <input id="dock-adgpu-nrun-input" type="number" min="1" max="1000" value="20" />
-                  </div>
-                </div>
-                <div class="kite-field">
-                  <label for="dock-autogrid-bin-path">AutoGrid4 Binary Override (optional)</label>
-                  <div style="display:flex;gap:4px;align-items:center;">
-                    <input id="dock-autogrid-bin-path" class="kite-text-input mono" style="flex:1;min-width:0;" type="text" placeholder="Auto-detect autogrid4 next to AutoDock-GPU or PATH" />
-                    <button id="btn-browse-autogrid-bin" class="kite-btn sm"${desktopOnly} type="button" title="Browse for autogrid4 executable">Browse</button>
-                  </div>
-                </div>
-              </div>
-
-              <div class="kite-param-grid three" style="margin-bottom:6px;">
+                <div class="kite-param-grid three" style="margin-bottom:6px;">
                   <div class="kite-field" id="dock-batch-jobs-field">
                     <label for="batch-jobs-select">Parallel Jobs</label>
                     <select id="batch-jobs-select" class="kite-select-sm" title="Parallel ligand jobs (--jobs)">
@@ -1844,7 +1826,7 @@ export function createWorkbenchUI({
                     </tr>
                   </thead>
                   <tbody id="dock-poses-tbody">
-                    <tr><td colspan="7" class="kite-empty-row">Run KITE Apex Docking to generate ranked binding poses.</td></tr>
+                    <tr><td colspan="7" class="kite-empty-row">Run docking to generate ranked binding poses.</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -3427,6 +3409,9 @@ export function createWorkbenchUI({
   const dockRegistryRefreshStatus = mount.querySelector('#dock-registry-refresh-status');
   let engineCatalog = [];
   const engineInstallProgress = new Map();
+  let engineRegistryRefreshing = false;
+  let kiteMmffPreparing = false;
+  let engineInstallerAttentionTimer = null;
   const btnApexDoctor = mount.querySelector('#btn-apex-doctor');
   const btnApexCalibrate = mount.querySelector('#btn-apex-calibrate');
   const btnApexCite = mount.querySelector('#btn-apex-cite');
@@ -3444,6 +3429,7 @@ export function createWorkbenchUI({
   const btnDockScorerVinardo = mount.querySelector('#btn-dock-scorer-vinardo');
   const btnDockScorerBoltzHybrid = mount.querySelector('#btn-dock-scorer-boltz-hybrid');
   const btnDockScorerBoltzStd = mount.querySelector('#btn-dock-scorer-boltz-std');
+  const dockAffinityDetails = mount.querySelector('#dock-affinity-details');
   const dockVinaControls = mount.querySelector('#dock-vina-controls');
   const dockVinaScoringSelect = mount.querySelector('#dock-vina-scoring-select');
   const dockAdgpuControls = mount.querySelector('#dock-adgpu-controls');
@@ -4302,7 +4288,8 @@ export function createWorkbenchUI({
     mount.querySelectorAll('[data-engine-dot]').forEach((dot) => {
       const id = dot.dataset.engineDot;
       const entry = findCatalogEntryById(id);
-      dot.className = `kite-engine-dot ${getEngineStatusDotClass(entry)}`;
+      const chipPipeline = dot.closest?.('[data-dock-pipeline]')?.dataset?.dockPipeline || null;
+      dot.className = `kite-engine-dot ${getEngineStatusDotClass(entry, { pipeline: chipPipeline })}`;
     });
 
     const selectedEngineId = pipelineToEngineId(dockPipeline);
@@ -4311,7 +4298,13 @@ export function createWorkbenchUI({
       dockEngineInstallerSlot.innerHTML = renderInlineEngineInstallCardHtml(
         selectedEntry,
         engineInstallProgress.get(selectedEngineId) || null,
-        { isWebEdition, allowAlternatives: true }
+        {
+          isWebEdition,
+          allowAlternatives: true,
+          registryRefreshing: engineRegistryRefreshing,
+          mmffPreparing: kiteMmffPreparing,
+          pipeline: dockPipeline,
+        }
       );
     }
     if (dockManagedEnginesSlot) {
@@ -4322,10 +4315,31 @@ export function createWorkbenchUI({
       );
     }
     tab5AffinityPanel?.setEngineCatalog?.(engineCatalog, engineInstallProgress);
+    syncRunDockingButtonLabel();
+  }
+
+  function focusInlineEngineInstallerCard() {
+    if (!dockEngineInstallerSlot) return false;
+    const card = dockEngineInstallerSlot.querySelector('.kite-engine-install-card');
+    if (!card) return false;
+    if (errorBanner) errorBanner.style.display = 'none';
+    if (typeof card.scrollIntoView === 'function') {
+      card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    card.classList.add('is-attention');
+    if (engineInstallerAttentionTimer) clearTimeout(engineInstallerAttentionTimer);
+    if (typeof setTimeout === 'function') {
+      engineInstallerAttentionTimer = setTimeout(() => {
+        card.classList.remove('is-attention');
+      }, 1400);
+      engineInstallerAttentionTimer?.unref?.();
+    }
+    return true;
   }
 
   async function handleInstallEngine(engineId, opts = {}) {
     if (!onInstallDockingEngine) return;
+    if (errorBanner) errorBanner.style.display = 'none';
     engineInstallProgress.set(engineId, {
       active: true,
       percent: 2,
@@ -4352,6 +4366,7 @@ export function createWorkbenchUI({
       );
       engineInstallProgress.delete(engineId);
       await onRefreshCapabilities?.();
+      renderEngineInstallerUI();
     } catch (err) {
       const msg = err?.message || String(err || 'Installation failed');
       const isCancelled =
@@ -4410,6 +4425,7 @@ export function createWorkbenchUI({
       }
       engineInstallProgress.delete(engineId);
       await onRefreshCapabilities?.();
+      renderEngineInstallerUI();
     } catch (err) {
       engineInstallProgress.set(engineId, {
         active: false,
@@ -4437,13 +4453,120 @@ export function createWorkbenchUI({
       qvina_w: 'qvina_w',
       smina: 'smina',
       kite_apex: 'dock',
+      dock_native: 'dock_native',
     };
     const nextPipe = pipelineMap[altEngineId];
     if (!nextPipe) return;
+    if (errorBanner) errorBanner.style.display = 'none';
     dockUserTouchedPipeline = true;
     dockPipeline = nextPipe;
     syncDockProfileAndPipeline();
     notifyDockingSettingsChanged(`switched to ${nextPipe}`);
+  }
+
+  async function handlePrepareKiteMmff94() {
+    if (!onPrepareKiteApexMmff94 || kiteMmffPreparing) return;
+    if (errorBanner) errorBanner.style.display = 'none';
+    kiteMmffPreparing = true;
+    engineInstallProgress.set('kite_apex', {
+      active: false,
+      percent: 0,
+      message: 'Fetching pinned RDKit Params.cpp & compiling MMFF94 data...',
+      error: '',
+    });
+    renderEngineInstallerUI();
+    try {
+      await onPrepareKiteApexMmff94();
+      engineInstallProgress.delete('kite_apex');
+      await onRefreshCapabilities?.();
+    } catch (err) {
+      engineInstallProgress.set('kite_apex', {
+        active: false,
+        percent: 0,
+        message: '',
+        error: err?.message || String(err || 'Failed to prepare MMFF94 parameter file'),
+      });
+    } finally {
+      kiteMmffPreparing = false;
+      renderEngineInstallerUI();
+    }
+  }
+
+  async function handleLinkKiteModels() {
+    if (!onSetKiteApexModelsDir) return;
+    if (errorBanner) errorBanner.style.display = 'none';
+    let picked = null;
+    if (onPickBinaryFile) {
+      picked = await onPickBinaryFile('kite_models_dir');
+    }
+    if (!picked) {
+      focusInlineEngineInstallerCard();
+      return;
+    }
+    engineInstallProgress.set('kite_apex', {
+      active: false,
+      percent: 0,
+      message: 'Verifying SHA-256 of GNINA v1.3.3 ONNX models...',
+      error: '',
+    });
+    renderEngineInstallerUI();
+    try {
+      await onSetKiteApexModelsDir(picked);
+      engineInstallProgress.delete('kite_apex');
+      await onRefreshCapabilities?.();
+    } catch (err) {
+      engineInstallProgress.set('kite_apex', {
+        active: false,
+        percent: 0,
+        message: '',
+        error: err?.message || String(err || 'Failed to verify ONNX models folder'),
+      });
+    } finally {
+      renderEngineInstallerUI();
+    }
+  }
+
+  async function handleRefreshEngineRegistry(targetEngineId = null) {
+    if (!onRefreshEngineRegistry || engineRegistryRefreshing) return;
+    engineRegistryRefreshing = true;
+    if (btnRefreshEngineRegistry) btnRefreshEngineRegistry.disabled = true;
+    if (dockRegistryRefreshStatus) {
+      dockRegistryRefreshStatus.textContent = 'Checking zduzgun/kite-engines...';
+    }
+    renderEngineInstallerUI();
+    try {
+      const res = await onRefreshEngineRegistry();
+      if (Array.isArray(res?.engines)) {
+        engineCatalog = res.engines;
+      }
+      await onRefreshCapabilities?.();
+      const shaShort = res?.manifest_sha256 ? res.manifest_sha256.slice(0, 10) : '';
+      const summary = `Registry checked (${res?.installable_count ?? 0} installable${shaShort ? ` · ${shaShort}…` : ''})`;
+      if (dockRegistryRefreshStatus) {
+        dockRegistryRefreshStatus.textContent = summary;
+      }
+      // If the user triggered Check Repo Updates and the engine is now installable, start inline install immediately.
+      const targetEntry = targetEngineId ? findCatalogEntryById(targetEngineId) : null;
+      if (targetEntry?.can_install) {
+        engineRegistryRefreshing = false;
+        if (btnRefreshEngineRegistry) btnRefreshEngineRegistry.disabled = false;
+        renderEngineInstallerUI();
+        await handleInstallEngine(targetEntry.id, {
+          use_wsl2: Boolean(targetEntry.requires_wsl2),
+        });
+        return;
+      }
+    } catch (err) {
+      const errText =
+        err?.message || 'Remote registry unavailable (using pinned manifest)';
+      if (dockRegistryRefreshStatus) {
+        dockRegistryRefreshStatus.textContent = errText;
+      }
+    } finally {
+      engineRegistryRefreshing = false;
+      if (btnRefreshEngineRegistry) btnRefreshEngineRegistry.disabled = false;
+      renderEngineInstallerUI();
+    }
   }
 
   const engineActionHandlers = {
@@ -4453,34 +4576,15 @@ export function createWorkbenchUI({
     onBrowse: (id) => handleBrowseEngineBinary(id),
     onClearOverride: (id) => handleClearEngineOverride(id),
     onSwitchAlternative: (altId) => handleSwitchAlternativeEngine(altId),
+    onRefreshRegistry: (id) => handleRefreshEngineRegistry(id),
+    onPrepareKiteMmff94: () => handlePrepareKiteMmff94(),
+    onLinkKiteModels: () => handleLinkKiteModels(),
   };
   bindEngineInstallerActions(dockEngineInstallerSlot, engineActionHandlers);
   bindEngineInstallerActions(dockManagedEnginesSlot, engineActionHandlers);
 
-  btnRefreshEngineRegistry?.addEventListener('click', async () => {
-    if (!onRefreshEngineRegistry) return;
-    btnRefreshEngineRegistry.disabled = true;
-    if (dockRegistryRefreshStatus) {
-      dockRegistryRefreshStatus.textContent = 'Checking zduzgun/kite-engines...';
-    }
-    try {
-      const res = await onRefreshEngineRegistry();
-      if (Array.isArray(res?.engines)) {
-        engineCatalog = res.engines;
-      }
-      await onRefreshCapabilities?.();
-      if (dockRegistryRefreshStatus) {
-        const shaShort = res?.manifest_sha256 ? res.manifest_sha256.slice(0, 10) : '';
-        dockRegistryRefreshStatus.textContent = `Updated (${res?.installable_count ?? 0} installable${shaShort ? ` · ${shaShort}…` : ''})`;
-      }
-    } catch (err) {
-      if (dockRegistryRefreshStatus) {
-        dockRegistryRefreshStatus.textContent =
-          err?.message || 'Remote registry unavailable (using pinned manifest)';
-      }
-    } finally {
-      btnRefreshEngineRegistry.disabled = false;
-    }
+  btnRefreshEngineRegistry?.addEventListener('click', () => {
+    handleRefreshEngineRegistry(null);
   });
 
   function syncScorerChips() {
@@ -4520,16 +4624,44 @@ export function createWorkbenchUI({
       btnDockScorerVinardo.style.display = supportsVinardo ? '' : 'none';
       btnDockScorerVinardo.classList.toggle('active', supportsVinardo && vinaSf === 'vinardo');
     }
+    const kiteBinaryLacksBoltz2 =
+      Boolean(lastCapabilities?.resolved_kite_bin_path) &&
+      !lastCapabilities.supports_boltz2_affinity &&
+      !supportsUniversalRescore(lastCapabilities);
+    const showBoltzScorers =
+      (dockPipeline === 'dock' && !kiteBinaryLacksBoltz2) ||
+      supportsUniversalRescore(lastCapabilities);
     if (btnDockScorerBoltzHybrid) {
-      btnDockScorerBoltzHybrid.classList.toggle('active', affOn && affMode === 'hybrid');
+      btnDockScorerBoltzHybrid.style.display = showBoltzScorers ? '' : 'none';
+      btnDockScorerBoltzHybrid.classList.toggle('active', showBoltzScorers && affOn && affMode === 'hybrid');
     }
     if (btnDockScorerBoltzStd) {
-      btnDockScorerBoltzStd.classList.toggle('active', affOn && affMode === 'standard');
+      btnDockScorerBoltzStd.style.display = showBoltzScorers ? '' : 'none';
+      btnDockScorerBoltzStd.classList.toggle('active', showBoltzScorers && affOn && affMode === 'standard');
+    }
+    if (dockAffinityDetails) {
+      dockAffinityDetails.style.display = showBoltzScorers ? '' : 'none';
     }
   }
 
   function syncDockProfileAndPipeline() {
     const isDock = dockPipeline === 'dock';
+    const kiteBinaryLacksApexPlus =
+      Boolean(lastCapabilities?.resolved_kite_bin_path) &&
+      !lastCapabilities.supports_apex_plus;
+    const kiteBinaryLacksBoltz2 =
+      Boolean(lastCapabilities?.resolved_kite_bin_path) &&
+      !lastCapabilities.supports_boltz2_affinity &&
+      !supportsUniversalRescore(lastCapabilities);
+    // Apex+ requires both `dock` pipeline AND a binary advertising `apex+` (`kite-apex-plus-aff`).
+    if ((!isDock || kiteBinaryLacksApexPlus) && dockProfile === 'apex_plus') {
+      dockProfile = 'apex';
+    }
+    if ((!isDock || kiteBinaryLacksBoltz2) && !supportsUniversalRescore(lastCapabilities)) {
+      if (affinityPanel.getAffinityConfig()?.enabled) {
+        affinityPanel.setAffinityEnabledAndMode({ enabled: false, openDetails: false });
+      }
+    }
     const isVina = dockPipeline === 'vina';
     const isVinaStyle = isVinaStylePipeline(dockPipeline);
     const isAutoDockGpu = dockPipeline === 'autodock_gpu';
@@ -4539,8 +4671,15 @@ export function createWorkbenchUI({
       btn.classList.toggle('active', btn.dataset.dockPipeline === dockPipeline);
     });
     mount.querySelectorAll('[data-dock-profile]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.dockProfile === dockProfile);
-      btn.disabled = !isDock;
+      const profKey = btn.dataset.dockProfile;
+      const apexPlusBlocked = profKey === 'apex_plus' && kiteBinaryLacksApexPlus;
+      btn.classList.toggle('active', profKey === dockProfile);
+      btn.disabled = !isDock || apexPlusBlocked;
+      if (profKey === 'apex_plus') {
+        btn.title = apexPlusBlocked
+          ? 'Apex+ requires kite-apex-plus-aff (CUDA); installed KITE Apex supports hop / cruise / soar / apex.'
+          : 'Apex+ (adds KITE2 diffusion + Boltz-2 GPU affinity)';
+      }
     });
     const capMatchForComps = Array.isArray(lastCapabilities?.profiles_detail)
       ? lastCapabilities.profiles_detail.find((p) => p.id === dockProfile)
@@ -4553,8 +4692,9 @@ export function createWorkbenchUI({
     const activeGenSet = new Set(activeGenList.map((g) => String(g).toLowerCase()));
     mount.querySelectorAll('[data-dock-comp]').forEach((btn) => {
       const compKey = String(btn.dataset.dockComp || '').toLowerCase();
+      const kite2Blocked = compKey === 'kite2' && kiteBinaryLacksApexPlus;
       btn.classList.toggle('active', isDock && activeGenSet.has(compKey));
-      btn.disabled = !isDock;
+      btn.disabled = !isDock || kite2Blocked;
     });
     if (dockPipelineSelect) {
       dockPipelineSelect.value = dockPipeline;
@@ -4669,7 +4809,11 @@ export function createWorkbenchUI({
         badgeEl.className = `kite-badge ${ready ? 'ok' : 'warn'}`;
       } else {
         const manualKite = getEffectiveBinPath();
-        if (lastCapabilities?.binary_version) {
+        const modelNeeds = getEngineModelSetupNeeds(catEntry, dockPipeline);
+        if (modelNeeds.needsSetup) {
+          badgeEl.textContent = 'Models Needed';
+          badgeEl.className = 'kite-badge warn';
+        } else if (lastCapabilities?.binary_version) {
           badgeEl.textContent = lastCapabilities.binary_version;
           badgeEl.className = 'kite-badge ok';
         } else if (manualKite) {
@@ -4812,18 +4956,31 @@ export function createWorkbenchUI({
     const binPath = getEffectiveBinPath();
     const resPct = Number(dockResourcesSelect?.value || 80);
     const timeoutVal = readNumericInput(dockTimeoutInput, execTimeoutSecs || 600);
-    const capId = dockProfile === 'apex_plus' ? 'apex+' : dockProfile;
-    const capMatch = Array.isArray(lastCapabilities?.profiles_detail)
-      ? lastCapabilities.profiles_detail.find((p) => p.id === dockProfile || p.id === capId)
-      : null;
-    const presetSearch =
-      capMatch?.engines?.length > 0
-        ? enginesToSearchConfig(capMatch.engines)
-        : PROFILE_ENGINE_PRESETS[dockProfile] || PROFILE_ENGINE_PRESETS.apex;
     const livePipeline =
       dockPipelineSelect && String(dockPipelineSelect.value || '').trim()
         ? String(dockPipelineSelect.value).trim()
         : dockPipeline;
+    const kiteBinaryLacksApexPlus =
+      Boolean(lastCapabilities?.resolved_kite_bin_path) &&
+      !lastCapabilities.supports_apex_plus;
+    const kiteBinaryLacksBoltz2 =
+      Boolean(lastCapabilities?.resolved_kite_bin_path) &&
+      !lastCapabilities.supports_boltz2_affinity &&
+      !supportsUniversalRescore(lastCapabilities);
+    const effectiveProfile =
+      livePipeline === 'dock' && !kiteBinaryLacksApexPlus
+        ? dockProfile
+        : dockProfile === 'apex_plus'
+          ? 'apex'
+          : dockProfile;
+    const capId = effectiveProfile === 'apex_plus' ? 'apex+' : effectiveProfile;
+    const capMatch = Array.isArray(lastCapabilities?.profiles_detail)
+      ? lastCapabilities.profiles_detail.find((p) => p.id === effectiveProfile || p.id === capId)
+      : null;
+    const presetSearch =
+      capMatch?.engines?.length > 0
+        ? enginesToSearchConfig(capMatch.engines)
+        : PROFILE_ENGINE_PRESETS[effectiveProfile] || PROFILE_ENGINE_PRESETS.apex;
     const liveLigRaw = dockLigandSelect
       ? String(dockLigandSelect.value || '').trim()
       : String(dockTargetLigandId || '').trim();
@@ -4836,6 +4993,12 @@ export function createWorkbenchUI({
     const isSmina = livePipeline === 'smina';
     const isVinaStyle = isVinaStylePipeline(livePipeline);
     const vinaBinPath = readOptionalText(dockVinaBinInput);
+    const rawAffinity = affinityPanel.getAffinityConfig();
+    const effectiveAffinity =
+      (livePipeline === 'dock' && !kiteBinaryLacksBoltz2) ||
+      supportsUniversalRescore(lastCapabilities)
+        ? rawAffinity
+        : { ...rawAffinity, enabled: false };
     return {
       ligand_id: liveLigandId,
       pipeline: livePipeline,
@@ -4843,7 +5006,7 @@ export function createWorkbenchUI({
       export_all_poses: liveExportAllPoses,
       exhaustiveness: readNumericInput(dockExhaustivenessInput, 8),
       seed: readNumericInput(dockSeedInput, 42),
-      profile: dockProfile,
+      profile: effectiveProfile,
       search: { ...presetSearch },
       scoring: {
         scoring_function:
@@ -4897,7 +5060,7 @@ export function createWorkbenchUI({
         timeout_secs: timeoutVal,
         pocket_format: dockPocketFormatSelect?.value || 'box_json',
       },
-      affinity: affinityPanel.getAffinityConfig(),
+      affinity: effectiveAffinity,
     };
   }
 
@@ -5389,7 +5552,7 @@ export function createWorkbenchUI({
 
     if (!currentPoses.length) {
       tbody.innerHTML =
-        '<tr><td colspan="7" class="kite-empty-row">Run KITE Apex Docking to generate ranked binding poses.</td></tr>';
+        '<tr><td colspan="7" class="kite-empty-row">Run docking to generate ranked binding poses.</td></tr>';
       renderPoseBreakdown(null);
       syncRedockingDisplay();
       return;
@@ -5532,21 +5695,38 @@ export function createWorkbenchUI({
     if (!btnRunDocking) return;
     if (dockingBusy) {
       btnRunDocking.disabled = true;
+      btnRunDocking.dataset.actionMode = 'busy';
+      btnRunDocking.classList.remove('is-engine-setup');
       btnRunDocking.textContent = dockBusyRunLabel(dockPipeline);
       return;
     }
     const selCount = getSelectedLibraryIds().length;
     if (batchBusy && dockTargetLigandId === TARGET_SELECTED_LIBRARY_BATCH) {
       btnRunDocking.disabled = true;
+      btnRunDocking.dataset.actionMode = 'busy';
+      btnRunDocking.classList.remove('is-engine-setup');
       btnRunDocking.textContent = `Screening (${selCount} ligands)...`;
       return;
     }
-    btnRunDocking.disabled = false;
-    if (dockTargetLigandId === TARGET_SELECTED_LIBRARY_BATCH && selCount > 1) {
-      btnRunDocking.textContent = `${dockIdleRunLabel(dockPipeline)} (${selCount} ligands)`;
-    } else {
-      btnRunDocking.textContent = dockIdleRunLabel(dockPipeline);
-    }
+    const defaultLabel =
+      dockTargetLigandId === TARGET_SELECTED_LIBRARY_BATCH && selCount > 1
+        ? `${dockIdleRunLabel(dockPipeline)} (${selCount} ligands)`
+        : dockIdleRunLabel(dockPipeline);
+    const selectedEngineId = pipelineToEngineId(dockPipeline);
+    const selectedEntry = findCatalogEntryById(selectedEngineId);
+    const meta = getPrimaryDockButtonMeta(
+      selectedEntry,
+      engineInstallProgress.get(selectedEngineId) || null,
+      defaultLabel,
+      { isWebEdition, pipeline: dockPipeline, mmffPreparing: kiteMmffPreparing }
+    );
+    btnRunDocking.disabled = Boolean(meta.disabled);
+    btnRunDocking.dataset.actionMode = meta.mode;
+    btnRunDocking.classList.toggle(
+      'is-engine-setup',
+      meta.mode === 'setup' || meta.mode === 'link_models' || meta.mode === 'prepare_mmff94'
+    );
+    btnRunDocking.textContent = meta.label;
   }
 
   function syncDockLigandSelector() {
@@ -7675,6 +7855,7 @@ export function createWorkbenchUI({
     btn.addEventListener('click', () => {
       dockUserTouchedPipeline = true;
       dockPipeline = btn.dataset.dockPipeline || 'dock';
+      if (errorBanner) errorBanner.style.display = 'none';
       syncDockProfileAndPipeline();
       notifyDockingSettingsChanged(`engine pipeline changed to ${dockPipeline}`);
     });
@@ -7683,6 +7864,7 @@ export function createWorkbenchUI({
   dockPipelineSelect?.addEventListener('change', () => {
     dockUserTouchedPipeline = true;
     dockPipeline = dockPipelineSelect.value || 'dock';
+    if (errorBanner) errorBanner.style.display = 'none';
     syncDockProfileAndPipeline();
     notifyDockingSettingsChanged(`engine pipeline changed to ${dockPipeline}`);
   });
@@ -7797,6 +7979,7 @@ export function createWorkbenchUI({
   // Docking profile preset chips
   mount.querySelectorAll('[data-dock-profile]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (btn.disabled) return;
       const p = btn.dataset.dockProfile;
       if (!PROFILE_ENGINE_PRESETS[p]) return;
       dockProfile = p;
@@ -7809,7 +7992,7 @@ export function createWorkbenchUI({
   // Search component chips -> map cleanly to the matching KITE Apex --mode preset
   mount.querySelectorAll('[data-dock-comp]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (dockPipeline !== 'dock') return;
+      if (btn.disabled || dockPipeline !== 'dock') return;
       const comp = String(btn.dataset.dockComp || '').toLowerCase();
       let nextProf = dockProfile;
       if (comp === 'kite2') {
@@ -8049,8 +8232,42 @@ export function createWorkbenchUI({
     });
   });
 
-  // Run Docking
-  btnRunDocking.addEventListener('click', () => {
+  function interceptUninstalledSelectedEngine() {
+    if (isWebEdition) return false;
+    const engineId = pipelineToEngineId(dockPipeline);
+    const entry = findCatalogEntryById(engineId);
+    if (!entry) return false;
+
+    const readyOrUpdate =
+      isEngineReadyState(entry.state) ||
+      entry.state === EngineInstallState.UpdateAvailable;
+    if (readyOrUpdate) {
+      const modelNeeds = getEngineModelSetupNeeds(entry, dockPipeline);
+      if (!modelNeeds.needsSetup) {
+        return false;
+      }
+      if (errorBanner) errorBanner.style.display = 'none';
+      if (modelNeeds.needsCnn) {
+        handleLinkKiteModels();
+      } else if (modelNeeds.needsMmff94) {
+        handlePrepareKiteMmff94();
+      }
+      return true;
+    }
+
+    if (errorBanner) errorBanner.style.display = 'none';
+    if (entry.can_install) {
+      handleInstallEngine(engineId, { use_wsl2: Boolean(entry.requires_wsl2) });
+    } else {
+      focusInlineEngineInstallerCard();
+    }
+    return true;
+  }
+
+  function triggerSingleOrBatchDocking() {
+    if (interceptUninstalledSelectedEngine()) {
+      return;
+    }
     const selectedIds = getSelectedLibraryIds();
     if (
       dockTargetLigandId === TARGET_SELECTED_LIBRARY_BATCH ||
@@ -8081,6 +8298,11 @@ export function createWorkbenchUI({
       },
       numModes: cfg.num_modes,
     });
+  }
+
+  // Run Docking (or 1-click Install / Setup when the selected engine is not yet installed)
+  btnRunDocking.addEventListener('click', () => {
+    triggerSingleOrBatchDocking();
   });
 
   // Representation toggles
@@ -10412,6 +10634,9 @@ export function createWorkbenchUI({
   });
 
   btnRunBatch.addEventListener('click', () => {
+    if (interceptUninstalledSelectedEngine()) {
+      return;
+    }
     onRunBatchDocking?.();
   });
   btnCancelBatch.addEventListener('click', () => {
@@ -12014,8 +12239,14 @@ export function createWorkbenchUI({
           }, 100);
           dockElapsedTimer?.unref?.();
         }
-      } else if (dockStartWallMs > 0 && dockProgressElapsed) {
-        dockProgressElapsed.textContent = `${((Date.now() - dockStartWallMs) / 1000).toFixed(1)}s`;
+      } else {
+        if (dockStartWallMs > 0 && dockProgressElapsed) {
+          dockProgressElapsed.textContent = `${((Date.now() - dockStartWallMs) / 1000).toFixed(1)}s`;
+        }
+        if (dockCurrentPercent < 100) {
+          if (dockProgressPanel) dockProgressPanel.style.display = 'none';
+          syncDockProfileAndPipeline();
+        }
       }
     },
     setDockingProgress(evt) {
@@ -13075,7 +13306,20 @@ export function createWorkbenchUI({
       }
     },
     showError(msg) {
-      errorBanner.textContent = String(msg);
+      const raw = String(msg);
+      const missingEngineId = inferMissingEngineIdFromError(
+        raw,
+        pipelineToEngineId(dockPipeline)
+      );
+      if (
+        missingEngineId &&
+        !isWebEdition &&
+        missingEngineId === pipelineToEngineId(dockPipeline) &&
+        focusInlineEngineInstallerCard()
+      ) {
+        return;
+      }
+      errorBanner.textContent = raw;
       errorBanner.style.display = 'block';
     },
     clearError() {

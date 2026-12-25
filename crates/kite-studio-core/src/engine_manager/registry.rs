@@ -125,6 +125,10 @@ pub struct InstalledEnginesFile {
     pub installed: BTreeMap<EngineId, InstalledEngineRecord>,
     #[serde(default)]
     pub overrides: BTreeMap<EngineId, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kite_apex_cnn_model_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kite_apex_mmff94_path: Option<String>,
 }
 
 impl Default for InstalledEnginesFile {
@@ -133,6 +137,8 @@ impl Default for InstalledEnginesFile {
             schema_version: 1,
             installed: BTreeMap::new(),
             overrides: BTreeMap::new(),
+            kite_apex_cnn_model_dir: None,
+            kite_apex_mmff94_path: None,
         }
     }
 }
@@ -215,14 +221,19 @@ pub fn merge_remote_manifest(
     }
     for rem_eng in remote.engines {
         if let Some(existing) = merged.engines.iter_mut().find(|e| e.id == rem_eng.id) {
-            if !rem_eng.version.trim().is_empty() {
+            let has_remote_artifacts = !rem_eng.artifacts.is_empty();
+            if (has_remote_artifacts || existing.artifacts.is_empty())
+                && !rem_eng.version.trim().is_empty()
+            {
                 existing.version = rem_eng.version;
             }
             for (plat, art) in rem_eng.artifacts {
                 existing.artifacts.insert(plat, art);
             }
-            for (os_k, note) in rem_eng.platform_notes {
-                existing.platform_notes.insert(os_k, note);
+            if has_remote_artifacts || existing.artifacts.is_empty() {
+                for (os_k, note) in rem_eng.platform_notes {
+                    existing.platform_notes.insert(os_k, note);
+                }
             }
         } else {
             merged.engines.push(rem_eng);

@@ -673,6 +673,8 @@ async function bootstrap() {
     onSetEngineBinaryOverride: (engineId, binaryPath) =>
       bridge.setEngineBinaryOverride(engineId, binaryPath),
     onRefreshEngineRegistry: () => bridge.refreshDockingEngineRegistry(),
+    onPrepareKiteApexMmff94: () => bridge.prepareKiteApexMmff94(),
+    onSetKiteApexModelsDir: (modelsDir) => bridge.setKiteApexModelsDir(modelsDir),
     onRefreshCapabilities: async () => {
       const caps = await bridge.getDockingCapabilities().catch(() => activeCapabilities);
       if (caps) {
