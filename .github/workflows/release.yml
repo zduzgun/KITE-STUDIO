@@ -119,7 +119,7 @@ jobs:
             > - **Windows (SmartScreen):** Click **More info** -> **Run anyway**. For the Portable `.zip`, extract the full `KITE-Studio` folder first so bundled AutoDock Vina `v1.2.7` and demo fixtures stay alongside `kite-studio-desktop.exe`.
             > - **macOS (Gatekeeper):** After moving `KITE Studio.app` to `/Applications`, open **System Settings -> Privacy & Security -> Open Anyway**, or clear the download quarantine flag in Terminal with `xattr -cr "/Applications/KITE Studio.app"`.
 
-            See `CHANGELOG.md` for full release notes. All packages include bundled AutoDock Vina `v1.2.7` (`Apache-2.0`) with zero GPL dependencies.
+            See `CHANGELOG.md` for full release notes. All packages include bundled AutoDock Vina `v1.2.7` (`Apache-2.0`) with zero GPL dependencies, plus one-click SHA-256 verified on-demand installation of **QuickVina 2.1**, **QuickVina-W 1.2**, **smina**, and **GNINA v1.3.3** via [`zduzgun/kite-engines`](https://github.com/zduzgun/kite-engines) (`Tab 1 → Docking Engine → Advanced → Managed Engines`) and native **AutoDock-GPU** OpenCL/CUDA support.
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}

@@ -28,7 +28,7 @@
 
 | Pillar | What Ships Out of the Box |
 | --- | --- |
-| **Docking & Campaigns (`Tab 1`)** | Built-in **AutoDock Vina `v1.2.7`** (pure-Rust `.pdbqt` prep, `vina`/`vinardo`), optional external **`KITE Apex` / `Apex+` / `KITE Native` / `GNINA v1.3.3`**, **Single vs. Batch switcher**, **Multi-Protein Matrix (`M×N`)**, **4-Step Batch Setup Wizard** with protein groups & automated **Campaign Output Folder** (top-1 complexes, ligands, CSV/XLSX, 2D/3D renders, offline HTML report). |
+| **Docking & Campaigns (`Tab 1`)** | Built-in **AutoDock Vina `v1.2.7`** (pure-Rust `.pdbqt` prep, `vina`/`vinardo`), **1-Click Modular Engine Installer** (`QuickVina 2.1`, `QuickVina-W 1.2`, `smina`, `GNINA v1.3.3` via SHA-256 verified [`zduzgun/kite-engines`](https://github.com/zduzgun/kite-engines) + Windows WSL2 bridge), **AutoDock-GPU** OpenCL/CUDA driver (`AutoGrid4` + `.dlg` decomposition), optional external **`KITE Apex` / `Apex+`**, **Single vs. Batch switcher**, **Multi-Protein Matrix (`M×N`)**, **4-Step Batch Setup Wizard** & automated **Campaign Output Folder**. |
 | **3D Analysis & 2D Diagrams (`Tab 2`)** | 60+ FPS **Mol\* 5.13.1**, `kite-ifp-v2` chemical contacts (H-bonds, halogen bonds, &pi;-stacking, salt bridges, metals), persistent multi-residue selection (`Shift+Click`, Hide/Isolate/Custom Sticks/Colors/Labels), RDKit-free **5-theme 2D pocket diagrams**, EDT `SES`/`SAS`/`vdW` surfaces + 192-point SASA, BLOSUM62 superposition, **View/Slice/Depth-Fog** & Side View HUD. |
 | **Studio Render (`Tab 3`)** | Camera-synced **Three.js WebGPU Path Tracer + Intel OIDN** plus **Universal Three.js WebGL2 Studio** (backlit SSS, velvet fur rim, thin-film glass + depth prepass, neutral GTAO & selective bloom for GPUs without WebGPU), **Scientific vs. Artistic (`Presets` + `Freestyle`)** modes, 12 curated artistic styles, **12 physical materials &times; 72 real-world finishes**, **Manual 3-Point Light Rig & 2D Light Dome Pad**, 53 Freestyle controls (`U01-U53`) + auxiliary passes, and optional external **Blender Cycles / EEVEE** studio. |
 | **MD & Affinity (`Tabs 4 & 5`)** | Streaming Rust `kite-md` `.xtc`/`.dcd`/`.pdb` trajectory player (PBC unwrap, Kabsch, RMSD/RMSF/Rg/SASA/H-bond/metal SVG plots), **Zero-GPL Dual-Engine MD Movie & Video Export** (`.mp4` H.264 / PNG `.zip` with Mol\* Fast 3D or WebGPU + OIDN, camera motion, HUD & animated mini-RMSD plot) + **Boltz-2 GPU Affinity** dual-head benchmarking (`Spearman ρ`, `Pearson r`, `Kendall τ_B`, `ROC-AUC`, `EF5%/10%`). |
@@ -41,7 +41,7 @@
 
 ## Quick Start
 
-> **Note:** Release `v0.3.6` - download cross-platform desktop installers (including a no-admin **Windows x64 Portable `.zip`**) from GitHub Releases or build from a cloned checkout below (Windows x64 verified on both RTX 4070 WebGPU and Intel HD Graphics 4600 WebGL2 Studio hardware; Linux and macOS artifacts remain unvalidated on physical hardware).
+> **Note:** Release `v0.3.7` - download cross-platform desktop installers (including a no-admin **Windows x64 Portable `.zip`**) from GitHub Releases or build from a cloned checkout below (Windows x64 verified on both RTX 4070 WebGPU and Intel HD Graphics 4600 WebGL2 Studio hardware; macOS Apple Silicon `arm64` verified for WKWebView launch and live one-click `AutoDock Vina 1.2.7`, `QuickVina 2.1`, and `QuickVina-W 1.2` docking; Linux desktop hardware validation pending).
 >
 > **First-Launch Security Notice (Unsigned Open-Source Builds):** Prebuilt binaries are currently unsigned (verify downloads against `SHA256SUMS.txt`). On **Windows (SmartScreen)** click **More info -> Run anyway**; on **macOS (Gatekeeper)** open **System Settings -> Privacy & Security -> Open Anyway** or run `xattr -cr "/Applications/KITE Studio.app"` in Terminal.
 
@@ -64,7 +64,7 @@ npm run tauri -- dev
 <details>
 <summary>Preview: Welcome Screen with animated binding-cavity screening card, built-in AutoDock Vina v1.2.7, Validation Summary &amp; Citation Guide (<code>2HYY</code> · <code>3HTB</code> · <code>4DFR</code>)</summary>
 <p align="center">
-  <img src="docs/assets/app/welcome_screen.png" alt="KITE Studio v0.3.6 Welcome Screen with golden-ratio logo, animated protein binding cavity to 4-engine kite diagram, built-in AutoDock Vina v1.2.7, scientific validation summary, and citation guide" width="90%" />
+  <img src="docs/assets/app/welcome_screen.png" alt="KITE Studio v0.3.7 Welcome Screen with golden-ratio logo, animated protein binding cavity to 4-engine kite diagram, built-in AutoDock Vina v1.2.7, scientific validation summary, and citation guide" width="90%" />
 </p>
 </details>
 
@@ -134,7 +134,7 @@ npm run tauri -- dev
 
 - **Decluttered Single vs. Batch workflow & resizable inspector:** Switch cleanly between **Single Docking** and **Batch Docking** at the top of the left inspector (with a mouse-draggable width divider). Parse `.pdb`/`.cif` receptors with automated water/cofactor/metal detection (*Retain & Coord* default), load `.sdf`/`.mol2` libraries with Kekulé bond preservation, trigger *Auto-Box Ligand* (`0–40 Å` padding) or *Whole-Receptor (Blind)* boxes up to `200 Å` per axis, and run local docking via bundled **AutoDock Vina `v1.2.7`** (`vina`/`vinardo`, pure-Rust `.pdbqt` prep, `exhaustiveness 1–64`) with dual Crystal vs. Redocked RMSD overlays.
 - **Multi-Protein Matrix (`M×N`) & 4-Step Batch Setup Wizard:** Screen ligand libraries across multiple targets simultaneously—each in its own binding pocket—or assign specific ligand sets to individual proteins or named protein groups via the guided **4-Step Setup Wizard** (`1 Proteins → 2 Pockets → 3 Ligands → 4 Engine & Run`, complete with apo-pocket safety gates and inline import assignment). Inspect selectivity heatmaps (`Best Target`, `Δ kcal/mol`, coverage %, honest `N/A` vs. `ERR` cells) and export an automated **Campaign Output Folder** (`01_top1_complexes/`, `02_docked_ligands/`, `03_data/` CSV/3-sheet XLSX, `04_diagrams_2d/`, `05_renders_3d/`, plus a self-contained offline HTML report).
-- **Optional external `kite` (`KITE Apex` / `Apex+`) front end:** When installed, switch across **KITE Apex**, **KITE Apex+** (with Boltz-2 GPU affinity rescoring), **KITE Native**, **GNINA v1.3.3**, and **Vina 1.2.7** directly in Tab 1 or Wizard Step 4, with 3-CNN rescoring tables, `type-raw` voxel diagnostics, and 25/33-column CSV & OOXML `.xlsx` exports.
+- **Modular 1-Click Docking Engine Manager & External Backends:** Install SHA-256 verified **QuickVina `2.1`**, **QuickVina-W `1.2`**, **smina**, and **GNINA `v1.3.3`** directly into per-user storage via Tab 1's inline installer card or *Advanced → Managed Engines* (with Windows WSL2 bridging for Linux-only binaries, live *Check Registry Updates* against [`zduzgun/kite-engines`](https://github.com/zduzgun/kite-engines), and **AutoDock-GPU** OpenCL/CUDA + `AutoGrid4` support). When **KITE Apex** / **Apex+** is linked, switch across all engines directly in Tab 1 or Wizard Step 4, with 3-CNN rescoring tables, `type-raw` voxel diagnostics, and 25/33-column CSV & OOXML `.xlsx` exports.
 
 ---
 
@@ -185,7 +185,7 @@ npm run tauri -- dev
 
 ## 2D Pocket Interaction Gallery
 
-KITE Studio generates 2D ligand–pocket diagrams without a Python or cheminformatics runtime (`crates/kite-studio-core/src/diagram2d.rs` + `packages/ui/src/diagram2d.js`), using template-based ring/scaffold layout (stereo wedges, bridged cages, and large macrocycles remain known `v0.3.6` layout constraints). All exports include an opaque white plate for legibility across light and dark themes and offer five customizable pastel palettes inspired by scientific illustration conventions (no journal endorsement implied).
+KITE Studio generates 2D ligand–pocket diagrams without a Python or cheminformatics runtime (`crates/kite-studio-core/src/diagram2d.rs` + `packages/ui/src/diagram2d.js`), using template-based ring/scaffold layout (stereo wedges, bridged cages, and large macrocycles remain known `v0.3.7` layout constraints). All exports include an opaque white plate for legibility across light and dark themes and offer five customizable pastel palettes inspired by scientific illustration conventions (no journal endorsement implied).
 
 <p align="center">
   <a href="docs/assets/diagrams/2HYY_imatinib_2d.svg">
@@ -320,7 +320,7 @@ For cover-grade structural figures requiring **Oren-Nayar `Diffuse Roughness` + 
 
 ---
 
-## Where KITE Studio Fits & Known Limitations (`v0.3.6`)
+## Where KITE Studio Fits & Known Limitations (`v0.3.7`)
 
 | Workflow Need | Recommended Tool |
 | --- | --- |
@@ -329,9 +329,9 @@ For cover-grade structural figures requiring **Oren-Nayar `Diffuse Roughness` + 
 | GUI workflow with bundled AutoDock Vina | **PyRx** |
 | **Permissively licensed desktop workbench linking multi-protein docking &rarr; contact inspection &rarr; 2D diagram &rarr; WebGPU/Cycles figure &rarr; streaming MD preview &rarr; AI Co-Pilot** | **KITE Studio** |
 
-**Not in `v0.3.6`:** In-process Python scripting API, full quantum-mechanical DFT/ab-initio or alchemical FEP+ dynamics, `.trr` / `.psf` / AMBER NetCDF trajectory readers, or hardware ray-tracing (`DXR`/`RTX`) acceleration (WebGPU compute path tracing + Three.js WebGL2 Studio rasterization). (Bundled AutoDock Vina `v1.2.7` handles built-in docking via `fetch:vina`, while optional GPU 3-CNN and Boltz-2 affinity ensembles use external `kite` / `kite-apex-plus-aff` executables.)
+**Not in `v0.3.7`:** In-process Python scripting API, full quantum-mechanical DFT/ab-initio or alchemical FEP+ dynamics, `.trr` / `.psf` / AMBER NetCDF trajectory readers, or hardware ray-tracing (`DXR`/`RTX`) acceleration (WebGPU compute path tracing + Three.js WebGL2 Studio rasterization). (Bundled AutoDock Vina `v1.2.7` plus one-click user-space `QuickVina 2.1`, `QuickVina-W 1.2`, `smina`, and `GNINA v1.3.3` handle standalone docking while preserving a Zero-GPL app bundle; optional GPU 3-CNN and Boltz-2 affinity ensembles use external `kite` / `kite-apex-plus-aff` executables.)
 
-**Scientific Validation (`v0.3.6`):** Full 5-stage cross-validation benchmarks against **RDKit `2026.09.3`**, **wwPDB Validation XML** (`30` X-ray complexes), **C++ FreeSASA**, **PLIP `3.0.2`**, **MDTraj `1.11.2`** (`3 × 1,001` GROMACS trajectories), and **Biopython `1.89`** — plus calibration of all 4 exploratory discovery modules — are documented with exact reproduction commands in [`docs/08_SCIENTIFIC_VALIDATION_REPORT.md`](docs/08_SCIENTIFIC_VALIDATION_REPORT.md).
+**Scientific Validation (`v0.3.7`):** Full 5-stage cross-validation benchmarks against **RDKit `2026.09.3`**, **wwPDB Validation XML** (`30` X-ray complexes), **C++ FreeSASA**, **PLIP `3.0.2`**, **MDTraj `1.11.2`** (`3 × 1,001` GROMACS trajectories), and **Biopython `1.89`** — plus calibration of all 4 exploratory discovery modules — are documented with exact reproduction commands in [`docs/08_SCIENTIFIC_VALIDATION_REPORT.md`](docs/08_SCIENTIFIC_VALIDATION_REPORT.md).
 
 ---
 
@@ -440,14 +440,14 @@ npm run audit:licenses
 
 ---
 
-## Platform Status & Roadmap (`v0.3.6`)
+## Platform Status & Roadmap (`v0.3.7`)
 
 | Platform | Desktop Build | Tabs 1 / 2 / 4 | Tab 3 (WebGPU + OIDN / WebGL2 Studio) | Verification Status |
 | --- | --- | --- | --- | --- |
 | **Windows 11 (x64)** | ✅ Installer + Portable ZIP | ✅ Tested | ✅ Tested (RTX 4070 WebGPU + Intel HD 4600 WebGL2 Studio) | **Tested locally on hardware** |
 | **Windows 10 (x64)** | Compatible target | Expected with WebView2 | Expected with WebGPU GPU | Untested on hardware |
-| **Linux (x64 · WebKitGTK 4.1 / WS Daemon)** | CI check configured | Pending hardware test | WebKitGTK falls back to WebGL2 PBR (`libEGL` limits WebGPU); use **WS Daemon + Chromium/Edge** for full Linux WebGPU path tracing | Acceptance testing pending |
-| **macOS (WKWebView)** | Draft release workflow configured | Pending hardware test | Untested on hardware | Acceptance testing pending |
+| **Linux (x64 · WebKitGTK 4.1 / WS Daemon)** | CI verified | Pending hardware test | WebKitGTK falls back to WebGL2 PBR (`libEGL` limits WebGPU); use **WS Daemon + Chromium/Edge** for full Linux WebGPU path tracing | Acceptance testing pending |
+| **macOS (Universal · WKWebView)** | ✅ Universal `.dmg` / `.app.tar.gz` | ✅ Tab 1 + 1-click Vina 1.2.7 / QuickVina 2.1 / QuickVina-W 1.2 verified (`arm64`) | Pending full Studio Render hardware pass | **Apple Silicon (`arm64`) live-tested** |
 
 **Next planned milestones:** Clean-machine bundled-fixture acceptance test, Linux/macOS hardware acceptance runs & WebKitGTK WebGPU validation, prebuilt GitHub Release binaries (with bundled full third-party license texts), and iPadOS offline Mol\* viewer with `rustls` QR-paired desktop streaming.
 
@@ -462,7 +462,7 @@ If you use KITE Studio in academic work, please cite [`CITATION.cff`](CITATION.c
   title   = {KITE Studio: Open-Source Molecular Docking, Boltz-2 GPU Affinity, 2D/3D Structural Analysis, MD Trajectory, and WebGPU/Cycles Rendering Workbench},
   author  = {Düzgün, Zekeriya},
   year    = {2026},
-  version = {0.3.6},
+  version = {0.3.7},
   license = {Apache-2.0},
   url     = {https://github.com/zduzgun/KITE-STUDIO}
 }
@@ -470,7 +470,8 @@ If you use KITE Studio in academic work, please cite [`CITATION.cff`](CITATION.c
 
 - **KITE Apex / KITE3 / KITE-GA (optional external ensemble):** Düzgün, Z. (2026, manuscript & citation forthcoming).
 - **AutoDock Vina & Vinardo (built-in engine and upstream base for QuickVina 2 & GNINA):** Eberhardt, J. *et al.* *J. Chem. Inf. Model.* **61**(8), 3891–3898 (2021); Trott, O. & Olson, A. J. *J. Comput. Chem.* **31**(2), 455–461 (2010); Quiroga, R. & Villarreal, M. A. *PLoS ONE* **11**(5), e0155183 (2016).
-- **QuickVina 2 (`QVina2`, KITE Apex ensemble):** Alhossary, A., Handoko, S. D., Mu, Y. & Kwoh, C.-K. *Bioinformatics* **31**(13), 2214–2216 (2015), [`doi:10.1093/bioinformatics/btv082`](https://doi.org/10.1093/bioinformatics/btv082).
+- **QuickVina 2 & QuickVina-W (1-click managed engines):** Alhossary, A., Handoko, S. D., Mu, Y. & Kwoh, C.-K. *Bioinformatics* **31**(13), 2214–2216 (2015), [`doi:10.1093/bioinformatics/btv082`](https://doi.org/10.1093/bioinformatics/btv082); Hassan, N. M., Alhossary, A. A., Mu, Y. & Kwoh, C.-K. *Sci. Rep.* **7**, 15451 (2017), [`doi:10.1038/s41598-017-15571-7`](https://doi.org/10.1038/s41598-017-15571-7).
+- **AutoDock-GPU (OpenCL/CUDA LGA engine):** Santos-Martins, D. *et al.* *J. Chem. Theory Comput.* **17**(2), 1060–1073 (2021), [`doi:10.1021/acs.jctc.0c01006`](https://doi.org/10.1021/acs.jctc.0c01006).
 - **smina & GNINA (CNN scoring & docking, optional KITE Apex):** Koes, D. R., Baumgartner, M. P. & Camacho, C. J. *J. Chem. Inf. Model.* **53**(8), 1893–1904 (2013), [`doi:10.1021/ci300604z`](https://doi.org/10.1021/ci300604z); McNutt, A. T. *et al.* *J. Cheminform.* **13**, 43 (2021), [`doi:10.1186/s13321-021-00522-2`](https://doi.org/10.1186/s13321-021-00522-2).
 - **Boltz-2 (GPU affinity, optional KITE Apex+):** Passaro, S. *et al.* *bioRxiv* (2025), [`doi:10.1101/2025.06.14.659707`](https://doi.org/10.1101/2025.06.14.659707).
 - **Mol\* Viewer:** Sehnal, D. *et al.* *Nucleic Acids Res.* **49**(W1), W431–W437 (2021).
