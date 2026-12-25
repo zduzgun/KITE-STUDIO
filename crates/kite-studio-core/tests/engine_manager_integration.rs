@@ -1,9 +1,14 @@
+#[cfg(unix)]
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 
+use kite_proto::{ApexPipeline, DockingJobSpec, EngineId};
+#[cfg(unix)]
 use kite_proto::{
-    ApexPipeline, BatchDockingSpec, BatchJobStatus, DockingJobSpec, EngineId, ExecutionConfig,
-    LigandFormat, ScoringFunction, UploadLigandsRequest,
+    BatchDockingSpec, BatchJobStatus, ExecutionConfig, LigandFormat, ScoringFunction,
+    UploadLigandsRequest,
 };
 use kite_studio_core::StudioCore;
 
