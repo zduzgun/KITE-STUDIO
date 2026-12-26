@@ -454,153 +454,62 @@ fn live_one_click_install_vina_v127_and_run_2hyy_docking() {
 }
 
 #[test]
-#[ignore = "Live network test: refreshes engine-registry.v1.json from zduzgun/kite-engines, installs QuickVina 2.1 & QuickVina-W 1.2, verifies Universal Mach-O & zero Homebrew dylibs, and runs live 2HYY docking"]
-fn live_refresh_remote_registry_and_install_qvina2_and_qvinaw_on_2hyy() {
+#[ignore = "Live network test: refreshes engine-registry.v1.json from zduzgun/KITE-STUDIO and installs official upstream AutoDock-GPU v1.6 from ccsb-scripps/AutoDock-GPU"]
+fn live_refresh_remote_registry_and_install_upstream_autodock_gpu() {
     use kite_proto::{EngineInstallState, InstallEngineRequest};
 
     let core = StudioCore::new(fixtures_dir());
-    let refresh = core
-        .refresh_docking_engine_registry()
-        .expect("live remote registry refresh from zduzgun/kite-engines must succeed");
-    assert!(refresh
-        .source_url
-        .starts_with("https://github.com/zduzgun/kite-engines/releases/"));
-    assert!(refresh.engine_count >= 8);
-    let ready_or_installable = refresh
-        .engines
-        .iter()
-        .filter(|e| e.can_install || e.state == EngineInstallState::Installed)
-        .count();
-    assert!(
-        ready_or_installable >= 3,
-        "expected >=3 installed-or-installable engines after refresh, got {ready_or_installable}"
-    );
+    let mut stages = Vec::new();
+    let install_res = core
+        .install_docking_engine(
+            InstallEngineRequest {
+                engine_id: EngineId::AutoDockGpu,
+                use_wsl2: false,
+                wsl_distro: None,
+                force_reinstall: true,
+            },
+            |ev| stages.push((ev.stage, ev.percent)),
+        )
+        .expect("live official upstream install of AutoDock-GPU v1.6 must succeed");
 
-    for (engine_id, pipeline, label) in [
-        (EngineId::QuickVina2, ApexPipeline::QuickVina2, "QuickVina 2.1"),
-        (EngineId::QuickVinaW, ApexPipeline::QuickVinaW, "QuickVina-W 1.2"),
-    ] {
-        let entry_before = refresh
-            .engines
-            .iter()
-            .find(|e| e.id == engine_id)
-            .unwrap_or_else(|| panic!("missing {label} in refreshed catalog"));
-        assert!(
-            entry_before.download_size_bytes.is_some(),
-            "{label} should have a pinned host artifact after remote refresh"
-        );
-        assert!(
-            entry_before.can_install || entry_before.state == EngineInstallState::Installed,
-            "{label} should be installable or installed after remote refresh, got state={:?}",
-            entry_before.state
-        );
-
-        let mut stages = Vec::new();
-        let install_res = core
-            .install_docking_engine(
-                InstallEngineRequest {
-                    engine_id,
-                    use_wsl2: false,
-                    wsl_distro: None,
-                    force_reinstall: true,
-                },
-                |ev| stages.push((ev.stage, ev.percent)),
-            )
-            .unwrap_or_else(|e| panic!("live install of {label} failed: {e}"));
-
-        assert!(install_res.installed);
-        assert_eq!(install_res.catalog_entry.state, EngineInstallState::Installed);
-        assert!(stages.iter().any(|(s, _)| s == "downloading"));
-        assert!(stages.iter().any(|(s, _)| s == "verifying_sha256"));
-        assert!(stages.iter().any(|(s, p)| s == "complete" && *p == 100));
-
-        let bin_path = install_res
-            .binary_path
-            .as_deref()
-            .expect("installed binary path");
-
-        #[cfg(target_os = "macos")]
-        {
-            let lipo_out = std::process::Command::new("lipo")
-                .args(["-archs", bin_path])
-                .output()
-                .expect("lipo -archs");
-            assert!(lipo_out.status.success());
-            let archs = String::from_utf8_lossy(&lipo_out.stdout);
-            assert!(
-                archs.contains("arm64") && archs.contains("x86_64"),
-                "expected Universal arm64+x86_64 Mach-O for {label}, got: {archs}"
-            );
-
-            let otool_out = std::process::Command::new("otool")
-                .args(["-L", bin_path])
-                .output()
-                .expect("otool -L");
-            assert!(otool_out.status.success());
-            let deps = String::from_utf8_lossy(&otool_out.stdout);
-            assert!(
-                !deps.contains("/opt/homebrew")
-                    && !deps.contains("/usr/local")
-                    && !deps.contains("libboost"),
-                "{label} has non-portable dynamic dependencies:\n{deps}"
-            );
-        }
-
-        let grid_box = core.auto_grid_box("2HYY", 4.0).expect("auto box");
-        let mut spec = DockingJobSpec::with_defaults("2HYY", grid_box);
-        spec.pipeline = pipeline;
-        spec.exhaustiveness = 2;
-        spec.num_modes = 3;
-        spec.seed = 42;
-        let dock_res = core
-            .run_docking_job(spec)
-            .unwrap_or_else(|e| panic!("live {label} docking on 2HYY failed: {e:?}"));
-        assert!(!dock_res.poses.is_empty());
-        assert!(
-            dock_res.poses[0].affinity_kcal < -5.0,
-            "expected realistic binding score < -5.0 kcal/mol for {label}, got {}",
-            dock_res.poses[0].affinity_kcal
-        );
-        println!(
-            "[LIVE macOS] {label} -> {} | 2HYY top1={:.2} kcal/mol ({} poses, {} ms)",
-            bin_path,
-            dock_res.poses[0].affinity_kcal,
-            dock_res.poses.len(),
-            dock_res.elapsed_ms
-        );
-    }
+    assert!(install_res.installed);
+    assert_eq!(install_res.catalog_entry.state, EngineInstallState::Installed);
+    assert!(stages.iter().any(|(s, _)| s == "downloading"));
+    assert!(stages.iter().any(|(s, _)| s == "verifying_sha256"));
+    assert!(stages.iter().any(|(s, p)| s == "complete" && *p == 100));
+    let bin_path = install_res
+        .binary_path
+        .as_deref()
+        .expect("installed AutoDock-GPU binary path");
+    assert!(std::path::Path::new(bin_path).is_file());
+    println!("[LIVE UPSTREAM] AutoDock-GPU v1.6 -> {bin_path}");
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
-#[ignore = "Live network test: refreshes engine-registry.v1.json from zduzgun/kite-engines (v2026.12.26), one-click installs Apple Silicon Metal Boltz-2 GPU Affinity (kite-affinity + sidecar .kaff) into an isolated directory, verifies SHA-256/signature/zero non-system dylibs, and runs live Metal doctor"]
+#[ignore = "Live network test: one-click installs Apple Silicon Metal Boltz-2 GPU Affinity from zduzgun/kite-affinity-fast (requires public repo or local mirror), verifies SHA-256/signature/zero non-system dylibs, and runs live Metal doctor"]
 fn live_one_click_install_apple_silicon_metal_boltz2_affinity_and_verify() {
     use kite_proto::{EngineInstallState, InstallEngineRequest};
 
     let core = StudioCore::new(fixtures_dir());
-    let refresh = core
-        .refresh_docking_engine_registry()
-        .expect("live remote registry refresh from zduzgun/kite-engines must succeed");
-    assert!(refresh
-        .source_url
-        .starts_with("https://github.com/zduzgun/kite-engines/releases/"));
+    let caps = core.docking_capabilities();
 
-    let aff_before = refresh
-        .engines
+    let aff_before = caps
+        .managed_engines
         .iter()
         .find(|e| e.id == EngineId::Boltz2Affinity)
-        .expect("missing boltz2_affinity in refreshed catalog");
+        .expect("missing boltz2_affinity in embedded catalog");
     assert!(
         aff_before.download_size_bytes.unwrap_or(0) > 200_000_000,
         "expected Apple Silicon Metal Boltz-2 Affinity bundle (>200 MB), got {:?}",
         aff_before.download_size_bytes
     );
 
-    let apex_before = refresh
-        .engines
+    let apex_before = caps
+        .managed_engines
         .iter()
         .find(|e| e.id == EngineId::KiteApex)
-        .expect("missing kite_apex in refreshed catalog");
+        .expect("missing kite_apex in embedded catalog");
     assert!(
         apex_before.download_size_bytes.unwrap_or(0) > 500_000_000,
         "expected Apple Silicon Metal KITE Apex+ bundle (>500 MB), got {:?}",

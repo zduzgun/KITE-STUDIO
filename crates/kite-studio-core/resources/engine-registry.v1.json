@@ -1,13 +1,16 @@
 {
   "schema_version": 1,
-  "registry_url": "https://github.com/zduzgun/kite-engines/releases/latest/download/engine-registry.v1.json",
+  "registry_url": "https://github.com/zduzgun/KITE-STUDIO/releases/latest/download/engine-registry.v1.json",
   "allowed_https_prefixes": [
     "https://github.com/forlilab/AutoDock-Vina/releases/download/",
-    "https://github.com/zduzgun/kite-engines/releases/download/",
-    "https://github.com/gnina/gnina/releases/download/",
     "https://github.com/QVina/qvina/raw/",
     "https://downloads.sourceforge.net/project/smina/",
-    "https://sourceforge.net/projects/smina/files/"
+    "https://sourceforge.net/projects/smina/files/",
+    "https://github.com/gnina/gnina/releases/download/",
+    "https://github.com/ccsb-scripps/AutoDock-GPU/releases/download/",
+    "https://github.com/zduzgun/kite-apex/releases/download/",
+    "https://github.com/zduzgun/kite-affinity-fast/releases/download/",
+    "https://github.com/zduzgun/KITE-STUDIO/releases/"
   ],
   "engines": [
     {
@@ -83,7 +86,7 @@
       "version": "2.1",
       "license": "Apache-2.0",
       "is_permissive_license": true,
-      "description": "Accelerated AutoDock Vina search (~2x faster Monte Carlo + BFGS local optimization) using pure-Rust PDBQT prep.",
+      "description": "Accelerated AutoDock Vina search (~2x faster Monte Carlo + BFGS local optimization) by Alhossary et al. using pure-Rust PDBQT prep.",
       "homepage_url": "https://github.com/QVina/qvina",
       "citation": "Alhossary, A. et al. (2015) Bioinformatics 31(13), 2214-2216. doi:10.1093/bioinformatics/btv082",
       "binary_stems": [
@@ -91,6 +94,7 @@
         "qvina2.1",
         "qvina2_1"
       ],
+      "windows_wsl2_artifact_key": "linux-x86_64",
       "supports_gpu": false,
       "supports_cnn": false,
       "supports_batch": true,
@@ -99,38 +103,17 @@
         "qvina_w"
       ],
       "platform_notes": {
-        "macos": "Verified Universal macOS (arm64 + x86_64) static package available via one-click install from zduzgun/kite-engines.",
-        "linux": "Verified Linux x86_64 static-Boost package available via one-click install from zduzgun/kite-engines.",
-        "windows": "Verified standalone Windows x86_64 executable available via one-click install from zduzgun/kite-engines."
+        "macos": "Upstream QVina/qvina publishes prebuilt static binaries for Linux x86_64 only (no official macOS arm64/x86_64 release). Install locally via conda-forge (`conda install -c conda-forge qvina`) or compile from https://github.com/QVina/qvina and link via Browse Existing, or use bundled AutoDock Vina 1.2.7.",
+        "linux": "Official static Linux x86_64 binary pinned by SHA-256 directly from upstream github.com/QVina/qvina.",
+        "windows": "Official static Linux x86_64 binary from github.com/QVina/qvina installs and runs via KITE Studio's WSL2 bridge (or link a local build via Browse Existing)."
       },
       "artifacts": {
         "linux-x86_64": {
-          "url": "https://github.com/zduzgun/kite-engines/releases/download/v2026.12.25/qvina2-linux-x86_64.tar.gz",
-          "sha256": "c670c6a54d39b9ac03d0f01e1278974a77cba9760a82e0dbb62a65722f86a73e",
-          "size_bytes": 528802,
-          "archive_format": "tar_gz",
+          "url": "https://github.com/QVina/qvina/raw/master/bin/qvina2.1",
+          "sha256": "bc1f908869181d17b48c9a9b4c2a28cce5264ccf3053e15bce32bb5baf83b43d",
+          "size_bytes": 4277120,
+          "archive_format": "raw_binary",
           "binary_rel_path": "qvina2"
-        },
-        "macos-aarch64": {
-          "url": "https://github.com/zduzgun/kite-engines/releases/download/v2026.12.25/qvina2-macos-universal.tar.gz",
-          "sha256": "56b0a10be64cbef67c3b7c5b72b33be6f140637878912b9d8657421ab6a82078",
-          "size_bytes": 739040,
-          "archive_format": "tar_gz",
-          "binary_rel_path": "qvina2"
-        },
-        "macos-x86_64": {
-          "url": "https://github.com/zduzgun/kite-engines/releases/download/v2026.12.25/qvina2-macos-universal.tar.gz",
-          "sha256": "56b0a10be64cbef67c3b7c5b72b33be6f140637878912b9d8657421ab6a82078",
-          "size_bytes": 739040,
-          "archive_format": "tar_gz",
-          "binary_rel_path": "qvina2"
-        },
-        "windows-x86_64": {
-          "url": "https://github.com/zduzgun/kite-engines/releases/download/v2026.12.25/qvina2-windows-x86_64.zip",
-          "sha256": "4f255e8b779a71d3b17c2a034bd33f921bb7c57e914aa2ca6542f2efc8806553",
-          "size_bytes": 1166312,
-          "archive_format": "zip",
-          "binary_rel_path": "qvina2.exe"
         }
       }
     },
@@ -143,7 +126,7 @@
       "version": "1.2",
       "license": "Apache-2.0",
       "is_permissive_license": true,
-      "description": "Wide-search-space QuickVina variant optimized for whole-protein blind docking and large allosteric pockets.",
+      "description": "Wide-search-space QuickVina variant by Hassan et al. optimized for whole-protein blind docking and large allosteric pockets.",
       "homepage_url": "https://github.com/QVina/qvina",
       "citation": "Hassan, N. M. et al. (2017) Scientific Reports 7, 15451. doi:10.1038/s41598-017-15571-7",
       "binary_stems": [
@@ -151,6 +134,7 @@
         "qvina_w",
         "qvinaw"
       ],
+      "windows_wsl2_artifact_key": "linux-x86_64",
       "supports_gpu": false,
       "supports_cnn": false,
       "supports_batch": true,
@@ -159,38 +143,17 @@
         "qvina2"
       ],
       "platform_notes": {
-        "macos": "Verified Universal macOS (arm64 + x86_64) static package available via one-click install from zduzgun/kite-engines.",
-        "linux": "Verified Linux x86_64 static-Boost package available via one-click install from zduzgun/kite-engines.",
-        "windows": "Verified standalone Windows x86_64 executable available via one-click install from zduzgun/kite-engines."
+        "macos": "Upstream QVina/qvina publishes prebuilt static binaries for Linux x86_64 only (no official macOS arm64/x86_64 release). Install locally via conda-forge (`conda install -c conda-forge qvina`) or compile from https://github.com/QVina/qvina and link via Browse Existing, or use bundled AutoDock Vina 1.2.7.",
+        "linux": "Official static Linux x86_64 binary pinned by SHA-256 directly from upstream github.com/QVina/qvina.",
+        "windows": "Official static Linux x86_64 binary from github.com/QVina/qvina installs and runs via KITE Studio's WSL2 bridge (or link a local build via Browse Existing)."
       },
       "artifacts": {
         "linux-x86_64": {
-          "url": "https://github.com/zduzgun/kite-engines/releases/download/v2026.12.25/qvina-w-linux-x86_64.tar.gz",
-          "sha256": "6d2727ed43cfcee8fbd9ccc7ee68dc9dc77e4733a679220823e0934cd5c31de0",
-          "size_bytes": 541921,
-          "archive_format": "tar_gz",
+          "url": "https://github.com/QVina/qvina/raw/master/bin/qvina-w",
+          "sha256": "bc0ad6d2b91e61d4bb878ef13fe524e55642bf264d48da75605dd31ff56f6cd4",
+          "size_bytes": 4279488,
+          "archive_format": "raw_binary",
           "binary_rel_path": "qvina-w"
-        },
-        "macos-aarch64": {
-          "url": "https://github.com/zduzgun/kite-engines/releases/download/v2026.12.25/qvina-w-macos-universal.tar.gz",
-          "sha256": "f9d4795e39b67dc9a50172561028267bb41002b4eb96779c7649ed7912f819d8",
-          "size_bytes": 758429,
-          "archive_format": "tar_gz",
-          "binary_rel_path": "qvina-w"
-        },
-        "macos-x86_64": {
-          "url": "https://github.com/zduzgun/kite-engines/releases/download/v2026.12.25/qvina-w-macos-universal.tar.gz",
-          "sha256": "f9d4795e39b67dc9a50172561028267bb41002b4eb96779c7649ed7912f819d8",
-          "size_bytes": 758429,
-          "archive_format": "tar_gz",
-          "binary_rel_path": "qvina-w"
-        },
-        "windows-x86_64": {
-          "url": "https://github.com/zduzgun/kite-engines/releases/download/v2026.12.25/qvina-w-windows-x86_64.zip",
-          "sha256": "b3a1999fb36d77557a38ca725fc3fbc8325091a0f89882ec76a1084d69a59f18",
-          "size_bytes": 1180772,
-          "archive_format": "zip",
-          "binary_rel_path": "qvina-w.exe"
         }
       }
     },
@@ -203,7 +166,7 @@
       "version": "2020.12.10",
       "license": "Apache-2.0 / GPL-2.0 (external)",
       "is_permissive_license": false,
-      "description": "Fork of AutoDock Vina with enhanced energy minimization, Vinardo/custom scoring, and flexible atom-term support.",
+      "description": "Fork of AutoDock Vina by David Koes with enhanced energy minimization, Vinardo/custom scoring, and flexible atom-term support.",
       "homepage_url": "https://sourceforge.net/projects/smina/",
       "citation": "Koes, D. R., Baumgartner, M. P., & Camacho, C. J. (2013) J. Chem. Inf. Model. 53(8), 1893-1904. doi:10.1021/ci300604z",
       "binary_stems": [
@@ -221,16 +184,16 @@
         "qvina2"
       ],
       "platform_notes": {
-        "macos": "Optional external smina binary (not bundled to preserve Zero-GPL). Official prebuilt static binaries target Linux/WSL2; on macOS, browse a local smina executable or use Vina 1.2.7 / QuickVina 2.",
-        "linux": "Verified static Linux x86_64 smina package available via one-click install from zduzgun/kite-engines (downloaded on demand to preserve Zero-GPL).",
-        "windows": "Verified static Linux x86_64 smina package installs and runs seamlessly via KITE Studio's WSL2 bridge on Windows."
+        "macos": "Optional external smina binary (never bundled to preserve Zero-GPL). Official static binary targets Linux/WSL2; on macOS, install via conda-forge (`conda install -c conda-forge smina`) or link a local build via Browse Existing, or use bundled AutoDock Vina 1.2.7.",
+        "linux": "Official static Linux x86_64 smina binary pinned by SHA-256 directly from upstream SourceForge (sourceforge.net/projects/smina).",
+        "windows": "Official static Linux x86_64 smina binary from SourceForge installs and runs via KITE Studio's WSL2 bridge on Windows."
       },
       "artifacts": {
         "linux-x86_64": {
-          "url": "https://github.com/zduzgun/kite-engines/releases/download/v2026.12.25/smina-linux-x86_64.tar.gz",
-          "sha256": "dd46221ea64c872d1f321aa38570105cbe593a17a3a7b48cbf08038e8a0ddf29",
-          "size_bytes": 4438842,
-          "archive_format": "tar_gz",
+          "url": "https://downloads.sourceforge.net/project/smina/smina.static",
+          "sha256": "ffe5e1e78c947f76b0df8805e2c54383d0bbaf2e827a633b643a708cf682a958",
+          "size_bytes": 9853920,
+          "archive_format": "raw_binary",
           "binary_rel_path": "smina"
         }
       }
@@ -244,7 +207,7 @@
       "version": "1.3.3",
       "license": "Apache-2.0 / GPL-2.0 (external)",
       "is_permissive_license": false,
-      "description": "Deep-learning convolutional neural network (CNNscore / CNNaffinity) molecular docking engine running standalone.",
+      "description": "Deep-learning convolutional neural network (CNNscore / CNNaffinity) molecular docking engine by Koes Lab running standalone.",
       "homepage_url": "https://github.com/gnina/gnina",
       "citation": "McNutt, A. T. et al. (2021) J. Cheminform. 13, 43. doi:10.1186/s13321-021-00522-2",
       "binary_stems": [
@@ -265,9 +228,9 @@
         "qvina_w"
       ],
       "platform_notes": {
-        "macos": "GNINA v1.3 official binaries require Linux x86_64 (and CUDA for GPU acceleration) and are not built for macOS. Use AutoDock Vina 1.2.7, QuickVina 2, or QuickVina-W on macOS, or point to a custom local build via Browse Existing.",
-        "linux": "Official GNINA v1.3.3 static Linux x86_64 executable pinned by SHA-256 (downloaded on demand, never bundled in KITE Studio to keep Zero-GPL).",
-        "windows": "Official GNINA v1.3.3 static Linux/CUDA binary installs and runs via KITE Studio's WSL2 bridge on Windows."
+        "macos": "Official GNINA v1.3.3 binaries require Linux x86_64 (and CUDA for GPU acceleration) and are not built for macOS. Use AutoDock Vina 1.2.7 or KITE Apex+ on macOS, or link a custom local build via Browse Existing.",
+        "linux": "Official GNINA v1.3.3 static Linux x86_64 executable pinned by SHA-256 directly from github.com/gnina/gnina (downloaded on demand to preserve Zero-GPL).",
+        "windows": "Official GNINA v1.3.3 static Linux/CUDA binary from github.com/gnina/gnina installs and runs via KITE Studio's WSL2 bridge on Windows."
       },
       "artifacts": {
         "linux-x86_64": {
@@ -289,7 +252,7 @@
       "license": "Apache-2.0 / LGPL-2.1 (external)",
       "is_permissive_license": false,
       "description": "Multi-engine consensus docking suite (KITE3 + QVina2 + GNINA + KITE-GA + 3-CNN ensemble & KITE Native).",
-      "homepage_url": "https://github.com/zduzgun/kite-engines",
+      "homepage_url": "https://github.com/zduzgun/kite-apex",
       "citation": "KITE Studio / KITE Apex Consensus Docking Suite (2026).",
       "binary_stems": [
         "kite-apex-plus-aff",
@@ -304,34 +267,34 @@
         "qvina2"
       ],
       "platform_notes": {
-        "macos": "Verified macOS packages available via one-click install from zduzgun/kite-engines (Apple Silicon arm64 supports native Metal 3.1 / M5 Metal 4 MPP Apex+ & Boltz-2 GPU Affinity when kite-apex-plus-aff is published or linked; Universal package runs KITE Native and 3-CNN with locally prepared models per MODELS.md).",
-        "linux": "Verified Linux x86_64 KITE Apex v1.0.0-alpha.4 package available via one-click install from zduzgun/kite-engines.",
-        "windows": "Verified Windows x86_64 KITE Apex v1.0.0-alpha.4 package available via one-click install from zduzgun/kite-engines."
+        "macos": "Official KITE Apex packages from zduzgun/kite-apex (Apple Silicon arm64 supports native Metal 3.1 / M5 Metal 4 MPP Apex+ & Boltz-2 GPU Affinity; Universal macOS supports KITE Native and 3-CNN with locally prepared models per MODELS.md).",
+        "linux": "Official Linux x86_64 KITE Apex v1.0.0-alpha.4 package from zduzgun/kite-apex.",
+        "windows": "Official Windows x86_64 KITE Apex v1.0.0-alpha.4 package from zduzgun/kite-apex."
       },
       "artifacts": {
         "linux-x86_64": {
-          "url": "https://github.com/zduzgun/kite-engines/releases/download/v2026.12.25/kite-apex-linux-x86_64.tar.gz",
-          "sha256": "8bb6f760af8444ca8cf190dc0dac108e974dc254ed2ac31951f28dd0c08e5917",
-          "size_bytes": 19742715,
-          "archive_format": "tar_gz",
+          "url": "https://github.com/zduzgun/kite-apex/releases/download/v1.0.0-alpha.4/KITE-Apex-1.0.0-alpha.4-linux-x86_64.zip",
+          "sha256": "5eb64efae26edb54b86c3ee08b6131dfbfc5c797247442c857b700ebc8b2f4e3",
+          "size_bytes": 20267306,
+          "archive_format": "zip",
           "binary_rel_path": "kite"
         },
         "macos-aarch64": {
-          "url": "https://github.com/zduzgun/kite-engines/releases/download/v2026.12.26/kite-apex-plus-aff-macos-aarch64.tar.gz",
+          "url": "https://github.com/zduzgun/kite-apex/releases/download/v1.0.0-alpha.4/kite-apex-plus-aff-macos-aarch64.tar.gz",
           "sha256": "fdcf41e2489c0117b992d7b8fd581902976b8a8cc26784cafbb9bca0d6d564a0",
           "size_bytes": 528190394,
           "archive_format": "tar_gz",
           "binary_rel_path": "kite-apex-plus-aff"
         },
         "macos-x86_64": {
-          "url": "https://github.com/zduzgun/kite-engines/releases/download/v2026.12.25/kite-apex-macos-universal.tar.gz",
+          "url": "https://github.com/zduzgun/kite-apex/releases/download/v1.0.0-alpha.4/kite-apex-macos-universal.tar.gz",
           "sha256": "d2e1a28c255bf12dc01c1b5b42540a3f08670c1ed0af530d3c2ac67d7fde5945",
           "size_bytes": 21204033,
           "archive_format": "tar_gz",
           "binary_rel_path": "kite"
         },
         "windows-x86_64": {
-          "url": "https://github.com/zduzgun/kite-engines/releases/download/v2026.12.25/kite-apex-windows-x86_64.zip",
+          "url": "https://github.com/zduzgun/kite-apex/releases/download/v1.0.0-alpha.4/KITE-Apex-1.0.0-alpha.4-windows-x86_64.zip",
           "sha256": "04b593fd8e14f46405752c08710754a7ec449e711e4392889560856a3a3b1c05",
           "size_bytes": 20103047,
           "archive_format": "zip",
@@ -345,12 +308,12 @@
       "short_label": "Boltz-2 GPU",
       "pipeline": null,
       "category": "affinity",
-      "version": "1.0.0",
+      "version": "2.2.0",
       "license": "Apache-2.0",
       "is_permissive_license": true,
       "description": "Zero-Python pure-Rust Boltz-2 GPU affinity predictor (CUDA PTX on Linux/Windows; native Metal 3.1 & M5 Metal 4 MPP on Apple Silicon) for pIC50/pKi rescoring and kite2 diffusion.",
       "homepage_url": "https://github.com/zduzgun/kite-affinity-fast",
-      "citation": "Boltz-2 Affinity Engine & KITE Studio Affinity Workbench (2026).",
+      "citation": "Passaro, S. et al. (2025) Boltz-2 (MIT weights); Duzgun, Z. (2026) KITE-Affinity-Fast.",
       "binary_stems": [
         "kite-apex-plus-aff",
         "kite-apex-aff",
@@ -367,13 +330,13 @@
         "qvina2"
       ],
       "platform_notes": {
-        "macos": "Native Apple Silicon (M1-M5) Metal 3.1 & M5 Metal 4 MPP GPU backend supported on macOS arm64 (Intel x86_64 Macs are not supported). Install via Check Registry Updates once published or link a local Metal `kite-affinity` / `kite-apex-plus-aff` executable via Browse Existing.",
-        "linux": "Requires NVIDIA CUDA GPU. Link `kite-affinity` / `kite-apex-plus-aff` via Browse Existing or install once published.",
-        "windows": "Requires NVIDIA CUDA GPU. Link `kite-affinity.exe` / `kite-apex-plus-aff.exe` via Browse Existing or install once published."
+        "macos": "Native Apple Silicon (M1-M5) Metal 3.1 & M5 Metal 4 MPP GPU backend from zduzgun/kite-affinity-fast (Intel x86_64 Macs are not supported). Install when repository is public or link a local Metal `kite-affinity` / `kite-apex-plus-aff` executable via Browse Existing.",
+        "linux": "Requires NVIDIA CUDA GPU. Link `kite-affinity` / `kite-apex-plus-aff` via Browse Existing from zduzgun/kite-affinity-fast.",
+        "windows": "Requires NVIDIA CUDA GPU. Link `kite-affinity.exe` / `kite-apex-plus-aff.exe` via Browse Existing from zduzgun/kite-affinity-fast."
       },
       "artifacts": {
         "macos-aarch64": {
-          "url": "https://github.com/zduzgun/kite-engines/releases/download/v2026.12.26/kite-affinity-macos-aarch64.tar.gz",
+          "url": "https://github.com/zduzgun/kite-affinity-fast/releases/download/v2.2.0/kite-affinity-macos-aarch64.tar.gz",
           "sha256": "41b0b628b7741a626c43d70b5649b2444e96b09ad48878e6be24b1a2bc495c30",
           "size_bytes": 226700246,
           "archive_format": "tar_gz",
@@ -390,17 +353,15 @@
       "version": "1.6",
       "license": "LGPL-2.1 (external)",
       "is_permissive_license": false,
-      "description": "GPU-accelerated AutoDock4 Lamarckian Genetic Algorithm (OpenCL / CUDA) with automated AutoGrid4 map preparation and .dlg energy decomposition.",
+      "description": "GPU-accelerated AutoDock4 Lamarckian Genetic Algorithm (OpenCL / CUDA) by CCSB Scripps with automated AutoGrid4 map preparation and .dlg energy decomposition.",
       "homepage_url": "https://github.com/ccsb-scripps/AutoDock-GPU",
       "citation": "Santos-Martins, D. et al. (2021) J. Chem. Theory Comput. 17(2), 1060-1073. doi:10.1021/acs.jctc.0c01006",
       "binary_stems": [
         "autodock_gpu_128wi",
         "autodock_gpu_64wi",
         "autodock_gpu_32wi",
-        "autodock_gpu"
-      ],
-      "unsupported_os": [
-        "macos"
+        "autodock_gpu",
+        "AutoDock-GPU"
       ],
       "supports_gpu": true,
       "supports_cnn": false,
@@ -411,11 +372,40 @@
         "qvina_w"
       ],
       "platform_notes": {
-        "macos": "AutoDock-GPU requires CUDA or OpenCL GPU backends on Linux/Windows. Use AutoDock Vina 1.2.7, QuickVina 2, or QuickVina-W on macOS, or link a custom local build via Browse Existing.",
-        "linux": "OpenCL / CUDA AutoDock-GPU driver ready (requires autogrid4 alongside autodock_gpu). Link an existing executable via Browse Existing or refresh from zduzgun/kite-engines.",
-        "windows": "OpenCL / CUDA AutoDock-GPU driver ready (native Windows or WSL2; requires autogrid4 alongside autodock_gpu). Link an existing executable via Browse Existing."
+        "macos": "Official OpenCL v1.6 executable pinned by SHA-256 directly from github.com/ccsb-scripps/AutoDock-GPU (requires external `autogrid4` on PATH or configured in Advanced settings).",
+        "linux": "Official OpenCL v1.6 Linux x86_64 executable pinned by SHA-256 directly from github.com/ccsb-scripps/AutoDock-GPU (requires `autogrid4`; link CUDA12 variant via Browse Existing if desired).",
+        "windows": "Official Windows v1.6 executable pinned by SHA-256 directly from github.com/ccsb-scripps/AutoDock-GPU (requires `autogrid4` alongside AutoDock-GPU)."
       },
-      "artifacts": {}
+      "artifacts": {
+        "linux-x86_64": {
+          "url": "https://github.com/ccsb-scripps/AutoDock-GPU/releases/download/v1.6/adgpu-v1.6_linux_x64_ocl_128wi",
+          "sha256": "8a22804c1fde62a59c030a45e8a9d9d960ff329d22e4927daf7464df393b8047",
+          "size_bytes": 11495720,
+          "archive_format": "raw_binary",
+          "binary_rel_path": "autodock_gpu_128wi"
+        },
+        "macos-aarch64": {
+          "url": "https://github.com/ccsb-scripps/AutoDock-GPU/releases/download/v1.6/adgpu-v1.6_macos_aarch64_ocl_128wi",
+          "sha256": "8787489e84f0e6f602cc50b5dfaab19c63744a90400521f8f31cf4d800cd8519",
+          "size_bytes": 550864,
+          "archive_format": "raw_binary",
+          "binary_rel_path": "autodock_gpu_128wi"
+        },
+        "macos-x86_64": {
+          "url": "https://github.com/ccsb-scripps/AutoDock-GPU/releases/download/v1.6/adgpu-v1.6_macos_x64_ocl_128wi",
+          "sha256": "9d26f25908dd14c35cf6f667187738c49ba750840d6ca85ca75f6bf5c8dec779",
+          "size_bytes": 555928,
+          "archive_format": "raw_binary",
+          "binary_rel_path": "autodock_gpu_128wi"
+        },
+        "windows-x86_64": {
+          "url": "https://github.com/ccsb-scripps/AutoDock-GPU/releases/download/v1.6/AutoDock-GPU.exe",
+          "sha256": "be21dd5dea36a391e3d77286cd8a5bf18b080306d32c7178c56f0a9e4f373bbf",
+          "size_bytes": 879616,
+          "archive_format": "raw_binary",
+          "binary_rel_path": "AutoDock-GPU.exe"
+        }
+      }
     }
   ]
 }

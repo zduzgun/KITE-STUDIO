@@ -1457,7 +1457,7 @@ impl StudioCore {
             .set_binary_override(engine_id, binary_path, self.bundled_bin_dir())
     }
 
-    /// Refreshes the pinned docking engine catalog from the allowlisted `zduzgun/kite-engines` release feed.
+    /// Refreshes the pinned docking engine catalog from the allowlisted `zduzgun/KITE-STUDIO` release feed.
     pub fn refresh_docking_engine_registry(&self) -> Result<EngineRegistryRefreshResult, CoreError> {
         self.engine_manager
             .refresh_registry_from_remote(self.bundled_bin_dir(), None)

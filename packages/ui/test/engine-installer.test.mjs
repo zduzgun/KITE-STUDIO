@@ -131,6 +131,7 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
     license: 'Apache-2.0',
     is_permissive_license: true,
     description: 'Fast Vina search',
+    homepage_url: 'https://github.com/QVina/qvina',
     state: EngineInstallState.AvailableToInstall,
     can_install: true,
     can_uninstall: false,
@@ -252,10 +253,11 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
   assert.equal(setupCta.mode, 'setup');
   assert.match(setupCta.label, /Install \/ Link KITE Apex/);
 
-  // Bottom actionable banner for installable engine shows 1-click Install from repo
+  // Bottom actionable banner for installable engine shows 1-click Install from official upstream
   const bannerInstallHtml = renderBottomEngineActionBannerHtml(installableEntry);
   assert.match(bannerInstallHtml, /data-eic-install="qvina2"/);
-  assert.match(bannerInstallHtml, /zduzgun\/kite-engines/);
+  assert.match(bannerInstallHtml, /github\.com\/QVina\/qvina/);
+  assert.doesNotMatch(bannerInstallHtml, /kite-engines/);
   assert.match(bannerInstallHtml, /data-eic-dismiss-banner="1"/);
 
   // Bottom actionable banner for private/unlinked engine shows Check Repo Updates + Browse + Use Alt
@@ -404,7 +406,7 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
   );
 }
 
-// 4. Phase 2 engine-registry.v1.json & SHA256SUMS.txt generator dry-run & security checks
+// 4. Phase 2 engine-registry.v1.json & SHA256SUMS.txt generator dry-run & upstream-only provenance checks
 {
   const baseManifest = JSON.parse(
     fs.readFileSync(
@@ -412,15 +414,26 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
       'utf8'
     )
   );
+  // Zero third-party binaries may ever point to zduzgun/*
+  for (const id of ['vina', 'qvina2', 'qvina_w', 'smina', 'gnina_standalone', 'autodock_gpu']) {
+    const eng = baseManifest.engines.find((e) => e.id === id);
+    assert.ok(eng, `missing third-party engine ${id}`);
+    assert.ok(!eng.homepage_url.includes('zduzgun/'), `${id} homepage must point upstream`);
+    for (const [plat, art] of Object.entries(eng.artifacts || {})) {
+      assert.ok(
+        !art.url.includes('zduzgun/'),
+        `third-party artifact ${id}/${plat} must download from official upstream: ${art.url}`
+      );
+    }
+  }
+
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-eng-gen-'));
   try {
     const fakeAssets = {
-      'qvina2-macos-universal.tar.gz': Buffer.from('mock-qvina2-universal-tar-gz'),
-      'qvina2-linux-x86_64.tar.gz': Buffer.from('mock-qvina2-linux-tar-gz'),
-      'qvina2-windows-x86_64.zip': Buffer.from('mock-qvina2-win-zip'),
-      'qvina-w-macos-universal.tar.gz': Buffer.from('mock-qvinaw-universal-tar-gz'),
-      'smina-macos-universal.tar.gz': Buffer.from('mock-smina-universal-tar-gz'),
-      'smina-linux-x86_64.tar.gz': Buffer.from('mock-smina-linux-tar-gz'),
+      'kite-apex-macos-universal.tar.gz': Buffer.from('mock-kite-apex-universal-tar-gz'),
+      'kite-apex-plus-aff-macos-aarch64.tar.gz': Buffer.from('mock-kite-apex-plus-metal-tar-gz'),
+      'KITE-Apex-1.0.0-alpha.4-linux-x86_64.zip': Buffer.from('mock-kite-apex-linux-zip'),
+      'KITE-Apex-1.0.0-alpha.4-windows-x86_64.zip': Buffer.from('mock-kite-apex-win-zip'),
     };
     for (const [name, buf] of Object.entries(fakeAssets)) {
       fs.writeFileSync(path.join(tmpDir, name), buf);
@@ -429,7 +442,7 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
     const gninaPin = {
       engine_id: 'gnina_standalone',
       platform: 'linux-x86_64',
-      url: 'https://github.com/gnina/gnina/releases/download/v1.3/gnina',
+      url: 'https://github.com/gnina/gnina/releases/download/v1.3.3/gnina.cuda12.8.static',
       sha256: 'c'.repeat(64),
       size_bytes: 512_000_000,
       archive_format: 'raw_binary',
@@ -439,21 +452,24 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
     const generated = generateEngineRegistry({
       baseManifest,
       artifactsDir: tmpDir,
-      tag: 'v2026.12.25',
-      repo: 'zduzgun/kite-engines',
+      tag: 'v1.0.0-alpha.4',
+      repo: 'zduzgun/kite-apex',
       upstreamPins: [gninaPin],
     });
 
-    assert.equal(generated.matchedAssets.length, 6);
-    const qv2 = generated.manifest.engines.find((e) => e.id === 'qvina2');
-    assert.ok(qv2.artifacts['macos-aarch64'], 'macOS Universal must populate macos-aarch64');
-    assert.ok(qv2.artifacts['macos-x86_64'], 'macOS Universal must populate macos-x86_64');
+    assert.equal(generated.matchedAssets.length, 4);
+    const apex = generated.manifest.engines.find((e) => e.id === 'kite_apex');
+    assert.ok(apex.artifacts['macos-aarch64'], 'Apex+ bundle must populate macos-aarch64');
+    assert.ok(apex.artifacts['macos-x86_64'], 'Universal bundle must populate macos-x86_64');
     assert.equal(
-      qv2.artifacts['macos-aarch64'].sha256,
-      crypto.createHash('sha256').update(fakeAssets['qvina2-macos-universal.tar.gz']).digest('hex')
+      apex.artifacts['macos-aarch64'].sha256,
+      crypto
+        .createHash('sha256')
+        .update(fakeAssets['kite-apex-plus-aff-macos-aarch64.tar.gz'])
+        .digest('hex')
     );
-    assert.equal(qv2.artifacts['windows-x86_64'].archive_format, 'zip');
-    assert.equal(qv2.artifacts['windows-x86_64'].binary_rel_path, 'qvina2.exe');
+    assert.equal(apex.artifacts['windows-x86_64'].archive_format, 'zip');
+    assert.equal(apex.artifacts['windows-x86_64'].binary_rel_path, 'kite.exe');
 
     const gnina = generated.manifest.engines.find((e) => e.id === 'gnina_standalone');
     assert.equal(gnina.artifacts['linux-x86_64'].sha256, 'c'.repeat(64));
@@ -466,7 +482,7 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
     );
 
     // SHA256SUMS.txt includes all assets + engine-registry.v1.json
-    assert.match(generated.sha256SumsText, /qvina2-macos-universal\.tar\.gz/);
+    assert.match(generated.sha256SumsText, /kite-apex-plus-aff-macos-aarch64\.tar\.gz/);
     assert.match(generated.sha256SumsText, /engine-registry\.v1\.json/);
 
     // Rejects non-allowlisted URLs

@@ -1449,7 +1449,7 @@ export function createWorkbenchUI({
                   <summary>Managed Engines (Install / Update / Uninstall)</summary>
                   <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">
                     <span class="kite-mono-meta" id="dock-registry-refresh-status">Pinned manifest v1</span>
-                    <button id="btn-refresh-engine-registry" class="kite-btn sm soft"${desktopOnly} type="button" title="Fetch verified SHA-256 engine catalog from zduzgun/kite-engines">Check Registry Updates</button>
+                    <button id="btn-refresh-engine-registry" class="kite-btn sm soft"${desktopOnly} type="button" title="Fetch verified SHA-256 upstream &amp; KITE engine catalog">Check Registry Updates</button>
                   </div>
                   <div id="dock-managed-engines-slot"></div>
                 </details>
@@ -4531,7 +4531,7 @@ export function createWorkbenchUI({
     engineRegistryRefreshing = true;
     if (btnRefreshEngineRegistry) btnRefreshEngineRegistry.disabled = true;
     if (dockRegistryRefreshStatus) {
-      dockRegistryRefreshStatus.textContent = 'Checking zduzgun/kite-engines...';
+      dockRegistryRefreshStatus.textContent = 'Checking verified engine catalog...';
     }
     renderEngineInstallerUI();
     try {

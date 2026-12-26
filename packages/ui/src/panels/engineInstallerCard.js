@@ -520,6 +520,18 @@ export function getPrimaryDockButtonMeta(
  * Renders the bottom-of-viewport actionable engine banner that replaces raw red
  * `[UNAVAILABLE_KITE_BINARY]` text whenever an uninstalled engine is invoked.
  */
+function formatEngineSourceLabel(entry) {
+  const raw = String(entry?.homepage_url || '').trim();
+  if (!raw) return 'its official upstream release';
+  try {
+    const u = new URL(raw);
+    const cleanedPath = u.pathname.replace(/\/+$/, '');
+    return cleanedPath ? `${u.host}${cleanedPath}` : u.host;
+  } catch {
+    return raw.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  }
+}
+
 export function renderBottomEngineActionBannerHtml(entry, progressState = null, opts = {}) {
   if (!entry) return '';
   const isWebEdition = Boolean(opts.isWebEdition);
@@ -539,15 +551,16 @@ export function renderBottomEngineActionBannerHtml(entry, progressState = null, 
     ? `Install ${shortLabel} (WSL2)`
     : `Install ${shortLabel}${sizeLabel ? ` (${sizeLabel})` : ''}`;
 
+  const sourceLabel = formatEngineSourceLabel(entry);
   let summaryText = '';
   if (justInstalled) {
     summaryText = `${entry.name} is installed and SHA-256 verified. Ready to run docking.`;
   } else if (entry.can_install) {
-    summaryText = `${entry.name} is not installed yet. Install the SHA-256 verified package directly from zduzgun/kite-engines.`;
+    summaryText = `${entry.name} is not installed yet. Install the SHA-256 verified official package directly from ${sourceLabel}.`;
   } else if (entry.platform_note) {
     summaryText = entry.platform_note;
   } else {
-    summaryText = `${entry.name} is not installed yet. Check zduzgun/kite-engines for new packages or link an existing local executable.`;
+    summaryText = `${entry.name} is not installed yet. Check for verified catalog updates or link an existing local executable from ${sourceLabel}.`;
   }
 
   return `

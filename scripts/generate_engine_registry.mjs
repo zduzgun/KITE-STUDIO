@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Deterministic generator for `engine-registry.v1.json` and `SHA256SUMS.txt`
- * used by the `zduzgun/kite-engines` GitHub Releases pipeline (Phase 2).
+ * for KITE Studio releases.
  *
- * Scans a staged release artifacts directory, computes exact byte lengths and
- * SHA-256 digests, binds release download URLs strictly within the manifest's
- * HTTPS allowlist, optionally merges upstream pinned metadata (e.g. official
- * GNINA v1.3 Linux x86_64 release), and validates the resulting manifest.
+ * Third-party docking engines (AutoDock Vina, QuickVina 2, QuickVina-W, smina,
+ * GNINA, AutoDock-GPU) are ALWAYS pinned strictly to their official upstream
+ * author URLs via `baseManifest` / `upstreamPins` and are never re-hosted.
+ * Only KITE-series packages (`kite_apex` in `zduzgun/kite-apex` and
+ * `boltz2_affinity` in `zduzgun/kite-affinity-fast`) are matched from local
+ * staged release artifacts.
  */
 
 import crypto from 'node:crypto';
@@ -26,73 +28,11 @@ const DEFAULT_BASE_MANIFEST = path.resolve(
 );
 
 /**
- * Canonical mapping from release asset filename to `(engineId, platformKeys, archiveFormat, binaryRelPath)`.
- * macOS Universal (`arm64` + `x86_64`) archives map cleanly to both `macos-aarch64` and `macos-x86_64`.
+ * Canonical mapping from KITE-series release asset filename to `(engineId, platformKeys, archiveFormat, binaryRelPath)`.
+ * Third-party engines are strictly upstream-pinned and never listed here.
  */
 export const RELEASE_ASSET_RULES = Object.freeze([
-  // QuickVina 2
-  {
-    filename: 'qvina2-macos-universal.tar.gz',
-    engineId: 'qvina2',
-    platforms: ['macos-aarch64', 'macos-x86_64'],
-    archiveFormat: 'tar_gz',
-    binaryRelPath: 'qvina2',
-  },
-  {
-    filename: 'qvina2-linux-x86_64.tar.gz',
-    engineId: 'qvina2',
-    platforms: ['linux-x86_64'],
-    archiveFormat: 'tar_gz',
-    binaryRelPath: 'qvina2',
-  },
-  {
-    filename: 'qvina2-windows-x86_64.zip',
-    engineId: 'qvina2',
-    platforms: ['windows-x86_64'],
-    archiveFormat: 'zip',
-    binaryRelPath: 'qvina2.exe',
-  },
-
-  // QuickVina-W
-  {
-    filename: 'qvina-w-macos-universal.tar.gz',
-    engineId: 'qvina_w',
-    platforms: ['macos-aarch64', 'macos-x86_64'],
-    archiveFormat: 'tar_gz',
-    binaryRelPath: 'qvina-w',
-  },
-  {
-    filename: 'qvina-w-linux-x86_64.tar.gz',
-    engineId: 'qvina_w',
-    platforms: ['linux-x86_64'],
-    archiveFormat: 'tar_gz',
-    binaryRelPath: 'qvina-w',
-  },
-  {
-    filename: 'qvina-w-windows-x86_64.zip',
-    engineId: 'qvina_w',
-    platforms: ['windows-x86_64'],
-    archiveFormat: 'zip',
-    binaryRelPath: 'qvina-w.exe',
-  },
-
-  // smina (macOS Universal + Linux x86_64, which also powers Windows WSL2)
-  {
-    filename: 'smina-macos-universal.tar.gz',
-    engineId: 'smina',
-    platforms: ['macos-aarch64', 'macos-x86_64'],
-    archiveFormat: 'tar_gz',
-    binaryRelPath: 'smina',
-  },
-  {
-    filename: 'smina-linux-x86_64.tar.gz',
-    engineId: 'smina',
-    platforms: ['linux-x86_64'],
-    archiveFormat: 'tar_gz',
-    binaryRelPath: 'smina',
-  },
-
-  // Optional KITE Apex release bundles (when published to zduzgun/kite-engines)
+  // KITE Apex release bundles (`zduzgun/kite-apex`)
   {
     filename: 'kite-apex-macos-universal.tar.gz',
     engineId: 'kite_apex',
@@ -109,21 +49,21 @@ export const RELEASE_ASSET_RULES = Object.freeze([
     binaryRelPath: 'kite-apex-plus-aff',
   },
   {
-    filename: 'kite-apex-linux-x86_64.tar.gz',
+    filename: 'KITE-Apex-1.0.0-alpha.4-linux-x86_64.zip',
     engineId: 'kite_apex',
     platforms: ['linux-x86_64'],
-    archiveFormat: 'tar_gz',
+    archiveFormat: 'zip',
     binaryRelPath: 'kite',
   },
   {
-    filename: 'kite-apex-windows-x86_64.zip',
+    filename: 'KITE-Apex-1.0.0-alpha.4-windows-x86_64.zip',
     engineId: 'kite_apex',
     platforms: ['windows-x86_64'],
     archiveFormat: 'zip',
     binaryRelPath: 'kite.exe',
   },
 
-  // Optional Boltz-2 GPU Affinity bundles (CUDA on Linux/Windows; Apple Silicon Metal on macOS arm64)
+  // Boltz-2 GPU Affinity bundles (`zduzgun/kite-affinity-fast`)
   {
     filename: 'kite-affinity-macos-aarch64.tar.gz',
     engineId: 'boltz2_affinity',
@@ -144,22 +84,6 @@ export const RELEASE_ASSET_RULES = Object.freeze([
     platforms: ['windows-x86_64'],
     archiveFormat: 'zip',
     binaryRelPath: 'kite-affinity.exe',
-  },
-
-  // Optional AutoDock-GPU bundles (Phase 3)
-  {
-    filename: 'autodock-gpu-linux-x86_64.tar.gz',
-    engineId: 'autodock_gpu',
-    platforms: ['linux-x86_64'],
-    archiveFormat: 'tar_gz',
-    binaryRelPath: 'autodock_gpu_128wi',
-  },
-  {
-    filename: 'autodock-gpu-windows-x86_64.zip',
-    engineId: 'autodock_gpu',
-    platforms: ['windows-x86_64'],
-    archiveFormat: 'zip',
-    binaryRelPath: 'autodock_gpu_128wi.exe',
   },
 ]);
 
@@ -237,7 +161,7 @@ export function generateEngineRegistry({
   baseManifest,
   artifactsDir,
   tag,
-  repo = 'zduzgun/kite-engines',
+  repo = 'zduzgun/kite-apex',
   upstreamPins = [],
 }) {
   if (!tag || !/^[A-Za-z0-9._-]+$/.test(tag)) {
@@ -389,7 +313,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const opts = parseCliArgs(process.argv.slice(2));
   if (!opts.tag) {
     console.error(
-      'Usage: node scripts/generate_engine_registry.mjs --tag <v1.0.0> --artifacts-dir <dir> --out-manifest <path> --out-sums <path> [--base-manifest <path>] [--repo zduzgun/kite-engines] [--upstream-pins <json>]'
+      'Usage: node scripts/generate_engine_registry.mjs --tag <v1.0.0> --artifacts-dir <dir> --out-manifest <path> --out-sums <path> [--base-manifest <path>] [--repo zduzgun/kite-apex] [--upstream-pins <json>]'
     );
     process.exit(2);
   }
@@ -417,6 +341,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
 
   console.log(
-    `[kite-engines] Generated engine-registry.v1.json (sha256=${result.manifestSha.slice(0, 12)}...) with ${result.matchedAssets.length} release asset(s) and ${result.checksumRows.length} checksum entries.`
+    `[engine-registry] Generated engine-registry.v1.json (sha256=${result.manifestSha.slice(0, 12)}...) with ${result.matchedAssets.length} release asset(s) and ${result.checksumRows.length} checksum entries.`
   );
 }

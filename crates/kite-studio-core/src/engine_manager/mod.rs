@@ -182,7 +182,7 @@ impl EngineManager {
     }
 
     /// Fetches and validates the latest `engine-registry.v1.json` from the allowlisted remote
-    /// release feed (`zduzgun/kite-engines`), merges it onto the embedded baseline, caches it
+    /// release feed (`zduzgun/KITE-STUDIO`), merges it onto the embedded baseline, caches it
     /// atomically under `<engines_root>/registry-cache.v1.json`, and returns the refreshed catalog.
     pub fn refresh_registry_from_remote(
         &self,
@@ -1302,7 +1302,7 @@ mod tests {
         let plat = current_platform_key();
         let manifest = serde_json::json!({
             "schema_version": 1,
-            "allowed_https_prefixes": ["https://github.com/zduzgun/kite-engines/releases/download/"],
+            "allowed_https_prefixes": ["https://github.com/QVina/qvina/raw/"],
             "engines": [{
                 "id": engine_id,
                 "name": "QuickVina 2 Test",
@@ -1352,39 +1352,74 @@ mod tests {
         assert!(vina.artifacts.contains_key("windows-x86_64"));
         assert!(vina.artifacts.contains_key("linux-x86_64"));
 
-        for id in [EngineId::QuickVina2, EngineId::QuickVinaW] {
+        // Third-party engines MUST download strictly from official upstream origins (never zduzgun/*).
+        for id in [
+            EngineId::AutoDockVina,
+            EngineId::QuickVina2,
+            EngineId::QuickVinaW,
+            EngineId::Smina,
+            EngineId::GninaStandalone,
+            EngineId::AutoDockGpu,
+        ] {
             let eng = manifest.engines.iter().find(|e| e.id == id).unwrap();
-            for plat in ["macos-aarch64", "macos-x86_64", "linux-x86_64", "windows-x86_64"] {
-                let art = eng
-                    .artifacts
-                    .get(plat)
-                    .unwrap_or_else(|| panic!("missing embedded artifact {id}/{plat}"));
+            assert!(
+                !eng.homepage_url.contains("zduzgun/"),
+                "third-party engine {id} homepage must point upstream: {}",
+                eng.homepage_url
+            );
+            for (plat, art) in &eng.artifacts {
+                assert!(
+                    !art.url.contains("zduzgun/"),
+                    "third-party engine {id}/{plat} must download from official upstream, got: {}",
+                    art.url
+                );
                 assert!(is_valid_sha256_hex(&art.sha256));
                 assert!(art.size_bytes > 0);
             }
         }
-        for id in [EngineId::Smina, EngineId::GninaStandalone] {
+        for id in [
+            EngineId::QuickVina2,
+            EngineId::QuickVinaW,
+            EngineId::Smina,
+            EngineId::GninaStandalone,
+            EngineId::AutoDockGpu,
+        ] {
             let eng = manifest.engines.iter().find(|e| e.id == id).unwrap();
             let art = eng
                 .artifacts
                 .get("linux-x86_64")
-                .unwrap_or_else(|| panic!("missing embedded artifact {id}/linux-x86_64"));
+                .unwrap_or_else(|| panic!("missing official upstream artifact {id}/linux-x86_64"));
             assert!(is_valid_sha256_hex(&art.sha256));
             assert!(art.size_bytes > 0);
         }
+        let apex = manifest.engines.iter().find(|e| e.id == EngineId::KiteApex).unwrap();
+        assert_eq!(apex.homepage_url, "https://github.com/zduzgun/kite-apex");
+        for plat in ["macos-aarch64", "macos-x86_64", "linux-x86_64", "windows-x86_64"] {
+            let art = apex.artifacts.get(plat).unwrap();
+            assert!(art.url.starts_with("https://github.com/zduzgun/kite-apex/releases/download/"));
+            assert!(is_valid_sha256_hex(&art.sha256));
+        }
+        let aff = manifest.engines.iter().find(|e| e.id == EngineId::Boltz2Affinity).unwrap();
+        assert_eq!(aff.homepage_url, "https://github.com/zduzgun/kite-affinity-fast");
+        assert!(aff
+            .artifacts
+            .get("macos-aarch64")
+            .unwrap()
+            .url
+            .starts_with("https://github.com/zduzgun/kite-affinity-fast/releases/download/"));
     }
 
     #[test]
     fn allowlist_blocks_http_and_untrusted_https_origins() {
-        let allowed = vec!["https://github.com/zduzgun/kite-engines/releases/download/".to_string()];
+        let allowed = vec!["https://github.com/QVina/qvina/raw/".to_string()];
         assert!(validate_download_url(
-            "https://github.com/zduzgun/kite-engines/releases/download/v1/qvina2",
+            "https://github.com/QVina/qvina/raw/master/bin/qvina2.1",
             &allowed,
             false
         )
         .is_ok());
         assert!(validate_download_url(
-            "http://github.com/zduzgun/kite-engines/releases/download/v1/qvina2",
+            "http://github.com/QVina/qvina/raw/master/bin/qvina2.1",
             &allowed,
             false
         )
@@ -1636,14 +1671,14 @@ mod tests {
                 "version": "2.1.1",
                 "license": "Apache-2.0",
                 "is_permissive_license": true,
-                "description": "Refreshed from kite-engines",
+                "description": "Refreshed from official upstream",
                 "homepage_url": "https://github.com/QVina/qvina",
                 "artifacts": {
                     plat: {
-                        "url": "https://github.com/zduzgun/kite-engines/releases/download/v2026.12.25/qvina2-macos-universal.tar.gz",
+                        "url": "https://github.com/QVina/qvina/raw/master/bin/qvina2.1",
                         "sha256": "a".repeat(64),
                         "size_bytes": 1234567,
-                        "archive_format": "tar_gz",
+                        "archive_format": "raw_binary",
                         "binary_rel_path": "qvina2"
                     }
                 }

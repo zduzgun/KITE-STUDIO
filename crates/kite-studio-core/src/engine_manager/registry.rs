@@ -308,7 +308,7 @@ pub fn fetch_remote_manifest_json(
                 "remote registry URL must use HTTPS: {trimmed}"
             )));
         }
-        let allowed_feed = trimmed.starts_with("https://github.com/zduzgun/kite-engines/releases/")
+        let allowed_feed = trimmed.starts_with("https://github.com/zduzgun/KITE-STUDIO/releases/")
             || allowed_prefixes
                 .iter()
                 .any(|p| !p.trim().is_empty() && trimmed.starts_with(p.trim()));

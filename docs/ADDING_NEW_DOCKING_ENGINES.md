@@ -54,11 +54,11 @@ Add one JSON entry under `"engines"` in [`crates/kite-studio-core/resources/engi
     "windows": "..."
   },
   "artifacts": {
-    "macos-aarch64": {
-      "url": "https://github.com/zduzgun/kite-engines/releases/download/v2026.12.25/my-engine-macos-universal.tar.gz",
+    "linux-x86_64": {
+      "url": "https://github.com/org/my-engine/releases/download/v1.0.0/my-engine-linux-x86_64",
       "sha256": "<64-hex-lowercase-sha256>",
       "size_bytes": 1234567,
-      "archive_format": "tar_gz",
+      "archive_format": "raw_binary",
       "binary_rel_path": "my_engine"
     }
   }
@@ -76,10 +76,9 @@ Add one JSON entry under `"engines"` in [`crates/kite-studio-core/resources/engi
 - Add the enum constants to [`packages/bridge/src/dockingConfig.js`](../packages/bridge/src/dockingConfig.js) (`ApexPipeline`, `EngineId`, `pipelineToEngineId`, `getNativeScoreUnitMeta`).
 - Add the engine chip with `<span class="kite-engine-dot unknown" data-engine-dot="<engine_id>"></span>` in [`packages/ui/src/workbench.js`](../packages/ui/src/workbench.js). The inline Install card (`engineInstallerCard.js`) and *Advanced -> Managed Engines* row render automatically from the catalog entry.
 
-### Step 5 — Publish Signed-Digest Packages in `zduzgun/kite-engines`
-- Add the asset mapping rule to `RELEASE_ASSET_RULES` in [`scripts/generate_engine_registry.mjs`](../scripts/generate_engine_registry.mjs).
-- Add a build job to [`engines-release/.github/workflows/release-engines.yml`](../engines-release/.github/workflows/release-engines.yml).
-- When the release publishes `engine-registry.v1.json` and `SHA256SUMS.txt`, existing KITE Studio users can click **Check Registry Updates** in *Tab 1 -> Docking Engine -> Advanced -> Managed Engines* to make the engine immediately installable with zero app upgrade.
+### Step 5 — Pin Official Upstream Digest (Never Re-Host Third-Party Binaries)
+- Add the official upstream HTTPS prefix to `allowed_https_prefixes` in [`crates/kite-studio-core/resources/engine-registry.v1.json`](../crates/kite-studio-core/resources/engine-registry.v1.json) and pin the exact upstream `url`, `sha256`, and `size_bytes`. Third-party docking engines are **never** mirrored or re-hosted under `zduzgun/*` (enforced by permanent CI assertions in `engine_manager::tests::embedded_registry_parses_with_all_eight_engines` and `packages/ui/test/engine-installer.test.mjs`).
+- When a new `engine-registry.v1.json` is attached to a `zduzgun/KITE-STUDIO` release, existing KITE Studio users can click **Check Registry Updates** in *Tab 1 -> Docking Engine -> Advanced -> Managed Engines* to pick up newly pinned upstream URLs with zero app upgrade.
 
 ---
 
