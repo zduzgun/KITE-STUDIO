@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.9] - 2026-12-26
+
+### Apple Silicon Metal `v2026.12.26` Engine Catalog & Autonomous AI Bridge UX
+- **One-Click Apple Silicon (`macos-aarch64`) Metal 3.1 & M5 Metal 4 MPP Packages (`crates/kite-studio-core/resources/engine-registry.v1.json`, `engine_manager/`, `engines-release/`):** Enabled native `macos-aarch64` support for **Boltz-2 GPU Affinity** (`kite-affinity-macos-aarch64.tar.gz`, pure Apache-2.0 + MIT `Q8_G32` sidecar weights) and **KITE Apex+** (`kite-apex-plus-aff-macos-aarch64.tar.gz`, Apache-2.0 / LGPL-2.1 external + MIT unified weights) via `zduzgun/kite-engines` `v2026.12.26` (`unsupported_os` now evaluates both OS and `platform_key`, and `merge_remote_manifest()` automatically prunes obsolete OS restrictions when new platform artifacts ship). Added `engines-release/scripts/build_kite_metal_macos.sh` and `generate_engine_registry.mjs` rules.
+- **Autonomous Local Compute in AI Bridge & Expired Approval Card Fix (`crates/kite-studiod/src/agent/{policy.rs, approval.rs}`, `crates/kite-studiod/src/copilot/prompt.rs`, `packages/ui/src/panels/copilotPanel.js`):** Once the user opts into **`AI Bridge: ON`** (or Co-Pilot), non-destructive local scientific operations (`kite_dock` single/batch/`Apex+`/`Boltz-2`, `kite_rescore`, `kite_batch_rescore`, `kite_affinity`) execute immediately without nagging `409 APPROVAL_REQUIRED` popups while strictly preserving forbidden override, allowed read-path, preset driver, and provenance guards. Destructive workspace replacement (`kite_project_load`) remains gated with an extended 10-minute approval TTL (`600_000 ms`) and automatic dismissal of stale/expired floating approval cards.
+
 ## [0.3.8] - 2026-12-25
 
 ### One-Click KITE Apex Setup, Pure-Rust MMFF94 Compiler & Multi-Engine UX Polish

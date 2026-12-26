@@ -570,3 +570,128 @@ fn live_refresh_remote_registry_and_install_qvina2_and_qvinaw_on_2hyy() {
         );
     }
 }
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "Live network test: refreshes engine-registry.v1.json from zduzgun/kite-engines (v2026.12.26), one-click installs Apple Silicon Metal Boltz-2 GPU Affinity (kite-affinity + sidecar .kaff) into an isolated directory, verifies SHA-256/signature/zero non-system dylibs, and runs live Metal doctor"]
+fn live_one_click_install_apple_silicon_metal_boltz2_affinity_and_verify() {
+    use kite_proto::{EngineInstallState, InstallEngineRequest};
+
+    let core = StudioCore::new(fixtures_dir());
+    let refresh = core
+        .refresh_docking_engine_registry()
+        .expect("live remote registry refresh from zduzgun/kite-engines must succeed");
+    assert!(refresh
+        .source_url
+        .starts_with("https://github.com/zduzgun/kite-engines/releases/"));
+
+    let aff_before = refresh
+        .engines
+        .iter()
+        .find(|e| e.id == EngineId::Boltz2Affinity)
+        .expect("missing boltz2_affinity in refreshed catalog");
+    assert!(
+        aff_before.download_size_bytes.unwrap_or(0) > 200_000_000,
+        "expected Apple Silicon Metal Boltz-2 Affinity bundle (>200 MB), got {:?}",
+        aff_before.download_size_bytes
+    );
+
+    let apex_before = refresh
+        .engines
+        .iter()
+        .find(|e| e.id == EngineId::KiteApex)
+        .expect("missing kite_apex in refreshed catalog");
+    assert!(
+        apex_before.download_size_bytes.unwrap_or(0) > 500_000_000,
+        "expected Apple Silicon Metal KITE Apex+ bundle (>500 MB), got {:?}",
+        apex_before.download_size_bytes
+    );
+
+    let mut stages = Vec::new();
+    let install_res = core
+        .install_docking_engine(
+            InstallEngineRequest {
+                engine_id: EngineId::Boltz2Affinity,
+                use_wsl2: false,
+                wsl_distro: None,
+                force_reinstall: true,
+            },
+            |ev| stages.push((ev.stage, ev.percent)),
+        )
+        .expect("live one-click install of Apple Silicon Metal boltz2_affinity must succeed");
+
+    assert!(install_res.installed);
+    assert_eq!(
+        install_res.catalog_entry.state,
+        EngineInstallState::Installed
+    );
+    assert!(stages.iter().any(|(s, _)| s == "downloading"));
+    assert!(stages.iter().any(|(s, _)| s == "verifying_sha256"));
+    assert!(stages.iter().any(|(s, p)| s == "complete" && *p == 100));
+
+    let bin_path = install_res
+        .binary_path
+        .as_deref()
+        .expect("installed kite-affinity binary path");
+    let sidecar_kaff = std::path::Path::new(bin_path)
+        .parent()
+        .expect("binary parent dir")
+        .join("kite-affinity.kaff");
+    assert!(
+        sidecar_kaff.is_file(),
+        "expected sidecar MIT weights at {}",
+        sidecar_kaff.display()
+    );
+
+    let lipo_out = std::process::Command::new("lipo")
+        .args(["-archs", bin_path])
+        .output()
+        .expect("lipo -archs");
+    assert!(lipo_out.status.success());
+    assert!(String::from_utf8_lossy(&lipo_out.stdout).contains("arm64"));
+
+    let cs_out = std::process::Command::new("codesign")
+        .args(["--verify", "--strict", bin_path])
+        .output()
+        .expect("codesign --verify");
+    assert!(
+        cs_out.status.success(),
+        "codesign verify failed: {}",
+        String::from_utf8_lossy(&cs_out.stderr)
+    );
+
+    let otool_out = std::process::Command::new("otool")
+        .args(["-L", bin_path])
+        .output()
+        .expect("otool -L");
+    assert!(otool_out.status.success());
+    let deps = String::from_utf8_lossy(&otool_out.stdout);
+    assert!(
+        !deps.contains("/opt/homebrew") && !deps.contains("/usr/local"),
+        "non-portable dynamic dependency detected:\n{deps}"
+    );
+
+    let doctor_out = std::process::Command::new(bin_path)
+        .arg("doctor")
+        .output()
+        .expect("kite-affinity doctor");
+    assert!(
+        doctor_out.status.success(),
+        "kite-affinity doctor failed: {}",
+        String::from_utf8_lossy(&doctor_out.stderr)
+    );
+    let doctor_json: serde_json::Value =
+        serde_json::from_slice(&doctor_out.stdout).expect("valid doctor JSON");
+    assert_eq!(doctor_json["status"].as_str(), Some("ok"));
+    let device = doctor_json["device"].as_str().unwrap_or("");
+    assert!(
+        device.contains("Metal"),
+        "expected Apple Silicon Metal GPU device, got: {device}"
+    );
+    println!(
+        "[LIVE macOS Metal One-Click] kite-affinity -> {} | device={} | cold_ready_s={}",
+        bin_path,
+        device,
+        doctor_json["cold_ready_s"]
+    );
+}
