@@ -1,0 +1,47 @@
+{
+  "title": "KITE Studio: Open-Source Molecular Docking, Boltz-2 GPU Affinity, 2D/3D Structural Analysis, MD Trajectory, and WebGPU/Cycles Rendering Workbench",
+  "description": "Zero-GPL, Apache-2.0 cross-platform desktop workbench built with Rust, Tauri v2, Mol* 5.13, Three.js WebGPU Path Tracer + Intel OIDN, and Universal WebGL2 Studio. Bundles AutoDock Vina v1.2.7 with pure-Rust PDBQT/GridBox preparation and adds one-click SHA-256-verified installation of QuickVina 2.1, QuickVina-W 1.2, smina, GNINA v1.3.3, AutoDock-GPU (OpenCL/CUDA), and Apple Silicon Metal 3.1 / M5 Metal 4 MPP KITE Apex+ & Boltz-2 GPU Affinity via zduzgun/kite-engines. Includes deterministic 2D pocket diagrams, EDT SES/SAS/vdW molecular surfaces with FreeSASA-calibrated 192-point SASA, BLOSUM62 + Horn/Kabsch superposition, Density Studio (Cromer-Mann RSCC/RSR/LDS), MedChem ADMET/R-Group analysis, streaming MD trajectory analysis (Kabsch-Sander DSSP, COM PBC, RMSD/RMSF/Rg/PCA/FEL/DCCM/SID), 5-stage scientific validation benchmarks, and an opt-in 24-tool AI Co-Pilot & MCP bridge.",
+  "upload_type": "software",
+  "access_right": "open",
+  "license": "Apache-2.0",
+  "creators": [
+    {
+      "name": "Düzgün, Zekeriya",
+      "affiliation": "Department of Medical Biology, Faculty of Medicine, Giresun University, Giresun, Türkiye",
+      "orcid": "0000-0001-6420-6292"
+    }
+  ],
+  "keywords": [
+    "molecular docking",
+    "structural biology",
+    "computational chemistry",
+    "cheminformatics",
+    "molecular dynamics",
+    "AutoDock Vina",
+    "Boltz-2",
+    "Apple Silicon Metal",
+    "WebGPU",
+    "Mol*",
+    "Rust",
+    "Tauri",
+    "open-source scientific software"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/zduzgun/KITE-STUDIO",
+      "relation": "isSupplementTo",
+      "resource_type": "software"
+    },
+    {
+      "identifier": "https://github.com/zduzgun/kite-engines",
+      "relation": "references",
+      "resource_type": "software"
+    },
+    {
+      "identifier": "10.5281/zenodo.25206505",
+      "relation": "references",
+      "resource_type": "dataset"
+    }
+  ],
+  "notes": "First-party KITE Studio software is licensed under Apache-2.0 with zero GPL/LGPL/AGPL dependencies in the distributed desktop application. Optional external engines (QuickVina 2, QuickVina-W, smina, GNINA, AutoDock-GPU, KITE Apex+, Boltz-2 GPU Affinity) are installed on demand into user-space directories with strict HTTPS allowlist and SHA-256 verification."
+}

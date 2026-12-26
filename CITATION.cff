@@ -10,7 +10,8 @@ url: "https://github.com/zduzgun/KITE-STUDIO"
 authors:
   - family-names: "Düzgün"
     given-names: "Zekeriya"
-    affiliation: "Giresun University"
+    orcid: "https://orcid.org/0000-0001-6420-6292"
+    affiliation: "Department of Medical Biology, Faculty of Medicine, Giresun University, Giresun, Türkiye"
 keywords:
   - molecular-docking
   - structural-biology
