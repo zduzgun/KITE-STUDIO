@@ -646,7 +646,7 @@ export function bindCopilotPanel({
   function formatErrText(err) {
     if (!err) return 'Unknown error';
     if (typeof err === 'string') return err;
-    if (err.code) return `[${err.code}] ${err.message || 'Co-Pilot failed'}`;
+    if (err.code) return `[${err.code}] ${err.message || 'AI Assistant failed'}`;
     return err.message || String(err);
   }
 
@@ -781,8 +781,8 @@ export function bindCopilotPanel({
       dockSideBtn.textContent = dockSide === 'right' ? '⬓ Alt' : '◨ Sağ';
       dockSideBtn.title =
         dockSide === 'right'
-          ? 'Co-Pilot panelini alt bölmeye al'
-          : 'Co-Pilot panelini sağ bölmeye al (3B pencere sola ölçeklenir)';
+          ? 'AI Assistant panelini alt bölmeye al'
+          : 'AI Assistant panelini sağ bölmeye al (3B pencere sola ölçeklenir)';
     }
     if (expandBtn) {
       expandBtn.textContent = drawerExpanded ? '⤡ Normal' : '⤢ Büyüt';
@@ -997,7 +997,7 @@ export function bindCopilotPanel({
           card,
           'div',
           { class: 'kite-copilot-msg-role', id: `copilot-msg-role-${idx}` },
-          m.role === 'user' ? 'Siz' : m.live ? 'Co-Pilot (çalışıyor)' : 'KITE Co-Pilot'
+          m.role === 'user' ? 'Siz' : m.live ? 'AI Assistant (çalışıyor)' : 'KITE AI Assistant'
         );
         const bodyEl = createDomChild(card, 'div', {
           class: 'kite-copilot-msg-body',
@@ -1089,7 +1089,7 @@ export function bindCopilotPanel({
       sendBtn.textContent = turnRunning ? 'Stop' : 'Send';
       sendBtn.classList.toggle('is-running', turnRunning);
       sendBtn.classList.toggle('primary', !turnRunning);
-      sendBtn.title = turnRunning ? 'Cancel active Co-Pilot turn' : 'Send message (Enter)';
+      sendBtn.title = turnRunning ? 'Cancel active AI Assistant turn' : 'Send message (Enter)';
     }
     if (inputEl) {
       inputEl.disabled = turnRunning;
@@ -1173,7 +1173,7 @@ export function bindCopilotPanel({
           data-testid="copilot-drawer-resizer"
           role="separator"
           aria-orientation="horizontal"
-          aria-label="Resize AI Co-Pilot panel"
+          aria-label="Resize AI Assistant panel"
           tabindex="0"
           title="Yüksekliği ayarlamak için yukarı/aşağı sürükleyin (çift tık: büyüt/sıfırla)"
         >
@@ -1181,11 +1181,11 @@ export function bindCopilotPanel({
         </div>
         <div class="kite-copilot-drawer-head" id="copilot-drawer-head">
           <div class="kite-copilot-drawer-title-wrap">
-            <span class="kite-card-title">KITE AI Co-Pilot</span>
+            <span class="kite-card-title">KITE AI Assistant</span>
             <span class="kite-mono-meta" id="copilot-drawer-model"></span>
           </div>
           <div class="kite-copilot-drawer-actions">
-            <button type="button" class="kite-btn sm" id="btn-copilot-dock-side" data-testid="btn-copilot-dock-side" title="Co-Pilot panelini sağ bölmeye al">◨ Sağ</button>
+            <button type="button" class="kite-btn sm" id="btn-copilot-dock-side" data-testid="btn-copilot-dock-side" title="AI Assistant panelini sağ bölmeye al">◨ Sağ</button>
             <button type="button" class="kite-btn sm" id="btn-copilot-expand" data-testid="btn-copilot-expand">⤢ Büyüt</button>
             <button type="button" class="kite-btn sm" id="btn-copilot-clear">Clear</button>
             <button type="button" class="kite-btn sm" id="btn-copilot-collapse">Hide (Esc)</button>
@@ -1199,9 +1199,9 @@ export function bindCopilotPanel({
           <span class="kite-copilot-dot" id="copilot-config-dot"></span>
           <span id="copilot-provider-label">Gemini · gemini-2.5-flash</span>
         </button>
-        <button type="button" class="kite-btn sm" id="btn-copilot-settings" title="AI Co-Pilot Settings">&#9881;</button>
+        <button type="button" class="kite-btn sm" id="btn-copilot-settings" title="AI Assistant Settings">&#9881;</button>
         <div class="kite-copilot-input-wrap" id="copilot-input-wrap">
-          <input type="text" class="kite-copilot-input" id="copilot-prompt-input" data-testid="copilot-prompt-input" placeholder="Komut yazın veya klasör yolu yapıştırın... (Ctrl+K)" aria-label="AI Co-Pilot Prompt" />
+          <input type="text" class="kite-copilot-input" id="copilot-prompt-input" data-testid="copilot-prompt-input" placeholder="Komut yazın veya klasör yolu yapıştırın... (Ctrl+K)" aria-label="AI Assistant Prompt" />
         </div>
         <button type="button" class="kite-btn sm kite-copilot-folder-btn" id="btn-copilot-pick-folder" data-testid="btn-copilot-pick-folder" title="Klasör seç ve sohbete ekle">📁</button>
         <button type="button" class="kite-btn sm" id="btn-copilot-drawer-toggle" aria-expanded="false">▴ Chat (0)</button>
@@ -1786,7 +1786,7 @@ export function bindCopilotPanel({
         <div class="kite-modal-dialog kite-copilot-modal">
           <div class="kite-modal-header">
             <div class="kite-modal-title-wrap">
-              <h2 id="copilot-modal-title" class="kite-modal-title">AI Co-Pilot Provider &amp; Security Settings</h2>
+              <h2 id="copilot-modal-title" class="kite-modal-title">AI Assistant Provider &amp; Security Settings</h2>
               <span class="kite-badge" id="copilot-modal-ready-badge"></span>
             </div>
             <button type="button" class="kite-btn sm" id="btn-copilot-modal-close">Close</button>

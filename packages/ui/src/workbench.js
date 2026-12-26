@@ -28,6 +28,11 @@ import {
   bindProjectPanel,
 } from './panels/projectPanel.js';
 import {
+  renderAppUpdateTopbarChipHtml,
+  renderAppUpdateModalHtml,
+  bindAppUpdateModal,
+} from './panels/appUpdateModal.js';
+import {
   renderStudioPngModalHtml,
   bindStudioPngModal,
 } from './panels/studioPngExportModal.js';
@@ -823,6 +828,9 @@ export function createWorkbenchUI({
   onOpenProject,
   onOpenExternalUrl,
   onRequestProjectAudit,
+  onCheckAppUpdate,
+  onDownloadAppUpdate,
+  onOpenDownloadedUpdate,
   onToggleCopilot,
   onSaveCopilotConfig,
   onSetCopilotApiKey,
@@ -1009,6 +1017,7 @@ export function createWorkbenchUI({
           <span class="kite-logo" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="26" height="26"><defs><linearGradient id="ks-topbar-tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#16325F"/><stop offset="1" stop-color="#0B1A36"/></linearGradient></defs><rect width="1024" height="1024" rx="241.73" fill="url(#ks-topbar-tile)"/><path d="M385.51 597.47A106.68 106.68 0 0 0 354.27 672.9A172.61 172.61 0 0 1 181.66 845.51" fill="none" stroke="#9DB2D6" stroke-width="21.8" stroke-linecap="round"/><circle cx="303.71" cy="794.95" r="46.17" fill="#FF9A6E"/><circle cx="181.66" cy="845.51" r="28.53" fill="#FFFFFF"/><path d="M399.42 583.56A21.8 21.8 0 0 1 393.62 563.14L487.19 166.75A21.8 21.8 0 0 1 508.4 149.96L811.22 149.96A21.8 21.8 0 0 1 826.63 156.35L828.05 157.76L400.83 584.98Z" fill="#FFFFFF"/><path d="M826.63 156.35A21.8 21.8 0 0 1 833.02 171.76L833.02 247.11A92.33 92.33 0 0 0 833.02 431.78L833.02 474.57A21.8 21.8 0 0 1 816.23 495.79L419.84 589.36A21.8 21.8 0 0 1 399.42 583.56Z" fill="#18A595"/><path d="M849.08 296.78L790.35 339.45L849.08 382.11" fill="none" stroke="#FF9A6E" stroke-width="13.47" stroke-linecap="round" stroke-linejoin="round"/><circle cx="790.35" cy="339.45" r="21.8" fill="#FF9A6E"/><circle cx="849.08" cy="296.78" r="21.8" fill="#FF9A6E"/><circle cx="849.08" cy="382.11" r="21.8" fill="#FF9A6E"/></svg></span>
           <span class="kite-title">KITE Studio</span>
           <span class="kite-badge ${badge.cls}" id="transport-badge"${isWebEdition ? ' title="Files are processed locally in this browser."' : ''}>${badge.text}</span>
+          ${renderAppUpdateTopbarChipHtml({ desktopOnly })}
           ${isWebEdition ? '<a class="kite-site-link" href="../">&larr; kite.assayhub.app</a>' : ''}
         </div>
 
@@ -1048,8 +1057,8 @@ export function createWorkbenchUI({
           ${renderProjectTopbarControlsHtml({ desktopOnly })}
           <button id="btn-online-db" class="kite-btn"${desktopOnly} type="button" title="Fetch structures &amp; ligands directly from RCSB PDB, AlphaFold DB, PubChem 3D, or ChEMBL">Online DB</button>
 
-          <button id="btn-copilot-chat" data-testid="topbar-copilot-btn" class="kite-btn kite-copilot-top-btn"${desktopOnly} type="button" aria-pressed="false" title="Toggle integrated AI Co-Pilot bottom chat bar (Ctrl+K)">✦ AI Chat</button>
-          <button id="btn-ai-bridge" class="kite-btn kite-ai-bridge-btn"${desktopOnly} type="button" aria-pressed="false" title="Toggle local AI Harness &amp; MCP Co-Pilot Bridge (defaults OFF)">AI Bridge: OFF</button>
+          <button id="btn-copilot-chat" data-testid="topbar-copilot-btn" class="kite-btn kite-copilot-top-btn"${desktopOnly} type="button" aria-pressed="false" title="Toggle integrated AI Assistant bottom chat bar (Ctrl+K)">✦ AI Assistant</button>
+          <button id="btn-ai-bridge" class="kite-btn kite-ai-bridge-btn"${desktopOnly} type="button" aria-pressed="false" title="Toggle local AI Harness &amp; MCP Assistant Bridge (defaults OFF)">AI Bridge: OFF</button>
           <button id="btn-png" class="kite-btn primary" title="Configure &amp; export true high-resolution Studio PNG (1080p, 4K, 300/600 DPI)">PNG Export…</button>
           <button id="btn-glb" class="kite-btn" title="Export molecular scene as .glb">Export .glb</button>
         </div>
@@ -3289,6 +3298,7 @@ export function createWorkbenchUI({
         </main>
       </div>
       ${renderProjectModalHtml({ desktopOnly })}
+      ${renderAppUpdateModalHtml({ desktopOnly })}
       ${renderStudioPngModalHtml()}
       ${renderOnlineHubModalHtml()}
       <div id="copilot-modal-host"></div>
@@ -3335,8 +3345,10 @@ export function createWorkbenchUI({
   const btnWelcomeAddLigands = mount.querySelector('#btn-welcome-add-ligands');
   const toolbarControlsEl = mount.querySelector('.kite-toolbar-controls');
   const disposeToolbarFocusVisibility = bindToolbarFocusVisibility(toolbarControlsEl);
+  let appUpdateModal = null;
   const disposeWorkbench = () => {
     disposeToolbarFocusVisibility();
+    appUpdateModal?.dispose?.();
     if (mount && typeof mount === 'object' && WORKBENCH_MOUNT_CLEANUPS.get(mount) === disposeWorkbench) {
       WORKBENCH_MOUNT_CLEANUPS.delete(mount);
     }
@@ -4042,6 +4054,15 @@ export function createWorkbenchUI({
     onSaveProject,
     onOpenProject,
     onRequestProjectAudit,
+  });
+  appUpdateModal = bindAppUpdateModal({
+    mount,
+    transportKind,
+    onCheckAppUpdate,
+    onDownloadAppUpdate,
+    onOpenDownloadedUpdate,
+    onOpenOutputFolder,
+    onOpenExternalUrl,
   });
   const copilotPanel = bindCopilotPanel({
     mount,
@@ -13153,7 +13174,7 @@ export function createWorkbenchUI({
       if (!aiBridgeEnabled) {
         btnAiBridge.textContent = 'AI Bridge: OFF';
         btnAiBridge.title =
-          'Local AI Harness & MCP Co-Pilot Bridge is OFF (click to enable)';
+          'Local AI Harness & MCP Assistant Bridge is OFF (click to enable)';
       } else if (activeTool) {
         btnAiBridge.textContent = `AI: ${activeTool}`;
         btnAiBridge.title = `AI Bridge active — executing ${activeTool}`;
@@ -13339,6 +13360,24 @@ export function createWorkbenchUI({
     },
     closeProjectModal() {
       projectPanel.closeModal();
+    },
+    setAppVersion(version) {
+      appUpdateModal?.setCurrentVersion?.(version);
+    },
+    setAppUpdateReport(report) {
+      appUpdateModal?.setUpdateReport?.(report);
+    },
+    openAppUpdateModal(opts) {
+      appUpdateModal?.openModal?.(opts);
+    },
+    closeAppUpdateModal() {
+      appUpdateModal?.closeModal?.();
+    },
+    checkAppUpdateNow(opts) {
+      return appUpdateModal?.checkNow?.(opts) ?? Promise.resolve(null);
+    },
+    getAppUpdateState() {
+      return appUpdateModal?.getState?.() ?? null;
     },
     setCopilotSupported(supported) {
       copilotPanel.setCopilotSupported(supported);

@@ -12,7 +12,8 @@ use kite_proto::{
     ApexCalibrationReport, ApexCiteRequest, ApexCiteResponse, ApexDoctorReport, ApexDoctorRequest,
     ApexLicensesRequest, ApexLicensesResponse, ApexRescoreReport, ApexRescoreRequest,
     ApexScoreReport, ApexScoreRequest, ApexSupportReport, ApexSupportRequest, ApexTypeRawReport,
-    ApexTypeRawRequest, ApexVerifyScoresReport, ApexVerifyScoresRequest, BatchDockingReport,
+    ApexTypeRawRequest, ApexVerifyScoresReport, ApexVerifyScoresRequest, AppUpdateCheckReport,
+    AppUpdateDownloadRequest, AppUpdateDownloadResult, BatchDockingReport,
     BatchDockingSpec, BatchExportFormat, BatchProgressEvent, BatchRescoreTopRequest,
     BlenderBridgeScriptInfo, BlenderCapabilities, BlenderRenderProgress, BlenderRenderResult,
     BlenderSceneManifest, ChemblBioactivityReport, ChemblTargetSearchRequest,
@@ -1287,6 +1288,98 @@ async fn set_kite_apex_models_dir(
     .await
     .map_err(|e| join_err_to_structured("KITE Apex models link worker join error", e))?
     .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn check_app_update() -> Result<AppUpdateCheckReport, StructuredError> {
+    tauri::async_runtime::spawn_blocking(kite_studio_core::app_updater::check_app_update)
+        .await
+        .map_err(|e| join_err_to_structured("App update check worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn download_app_update(
+    req: AppUpdateDownloadRequest,
+) -> Result<AppUpdateDownloadResult, StructuredError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        kite_studio_core::app_updater::download_app_update(&req)
+    })
+    .await
+    .map_err(|e| join_err_to_structured("App update download worker join error", e))?
+    .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+fn open_downloaded_update(path: String) -> Result<bool, StructuredError> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Ok(false);
+    }
+    let file_path = PathBuf::from(trimmed);
+    if !file_path.is_file() {
+        return Err(kite_studio_core::CoreError::InvalidDockingConfig {
+            field: "path".to_string(),
+            reason: format!("Downloaded update installer does not exist: {trimmed}"),
+        }
+        .to_structured_error());
+    }
+    if !kite_studio_core::app_updater::is_path_inside_updates_dir(&file_path) {
+        return Err(kite_studio_core::CoreError::AccessDenied(
+            "Refused to open file outside KITE Studio updates directory.".to_string(),
+        )
+        .to_structured_error());
+    }
+    let clean = strip_windows_verbatim_path(file_path);
+
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(&clean);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("explorer");
+        c.arg(&clean);
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        use std::os::unix::fs::PermissionsExt;
+        let is_appimage = clean
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|n| n.to_ascii_lowercase().ends_with(".appimage"));
+        if is_appimage {
+            if let Ok(meta) = std::fs::metadata(&clean) {
+                let mut perms = meta.permissions();
+                perms.set_mode(perms.mode() | 0o755);
+                let _ = std::fs::set_permissions(&clean, perms);
+            }
+        }
+        let target = if is_appimage {
+            clean.parent().unwrap_or(&clean).to_path_buf()
+        } else {
+            clean.clone()
+        };
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(&target);
+        c
+    };
+
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|source| {
+            kite_studio_core::CoreError::Io {
+                path: clean.display().to_string(),
+                source,
+            }
+            .to_structured_error()
+        })?;
+    Ok(true)
 }
 
 #[tauri::command]
@@ -3068,6 +3161,9 @@ pub fn run() {
             refresh_docking_engine_registry,
             prepare_kite_apex_mmff94,
             set_kite_apex_models_dir,
+            check_app_update,
+            download_app_update,
+            open_downloaded_update,
             list_complexes,
             load_complex_frame,
             inspect_receptor_prep,

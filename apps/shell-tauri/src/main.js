@@ -1117,6 +1117,9 @@ async function bootstrap() {
     onOpenProject: (file) => openProject(file),
     onOpenExternalUrl: (url) => bridge.openExternalUrl(url),
     onRequestProjectAudit: () => refreshProjectAudit(),
+    onCheckAppUpdate: () => bridge.checkAppUpdate(),
+    onDownloadAppUpdate: (req) => bridge.downloadAppUpdate(req),
+    onOpenDownloadedUpdate: (path) => bridge.openDownloadedUpdate(path),
     onRunBench: () => runIpcBench(),
     onExportPng: async () => {
       ui.openStudioPngModal?.(getStudioPngExportCapabilities());
@@ -9931,6 +9934,9 @@ async function bootstrap() {
   try {
     await logStage('calling getManifest + listComplexes + getDockingCapabilities');
     manifest = await bridge.getManifest().catch(() => null);
+    if (manifest?.version) {
+      ui.setAppVersion?.(manifest.version);
+    }
     try {
       const storage = globalThis.localStorage;
       const savedKite = storage?.getItem?.('kite_studio.kite_bin_path')?.trim() || '';
@@ -10552,6 +10558,11 @@ async function bootstrap() {
         if (cfgView?.config?.enabled) {
           await syncInAppUiRelay(true).catch(() => {});
         }
+      }
+      if (!HIDE_HUD && !isWeek1SelfTest) {
+        setTimeout(() => {
+          ui.checkAppUpdateNow?.({ silent: true });
+        }, 2500);
       }
     } else if (
       bridge.transportKind === 'ws-daemon' &&

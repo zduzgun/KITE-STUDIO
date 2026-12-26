@@ -206,6 +206,26 @@ export class TauriTransport {
     });
   }
 
+  async checkAppUpdate() {
+    return this._invoke('check_app_update');
+  }
+
+  async downloadAppUpdate(req) {
+    return this._invoke('download_app_update', {
+      req: {
+        version: String(req?.version || ''),
+        asset_name: String(req?.asset_name ?? req?.assetName ?? ''),
+        download_url: String(req?.download_url ?? req?.downloadUrl ?? ''),
+        expected_sha256: req?.expected_sha256 ?? req?.expectedSha256 ?? null,
+        expected_size_bytes: req?.expected_size_bytes ?? req?.expectedSizeBytes ?? null,
+      },
+    });
+  }
+
+  async openDownloadedUpdate(path) {
+    return this._invoke('open_downloaded_update', { path: String(path || '') });
+  }
+
   async getManifest() {
     return this._invoke('get_runtime_manifest');
   }

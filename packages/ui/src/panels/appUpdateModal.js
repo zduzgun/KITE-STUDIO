@@ -1,0 +1,509 @@
+// SPDX-License-Identifier: Apache-2.0
+// Pure-DOM GitHub Releases update chip & SHA-256-verified installer modal.
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatSize(bytes) {
+  const n = Number(bytes || 0);
+  if (!Number.isFinite(n) || n <= 0) return '—';
+  if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KiB`;
+  return `${n} B`;
+}
+
+function formatPublishedDate(iso) {
+  const raw = String(iso || '').trim();
+  if (!raw) return '';
+  const m = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : raw;
+}
+
+function shortSha(hex, len = 16) {
+  const s = String(hex || '').trim();
+  if (!s) return 'Not published in SHA256SUMS.txt';
+  return s.length > len ? `${s.slice(0, len)}...` : s;
+}
+
+export function renderAppUpdateTopbarChipHtml({ desktopOnly = '', currentVersion = '0.3.9' } = {}) {
+  const ver = String(currentVersion || '0.3.9').replace(/^v/i, '');
+  return `<button id="btn-app-update" data-testid="topbar-app-update-btn" class="kite-update-chip"${desktopOnly} type="button" title="Check for KITE Studio updates on GitHub Releases">v${escapeHtml(ver)}</button>`;
+}
+
+export function renderAppUpdateModalHtml({ desktopOnly = '' } = {}) {
+  return `
+      <div id="app-update-modal" class="kite-modal-backdrop"${desktopOnly} style="display:none" role="dialog" aria-modal="true" aria-labelledby="app-update-modal-title">
+        <div class="kite-modal-dialog kite-update-modal-dialog">
+          <div class="kite-modal-header">
+            <div class="kite-modal-title-wrap">
+              <h2 id="app-update-modal-title" class="kite-modal-title">KITE Studio Updates</h2>
+              <span class="kite-badge" id="app-update-status-badge">Not Checked</span>
+            </div>
+            <button id="btn-close-app-update-modal" class="kite-btn sm" type="button" aria-label="Close Updates Dialog">Close</button>
+          </div>
+
+          <div class="kite-modal-body">
+            <section class="kite-card">
+              <div class="kite-card-header">
+                <span class="kite-card-title">Release Status</span>
+                <button id="btn-app-update-recheck" class="kite-btn sm soft" type="button">Check Again</button>
+              </div>
+              <div class="kite-kv-grid">
+                <span class="kite-kv-k">installed version</span>
+                <span class="kite-kv-v mono" id="app-update-current-ver">v0.3.9</span>
+                <span class="kite-kv-k">latest GitHub release</span>
+                <span class="kite-kv-v mono" id="app-update-latest-ver">—</span>
+                <span class="kite-kv-k">target platform</span>
+                <span class="kite-kv-v mono" id="app-update-platform">—</span>
+                <span class="kite-kv-k">published</span>
+                <span class="kite-kv-v mono" id="app-update-published">—</span>
+              </div>
+              <div id="app-update-summary-callout" class="kite-callout" style="margin-top:8px;">
+                Checks official <code>zduzgun/KITE-STUDIO</code> GitHub Releases directly over HTTPS with zero telemetry.
+              </div>
+            </section>
+
+            <section class="kite-card" id="app-update-notes-card" style="display:none;">
+              <div class="kite-card-header">
+                <span class="kite-card-title" id="app-update-release-title">Release Notes</span>
+              </div>
+              <pre id="app-update-release-notes" class="kite-update-notes"></pre>
+            </section>
+
+            <section class="kite-card" id="app-update-download-card">
+              <div class="kite-card-header">
+                <span class="kite-card-title">Verified Installer Download</span>
+                <span class="kite-badge" id="app-update-sha-badge">SHA-256 Ready</span>
+              </div>
+              <div class="kite-field" style="margin-bottom:8px;">
+                <label for="app-update-asset-select">Installer package for this OS</label>
+                <select id="app-update-asset-select" class="kite-select-sm" disabled>
+                  <option value="">Check for updates to load release packages...</option>
+                </select>
+              </div>
+              <div class="kite-kv-grid" style="margin-bottom:8px;">
+                <span class="kite-kv-k">package size</span>
+                <span class="kite-kv-v mono" id="app-update-asset-size">—</span>
+                <span class="kite-kv-k">expected SHA-256</span>
+                <span class="kite-kv-v mono" id="app-update-asset-sha">—</span>
+              </div>
+              <div class="kite-action-row">
+                <button id="btn-app-update-download" class="kite-btn primary sm" type="button" disabled>Download &amp; Verify</button>
+                <button id="btn-app-update-open" class="kite-btn sm ok" type="button" style="display:none;">Open Installer</button>
+                <button id="btn-app-update-reveal" class="kite-btn sm" type="button" style="display:none;">Reveal Folder</button>
+                <button id="btn-app-update-github" class="kite-btn sm" type="button">View on GitHub</button>
+              </div>
+              <div id="app-update-download-status" class="kite-callout" style="margin-top:8px;display:none;"></div>
+            </section>
+          </div>
+        </div>
+      </div>`;
+}
+
+export function bindAppUpdateModal({
+  mount,
+  transportKind,
+  onCheckAppUpdate,
+  onDownloadAppUpdate,
+  onOpenDownloadedUpdate,
+  onOpenOutputFolder,
+  onOpenExternalUrl,
+}) {
+  const chipBtn = mount.querySelector('#btn-app-update');
+  const modal = mount.querySelector('#app-update-modal');
+  const closeBtn = mount.querySelector('#btn-close-app-update-modal');
+  const recheckBtn = mount.querySelector('#btn-app-update-recheck');
+  const statusBadge = mount.querySelector('#app-update-status-badge');
+  const currentVerEl = mount.querySelector('#app-update-current-ver');
+  const latestVerEl = mount.querySelector('#app-update-latest-ver');
+  const platformEl = mount.querySelector('#app-update-platform');
+  const publishedEl = mount.querySelector('#app-update-published');
+  const summaryCallout = mount.querySelector('#app-update-summary-callout');
+  const notesCard = mount.querySelector('#app-update-notes-card');
+  const releaseTitleEl = mount.querySelector('#app-update-release-title');
+  const releaseNotesEl = mount.querySelector('#app-update-release-notes');
+  const shaBadge = mount.querySelector('#app-update-sha-badge');
+  const assetSelect = mount.querySelector('#app-update-asset-select');
+  const assetSizeEl = mount.querySelector('#app-update-asset-size');
+  const assetShaEl = mount.querySelector('#app-update-asset-sha');
+  const downloadBtn = mount.querySelector('#btn-app-update-download');
+  const openBtn = mount.querySelector('#btn-app-update-open');
+  const revealBtn = mount.querySelector('#btn-app-update-reveal');
+  const githubBtn = mount.querySelector('#btn-app-update-github');
+  const downloadStatusEl = mount.querySelector('#app-update-download-status');
+
+  const DEFAULT_RELEASES_URL = 'https://github.com/zduzgun/KITE-STUDIO/releases';
+  const isDesktop = transportKind === 'tauri-ipc';
+
+  let currentVersion = '0.3.9';
+  let latestReport = null;
+  let lastDownload = null;
+  let checking = false;
+  let downloading = false;
+  let modalOpen = false;
+  let selectedAssetName = '';
+  let lastError = null;
+
+  function getSelectedAsset() {
+    const assets = Array.isArray(latestReport?.platform_assets) ? latestReport.platform_assets : [];
+    if (!assets.length) return null;
+    return assets.find((a) => a.name === selectedAssetName) || assets[0] || null;
+  }
+
+  function renderChip() {
+    if (!chipBtn) return;
+    const cleanCur = String(currentVersion || '0.3.9').replace(/^v/i, '');
+    if (latestReport?.update_available && latestReport.latest_version) {
+      chipBtn.textContent = `↑ v${latestReport.latest_version}`;
+      chipBtn.classList.add('has-update');
+      chipBtn.title = `Update available: KITE Studio v${latestReport.latest_version} (installed v${cleanCur}) — click to view release notes & download verified installer`;
+    } else {
+      chipBtn.textContent = `v${cleanCur}`;
+      chipBtn.classList.remove('has-update');
+      chipBtn.title = latestReport
+        ? `KITE Studio v${cleanCur} is up to date — click to check again`
+        : `KITE Studio v${cleanCur} — click to check for updates on GitHub Releases`;
+    }
+  }
+
+  function renderAssetMeta() {
+    const asset = getSelectedAsset();
+    if (!asset) {
+      if (assetSizeEl) assetSizeEl.textContent = '—';
+      if (assetShaEl) {
+        assetShaEl.textContent = '—';
+        assetShaEl.title = '';
+      }
+      if (shaBadge) {
+        shaBadge.textContent = latestReport ? 'No OS Asset' : 'SHA-256 Ready';
+        shaBadge.className = 'kite-badge';
+      }
+      if (downloadBtn) {
+        downloadBtn.disabled = true;
+        downloadBtn.textContent = 'Download & Verify';
+      }
+      return;
+    }
+
+    if (assetSizeEl) assetSizeEl.textContent = formatSize(asset.size_bytes);
+    if (assetShaEl) {
+      assetShaEl.textContent = shortSha(asset.sha256, 20);
+      assetShaEl.title = asset.sha256 ? String(asset.sha256) : '';
+    }
+    if (shaBadge) {
+      if (asset.sha256) {
+        shaBadge.textContent = 'SHA-256 Verified Source';
+        shaBadge.className = 'kite-badge ok';
+      } else {
+        shaBadge.textContent = 'No SHA256SUMS Entry';
+        shaBadge.className = 'kite-badge warn';
+      }
+    }
+    if (downloadBtn) {
+      downloadBtn.disabled = !isDesktop || downloading || checking;
+      downloadBtn.textContent = downloading
+        ? 'Downloading & Verifying...'
+        : lastDownload?.asset_name === asset.name
+          ? 'Re-download & Verify'
+          : 'Download & Verify';
+    }
+  }
+
+  function renderModal() {
+    renderChip();
+    const cleanCur = String(currentVersion || '0.3.9').replace(/^v/i, '');
+    if (currentVerEl) currentVerEl.textContent = `v${cleanCur}`;
+    if (recheckBtn) recheckBtn.disabled = checking || downloading || !isDesktop;
+
+    if (checking) {
+      if (statusBadge) {
+        statusBadge.textContent = 'Checking...';
+        statusBadge.className = 'kite-badge accent';
+      }
+      if (summaryCallout) {
+        summaryCallout.className = 'kite-callout';
+        summaryCallout.textContent = 'Contacting GitHub Releases (zduzgun/KITE-STUDIO)...';
+      }
+    } else if (lastError && !latestReport) {
+      if (statusBadge) {
+        statusBadge.textContent = 'Check Failed';
+        statusBadge.className = 'kite-badge warn';
+      }
+      if (summaryCallout) {
+        summaryCallout.className = 'kite-callout warn';
+        summaryCallout.textContent = `Unable to reach GitHub Releases: ${lastError}. You can still open the release page manually.`;
+      }
+    } else if (latestReport) {
+      if (latestVerEl) {
+        latestVerEl.textContent = latestReport.latest_tag || `v${latestReport.latest_version}`;
+      }
+      if (platformEl) platformEl.textContent = latestReport.platform_key || '—';
+      if (publishedEl) {
+        publishedEl.textContent = formatPublishedDate(latestReport.published_at) || '—';
+      }
+      if (latestReport.update_available) {
+        if (statusBadge) {
+          statusBadge.textContent = `Update Available (v${latestReport.latest_version})`;
+          statusBadge.className = 'kite-badge accent';
+        }
+        if (summaryCallout) {
+          summaryCallout.className = 'kite-callout accent';
+          summaryCallout.textContent = `KITE Studio v${latestReport.latest_version} is available! Download the verified installer below, then open it to upgrade cleanly.`;
+        }
+      } else {
+        if (statusBadge) {
+          statusBadge.textContent = 'Up to Date';
+          statusBadge.className = 'kite-badge ok';
+        }
+        if (summaryCallout) {
+          summaryCallout.className = 'kite-callout ok';
+          summaryCallout.textContent = `You are running the latest KITE Studio release (v${cleanCur}).`;
+        }
+      }
+
+      const notes = String(latestReport.release_notes || '').trim();
+      if (notesCard && releaseNotesEl) {
+        if (notes) {
+          notesCard.style.display = '';
+          if (releaseTitleEl) {
+            releaseTitleEl.textContent = latestReport.release_name || `Release ${latestReport.latest_tag}`;
+          }
+          releaseNotesEl.textContent = notes;
+        } else {
+          notesCard.style.display = 'none';
+          releaseNotesEl.textContent = '';
+        }
+      }
+
+      const assets = Array.isArray(latestReport.platform_assets) ? latestReport.platform_assets : [];
+      if (assetSelect) {
+        if (assets.length > 0) {
+          if (!assets.some((a) => a.name === selectedAssetName)) {
+            selectedAssetName = latestReport.recommended_asset?.name || assets[0].name;
+          }
+          assetSelect.disabled = downloading;
+          assetSelect.innerHTML = assets
+            .map((a) => {
+              const recTag = a.recommended ? ' (Recommended)' : '';
+              const sel = a.name === selectedAssetName ? ' selected' : '';
+              return `<option value="${escapeHtml(a.name)}"${sel}>${escapeHtml(a.label)}${recTag} — ${escapeHtml(a.name)}</option>`;
+            })
+            .join('');
+        } else {
+          selectedAssetName = '';
+          assetSelect.disabled = true;
+          assetSelect.innerHTML = '<option value="">No prebuilt installer for this OS in this release — use View on GitHub</option>';
+        }
+      }
+    } else {
+      if (latestVerEl) latestVerEl.textContent = '—';
+      if (platformEl) platformEl.textContent = '—';
+      if (publishedEl) publishedEl.textContent = '—';
+      if (notesCard) notesCard.style.display = 'none';
+    }
+
+    renderAssetMeta();
+
+    const hasDownload = Boolean(lastDownload?.saved_path);
+    if (openBtn) {
+      openBtn.style.display = hasDownload ? '' : 'none';
+      openBtn.disabled = downloading;
+    }
+    if (revealBtn) {
+      revealBtn.style.display = hasDownload ? '' : 'none';
+      revealBtn.disabled = downloading;
+    }
+    if (downloadStatusEl) {
+      if (downloading) {
+        downloadStatusEl.style.display = '';
+        downloadStatusEl.className = 'kite-callout';
+        downloadStatusEl.textContent = 'Downloading installer over HTTPS and verifying SHA-256 digest...';
+      } else if (lastError && latestReport) {
+        downloadStatusEl.style.display = '';
+        downloadStatusEl.className = 'kite-callout warn';
+        downloadStatusEl.textContent = lastError;
+      } else if (hasDownload) {
+        downloadStatusEl.style.display = '';
+        downloadStatusEl.className = lastDownload.sha256_verified ? 'kite-callout ok' : 'kite-callout';
+        const shaNote = lastDownload.sha256_verified
+          ? `SHA-256 verified (${shortSha(lastDownload.sha256_actual, 16)})`
+          : `SHA-256 computed (${shortSha(lastDownload.sha256_actual, 16)})`;
+        downloadStatusEl.textContent = `Saved ${lastDownload.asset_name} (${formatSize(lastDownload.bytes_written)}) · ${shaNote} · ${lastDownload.saved_path}`;
+      } else {
+        downloadStatusEl.style.display = 'none';
+      }
+    }
+  }
+
+  async function checkNow({ silent = false } = {}) {
+    if (!isDesktop || typeof onCheckAppUpdate !== 'function') return null;
+    if (checking) return latestReport;
+    checking = true;
+    lastError = null;
+    if (!silent) renderModal();
+    try {
+      const report = await onCheckAppUpdate();
+      if (report && typeof report === 'object') {
+        latestReport = report;
+        if (report.current_version) {
+          currentVersion = String(report.current_version).replace(/^v/i, '');
+        }
+        selectedAssetName =
+          report.recommended_asset?.name ||
+          (Array.isArray(report.platform_assets) && report.platform_assets[0]?.name) ||
+          '';
+      }
+      return latestReport;
+    } catch (err) {
+      if (!silent) {
+        lastError = err?.message || String(err);
+      }
+      return null;
+    } finally {
+      checking = false;
+      renderModal();
+    }
+  }
+
+  async function downloadSelected() {
+    const asset = getSelectedAsset();
+    if (!asset || !latestReport || typeof onDownloadAppUpdate !== 'function' || downloading) {
+      return null;
+    }
+    downloading = true;
+    lastError = null;
+    renderModal();
+    try {
+      const res = await onDownloadAppUpdate({
+        version: latestReport.latest_version,
+        asset_name: asset.name,
+        download_url: asset.download_url,
+        expected_sha256: asset.sha256 || null,
+        expected_size_bytes: asset.size_bytes || null,
+      });
+      lastDownload = res || null;
+      return lastDownload;
+    } catch (err) {
+      lastError = err?.message || String(err);
+      return null;
+    } finally {
+      downloading = false;
+      renderModal();
+    }
+  }
+
+  function openModal({ autoCheck = true } = {}) {
+    if (!modal) return;
+    modalOpen = true;
+    modal.style.display = 'flex';
+    renderModal();
+    if (autoCheck && !latestReport && !checking && isDesktop) {
+      checkNow({ silent: false });
+    }
+  }
+
+  function closeModal() {
+    if (!modal) return;
+    modalOpen = false;
+    modal.style.display = 'none';
+  }
+
+  chipBtn?.addEventListener('click', () => openModal({ autoCheck: true }));
+  closeBtn?.addEventListener('click', () => closeModal());
+  modal?.addEventListener('click', (ev) => {
+    if (ev.target === modal) closeModal();
+  });
+  recheckBtn?.addEventListener('click', () => {
+    lastDownload = null;
+    checkNow({ silent: false });
+  });
+  assetSelect?.addEventListener('change', () => {
+    selectedAssetName = String(assetSelect.value || '');
+    renderAssetMeta();
+  });
+  downloadBtn?.addEventListener('click', () => {
+    downloadSelected();
+  });
+  openBtn?.addEventListener('click', async () => {
+    if (!lastDownload?.saved_path || typeof onOpenDownloadedUpdate !== 'function') return;
+    try {
+      await onOpenDownloadedUpdate(lastDownload.saved_path);
+    } catch (err) {
+      lastError = err?.message || String(err);
+      renderModal();
+    }
+  });
+  revealBtn?.addEventListener('click', async () => {
+    if (!lastDownload?.folder_path || typeof onOpenOutputFolder !== 'function') return;
+    try {
+      await onOpenOutputFolder(lastDownload.folder_path);
+    } catch (err) {
+      lastError = err?.message || String(err);
+      renderModal();
+    }
+  });
+  githubBtn?.addEventListener('click', () => {
+    const href = latestReport?.release_url || DEFAULT_RELEASES_URL;
+    onOpenExternalUrl?.(href);
+  });
+
+  const onKeyDown = (ev) => {
+    if (ev.key === 'Escape' && modalOpen) {
+      closeModal();
+    }
+  };
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('keydown', onKeyDown);
+  }
+
+  renderModal();
+
+  return {
+    setCurrentVersion(ver) {
+      const cleaned = String(ver || '').trim().replace(/^v/i, '');
+      if (!cleaned) return;
+      currentVersion = cleaned;
+      renderModal();
+    },
+    setUpdateReport(report) {
+      latestReport = report || null;
+      lastError = null;
+      if (report?.current_version) {
+        currentVersion = String(report.current_version).replace(/^v/i, '');
+      }
+      if (report) {
+        selectedAssetName =
+          report.recommended_asset?.name ||
+          (Array.isArray(report.platform_assets) && report.platform_assets[0]?.name) ||
+          '';
+      }
+      renderModal();
+    },
+    openModal,
+    closeModal,
+    checkNow,
+    getState() {
+      return {
+        currentVersion,
+        modalOpen,
+        checking,
+        downloading,
+        updateAvailable: Boolean(latestReport?.update_available),
+        latestReport,
+        lastDownload,
+        lastError,
+      };
+    },
+    dispose() {
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('keydown', onKeyDown);
+      }
+    },
+  };
+}

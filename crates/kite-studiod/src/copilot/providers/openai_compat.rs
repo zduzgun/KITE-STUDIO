@@ -83,7 +83,7 @@ pub async fn run_turn(
         if runtime.is_cancelled() {
             return Err(StructuredError {
                 code: KiteErrorCode::BatchCancelled,
-                message: "Co-Pilot turn cancelled.".to_string(),
+                message: "AI Assistant turn cancelled.".to_string(),
                 field: None,
                 detail: None,
             });

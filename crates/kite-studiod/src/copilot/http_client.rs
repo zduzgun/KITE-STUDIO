@@ -384,7 +384,7 @@ async fn request_json(
     if cancelled.load(Ordering::Relaxed) {
         return Err(StructuredError {
             code: KiteErrorCode::BatchCancelled,
-            message: "Co-Pilot request cancelled before sending.".to_string(),
+            message: "AI Assistant request cancelled before sending.".to_string(),
             field: None,
             detail: None,
         });
@@ -495,7 +495,7 @@ async fn request_loopback_http(
         _ = cancel_notify.notified() => {
             Err(StructuredError {
                 code: KiteErrorCode::BatchCancelled,
-                message: "Co-Pilot HTTP request cancelled.".to_string(),
+                message: "AI Assistant HTTP request cancelled.".to_string(),
                 field: None,
                 detail: None,
             })
@@ -504,7 +504,7 @@ async fn request_loopback_http(
             if cancelled.load(Ordering::Relaxed) {
                 return Err(StructuredError {
                     code: KiteErrorCode::BatchCancelled,
-                    message: "Co-Pilot HTTP request cancelled.".to_string(),
+                    message: "AI Assistant HTTP request cancelled.".to_string(),
                     field: None,
                     detail: None,
                 });
@@ -673,7 +673,7 @@ async fn request_https_winhttp(
     if cancel_flag {
         return Err(StructuredError {
             code: KiteErrorCode::BatchCancelled,
-            message: "Co-Pilot HTTPS request cancelled.".to_string(),
+            message: "AI Assistant HTTPS request cancelled.".to_string(),
             field: None,
             detail: None,
         });
@@ -698,7 +698,7 @@ async fn request_https_winhttp(
             handle.abort();
             Err(StructuredError {
                 code: KiteErrorCode::BatchCancelled,
-                message: "Co-Pilot HTTPS request cancelled.".to_string(),
+                message: "AI Assistant HTTPS request cancelled.".to_string(),
                 field: None,
                 detail: None,
             })
@@ -707,7 +707,7 @@ async fn request_https_winhttp(
             if cancelled.load(Ordering::Relaxed) {
                 return Err(StructuredError {
                     code: KiteErrorCode::BatchCancelled,
-                    message: "Co-Pilot HTTPS request cancelled.".to_string(),
+                    message: "AI Assistant HTTPS request cancelled.".to_string(),
                     field: None,
                     detail: None,
                 });
@@ -1219,7 +1219,7 @@ async fn request_https_curl(
             handle.abort();
             Err(StructuredError {
                 code: KiteErrorCode::BatchCancelled,
-                message: "Co-Pilot HTTPS request cancelled.".to_string(),
+                message: "AI Assistant HTTPS request cancelled.".to_string(),
                 field: None,
                 detail: None,
             })
@@ -1228,7 +1228,7 @@ async fn request_https_curl(
             if cancelled.load(Ordering::Relaxed) {
                 return Err(StructuredError {
                     code: KiteErrorCode::BatchCancelled,
-                    message: "Co-Pilot HTTPS request cancelled.".to_string(),
+                    message: "AI Assistant HTTPS request cancelled.".to_string(),
                     field: None,
                     detail: None,
                 });

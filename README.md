@@ -4,13 +4,13 @@
 
 # KITE Studio
 
-**Open-source desktop workbench for single & multi-protein docking campaigns, Boltz-2 GPU affinity, 2D/3D structural analysis, streaming MD playback, AI co-pilot workflows, and GPU path-traced molecular figures**
+**Open-source desktop workbench for single & multi-protein docking campaigns, Boltz-2 GPU affinity, 2D/3D structural analysis, streaming MD playback, AI assistant workflows, and GPU path-traced molecular figures**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-0b63ce.svg)](LICENSE)
 [![Core: Rust + Tauri v2](https://img.shields.io/badge/Core-Rust%20%2B%20Tauri%20v2-16202e.svg)](Cargo.toml)
 [![Zero-GPL Dependency Graph](https://img.shields.io/badge/Dependencies-Zero--GPL%20Graph-16a34a.svg)](scripts/audit_licenses.mjs)
 
-[Highlights](#highlights) · [Quick Start](#quick-start) · [Workspace Tour](#workspace-tour) · [AI Co-Pilot & MCP](#ai-co-pilot--mcp-harness) · [2D Pocket Gallery](#2d-pocket-interaction-gallery) · [Render Gallery](#studio-render-gallery-webgpu--intel-oidn) · [Methods](#scientific-methods--parameters) · [Architecture](#architecture)
+[Highlights](#highlights) · [Quick Start](#quick-start) · [Workspace Tour](#workspace-tour) · [AI Assistant & MCP](#ai-assistant--mcp-harness) · [2D Pocket Gallery](#2d-pocket-interaction-gallery) · [Render Gallery](#studio-render-gallery-webgpu--intel-oidn) · [Methods](#scientific-methods--parameters) · [Architecture](#architecture)
 
 </div>
 
@@ -32,7 +32,7 @@
 | **3D Analysis & 2D Diagrams (`Tab 2`)** | 60+ FPS **Mol\* 5.13.1**, `kite-ifp-v2` chemical contacts (H-bonds, halogen bonds, &pi;-stacking, salt bridges, metals), persistent multi-residue selection (`Shift+Click`, Hide/Isolate/Custom Sticks/Colors/Labels), RDKit-free **5-theme 2D pocket diagrams**, EDT `SES`/`SAS`/`vdW` surfaces + 192-point SASA, BLOSUM62 superposition, **View/Slice/Depth-Fog** & Side View HUD. |
 | **Studio Render (`Tab 3`)** | Camera-synced **Three.js WebGPU Path Tracer + Intel OIDN** plus **Universal Three.js WebGL2 Studio** (backlit SSS, velvet fur rim, thin-film glass + depth prepass, neutral GTAO & selective bloom for GPUs without WebGPU), **Scientific vs. Artistic (`Presets` + `Freestyle`)** modes, 12 curated artistic styles, **12 physical materials &times; 72 real-world finishes**, **Manual 3-Point Light Rig & 2D Light Dome Pad**, 53 Freestyle controls (`U01-U53`) + auxiliary passes, and optional external **Blender Cycles / EEVEE** studio. |
 | **MD & Affinity (`Tabs 4 & 5`)** | Streaming Rust `kite-md` `.xtc`/`.dcd`/`.pdb` trajectory player (PBC unwrap, Kabsch, RMSD/RMSF/Rg/SASA/H-bond/metal SVG plots), **Zero-GPL Dual-Engine MD Movie & Video Export** (`.mp4` H.264 / PNG `.zip` with Mol\* Fast 3D or WebGPU + OIDN, camera motion, HUD & animated mini-RMSD plot) + **Boltz-2 GPU Affinity** dual-head benchmarking (`Spearman ρ`, `Pearson r`, `Kendall τ_B`, `ROC-AUC`, `EF5%/10%`). |
-| **AI Co-Pilot & Provenance** | Built-in resizable **`Ctrl+K` Conversational AI Co-Pilot** (Claude, OpenAI, Gemini, Ollama/local endpoints with policy-gated approvals), **24-tool MCP + `kite-cli ctl` harness**, deterministic `replay --verify --strict`, and open SHA-256 content-addressed **`.kiteproj`** archives. |
+| **AI Assistant & Provenance** | Built-in resizable **`Ctrl+K` Conversational AI Assistant** (Claude, OpenAI, Gemini, Ollama/local endpoints with policy-gated approvals), **24-tool MCP + `kite-cli ctl` harness**, deterministic `replay --verify --strict`, and open SHA-256 content-addressed **`.kiteproj`** archives. |
 
 > [!IMPORTANT]
 > **Built-In AutoDock Vina v1.2.7 & Optional KITE Apex:** Receptor preparation (with metal/cofactor retention alerts), interactive 3D grid setup (`box.json` / `config.txt`), **built-in AutoDock Vina `v1.2.7`** single & multi-protein docking (`vina` & `vinardo` scoring, pure-Rust `.pdbqt` preparation), structural analysis, MD playback, and path-traced rendering run standalone out of the box (run `npm run fetch:vina` once on source checkouts). Executing 3-CNN ensemble rescoring, `dock-native`, `gnina-original`, CUDA search, or Boltz-2 GPU affinity invokes the separate external **`kite` (`KITE Apex`)** / **`kite-apex-plus-aff`** executables when configured. KITE Studio's Zero-GPL policy covers this repository's bundled dependency graph and bundled Apache-2.0 `vina` binary, not optional external executables or OS-supplied runtime libraries.
@@ -327,7 +327,7 @@ For cover-grade structural figures requiring **Oren-Nayar `Diffuse Roughness` + 
 | General scripting API, cryo-EM/X-ray density maps, manual model building | **ChimeraX**, **PyMOL** |
 | Mature trajectory analysis, selection languages, and plugin ecosystems | **VMD**, **MDAnalysis** |
 | GUI workflow with bundled AutoDock Vina | **PyRx** |
-| **Permissively licensed desktop workbench linking multi-protein docking &rarr; contact inspection &rarr; 2D diagram &rarr; WebGPU/Cycles figure &rarr; streaming MD preview &rarr; AI Co-Pilot** | **KITE Studio** |
+| **Permissively licensed desktop workbench linking multi-protein docking &rarr; contact inspection &rarr; 2D diagram &rarr; WebGPU/Cycles figure &rarr; streaming MD preview &rarr; AI Assistant** | **KITE Studio** |
 
 **Not in `v0.3.9`:** In-process Python scripting API, full quantum-mechanical DFT/ab-initio or alchemical FEP+ dynamics, `.trr` / `.psf` / AMBER NetCDF trajectory readers, or hardware ray-tracing (`DXR`/`RTX`) acceleration (WebGPU compute path tracing + Three.js WebGL2 Studio rasterization). (Bundled AutoDock Vina `v1.2.7` plus one-click user-space `QuickVina 2.1`, `QuickVina-W 1.2`, `smina`, and `GNINA v1.3.3` handle standalone docking while preserving a Zero-GPL app bundle; optional GPU 3-CNN and Boltz-2 affinity ensembles use external `kite` / `kite-apex-plus-aff` executables.)
 
@@ -404,11 +404,11 @@ Desktop and local-daemon workflows execute locally without analytics telemetry. 
 
 ---
 
-## AI Co-Pilot & MCP Harness
+## AI Assistant & MCP Harness
 
-KITE Studio combines an **in-app conversational AI Co-Pilot** with a scoped **24-tool MCP & CLI Agent Broker** ([`skills/kite-studio/SKILL.md`](skills/kite-studio/SKILL.md)):
+KITE Studio combines an **in-app conversational AI Assistant** with a scoped **24-tool MCP & CLI Agent Broker** ([`skills/kite-studio/SKILL.md`](skills/kite-studio/SKILL.md)):
 
-- **Built-in Conversational AI Co-Pilot (`Ctrl+K` bottom dock):** Docked in a mouse-resizable split pane that smoothly scales the 3D canvas. Connects directly to your chosen provider—**Anthropic Claude**, **OpenAI**, **Google Gemini**, or local **Ollama / OpenAI-compatible** servers—with automatic model discovery after API key setup, natural folder/file-path docking workflows, live tool cards, and a hardened Rust approval/policy layer (`PendingApproval`, `UiCommandAck`, single-instance IPC lock).
+- **Built-in Conversational AI Assistant (`Ctrl+K` bottom dock):** Docked in a mouse-resizable split pane that smoothly scales the 3D canvas. Connects directly to your chosen provider—**Anthropic Claude**, **OpenAI**, **Google Gemini**, or local **Ollama / OpenAI-compatible** servers—with automatic model discovery after API key setup, natural folder/file-path docking workflows, live tool cards, and a hardened Rust approval/policy layer (`PendingApproval`, `UiCommandAck`, single-instance IPC lock).
 - **MCP stdio server (`kite-cli mcp`):** Newline-delimited JSON-RPC 2.0 for external harnesses (Antigravity, Claude Code, Codex CLI, Cursor, Gemini CLI) connecting to an opt-in live window (`AI Bridge: OFF` default in the top toolbar) or auto-spawning a single-flight `127.0.0.1` `kite-cli daemon-headless` (30-minute idle exit). Replies stay compact (`<= 4,096` bytes); heavy `.sdf`/`.pdbqt`/`.csv`/`.xlsx`/`.svg`/PNG artifacts and content-addressed SHA-256 `.kiteproj` bundles write exclusively inside a managed `artifact_dir`.
 - **Terminal CLI (`kite-cli ctl`):** Scriptable subcommands for all 24 tools (`load`, `add-ligands`, `prep`, `box`, `dock`, `rescore`, `batch-rescore`, `affinity`, `job`, `poses`, `compare-poses`, `interactions`, `analyze`, `superpose`, `surface`, `md`, `view` [with `--select-residues`, `--hide-residues`, `--show-sticks`, `--color-residues`, `--slab`, `--fog`, `--slice-mode`], `render`, `export`, `project save|inspect|load`, plus `daemon status|start|stop`).
 - **Deterministic Provenance (`kite-cli replay <recipe.kite.jsonl> --verify [--strict]`):** Exports unified human + agent steps (`recipe.kite.jsonl`) and independently verifies structural reproducibility and output SHA-256 digests (`--strict` fails if external binary steps are skipped).

@@ -75,7 +75,7 @@ impl CredentialStore {
     fn save_cred_file(&self, file: &CredentialFile) -> Result<(), StructuredError> {
         let bytes = serde_json::to_vec_pretty(file).map_err(|e| StructuredError {
             code: KiteErrorCode::IoError,
-            message: format!("Failed serializing Co-Pilot credential metadata: {e}"),
+            message: format!("Failed serializing AI Assistant credential metadata: {e}"),
             field: None,
             detail: None,
         })?;
@@ -117,7 +117,7 @@ impl CredentialStore {
 
         let cfg_bytes = serde_json::to_vec_pretty(&next).map_err(|e| StructuredError {
             code: KiteErrorCode::IoError,
-            message: format!("Failed serializing Co-Pilot configuration: {e}"),
+            message: format!("Failed serializing AI Assistant configuration: {e}"),
             field: None,
             detail: None,
         })?;
@@ -186,7 +186,7 @@ impl CredentialStore {
         if cfg_dirty {
             let cfg_bytes = serde_json::to_vec_pretty(&cfg).map_err(|e| StructuredError {
                 code: KiteErrorCode::IoError,
-                message: format!("Failed updating Co-Pilot config: {e}"),
+                message: format!("Failed updating AI Assistant config: {e}"),
                 field: None,
                 detail: None,
             })?;
@@ -552,7 +552,7 @@ fn write_owner_only_atomic(path: &Path, bytes: &[u8]) -> Result<(), StructuredEr
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| StructuredError {
             code: KiteErrorCode::IoError,
-            message: format!("Failed preparing Co-Pilot directory: {e}"),
+            message: format!("Failed preparing AI Assistant directory: {e}"),
             field: None,
             detail: None,
         })?;
@@ -577,13 +577,13 @@ fn write_owner_only_atomic(path: &Path, bytes: &[u8]) -> Result<(), StructuredEr
         }
         let mut f = opts.open(&tmp).map_err(|e| StructuredError {
             code: KiteErrorCode::IoError,
-            message: format!("Failed creating Co-Pilot state temp file: {e}"),
+            message: format!("Failed creating AI Assistant state temp file: {e}"),
             field: None,
             detail: None,
         })?;
         f.write_all(bytes).map_err(|e| StructuredError {
             code: KiteErrorCode::IoError,
-            message: format!("Failed writing Co-Pilot state temp file: {e}"),
+            message: format!("Failed writing AI Assistant state temp file: {e}"),
             field: None,
             detail: None,
         })?;
@@ -600,7 +600,7 @@ fn write_owner_only_atomic(path: &Path, bytes: &[u8]) -> Result<(), StructuredEr
             let _ = fs::remove_file(&tmp);
             StructuredError {
                 code: KiteErrorCode::IoError,
-                message: format!("Failed committing Co-Pilot state file: {e}"),
+                message: format!("Failed committing AI Assistant state file: {e}"),
                 field: None,
                 detail: None,
             }

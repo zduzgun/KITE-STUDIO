@@ -633,7 +633,7 @@ export class KiteBridge {
     return Promise.reject(
       new KiteStudioError({
         code: KiteErrorCode.RequiresLiveWindow,
-        message: 'AI Co-Pilot configuration requires the desktop Tauri application.',
+        message: 'AI Assistant configuration requires the desktop Tauri application.',
       })
     );
   }
@@ -645,7 +645,7 @@ export class KiteBridge {
     return Promise.reject(
       new KiteStudioError({
         code: KiteErrorCode.RequiresLiveWindow,
-        message: 'AI Co-Pilot credential storage requires the desktop Tauri application.',
+        message: 'AI Assistant credential storage requires the desktop Tauri application.',
       })
     );
   }
@@ -664,7 +664,7 @@ export class KiteBridge {
     return Promise.reject(
       new KiteStudioError({
         code: KiteErrorCode.RequiresLiveWindow,
-        message: 'AI Co-Pilot provider check requires the desktop Tauri application.',
+        message: 'AI Assistant provider check requires the desktop Tauri application.',
       })
     );
   }
@@ -676,7 +676,7 @@ export class KiteBridge {
     return Promise.reject(
       new KiteStudioError({
         code: KiteErrorCode.RequiresLiveWindow,
-        message: 'AI Co-Pilot model discovery requires the desktop Tauri application.',
+        message: 'AI Assistant model discovery requires the desktop Tauri application.',
       })
     );
   }
@@ -696,7 +696,7 @@ export class KiteBridge {
     return Promise.reject(
       new KiteStudioError({
         code: KiteErrorCode.RequiresLiveWindow,
-        message: 'AI Co-Pilot requires the desktop Tauri application.',
+        message: 'AI Assistant requires the desktop Tauri application.',
       })
     );
   }
@@ -788,6 +788,42 @@ export class KiteBridge {
       new KiteStudioError({
         code: KiteErrorCode.RequiresLiveWindow,
         message: 'Linking KITE Apex models requires the desktop application or local companion.',
+      })
+    );
+  }
+
+  checkAppUpdate() {
+    if (typeof this.transport.checkAppUpdate === 'function') {
+      return this.transport.checkAppUpdate();
+    }
+    return Promise.reject(
+      new KiteStudioError({
+        code: KiteErrorCode.RequiresLiveWindow,
+        message: 'Checking for KITE Studio desktop updates requires the desktop application.',
+      })
+    );
+  }
+
+  downloadAppUpdate(req) {
+    if (typeof this.transport.downloadAppUpdate === 'function') {
+      return this.transport.downloadAppUpdate(req);
+    }
+    return Promise.reject(
+      new KiteStudioError({
+        code: KiteErrorCode.RequiresLiveWindow,
+        message: 'Downloading verified KITE Studio installers requires the desktop application.',
+      })
+    );
+  }
+
+  openDownloadedUpdate(path) {
+    if (typeof this.transport.openDownloadedUpdate === 'function') {
+      return this.transport.openDownloadedUpdate(path);
+    }
+    return Promise.reject(
+      new KiteStudioError({
+        code: KiteErrorCode.RequiresLiveWindow,
+        message: 'Launching a downloaded KITE Studio installer requires the desktop application.',
       })
     );
   }

@@ -70,7 +70,7 @@ pub async fn execute_copilot_tool(
     if runtime.is_cancelled() {
         return Err(StructuredError {
             code: KiteErrorCode::BatchCancelled,
-            message: "Co-Pilot turn cancelled before running tool.".to_string(),
+            message: "AI Assistant turn cancelled before running tool.".to_string(),
             field: None,
             detail: None,
         });
@@ -138,7 +138,7 @@ pub async fn execute_copilot_tool(
                     finish_step(runtime, call_id, &tool_clean, false, elapsed, "Cancelled by user.");
                     return Err(StructuredError {
                         code: KiteErrorCode::BatchCancelled,
-                        message: "Co-Pilot turn cancelled while awaiting confirmation.".to_string(),
+                        message: "AI Assistant turn cancelled while awaiting confirmation.".to_string(),
                         field: None,
                         detail: None,
                     });
@@ -155,7 +155,7 @@ pub async fn execute_copilot_tool(
                     finish_step(runtime, call_id, &tool_clean, false, elapsed, "Cancelled by user.");
                     return Err(StructuredError {
                         code: KiteErrorCode::BatchCancelled,
-                        message: "Co-Pilot turn cancelled.".to_string(),
+                        message: "AI Assistant turn cancelled.".to_string(),
                         field: None,
                         detail: None,
                     });

@@ -30,6 +30,7 @@ const TEST_FILES = [
   'packages/ui/test/studio-artistic-modes.test.mjs',
   'packages/ui/test/studio-freestyle.test.mjs',
   'packages/ui/test/copilot.test.mjs',
+  'packages/ui/test/app-updater.test.mjs',
   'packages/ui/test/mdCharts.test.mjs',
   'packages/viewer-molstar/test/viewer.test.mjs',
   'packages/viewer-molstar/test/xtc-parity.test.mjs',

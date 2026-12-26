@@ -3,6 +3,7 @@
 
 pub mod analysis;
 pub mod apex;
+pub mod app_updater;
 pub mod blender;
 pub mod bundle;
 pub mod campaign;

@@ -333,7 +333,7 @@ impl CopilotBroker {
             if slot.is_some() {
                 return Err(StructuredError {
                     code: KiteErrorCode::PolicyDenied,
-                    message: "Another AI Co-Pilot turn is already running. Stop or wait for it to finish."
+                    message: "Another AI Assistant turn is already running. Stop or wait for it to finish."
                         .to_string(),
                     field: Some("active_turn".to_string()),
                     detail: None,
@@ -476,7 +476,7 @@ impl CopilotBroker {
                     emit(CopilotStreamEvent::TurnCancelled { turn_id });
                     return Err(StructuredError {
                         code: KiteErrorCode::BatchCancelled,
-                        message: "AI Co-Pilot turn cancelled.".to_string(),
+                        message: "AI Assistant turn cancelled.".to_string(),
                         field: None,
                         detail: None,
                     });
@@ -671,8 +671,10 @@ pub fn extract_and_grant_user_paths(
                 "/Users/",
                 "/home/",
                 "/tmp/",
+                "/private/tmp/",
                 "/mnt/",
                 "/var/folders/",
+                "/private/var/folders/",
                 "/opt/",
                 "/data/",
             ]

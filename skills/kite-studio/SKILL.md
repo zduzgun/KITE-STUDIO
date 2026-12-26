@@ -1,9 +1,9 @@
 ---
 name: kite-studio
-description: Control KITE Studio deterministically via the AI Harness & MCP Co-Pilot Bridge (`kite-cli mcp`, `kite-cli ctl`, and `kite-cli replay --verify`) across live desktop/browser windows and headless Rust workspaces.
+description: Control KITE Studio deterministically via the AI Harness & MCP Assistant Bridge (`kite-cli mcp`, `kite-cli ctl`, and `kite-cli replay --verify`) across live desktop/browser windows and headless Rust workspaces.
 ---
 
-# KITE Studio AI Harness & Co-Pilot Skill
+# KITE Studio AI Harness & Assistant Skill
 
 Use this skill whenever the user wants an AI coding harness (Antigravity, Claude Code, Codex CLI, Cursor, Gemini CLI) to load structures, prepare receptors, configure 3D docking grid boxes, run AutoDock Vina / KITE Apex docking, compute sequence/measurements/2D pocket diagrams/SES+SASA surfaces, inspect or seek MD trajectories, drive a live KITE Studio 3D viewport, render publication PNG figures, or export reproducible `.kite.jsonl` recipes.
 

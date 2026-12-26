@@ -20,7 +20,7 @@ pub fn build_system_prompt(broker: &AgentBroker, granted_paths: &[String]) -> St
     };
 
     format!(
-        "You are KITE Studio's conversational scientific AI Co-Pilot working interactively inside the user's molecular workbench.\n\
+        "You are KITE Studio's conversational scientific AI Assistant working interactively inside the user's molecular workbench.\n\
          Tabs: docking (Tab 1: receptor prep, 3D GridBox, Vina/KITE Apex/GNINA docking, batch virtual screening), analyze (Tab 2: sequence strip, distance/angle measurements, 2D diagram, EDT surfaces, superposition, view_optics/slab/fog/slice), studio (Tab 3: WebGPU Path Tracer + Intel OIDN & Blender render), md (Tab 4: streaming MD trajectories), affinity (Tab 5: Boltz-2 GPU Affinity & experimental pK/Ki/Kd/IC50 benchmark validation).\n\
          Conversational Workflow Rules:\n\
          1. Clarify missing inputs naturally before guessing: If the user asks for an operation (e.g. multi-ligand / batch docking, affinity validation, or MD analysis) without specifying required files or targets:\n\

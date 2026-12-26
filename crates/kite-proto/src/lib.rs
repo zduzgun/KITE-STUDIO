@@ -3,6 +3,7 @@
 pub mod affinity;
 pub mod agent;
 pub mod analysis;
+pub mod app_update;
 pub mod batch;
 pub mod blender;
 pub mod campaign;
@@ -18,6 +19,7 @@ pub mod project;
 pub use affinity::*;
 pub use agent::*;
 pub use analysis::*;
+pub use app_update::*;
 pub use batch::*;
 pub use blender::*;
 pub use campaign::*;

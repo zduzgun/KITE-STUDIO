@@ -5056,7 +5056,7 @@ body.kite-resizing-inspector * {
   background: var(--kite-border);
 }
 
-/* Integrated AI Co-Pilot (Ctrl+K bottom chat bar, transcript drawer, setup modal & approval cards) */
+/* Integrated AI Assistant (Ctrl+K bottom chat bar, transcript drawer, setup modal & approval cards) */
 .kite-copilot-top-btn.active {
   background: #dbeafe;
   border-color: #60a5fa;
@@ -8603,3 +8603,62 @@ body.kite-resizing-inspector * {
   flex-wrap: wrap;
   gap: 4px;
 }
+
+/* GitHub Releases desktop update chip & modal */
+.kite-update-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--kite-border);
+  background: var(--kite-surface);
+  color: var(--kite-muted);
+  font-family: var(--kite-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.kite-update-chip:hover {
+  border-color: var(--kite-accent);
+  color: var(--kite-accent);
+  background: #eef5ff;
+}
+
+.kite-update-chip.has-update {
+  border-color: #0b63ce;
+  background: #0b63ce;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(11, 99, 206, 0.28);
+}
+
+.kite-update-chip.has-update:hover {
+  background: #084da3;
+  border-color: #084da3;
+  color: #ffffff;
+}
+
+.kite-update-modal-dialog {
+  width: min(640px, 94vw);
+}
+
+.kite-update-notes {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: 6px;
+  border: 1px solid var(--kite-border);
+  background: #f8fafc;
+  color: var(--kite-ink);
+  font-family: var(--kite-font-sans);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
