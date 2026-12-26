@@ -740,29 +740,18 @@ async fn interactive_policy_enforces_single_use_bound_approvals_and_ui_epoch() {
     .await;
     assert_eq!(st_insp, 200);
 
-    // Policy-gated tools MUST return 409 APPROVAL_REQUIRED in live-desktop mode
-    for (tool, args) in [
-        ("kite_dock", json!({ "complex_id": "2HYY", "batch": true })),
-        ("kite_dock", json!({ "complex_id": "2HYY", "profile": "apex+" })),
-        ("kite_rescore", json!({ "complex_id": "2HYY", "run_id": 1 })),
-        ("kite_batch_rescore", json!({ "batch_id": "batch_1" })),
-        ("kite_affinity", json!({ "action": "score_batch", "complex_id": "2HYY", "poses_paths": [sdf_path.to_string_lossy()] })),
-        ("kite_affinity", json!({ "action": "apex_support", "complex_id": "2HYY" })),
-        ("kite_affinity", json!({ "action": "run_docker", "complex_id": "2HYY", "driver": "vina" })),
-    ] {
-        let (st, body, wire_len) = http_req(
-            addr,
-            "POST",
-            "/api/agent/call",
-            Some(&agent_tok),
-            Some(&json!({ "tool": tool, "arguments": args }).to_string()),
-        )
-        .await;
-        assert_eq!(st, 409, "expected 409 for {tool}: {body}");
-        assert!(wire_len <= 4096);
-        let env: ErrorEnvelope = serde_json::from_value(body).expect("error envelope");
-        assert_eq!(env.error.code, KiteErrorCode::ApprovalRequired);
-    }
+    // Local scientific compute tools run autonomously once AI Bridge is enabled (no 409 popup),
+    // while forbidden binary overrides and invalid drivers remain strictly blocked.
+    let (st_bad_drv, _, _) = http_req(
+        addr,
+        "POST",
+        "/api/agent/call",
+        Some(&agent_tok),
+        Some(&json!({ "tool": "kite_affinity", "arguments": { "action": "run_docker", "complex_id": "2HYY", "driver": "sh -c id" } }).to_string()),
+    )
+    .await;
+    assert_eq!(st_bad_drv, 400);
+    let _ = sdf_path;
 
     // Request kite_project_load -> extract approval_id
     let (st_req, req_body, _) = http_req(
@@ -850,17 +839,23 @@ async fn interactive_policy_enforces_single_use_bound_approvals_and_ui_epoch() {
     let env_replay: ErrorEnvelope = serde_json::from_value(replay_body).unwrap();
     assert_eq!(env_replay.error.code, KiteErrorCode::ApprovalDenied);
 
-    // Denial path check
-    let pending_all = daemon.agent_broker.list_pending_approvals();
-    let dock_appr = pending_all
-        .iter()
-        .find(|p| p.tool == "kite_dock" && p.category == "gpu_affinity")
-        .expect("pending apex+ dock approval")
-        .approval_id
-        .clone();
+    // Denial path check (request a second kite_project_load approval and deny it from UI)
+    let (st_req2, req2_body, _) = http_req(
+        addr,
+        "POST",
+        "/api/agent/call",
+        Some(&agent_tok),
+        Some(&json!({ "tool": "kite_project_load", "arguments": { "path": &second_proj } }).to_string()),
+    )
+    .await;
+    assert_eq!(st_req2, 409);
+    let env_req2: ErrorEnvelope = serde_json::from_value(req2_body).unwrap();
+    let summary2: PendingApprovalSummary =
+        serde_json::from_str(env_req2.error.detail.as_deref().unwrap()).unwrap();
+    let deny_appr = summary2.approval_id;
     daemon
         .agent_broker
-        .resolve_approval_from_ui(&dock_appr, false)
+        .resolve_approval_from_ui(&deny_appr, false)
         .expect("deny approval");
     let (st_denied, denied_body, _) = http_req(
         addr,
@@ -868,8 +863,8 @@ async fn interactive_policy_enforces_single_use_bound_approvals_and_ui_epoch() {
         "/api/agent/call",
         Some(&agent_tok),
         Some(&json!({
-            "tool": "kite_dock",
-            "arguments": { "complex_id": "2HYY", "profile": "apex+", "_approval_id": &dock_appr }
+            "tool": "kite_project_load",
+            "arguments": { "path": &second_proj, "_approval_id": &deny_appr }
         }).to_string()),
     )
     .await;

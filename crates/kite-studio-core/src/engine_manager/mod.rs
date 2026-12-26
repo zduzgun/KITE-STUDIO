@@ -845,12 +845,12 @@ impl EngineManager {
     ) -> EngineCatalogEntry {
         let os_key = current_os_key();
         let platform_key = current_platform_key();
-        let is_unsupported_os = entry
-            .unsupported_os
-            .iter()
-            .any(|o| o.eq_ignore_ascii_case(os_key));
-
         let native_artifact = entry.artifacts.get(platform_key);
+        let is_unsupported_os = native_artifact.is_none()
+            && entry
+                .unsupported_os
+                .iter()
+                .any(|o| o.eq_ignore_ascii_case(os_key) || o.eq_ignore_ascii_case(platform_key));
         let wsl2_artifact = if cfg!(windows) && native_artifact.is_none() {
             entry
                 .windows_wsl2_artifact_key
@@ -1042,23 +1042,24 @@ fn select_install_artifact<'a>(
     wsl: &WslStatus,
 ) -> Result<(&'a PlatformArtifactSpec, bool), CoreError> {
     let os_key = current_os_key();
-    if entry
-        .unsupported_os
-        .iter()
-        .any(|o| o.eq_ignore_ascii_case(os_key))
+    let platform_key = current_platform_key();
+    if !entry.artifacts.contains_key(platform_key)
+        && entry
+            .unsupported_os
+            .iter()
+            .any(|o| o.eq_ignore_ascii_case(os_key) || o.eq_ignore_ascii_case(platform_key))
     {
         let note = entry
             .platform_notes
             .get(os_key)
             .cloned()
-            .unwrap_or_else(|| format!("{} is not supported on {os_key}", entry.name));
+            .unwrap_or_else(|| format!("{} is not supported on {platform_key}", entry.name));
         return Err(CoreError::EngineUnsupportedPlatform {
             engine_id: entry.id.as_str().to_string(),
             reason: note,
         });
     }
 
-    let platform_key = current_platform_key();
     if !prefer_wsl2 {
         if let Some(native) = entry.artifacts.get(platform_key) {
             return Ok((native, false));

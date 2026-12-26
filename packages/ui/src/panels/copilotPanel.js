@@ -886,8 +886,14 @@ export function bindCopilotPanel({
       renderBarContents();
       renderFloatingApprovals();
     } catch (err) {
-      liveError = formatErrText(err);
+      const msg = formatErrText(err);
+      // Clear stale/expired/already-resolved cards so Approve/Deny never freezes on a dead prompt.
+      if (/expired|not found|already|denied|unknown/i.test(msg)) {
+        pendingApprovals.delete(approvalId);
+      }
+      liveError = msg;
       renderBarContents();
+      renderFloatingApprovals();
     }
   }
 

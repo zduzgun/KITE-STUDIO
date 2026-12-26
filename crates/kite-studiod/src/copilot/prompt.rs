@@ -39,7 +39,7 @@ pub fn build_system_prompt(broker: &AgentBroker, granted_paths: &[String]) -> St
             - Always inspect or mutate the live session through the provided KITE tools instead of fabricating docking affinities, RMSDs, contact counts, or metrics.\n\
             - For `kite_analyze` (`action: \"measure\"`), pass 2 atoms (`distance`) or 3 atoms (`angle`), e.g. `{{\"source\":\"receptor\",\"chain\":\"A\",\"res_seq\":25,\"atom_name\":\"OD1\"}}` and `{{\"source\":\"ligand\",\"atom_name\":\"O2\"}}`.\n\
             - `kite_surface` and `kite_superpose` compute metrics by default; pass `apply_to_view: true` or call `kite_view` to update the 3D scene.\n\
-            - High-impact jobs (batch docking, Boltz-2 GPU affinity, rendering, project open) trigger a 1-click approval card; if denied/expired, handle gracefully.\n\
+            - Local scientific tools (docking, batch screening, Boltz-2 GPU affinity, rescoring, analysis, rendering) run autonomously without nagging approval popups; only destructive workspace replacement (`kite_project_load`) triggers a 1-click approval card (if denied/expired, handle gracefully).\n\
             - Match the user's language (Turkish or English) and keep replies clear, concise, and scientifically precise.\n\n\
          Current backend snapshot: {status_compact}\n\
          Current live window UI state: {ui_compact}{granted_section}"

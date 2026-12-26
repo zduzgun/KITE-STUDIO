@@ -13,7 +13,7 @@ use crate::agent::generate_csprng_token_hex;
 use crate::agent::policy::ApprovalRequirement;
 use crate::constant_time_eq;
 
-pub const DEFAULT_APPROVAL_TTL_MS: u64 = 120_000;
+pub const DEFAULT_APPROVAL_TTL_MS: u64 = 600_000;
 const MAX_STORED_APPROVALS: usize = 64;
 
 #[derive(Clone)]

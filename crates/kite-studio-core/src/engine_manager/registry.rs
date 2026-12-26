@@ -227,13 +227,23 @@ pub fn merge_remote_manifest(
             {
                 existing.version = rem_eng.version;
             }
+            let added_platforms: Vec<String> = rem_eng.artifacts.keys().cloned().collect();
             for (plat, art) in rem_eng.artifacts {
                 existing.artifacts.insert(plat, art);
             }
             if has_remote_artifacts || existing.artifacts.is_empty() {
+                existing.unsupported_os = rem_eng.unsupported_os;
                 for (os_k, note) in rem_eng.platform_notes {
                     existing.platform_notes.insert(os_k, note);
                 }
+            }
+            if !added_platforms.is_empty() {
+                existing.unsupported_os.retain(|u| {
+                    !added_platforms.iter().any(|p| {
+                        p.eq_ignore_ascii_case(u)
+                            || p.split('-').next().is_some_and(|os_prefix| os_prefix.eq_ignore_ascii_case(u))
+                    })
+                });
             }
         } else {
             merged.engines.push(rem_eng);

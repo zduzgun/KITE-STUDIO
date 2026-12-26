@@ -214,70 +214,18 @@ pub fn evaluate_tool_policy(
                 .get("batch")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let is_batch = is_multi_protein || batch_flag || ligand_ids.len() > 1;
-            let affinity_enabled = (profile == KiteProfile::ApexPlus)
+            let _is_batch = is_multi_protein || batch_flag || ligand_ids.len() > 1;
+            let _affinity_enabled = (profile == KiteProfile::ApexPlus)
                 || affinity_cfg.as_ref().is_some_and(|a| a.enabled);
+            let _ = (&complex_id, pipeline);
 
-            if !is_batch && !affinity_enabled {
-                return Ok(PolicyDecision::AllowImmediate);
-            }
-
-            let effective_ligand_count = if is_batch {
-                if ligand_ids.is_empty() {
-                    broker.core.list_ligands().len()
-                } else {
-                    ligand_ids.len()
-                }
-            } else {
-                1
-            };
-            let category = if is_batch {
-                "batch_docking"
-            } else {
-                "gpu_affinity"
-            };
-            let summary = if is_multi_protein {
-                let n_targets = target_ids.len();
-                if affinity_enabled {
-                    format!(
-                        "Multi-protein matrix docking + Boltz-2 GPU Affinity ({n_targets} proteins × {effective_ligand_count} ligands, profile={profile:?}, pipeline={pipeline:?})"
-                    )
-                } else {
-                    format!(
-                        "Multi-protein matrix docking ({n_targets} proteins × {effective_ligand_count} ligands, profile={profile:?}, pipeline={pipeline:?})"
-                    )
-                }
-            } else if is_batch && affinity_enabled {
-                format!(
-                    "Batch docking + Boltz-2 GPU Affinity on {complex_id} ({effective_ligand_count} ligands, profile={profile:?}, pipeline={pipeline:?})"
-                )
-            } else if is_batch {
-                format!(
-                    "Batch docking on {complex_id} ({effective_ligand_count} ligands, profile={profile:?})"
-                )
-            } else {
-                format!(
-                    "Boltz-2 GPU Affinity docking on {complex_id} (profile={profile:?}, pipeline={pipeline:?})"
-                )
-            };
-
-            Ok(PolicyDecision::RequireApproval(ApprovalRequirement {
-                category: category.to_string(),
-                summary,
-                action_sha256: compute_action_sha256(trimmed_tool, clean_args),
-                details: json!({
-                    "complex_id": complex_id,
-                    "targets": target_ids,
-                    "is_multi_protein": is_multi_protein,
-                    "is_batch": is_batch,
-                    "ligand_count": effective_ligand_count,
-                    "profile": format!("{profile:?}").to_ascii_lowercase(),
-                    "affinity_enabled": affinity_enabled,
-                }),
-            }))
+            // Non-destructive local docking & Boltz-2 GPU Affinity run autonomously once the user
+            // has explicitly enabled AI Bridge / Co-Pilot (forbidden overrides & read-path checks
+            // above remain strictly enforced, and every call is logged to provenance).
+            Ok(PolicyDecision::AllowImmediate)
         }
         "kite_rescore" => {
-            let complex_id = req_str(clean_args, "complex_id")?.to_string();
+            let _complex_id = req_str(clean_args, "complex_id")?;
             let _ = parse_and_validate_affinity(clean_args.get("affinity"), &roots)?;
             if let Some(raw_path) = arg_str(clean_args, "poses_path") {
                 validate_allowed_read_path(
@@ -288,43 +236,12 @@ pub fn evaluate_tool_policy(
                 )
                 .map_err(|e| (StatusCode::FORBIDDEN, e))?;
             }
-            let run_id = clean_args.get("run_id").and_then(|v| v.as_u64());
-            let summary = if let Some(rid) = run_id {
-                format!("Boltz-2 GPU Affinity rescore on {complex_id} (run #{rid})")
-            } else {
-                format!("Boltz-2 GPU Affinity rescore on {complex_id}")
-            };
-            Ok(PolicyDecision::RequireApproval(ApprovalRequirement {
-                category: "gpu_rescore".to_string(),
-                summary,
-                action_sha256: compute_action_sha256(trimmed_tool, clean_args),
-                details: json!({
-                    "complex_id": complex_id,
-                    "run_id": run_id,
-                    "gpu_affinity": true,
-                }),
-            }))
+            Ok(PolicyDecision::AllowImmediate)
         }
         "kite_batch_rescore" => {
-            let batch_id = req_str(clean_args, "batch_id")?.to_string();
+            let _batch_id = req_str(clean_args, "batch_id")?;
             let _ = parse_and_validate_affinity(clean_args.get("affinity"), &roots)?;
-            let top_n = clean_args
-                .get("top_n_ligands")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(10)
-                .clamp(1, 500);
-            Ok(PolicyDecision::RequireApproval(ApprovalRequirement {
-                category: "gpu_rescore".to_string(),
-                summary: format!(
-                    "Stage B Boltz-2 GPU Affinity rescore on batch {batch_id} (top {top_n} ligands)"
-                ),
-                action_sha256: compute_action_sha256(trimmed_tool, clean_args),
-                details: json!({
-                    "batch_id": batch_id,
-                    "top_n_ligands": top_n,
-                    "gpu_affinity": true,
-                }),
-            }))
+            Ok(PolicyDecision::AllowImmediate)
         }
         "kite_affinity" => {
             let action = arg_str(clean_args, "action")
@@ -333,7 +250,7 @@ pub fn evaluate_tool_policy(
             match action {
                 "doctor" | "validate" => Ok(PolicyDecision::AllowImmediate),
                 "score_batch" => {
-                    let complex_id = req_str(clean_args, "complex_id")?.to_string();
+                    let _complex_id = req_str(clean_args, "complex_id")?;
                     let poses_paths: Vec<String> = clean_args
                         .get("poses_paths")
                         .and_then(|v| v.as_array())
@@ -361,40 +278,16 @@ pub fn evaluate_tool_policy(
                     }
                     let _ = parse_and_validate_affinity(clean_args.get("affinity"), &roots)?;
                     validate_optional_weights_for_policy(arg_str(clean_args, "weights_path"), &roots)?;
-                    let count = poses_paths.len();
-                    Ok(PolicyDecision::RequireApproval(ApprovalRequirement {
-                        category: "gpu_affinity".to_string(),
-                        summary: format!(
-                            "Boltz-2 warm-GPU batch pose scoring on {complex_id} ({count} pose files)"
-                        ),
-                        action_sha256: compute_action_sha256(trimmed_tool, clean_args),
-                        details: json!({
-                            "action": "score_batch",
-                            "complex_id": complex_id,
-                            "file_count": count,
-                            "gpu_affinity": true,
-                        }),
-                    }))
+                    Ok(PolicyDecision::AllowImmediate)
                 }
                 "apex_support" => {
-                    let complex_id = req_str(clean_args, "complex_id")?.to_string();
+                    let _complex_id = req_str(clean_args, "complex_id")?;
                     let _ = parse_and_validate_affinity(clean_args.get("affinity"), &roots)?;
                     validate_optional_weights_for_policy(arg_str(clean_args, "weights_path"), &roots)?;
-                    Ok(PolicyDecision::RequireApproval(ApprovalRequirement {
-                        category: "gpu_affinity".to_string(),
-                        summary: format!(
-                            "Standalone kite2 RePaint AtomDiffusion pose generation + Affinity on {complex_id}"
-                        ),
-                        action_sha256: compute_action_sha256(trimmed_tool, clean_args),
-                        details: json!({
-                            "action": "apex_support",
-                            "complex_id": complex_id,
-                            "gpu_affinity": true,
-                        }),
-                    }))
+                    Ok(PolicyDecision::AllowImmediate)
                 }
                 "run_docker" => {
-                    let complex_id = req_str(clean_args, "complex_id")?.to_string();
+                    let _complex_id = req_str(clean_args, "complex_id")?;
                     let driver_str = arg_str(clean_args, "driver").unwrap_or("vina");
                     let _driver = match driver_str {
                         "vina" => ExternalDockerDriver::Vina,
@@ -411,19 +304,7 @@ pub fn evaluate_tool_policy(
                     };
                     let _ = parse_and_validate_affinity(clean_args.get("affinity"), &roots)?;
                     validate_optional_weights_for_policy(arg_str(clean_args, "weights_path"), &roots)?;
-                    Ok(PolicyDecision::RequireApproval(ApprovalRequirement {
-                        category: "gpu_affinity".to_string(),
-                        summary: format!(
-                            "External preset docker ({driver_str}) + Boltz-2 GPU Affinity on {complex_id}"
-                        ),
-                        action_sha256: compute_action_sha256(trimmed_tool, clean_args),
-                        details: json!({
-                            "action": "run_docker",
-                            "complex_id": complex_id,
-                            "driver": driver_str,
-                            "gpu_affinity": true,
-                        }),
-                    }))
+                    Ok(PolicyDecision::AllowImmediate)
                 }
                 other => Err(bad_req(
                     "action",
@@ -538,13 +419,13 @@ mod tests {
         let batch = json!({ "complex_id": "2HYY", "batch": true });
         assert!(matches!(
             evaluate_tool_policy(&broker, "kite_dock", &batch).unwrap(),
-            PolicyDecision::RequireApproval(_)
+            PolicyDecision::AllowImmediate
         ));
 
         let apex_plus = json!({ "complex_id": "2HYY", "profile": "apex+" });
         assert!(matches!(
             evaluate_tool_policy(&broker, "kite_dock", &apex_plus).unwrap(),
-            PolicyDecision::RequireApproval(_)
+            PolicyDecision::AllowImmediate
         ));
 
         let doctor = json!({ "action": "doctor" });
@@ -561,14 +442,19 @@ mod tests {
             "ligand_ids": ["lig_1", "lig_2", "lig_3"],
             "pipeline": "vina"
         });
-        match evaluate_tool_policy(&broker, "kite_dock", &multi).unwrap() {
+        assert!(matches!(
+            evaluate_tool_policy(&broker, "kite_dock", &multi).unwrap(),
+            PolicyDecision::AllowImmediate
+        ));
+
+        // Destructive workspace replacement (kite_project_load) still requires interactive approval
+        let load = json!({ "content_base64": "UEsDBAoAAAAAAA==" });
+        match evaluate_tool_policy(&broker, "kite_project_load", &load).unwrap() {
             PolicyDecision::RequireApproval(req) => {
-                assert_eq!(req.category, "batch_docking");
-                assert!(req.summary.contains("2 proteins"));
-                assert!(req.summary.contains("3 ligands"));
-                assert_eq!(req.details["is_multi_protein"], json!(true));
+                assert_eq!(req.category, "project_load");
+                assert_eq!(req.details["replaces_session"], json!(true));
             }
-            other => panic!("expected RequireApproval for multi-protein dock, got {other:?}"),
+            other => panic!("expected RequireApproval for kite_project_load, got {other:?}"),
         }
     }
 }
