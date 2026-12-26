@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-title: "KITE Studio: Open-Source Molecular Docking, Boltz-2 GPU Affinity, 2D/3D Structural Analysis, MD Trajectory, and WebGPU/Cycles Rendering Workbench"
+title: "KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural Analysis, Molecular Dynamics, and GPU-Accelerated Rendering"
 message: "If you use KITE Studio in academic work, please cite this software and the upstream scientific engines used in your workflow."
 type: software
 version: "0.3.9"
