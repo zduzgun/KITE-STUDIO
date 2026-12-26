@@ -180,6 +180,8 @@ jobs:
     needs: build-tauri
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v6
+
       - name: Generate SHA256SUMS, label assets by OS, and publish tag release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -192,6 +194,12 @@ jobs:
           if [ -z "${REL_ID}" ]; then
             echo "ERROR: Release for tag ${TAG_NAME} not found" >&2
             exit 1
+          fi
+
+          # Attach pinned upstream engine registry alongside release installers so
+          # /releases/latest/download/engine-registry.v1.json always resolves.
+          if [ -f "crates/kite-studio-core/resources/engine-registry.v1.json" ]; then
+            gh release upload "${TAG_NAME}" "crates/kite-studio-core/resources/engine-registry.v1.json" --clobber
           fi
 
           mkdir -p /tmp/release-assets
@@ -230,6 +238,7 @@ jobs:
               *.AppImage)       LABEL="Linux (x64 · Universal AppImage) - ${ANAME}" ;;
               *.deb)            LABEL="Linux (x64 · Debian / Ubuntu .deb) - ${ANAME}" ;;
               *.rpm)            LABEL="Linux (x64 · Fedora / RHEL .rpm) - ${ANAME}" ;;
+              engine-registry.v1.json) LABEL="Engine Registry (Pinned Upstream SHA-256 Catalog) - engine-registry.v1.json" ;;
               SHA256SUMS.txt)   LABEL="Checksums (SHA-256 · All Platforms) - SHA256SUMS.txt" ;;
               *)                LABEL="${ANAME}" ;;
             esac

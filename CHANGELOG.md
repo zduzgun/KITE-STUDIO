@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.10] - 2026-12-26
+
+### Built-In SHA-256 Release Updater & Trademark-Safe AI Assistant Rename
+- **Pure-Rust GitHub Releases Update Checker & Verified Installer Downloader (`crates/kite-proto/src/app_update.rs`, `crates/kite-studio-core/src/app_updater.rs`, `apps/shell-tauri`, `packages/ui/src/panels/appUpdateModal.js`):** Added a zero-new-dependency, zero-GPL desktop update checker that quietly checks `https://api.github.com/repos/zduzgun/KITE-STUDIO/releases/latest` 2.5 seconds after desktop startup (zero telemetry, zero offline error popups). When a newer SemVer release is published, the topbar version chip highlights (`↑ vX.Y.Z`) and opens **KITE Studio Updates** with release highlights, OS-matched installers (macOS Universal `.dmg`/`.app.tar.gz`, Windows `-setup.exe`/`_portable.zip`/`.msi`, Linux `.AppImage`/`.deb`/`.rpm`), automatic `SHA256SUMS.txt` parsing, streaming FIPS 180-4 SHA-256 verification into `~/Downloads/KITE-STUDIO-Updates/v<ver>/`, and safe one-click **Open Installer** / **Reveal Folder** actions restricted strictly to the verified updates directory.
+- **Trademark-Safe `AI Assistant` Rename (`packages/ui`, `packages/bridge`, `crates/kite-studiod`, docs):** Renamed all user-facing `AI Co-Pilot` labels, drawer titles, provider settings headers, system prompt references, error messages, and documentation to **AI Assistant** while preserving backward-compatible internal IPC/DOM identifiers.
+- **macOS Path Grant & Release Pipeline Hardening (`crates/kite-studiod/src/copilot/mod.rs`, `.github/workflows/release.yml`):** Added `/private/var/folders/` and `/private/tmp/` prefixes to POSIX user-granted folder extraction on macOS (matching `fs::canonicalize` output), and updated `finalize-release` in `.github/workflows/release.yml` to automatically attach `engine-registry.v1.json` alongside platform installers and `SHA256SUMS.txt` on every tag release.
+
 ## [0.3.9] - 2026-12-26
 
 ### Apple Silicon Metal `v2026.12.26` Engine Catalog & Autonomous AI Bridge UX
