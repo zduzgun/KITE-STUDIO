@@ -16,11 +16,11 @@ use kite_proto::{
     AppUpdateDownloadRequest, AppUpdateDownloadResult, BatchDockingReport,
     BatchDockingSpec, BatchExportFormat, BatchProgressEvent, BatchRescoreTopRequest,
     BlenderBridgeScriptInfo, BlenderCapabilities, BlenderRenderProgress, BlenderRenderResult,
-    BlenderSceneManifest, ChemblBioactivityReport, ChemblTargetSearchRequest,
-    ComplexSequenceReport, ComplexSummary, CopilotChatMessage,
+    BlenderSceneManifest, BugReportRequest, BugReportSubmitResult, ChemblBioactivityReport,
+    ChemblTargetSearchRequest, ComplexSequenceReport, ComplexSummary, CopilotChatMessage,
     CopilotConfig, CopilotConfigView, CopilotModelListReport, CopilotProviderKind,
     CopilotProviderTestReport, CopilotStreamEvent, DensityContourRequest, DensityLoadRequest,
-    DensityValidationReport, DockingCapabilities, DockingJobResult,
+    DensityValidationReport, DiagnosticsPreviewRequest, DockingCapabilities, DockingJobResult,
     DockingJobSpec, DockingProgressEvent, EngineCatalogEntry, EngineId,
     EngineInstallProgressEvent, EngineInstallResult, EngineRegistryRefreshResult, GridBox,
     HydroSiteReport, HydroSiteRequest,
@@ -33,8 +33,9 @@ use kite_proto::{
     MdUploadRequest, MeasureGeometryRequest, MeasurementResult, MedChemAnalyzeReport,
     MedChemAnalyzeRequest, MolecularSurfaceRequest,
     MultiProteinBatchProgressEvent, MultiProteinBatchReport, MultiProteinBatchSpec,
-    OnlineLigandFetchReport, OnlineLigandFetchRequest, OnlineStructureFetchReport,
-    OnlineStructureFetchRequest, PendingApprovalSummary, PharmacophoreExtractRequest, PharmacophoreModel,
+    OfflineDiagnosticsExportResult, OfflinePolicyStatus, OnlineLigandFetchReport,
+    OnlineLigandFetchRequest, OnlineStructureFetchReport, OnlineStructureFetchRequest,
+    PendingApprovalSummary, PharmacophoreExtractRequest, PharmacophoreModel,
     PharmacophoreScreenReport, PharmacophoreScreenRequest, PocketDiscoveryReport, PocketDiscoveryRequest, PointMutationReport,
     PointMutationRequest, PoseComparisonReport,
     PoseComparisonRequest, PoseStrainReport, PoseStrainRequest, PrepConfig,
@@ -42,10 +43,11 @@ use kite_proto::{
     ProjectAuditSnapshot, ProjectInspectReport, ProjectSaveRequest, ReceptorPrepReport,
     ResolvedMatrixPlan, RGroupDesignReport, RGroupMutateRequest,
     RunExternalDockerAffinityReport, RunExternalDockerAffinityRequest,
-    RuntimeManifest, SetEngineBinaryOverrideRequest, SetKiteApexModelsRequest,
+    RuntimeManifest, SanitizedDiagnostics, SetEngineBinaryOverrideRequest, SetKiteApexModelsRequest,
     StagedBlenderScene, StructuredError, SuperposeRequest, SuperposeResult, UiRelayClientMsg,
     UninstallEngineRequest, UniversalScoreBatchReport, UniversalScoreBatchRequest, UploadLigandsRequest,
-    UploadLigandsResponse, UploadReceptorRequest, UploadedReceptorResponse, WorkbenchUiState,
+    UploadLigandsResponse, UploadReceptorRequest, UploadedReceptorResponse, UsageSurveyRequest,
+    UsageSurveySubmitResult, WorkbenchUiState,
 };
 use kite_studio_core::{ExternalReferencePolicy, StudioCore};
 use single_instance::{
@@ -69,6 +71,8 @@ struct AppState {
     ai_bridge_record: tokio::sync::Mutex<Option<kite_proto::AgentSessionRecord>>,
     startup_files: std::sync::Mutex<Vec<PathBuf>>,
     frontend_ready: AtomicBool,
+    previous_crash_detected: bool,
+    previous_crash_version: Option<String>,
     _single_instance_guard: Option<SingleInstanceGuard>,
 }
 
@@ -255,6 +259,13 @@ const ALLOWED_EXTERNAL_URL_PREFIXES: &[&str] = &[
     "https://blender.org",
     "https://docs.blender.org",
     "https://github.com/zduzgun/KITE-STUDIO",
+    "https://duzgunlab.com",
+    "https://www.duzgunlab.com",
+    "https://duzgunlab.org",
+    "https://www.duzgunlab.org",
+    "https://duzgunlab.net",
+    "https://duzgunlab.com.tr",
+    "https://duzgunlab.io",
 ];
 
 fn is_allowed_external_url(url: &str) -> bool {
@@ -274,11 +285,13 @@ fn is_allowed_external_url(url: &str) -> bool {
 
 #[tauri::command]
 fn open_external_url(url: String) -> Result<bool, StructuredError> {
+    kite_studio_core::offline_policy::ensure_online_allowed("opening external browser URL")
+        .map_err(|e| e.to_structured_error())?;
     let trimmed = url.trim();
     if !is_allowed_external_url(trimmed) {
         return Err(StructuredError {
             code: KiteErrorCode::InvalidDockingConfig,
-            message: "External URL must target an approved Blender Foundation or KITE Studio https:// domain.".to_string(),
+            message: "External URL must target an approved Blender Foundation, Düzgün Lab, or KITE Studio https:// domain.".to_string(),
             field: Some("url".to_string()),
             detail: Some(trimmed.to_string()),
         });
@@ -1296,6 +1309,69 @@ async fn check_app_update() -> Result<AppUpdateCheckReport, StructuredError> {
         .await
         .map_err(|e| join_err_to_structured("App update check worker join error", e))?
         .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+fn get_offline_policy_status(
+    state: tauri::State<'_, AppState>,
+) -> Result<OfflinePolicyStatus, StructuredError> {
+    Ok(kite_studio_core::feedback::build_offline_policy_status(
+        state.previous_crash_detected,
+        state.previous_crash_version.clone(),
+    ))
+}
+
+#[tauri::command]
+async fn preview_sanitized_diagnostics(
+    req: DiagnosticsPreviewRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<SanitizedDiagnostics, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        kite_studio_core::feedback::build_sanitized_diagnostics(Some(&core), &req)
+    })
+    .await
+    .map_err(|e| join_err_to_structured("Diagnostics preview worker join error", e))
+}
+
+#[tauri::command]
+async fn export_diagnostics_zip(
+    req: BugReportRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<OfflineDiagnosticsExportResult, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        kite_studio_core::feedback::export_diagnostics_zip(Some(&core), &req)
+    })
+    .await
+    .map_err(|e| join_err_to_structured("Diagnostics export worker join error", e))?
+    .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn submit_bug_report(
+    req: BugReportRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<BugReportSubmitResult, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        kite_studio_core::feedback::submit_bug_report(Some(&core), &req)
+    })
+    .await
+    .map_err(|e| join_err_to_structured("Bug report submit worker join error", e))?
+    .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn submit_usage_survey(
+    req: UsageSurveyRequest,
+) -> Result<UsageSurveySubmitResult, StructuredError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        kite_studio_core::feedback::submit_usage_survey(&req)
+    })
+    .await
+    .map_err(|e| join_err_to_structured("Usage survey submit worker join error", e))?
+    .map_err(|e| e.to_structured_error())
 }
 
 #[tauri::command]
@@ -3039,6 +3115,8 @@ pub fn run() {
                 &agent_broker,
             )));
             let has_lock = single_instance_guard.is_some();
+            let (previous_crash_detected, previous_crash_version) =
+                kite_studio_core::feedback::init_session_crash_marker();
             app.manage(AppState {
                 core,
                 agent_broker,
@@ -3050,6 +3128,8 @@ pub fn run() {
                 ai_bridge_record: tokio::sync::Mutex::new(None),
                 startup_files: std::sync::Mutex::new(startup_files),
                 frontend_ready: AtomicBool::new(false),
+                previous_crash_detected,
+                previous_crash_version,
                 _single_instance_guard: single_instance_guard,
             });
             if has_lock {
@@ -3110,6 +3190,7 @@ pub fn run() {
                     &kite_studiod::agent::live_session_file_path(),
                 );
                 remove_desktop_instance_file_if_owned(&desktop_instance_file_path());
+                kite_studio_core::feedback::clear_session_crash_marker();
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -3164,6 +3245,11 @@ pub fn run() {
             check_app_update,
             download_app_update,
             open_downloaded_update,
+            get_offline_policy_status,
+            preview_sanitized_diagnostics,
+            export_diagnostics_zip,
+            submit_bug_report,
+            submit_usage_survey,
             list_complexes,
             load_complex_frame,
             inspect_receptor_prep,

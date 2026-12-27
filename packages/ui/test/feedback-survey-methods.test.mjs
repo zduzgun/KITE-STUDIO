@@ -1,0 +1,561 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  extractStructuredErrorCode,
+  formatInlineDiagnosticsSummary,
+  buildPublicGithubIssueUrl,
+  renderBugReportTopbarBtnHtml,
+  renderBugReportWelcomeBtnHtml,
+  renderCrashRecoveryBannerHtml,
+  renderBugReportModalHtml,
+  bindBugReportModal,
+} from '../src/panels/bugReportModal.js';
+import {
+  createLocalUsageTracker,
+  renderUsageSurveyWelcomeCardHtml,
+  renderUsageSurveyModalHtml,
+  bindUsageSurveyModal,
+} from '../src/panels/usageSurveyModal.js';
+import { buildDockingMethodsParagraph } from '../src/methodsCitation.js';
+import feedbackWorker from '../../../services/feedback-worker/src/index.js';
+
+function createMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => {
+      map.set(k, String(v));
+    },
+    removeItem: (k) => {
+      map.delete(k);
+    },
+  };
+}
+
+function createMiniEl(id = '', attrs = {}) {
+  const listeners = new Map();
+  const classes = new Set();
+  const attrMap = new Map(Object.entries(attrs));
+  const el = {
+    id,
+    textContent: '',
+    innerHTML: '',
+    value: '',
+    title: '',
+    checked: false,
+    disabled: false,
+    style: {},
+    className: '',
+    dataset: {},
+    classList: {
+      add: (c) => classes.add(c),
+      remove: (c) => classes.delete(c),
+      contains: (c) => classes.has(c),
+      toggle: (c, force) => {
+        if (force === undefined) {
+          if (classes.has(c)) classes.delete(c);
+          else classes.add(c);
+        } else if (force) classes.add(c);
+        else classes.delete(c);
+      },
+    },
+    getAttribute: (k) => (attrMap.has(k) ? attrMap.get(k) : null),
+    setAttribute: (k, v) => attrMap.set(k, String(v)),
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    click() {
+      for (const fn of listeners.get('click') || []) {
+        fn({ target: el, preventDefault() {} });
+      }
+    },
+    trigger(type, ev = {}) {
+      for (const fn of listeners.get(type) || []) {
+        fn({ target: el, preventDefault() {}, ...ev });
+      }
+    },
+  };
+  return el;
+}
+
+function createBugMount() {
+  const ids = [
+    'btn-topbar-bug-report',
+    'btn-welcome-report-bug',
+    'kite-crash-recovery-banner',
+    'kite-crash-banner-detail',
+    'btn-crash-report-now',
+    'btn-crash-dismiss',
+    'bug-report-modal',
+    'btn-close-bug-report-modal',
+    'bug-report-mode-badge',
+    'bug-report-crash-notice',
+    'bug-report-description',
+    'bug-report-email',
+    'bug-report-diag-label',
+    'bug-report-diag-summary',
+    'btn-bug-diag-view',
+    'btn-bug-diag-toggle',
+    'bug-report-diag-json-wrap',
+    'bug-report-include-engines',
+    'bug-report-diag-json',
+    'bug-report-status-callout',
+    'btn-bug-send-private',
+    'btn-bug-save-zip',
+    'btn-bug-reveal-zip',
+    'btn-bug-copy-summary',
+    'btn-bug-open-github',
+  ];
+  const map = new Map(ids.map((id) => [id, createMiniEl(id)]));
+  return {
+    map,
+    querySelector: (sel) => (sel.startsWith('#') ? map.get(sel.slice(1)) || null : null),
+  };
+}
+
+function createSurveyMount() {
+  const ids = [
+    'usage-survey-modal',
+    'btn-close-usage-survey-modal',
+    'btn-survey-later',
+    'btn-survey-send',
+    'btn-survey-save-draft',
+    'usage-survey-institution',
+    'usage-survey-country',
+    'btn-survey-register-lab',
+    'usage-survey-status',
+    'kite-survey-welcome-card',
+    'kite-survey-welcome-title',
+    'kite-survey-welcome-sub',
+    'btn-survey-welcome-open',
+    'btn-survey-welcome-discard',
+  ];
+  const map = new Map(ids.map((id) => [id, createMiniEl(id)]));
+
+  const catBtns = ['academic', 'commercial', 'both', 'education_personal'].map((id) =>
+    createMiniEl(`cat-${id}`, { 'data-survey-category': id })
+  );
+  const catGrid = createMiniEl('usage-survey-category-grid');
+  catGrid.querySelectorAll = () => catBtns;
+  map.set('usage-survey-category-grid', catGrid);
+
+  const wfBtns = ['docking', 'analysis', 'studio', 'md', 'affinity'].map((id) =>
+    createMiniEl(`wf-${id}`, { 'data-survey-workflow': id })
+  );
+  const wfHost = createMiniEl('usage-survey-workflows');
+  wfHost.querySelectorAll = () => wfBtns;
+  map.set('usage-survey-workflows', wfHost);
+
+  return {
+    map,
+    catBtns,
+    wfBtns,
+    querySelector: (sel) => (sel.startsWith('#') ? map.get(sel.slice(1)) || null : null),
+  };
+}
+
+test('structured error-code extractor never leaks raw error text or SMILES', () => {
+  assert.equal(
+    extractStructuredErrorCode('[EXTERNAL_BINARY_FAILED] failed on /Users/alice/secret.pdb'),
+    'EXTERNAL_BINARY_FAILED'
+  );
+  assert.equal(
+    extractStructuredErrorCode('Skipped ligand records: CC(=O)Oc1ccccc1C(=O)O in lead_series.sdf'),
+    'UNCLASSIFIED'
+  );
+  assert.equal(extractStructuredErrorCode('', 'UNEXPECTED_EXIT'), 'UNEXPECTED_EXIT');
+  assert.equal(extractStructuredErrorCode('', 'NOT_A_REAL_CODE /secret/path'), 'UNCLASSIFIED');
+
+  const summary = formatInlineDiagnosticsSummary({
+    app_version: '0.3.13',
+    os: 'macOS',
+    arch: 'arm64',
+    renderer: 'webgpu',
+    gpu_vendor: 'Apple',
+    engine: 'vina',
+    error_code: 'VINA_PDBQT_PARSE',
+  });
+  assert.equal(summary, 'v0.3.13 · macOS arm64 · webgpu · Apple · vina · VINA_PDBQT_PARSE');
+
+  const ghUrl = buildPublicGithubIssueUrl({
+    description: 'Docking failed cleanly',
+    diagnostics: { app_version: '0.3.13', error_code: 'VINA_PDBQT_PARSE' },
+  });
+  assert.match(ghUrl, /^https:\/\/github\.com\/zduzgun\/KITE-STUDIO\/issues\/new\?/);
+  assert.match(ghUrl, /VINA_PDBQT_PARSE/);
+});
+
+test('bug reporter renders entry points, inline diagnostics toggle, private send, offline zip, and crash banner', async () => {
+  assert.match(renderBugReportTopbarBtnHtml(), /topbar-bug-report-btn/);
+  assert.match(renderBugReportWelcomeBtnHtml(), /kite-bug-pulse-once/);
+  assert.match(renderCrashRecoveryBannerHtml(), /kite-crash-recovery-banner/);
+  assert.match(renderBugReportModalHtml(), /bug-report-modal/);
+
+  const mount = createBugMount();
+  const submitted = [];
+  const exported = [];
+  const openedUrls = [];
+
+  const ctrl = bindBugReportModal({
+    mount,
+    transportKind: 'tauri-ipc',
+    getContextSnapshot: () => ({ renderer: 'webgpu', gpuVendor: 'Apple', activeTab: 'docking', engine: 'vina' }),
+    onPreviewDiagnostics: async (req) => ({
+      schema: 1,
+      app_version: '0.3.13',
+      os: 'macOS',
+      os_major: '15',
+      arch: 'arm64',
+      renderer: req.renderer,
+      gpu_vendor: 'Apple',
+      active_tab: req.active_tab,
+      operation: req.operation,
+      engine: req.engine,
+      error_code: req.error_code,
+      installed_engines: req.include_installed_engines ? ['vina', 'qvina2'] : undefined,
+    }),
+    onSubmitBugReport: async (req) => {
+      submitted.push(req);
+      return { submitted: true, receipt_id: 'KITE-7F3K9D2Q', endpoint_host: 'kite-feedback.duzgunlab.com', diagnostics_included: req.include_diagnostics };
+    },
+    onExportDiagnosticsZip: async (req) => {
+      exported.push(req);
+      return { saved_path: '/tmp/KITE-Studio-diagnostics-1.zip', folder_path: '/tmp', bytes_written: 1420 };
+    },
+    onOpenExternalUrl: (u) => openedUrls.push(u),
+  });
+
+  ctrl.setOfflinePolicyStatus({
+    offline_enforced: false,
+    source: 'none',
+    feedback_endpoint_configured: true,
+    feedback_endpoint_host: 'kite-feedback.duzgunlab.com',
+    previous_crash_detected: true,
+    previous_crash_version: '0.3.12',
+  });
+  assert.equal(ctrl.getState().crashBannerVisible, true);
+
+  // Clicking Report Crash opens modal pre-tagged UNEXPECTED_EXIT
+  mount.map.get('btn-crash-report-now').click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(ctrl.getState().modalOpen, true);
+  assert.equal(ctrl.getState().previewDiagnostics.error_code, 'UNEXPECTED_EXIT');
+  assert.match(mount.map.get('bug-report-diag-summary').textContent, /UNEXPECTED_EXIT/);
+
+  // 1-click Remove / Restore inline diagnostics
+  mount.map.get('btn-bug-diag-toggle').click();
+  assert.equal(ctrl.getState().includeDiagnostics, false);
+  mount.map.get('btn-bug-diag-toggle').click();
+  assert.equal(ctrl.getState().includeDiagnostics, true);
+
+  // Submit privately
+  mount.map.get('bug-report-description').value = 'App closed after rendering.';
+  mount.map.get('btn-bug-send-private').click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(submitted.length, 1);
+  assert.equal(submitted[0].error_code, 'UNEXPECTED_EXIT');
+  assert.equal(ctrl.getState().lastReceiptId, 'KITE-7F3K9D2Q');
+  assert.match(mount.map.get('bug-report-status-callout').textContent, /KITE-7F3K9D2Q/);
+
+  // Save offline .zip
+  mount.map.get('btn-bug-save-zip').click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(exported.length, 1);
+  assert.equal(mount.map.get('btn-bug-reveal-zip').style.display, '');
+
+  // Open public GitHub Issue
+  mount.map.get('btn-bug-open-github').click();
+  assert.equal(openedUrls.length, 1);
+  assert.match(openedUrls[0], /github\.com\/zduzgun\/KITE-STUDIO\/issues\/new/);
+
+  // Enterprise offline policy disables Send Privately & GitHub while keeping Save .zip active
+  ctrl.setOfflinePolicyStatus({ offline_enforced: true, source: 'env', feedback_endpoint_configured: true });
+  assert.equal(mount.map.get('btn-bug-send-private').disabled, true);
+  assert.equal(mount.map.get('btn-bug-open-github').disabled, true);
+  assert.equal(mount.map.get('btn-bug-save-zip').disabled, false);
+
+  ctrl.dispose();
+});
+
+test('Chimera-style post-usage survey: local eligibility, Later re-prompts, Send stops permanently, no silent offline retry', async () => {
+  const modalHtml = renderUsageSurveyModalHtml();
+  assert.match(modalHtml, /btn-survey-later/);
+  assert.match(modalHtml, /btn-survey-send/);
+  assert.doesNotMatch(modalHtml, /Don't ask again/i, 'Chimera mode must NOT include a Don\'t ask again button');
+  assert.match(renderUsageSurveyWelcomeCardHtml(), /kite-survey-welcome-card/);
+
+  const storage = createMemoryStorage();
+  const baseDay = Date.UTC(2026, 11, 1, 10, 0, 0);
+  const tracker = createLocalUsageTracker({ storage });
+
+  // Day 1 + Day 2 + 2 jobs: NOT yet eligible (needs >= 3 distinct active days)
+  tracker.recordCompletedJob(baseDay);
+  tracker.recordCompletedJob(baseDay + 86_400_000);
+  assert.equal(tracker.isEligible(), false);
+
+  // Day 3 activity: now eligible (3 distinct days + 2 completed jobs)
+  tracker.recordActivity(baseDay + 2 * 86_400_000);
+  assert.equal(tracker.isEligible(), true);
+
+  const mount = createSurveyMount();
+  let failNext = true;
+  const submitted = [];
+
+  const ctrl = bindUsageSurveyModal({
+    mount,
+    transportKind: 'tauri-ipc',
+    storage,
+    onSubmitUsageSurvey: async (payload) => {
+      if (failNext) {
+        failNext = false;
+        throw new Error('network unreachable');
+      }
+      submitted.push(payload);
+      return { submitted: true, receipt_id: 'KITE-SURV9999', endpoint_host: 'kite-feedback.duzgunlab.com' };
+    },
+  });
+
+  ctrl.setOfflinePolicyStatus({
+    offline_enforced: false,
+    feedback_endpoint_configured: true,
+    feedback_endpoint_host: 'kite-feedback.duzgunlab.com',
+  });
+
+  // Blocked if an update modal already opened on this launch
+  const blockedRes = ctrl.evaluateStartupPrompt({ blockedByHigherPriorityModal: true });
+  assert.equal(blockedRes.shown, false);
+  assert.equal(ctrl.getState().modalOpen, false);
+
+  // Next launch without higher-priority modal -> opens!
+  const openRes1 = ctrl.evaluateStartupPrompt({ blockedByHigherPriorityModal: false });
+  assert.equal(openRes1.shown, true);
+  assert.equal(ctrl.getState().modalOpen, true);
+
+  // User clicks Later -> dismisses immediately, but returns on next launch (Chimera style!)
+  mount.map.get('btn-survey-later').click();
+  assert.equal(ctrl.getState().modalOpen, false);
+
+  const openRes2 = ctrl.evaluateStartupPrompt({ blockedByHigherPriorityModal: false });
+  assert.equal(openRes2.shown, true);
+  assert.equal(ctrl.getState().modalOpen, true);
+
+  // Select Academic + Institution, attempt Send while offline -> fails cleanly & offers Save Local Draft
+  mount.catBtns[0].click();
+  mount.map.get('usage-survey-institution').value = 'Giresun University';
+  mount.map.get('usage-survey-country').value = 'TR';
+  mount.wfBtns[0].click();
+  mount.map.get('btn-survey-send').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(submitted.length, 0);
+  assert.match(mount.map.get('usage-survey-status').textContent, /Nothing will be retried silently/);
+  assert.equal(mount.map.get('btn-survey-save-draft').style.display, '');
+
+  // Save draft -> shows Welcome review card, zero background retry
+  mount.map.get('btn-survey-save-draft').click();
+  assert.equal(ctrl.getState().modalOpen, false);
+  assert.equal(mount.map.get('kite-survey-welcome-card').style.display, 'flex');
+
+  // Reopen from Welcome card and Send successfully -> permanently suppresses future launches!
+  mount.map.get('btn-survey-welcome-open').click();
+  mount.map.get('btn-survey-send').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(submitted.length, 1);
+  assert.equal(submitted[0].usage_category, 'academic');
+  assert.equal(submitted[0].institution, 'Giresun University');
+  assert.deepEqual(submitted[0].primary_workflows, ['docking']);
+
+  const afterSubmit = ctrl.evaluateStartupPrompt({ blockedByHigherPriorityModal: false });
+  assert.equal(afterSubmit.shown, false);
+  assert.equal(afterSubmit.reason, 'already_submitted');
+  ctrl.dispose();
+});
+
+test('Copy Methods & Citation builds accurate paragraph without fabricating missing seed', () => {
+  const txt = buildDockingMethodsParagraph({
+    appVersion: '0.3.13',
+    pipeline: 'auto_dock_vina',
+    scoring: 'vinardo',
+    gridBox: { center: [10.25, -4.5, 22.1], size: [20, 20, 20] },
+    prepConfig: {
+      water_retention: 'strip_bulk',
+      metal_retention: 'retain_and_coordinate',
+      cofactor_retention: 'retain_all',
+      protonation_mode: 'physiological_ph74',
+    },
+    exhaustiveness: 8,
+    topN: 10,
+    result: {
+      pipeline: 'auto_dock_vina',
+      engine_version: 'AutoDock Vina v1.2.7',
+      boltz2_affinity_enabled: true,
+      poses: [{ pose_id: 1 }],
+    },
+  });
+  assert.match(txt, /KITE Studio v0\.3\.13/);
+  assert.match(txt, /Vinardo scoring/);
+  assert.match(txt, /20\.0 x 20\.0 x 20\.0 A search box centered at \(10\.25, -4\.50, 22\.10\) A/);
+  assert.match(txt, /exhaustiveness = 8/);
+  assert.match(txt, /engine default random seed \(not explicitly pinned\)/);
+  assert.match(txt, /Quiroga & Villarreal/);
+  assert.match(txt, /Boltz-2/);
+});
+
+test('Cloudflare Feedback Worker validates strict allowlists, deduplicates idempotency keys, supports admin delete & kill switch', async () => {
+  function createMockD1() {
+    const rows = [];
+    return {
+      rows,
+      prepare(sql) {
+        let params = [];
+        return {
+          bind(...args) {
+            params = args;
+            return this;
+          },
+          async first() {
+            if (sql.includes('SELECT receipt_id FROM') && sql.includes('idempotency_key')) {
+              const hit = rows.find((r) => r.idempotency_key === params[0]);
+              return hit ? { receipt_id: hit.receipt_id } : null;
+            }
+            if (sql.includes('COUNT(*) AS cnt')) {
+              return { cnt: rows.length };
+            }
+            return null;
+          },
+          async run() {
+            if (sql.startsWith('INSERT OR IGNORE INTO survey_responses')) {
+              if (!rows.some((r) => r.idempotency_key === params[1])) {
+                rows.push({
+                  receipt_id: params[0],
+                  idempotency_key: params[1],
+                  usage_category: params[4],
+                  institution: params[5],
+                  country: params[6],
+                });
+                return { meta: { changes: 1 } };
+              }
+              return { meta: { changes: 0 } };
+            }
+            if (sql.startsWith('INSERT OR IGNORE INTO bug_reports')) {
+              if (!rows.some((r) => r.idempotency_key === params[1])) {
+                rows.push({
+                  receipt_id: params[0],
+                  idempotency_key: params[1],
+                  app_version: params[3],
+                  error_code: params[4],
+                  description: params[5],
+                });
+                return { meta: { changes: 1 } };
+              }
+              return { meta: { changes: 0 } };
+            }
+            if (sql.startsWith('DELETE FROM')) {
+              const before = rows.length;
+              const idx = rows.findIndex((r) => r.receipt_id === params[0]);
+              if (idx >= 0) rows.splice(idx, 1);
+              return { meta: { changes: before - rows.length } };
+            }
+            return { meta: { changes: 0 } };
+          },
+          async all() {
+            return { results: rows };
+          },
+        };
+      },
+    };
+  }
+
+  const env = {
+    FEEDBACK_ENABLED: '1',
+    ADMIN_TOKEN: 'super_secret_admin_token_32_chars_min',
+    SURVEY_DB: createMockD1(),
+    BUG_DB: createMockD1(),
+  };
+
+  // Health check
+  const h = await feedbackWorker.fetch(new Request('https://kite-feedback.duzgunlab.com/health'), env);
+  assert.equal(h.status, 200);
+
+  // Reject unknown field on /v1/survey
+  const badField = await feedbackWorker.fetch(
+    new Request('https://kite-feedback.duzgunlab.com/v1/survey', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        schema: 1,
+        app_version: '0.3.13',
+        usage_category: 'academic',
+        idempotency_key: 'surv_1234567890ab',
+        unexpected_pii: 'nope',
+      }),
+    }),
+    env
+  );
+  assert.equal(badField.status, 400);
+
+  // Valid survey + idempotent retry returns identical receipt
+  const survReq = () =>
+    new Request('https://kite-feedback.duzgunlab.com/v1/survey', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        schema: 1,
+        app_version: '0.3.13',
+        usage_category: 'academic',
+        institution: 'Giresun University',
+        country: 'TR',
+        primary_workflows: ['docking', 'studio'],
+        idempotency_key: 'surv_abcdef123456',
+      }),
+    });
+  const s1 = await (await feedbackWorker.fetch(survReq(), env)).json();
+  const s2 = await (await feedbackWorker.fetch(survReq(), env)).json();
+  assert.equal(s1.ok, true);
+  assert.match(s1.receipt_id, /^KITE-[A-Z0-9]{8}$/);
+  assert.equal(s2.receipt_id, s1.receipt_id);
+  assert.equal(s2.deduplicated, true);
+  assert.equal(env.SURVEY_DB.rows.length, 1);
+
+  // Valid bug report stored exclusively in BUG_DB
+  const bRes = await feedbackWorker.fetch(
+    new Request('https://kite-feedback.duzgunlab.com/v1/bug', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        schema: 1,
+        app_version: '0.3.13',
+        description: 'Crash during render resize',
+        diagnostics: { schema: 1, app_version: '0.3.13', os: 'macOS', arch: 'arm64', error_code: 'RENDER_DEVICE_LOST' },
+        idempotency_key: 'bug_abcdef123456',
+      }),
+    }),
+    env
+  );
+  assert.equal(bRes.status, 201);
+  const bJson = await bRes.json();
+  assert.match(bJson.receipt_id, /^KITE-[A-Z0-9]{8}$/);
+  assert.equal(env.BUG_DB.rows.length, 1);
+
+  // Admin KVKK deletion endpoint rejects unauthorized and deletes authorized
+  const unauth = await feedbackWorker.fetch(
+    new Request(`https://kite-feedback.duzgunlab.com/v1/admin/record?receipt_id=${s1.receipt_id}`, { method: 'DELETE' }),
+    env
+  );
+  assert.equal(unauth.status, 401);
+
+  const authDel = await feedbackWorker.fetch(
+    new Request(`https://kite-feedback.duzgunlab.com/v1/admin/record?receipt_id=${s1.receipt_id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${env.ADMIN_TOKEN}` },
+    }),
+    env
+  );
+  assert.equal(authDel.status, 200);
+  assert.equal(env.SURVEY_DB.rows.length, 0);
+
+  // Kill switch pauses intake cleanly
+  const paused = await feedbackWorker.fetch(survReq(), { ...env, FEEDBACK_ENABLED: '0' });
+  assert.equal(paused.status, 503);
+});

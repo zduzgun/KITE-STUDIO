@@ -1,0 +1,27 @@
+# KITE Studio First-Party Feedback Worker (Cloudflare Workers + 2 Private D1 Databases)
+# Zero runtime npm dependencies (Apache-2.0 / Zero-GPL).
+#
+# Replace `<YOUR_D1_SURVEY_ID>`, `<YOUR_D1_BUG_ID>`, and `<duzgunlab.TLD>` before running `wrangler deploy`.
+
+name = "kite-studio-feedback"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+FEEDBACK_ENABLED = "1"
+
+# Copy this file to `wrangler.local.toml` (gitignored) and fill in your Cloudflare account_id,
+# custom domain route (e.g. kite-feedback.duzgunlab.com), and D1 database_id values.
+# [[routes]]
+# pattern = "kite-feedback.duzgunlab.com"
+# custom_domain = true
+
+[[d1_databases]]
+binding = "SURVEY_DB"
+database_name = "kite-studio-survey-db"
+database_id = "<YOUR_D1_SURVEY_ID>"
+
+[[d1_databases]]
+binding = "BUG_DB"
+database_name = "kite-studio-bug-db"
+database_id = "<YOUR_D1_BUG_ID>"

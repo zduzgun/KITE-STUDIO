@@ -33,6 +33,20 @@ import {
   bindAppUpdateModal,
 } from './panels/appUpdateModal.js';
 import {
+  extractStructuredErrorCode,
+  renderBugReportTopbarBtnHtml,
+  renderBugReportWelcomeBtnHtml,
+  renderCrashRecoveryBannerHtml,
+  renderBugReportModalHtml,
+  bindBugReportModal,
+} from './panels/bugReportModal.js';
+import {
+  renderUsageSurveyWelcomeCardHtml,
+  renderUsageSurveyModalHtml,
+  bindUsageSurveyModal,
+} from './panels/usageSurveyModal.js';
+import { buildDockingMethodsParagraph } from './methodsCitation.js';
+import {
   renderStudioPngModalHtml,
   bindStudioPngModal,
 } from './panels/studioPngExportModal.js';
@@ -831,6 +845,12 @@ export function createWorkbenchUI({
   onCheckAppUpdate,
   onDownloadAppUpdate,
   onOpenDownloadedUpdate,
+  onPreviewDiagnostics,
+  onSubmitBugReport,
+  onExportDiagnosticsZip,
+  onSubmitUsageSurvey,
+  getDiagnosticsContextSnapshot,
+  isAutomatedSession = false,
   onToggleCopilot,
   onSaveCopilotConfig,
   onSetCopilotApiKey,
@@ -1018,6 +1038,7 @@ export function createWorkbenchUI({
           <span class="kite-title">KITE Studio</span>
           <span class="kite-badge ${badge.cls}" id="transport-badge"${isWebEdition ? ' title="Files are processed locally in this browser."' : ''}>${badge.text}</span>
           ${renderAppUpdateTopbarChipHtml({ desktopOnly })}
+          ${renderBugReportTopbarBtnHtml()}
           ${isWebEdition ? '<a class="kite-site-link" href="../">&larr; kite.assayhub.app</a>' : ''}
         </div>
 
@@ -1794,7 +1815,10 @@ export function createWorkbenchUI({
             <section class="kite-card"${desktopOnly}>
               <div class="kite-card-header">
                 <span class="kite-card-title">Docking Results (Ranked)</span>
-                <span class="kite-badge" id="dock-poses-badge">0 poses</span>
+                <div class="kite-header-actions">
+                  <button id="btn-copy-dock-methods" class="kite-btn sm soft" type="button" disabled title="Copy a publication-ready Methods & Citation paragraph for this docking run">Copy Methods &amp; Citation</button>
+                  <span class="kite-badge" id="dock-poses-badge">0 poses</span>
+                </div>
               </div>
               <div class="kite-summary-meta" id="dock-run-meta" style="margin-top:0;margin-bottom:4px;">Ready · Run KITE Apex CLI to inspect CNN scores &amp; poses.</div>
               <div class="kite-callout warn" id="dock-fallback-banner" style="display:none;margin-bottom:6px;"></div>
@@ -3139,6 +3163,8 @@ export function createWorkbenchUI({
 
           <div class="kite-viewport-pane" id="pane-md"></div>
 
+          ${renderCrashRecoveryBannerHtml()}
+
           <div class="kite-welcome-overlay is-paused" id="kite-welcome-overlay" style="display:none">
             <div class="kite-welcome-inner">
               <div class="kite-welcome-art" id="kite-welcome-art">${initialWelcomeScene.svg}</div>
@@ -3161,7 +3187,9 @@ export function createWorkbenchUI({
                 <button id="btn-welcome-open-receptor" class="kite-btn primary" type="button">Open Structure (.pdb / .cif)</button>
                 <button id="btn-welcome-open-project" class="kite-btn"${desktopOnly} type="button">Open Project (.kiteproj)</button>
                 <button id="btn-welcome-add-ligands" class="kite-btn" type="button">Add Ligands (.sdf / .mol2)</button>
+                ${renderBugReportWelcomeBtnHtml()}
               </div>
+              ${renderUsageSurveyWelcomeCardHtml()}
               <div class="kite-welcome-samples">
                 <span>Quick Examples:</span>
                 <button type="button" class="kite-chip sm" data-welcome-sample="2HYY">ABL1 Kinase + Imatinib (2HYY)</button>
@@ -3299,6 +3327,8 @@ export function createWorkbenchUI({
       </div>
       ${renderProjectModalHtml({ desktopOnly })}
       ${renderAppUpdateModalHtml({ desktopOnly })}
+      ${renderBugReportModalHtml({ desktopOnly })}
+      ${renderUsageSurveyModalHtml({ desktopOnly })}
       ${renderStudioPngModalHtml()}
       ${renderOnlineHubModalHtml()}
       <div id="copilot-modal-host"></div>
@@ -3346,9 +3376,15 @@ export function createWorkbenchUI({
   const toolbarControlsEl = mount.querySelector('.kite-toolbar-controls');
   const disposeToolbarFocusVisibility = bindToolbarFocusVisibility(toolbarControlsEl);
   let appUpdateModal = null;
+  let bugReportModal = null;
+  let usageSurveyModal = null;
+  let activityListenerCleanup = null;
   const disposeWorkbench = () => {
     disposeToolbarFocusVisibility();
     appUpdateModal?.dispose?.();
+    bugReportModal?.dispose?.();
+    usageSurveyModal?.dispose?.();
+    activityListenerCleanup?.();
     if (mount && typeof mount === 'object' && WORKBENCH_MOUNT_CLEANUPS.get(mount) === disposeWorkbench) {
       WORKBENCH_MOUNT_CLEANUPS.delete(mount);
     }
@@ -4063,6 +4099,82 @@ export function createWorkbenchUI({
     onOpenDownloadedUpdate,
     onOpenOutputFolder,
     onOpenExternalUrl,
+  });
+  bugReportModal = bindBugReportModal({
+    mount,
+    transportKind,
+    getContextSnapshot: () => {
+      const extra =
+        typeof getDiagnosticsContextSnapshot === 'function'
+          ? getDiagnosticsContextSnapshot() || {}
+          : {};
+      return {
+        renderer: extra.renderer || 'unknown',
+        gpuVendor: extra.gpuVendor || 'Unknown',
+        activeTab: activeTab || 'unknown',
+        operation: extra.operation || 'unknown',
+        engine: pipelineToEngineId(dockPipeline) || null,
+      };
+    },
+    onPreviewDiagnostics,
+    onSubmitBugReport,
+    onExportDiagnosticsZip,
+    onOpenOutputFolder,
+    onOpenExternalUrl,
+  });
+  usageSurveyModal = bindUsageSurveyModal({
+    mount,
+    transportKind,
+    isAutomatedSession,
+    onSubmitUsageSurvey,
+    onOpenExternalUrl,
+  });
+  if (!isAutomatedSession && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    let lastUsageBeat = 0;
+    const onUserInteract = () => {
+      const now = Date.now();
+      if (now - lastUsageBeat < 15000) return;
+      lastUsageBeat = now;
+      usageSurveyModal?.recordActivityTick?.(now);
+    };
+    document.addEventListener('pointerdown', onUserInteract, { passive: true });
+    document.addEventListener('keydown', onUserInteract, { passive: true });
+    activityListenerCleanup = () => {
+      document.removeEventListener('pointerdown', onUserInteract);
+      document.removeEventListener('keydown', onUserInteract);
+    };
+  }
+  const btnCopyDockMethods = mount.querySelector('#btn-copy-dock-methods');
+  btnCopyDockMethods?.addEventListener('click', async () => {
+    if (!lastDockingResult) return;
+    const appVer = appUpdateModal?.getState?.()?.currentVersion || '0.3.13';
+    const rawSeed = String(dockSeedInput?.value || '').trim();
+    const text = buildDockingMethodsParagraph({
+      appVersion: appVer,
+      result: lastDockingResult,
+      pipeline: dockPipeline,
+      gridBox: gridBoxState,
+      prepConfig: readPrepConfig(),
+      exhaustiveness: readNumericInput(dockExhaustivenessInput, null),
+      topN: readNumericInput(dockModesInput, null),
+      scoring: dockVinaScoringSelect?.value || null,
+      seed: rawSeed || null,
+    });
+    try {
+      if (globalThis.navigator?.clipboard?.writeText) {
+        await globalThis.navigator.clipboard.writeText(text);
+      }
+      const prev = btnCopyDockMethods.textContent;
+      btnCopyDockMethods.textContent = 'Copied Methods!';
+      setTimeout(() => {
+        if (btnCopyDockMethods) btnCopyDockMethods.textContent = prev;
+      }, 1800);
+    } catch {
+      btnCopyDockMethods.textContent = 'Copy Failed';
+      setTimeout(() => {
+        if (btnCopyDockMethods) btnCopyDockMethods.textContent = 'Copy Methods & Citation';
+      }, 1800);
+    }
   });
   const copilotPanel = bindCopilotPanel({
     mount,
@@ -12366,12 +12478,17 @@ export function createWorkbenchUI({
         tab5AffinityPanel.setDockingResult(null);
         renderDockingArtifactsBar(null);
         renderDockingTable();
+        if (btnCopyDockMethods) btnCopyDockMethods.disabled = true;
         return;
       }
       const engineMode = result.engine_mode || `kite-apex:${result.profile || 'apex'}`;
       badgeEl.textContent = engineMode;
       badgeEl.className = 'kite-badge ok';
       currentPoses = Array.isArray(result.poses) ? result.poses : [];
+      if (btnCopyDockMethods) btnCopyDockMethods.disabled = currentPoses.length === 0;
+      if (currentPoses.length > 0) {
+        usageSurveyModal?.recordJobCompleted?.();
+      }
       selectedPoseId = activePoseId ?? (currentPoses[0]?.pose_id ?? null);
       if (dockRunMeta) {
         const backend = result.compute_backend || result.cnn_device || 'cpu';
@@ -13326,7 +13443,7 @@ export function createWorkbenchUI({
           isWebGL2 && transportKind === 'tauri-ipc' ? 'block' : 'none';
       }
     },
-    showError(msg) {
+    showError(msg, opts = {}) {
       const raw = String(msg);
       const missingEngineId = inferMissingEngineIdFromError(
         raw,
@@ -13340,10 +13457,52 @@ export function createWorkbenchUI({
       ) {
         return;
       }
-      errorBanner.textContent = raw;
-      errorBanner.style.display = 'block';
+      const structuredCode = extractStructuredErrorCode(raw, opts?.errorCode || null);
+      if (typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof errorBanner.replaceChildren === 'function') {
+        const msgSpan = document.createElement('span');
+        msgSpan.className = 'kite-error-banner-msg';
+        msgSpan.textContent = raw;
+
+        const actionsWrap = document.createElement('span');
+        actionsWrap.className = 'kite-error-banner-actions';
+
+        const reportBtn = document.createElement('button');
+        reportBtn.type = 'button';
+        reportBtn.className = 'kite-btn sm kite-error-report-btn';
+        reportBtn.textContent = 'Report This Error';
+        reportBtn.title = 'Open IP-safe bug reporter with only the structured error code (banner text is never copied)';
+        reportBtn.addEventListener('click', () => {
+          bugReportModal?.openModal?.({
+            errorCode: structuredCode,
+            activeTab: activeTab || 'unknown',
+            operation: opts?.operation || 'unknown',
+            engine: pipelineToEngineId(dockPipeline) || null,
+          });
+        });
+
+        const dismissBtn = document.createElement('button');
+        dismissBtn.type = 'button';
+        dismissBtn.className = 'kite-error-dismiss-btn';
+        dismissBtn.setAttribute('aria-label', 'Dismiss error banner');
+        dismissBtn.textContent = '×';
+        dismissBtn.addEventListener('click', () => {
+          errorBanner.replaceChildren();
+          errorBanner.style.display = 'none';
+        });
+
+        actionsWrap.append(reportBtn, dismissBtn);
+        errorBanner.replaceChildren(msgSpan, actionsWrap);
+      } else {
+        errorBanner.textContent = raw;
+      }
+      errorBanner.style.display = 'flex';
     },
     clearError() {
+      if (typeof errorBanner.replaceChildren === 'function') {
+        errorBanner.replaceChildren();
+      } else {
+        errorBanner.textContent = '';
+      }
       errorBanner.style.display = 'none';
     },
     setProjectAuditSnapshot(snapshot) {
@@ -13378,6 +13537,35 @@ export function createWorkbenchUI({
     },
     getAppUpdateState() {
       return appUpdateModal?.getState?.() ?? null;
+    },
+    setOfflinePolicyStatus(status) {
+      appUpdateModal?.setOfflinePolicyStatus?.(status);
+      bugReportModal?.setOfflinePolicyStatus?.(status);
+      usageSurveyModal?.setOfflinePolicyStatus?.(status);
+    },
+    openBugReportModal(ctx) {
+      return bugReportModal?.openModal?.(ctx);
+    },
+    closeBugReportModal() {
+      bugReportModal?.closeModal?.();
+    },
+    getBugReportState() {
+      return bugReportModal?.getState?.() ?? null;
+    },
+    openUsageSurveyModal() {
+      usageSurveyModal?.openModal?.();
+    },
+    closeUsageSurveyModal() {
+      usageSurveyModal?.closeModal?.();
+    },
+    evaluateSurveyStartupPrompt(opts) {
+      return usageSurveyModal?.evaluateStartupPrompt?.(opts) ?? { shown: false, reason: 'unavailable' };
+    },
+    recordUsageJobCompleted() {
+      usageSurveyModal?.recordJobCompleted?.();
+    },
+    getUsageSurveyState() {
+      return usageSurveyModal?.getState?.() ?? null;
     },
     setCopilotSupported(supported) {
       copilotPanel.setCopilotSupported(supported);

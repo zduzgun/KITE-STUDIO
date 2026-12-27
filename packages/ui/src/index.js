@@ -17,3 +17,7 @@ export * from './panels/hydrositePanel.js';
 export * from './panels/trustShieldPanel.js';
 export * from './panels/onlineHubModal.js';
 export * from './panels/engineInstallerCard.js';
+export * from './panels/appUpdateModal.js';
+export * from './panels/bugReportModal.js';
+export * from './panels/usageSurveyModal.js';
+export * from './methodsCitation.js';

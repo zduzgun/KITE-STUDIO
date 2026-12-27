@@ -415,6 +415,7 @@ pub fn build_update_report_from_github_json(
 /// Queries GitHub Releases (`zduzgun/KITE-STUDIO`) for the latest stable KITE Studio release
 /// and attaches official SHA-256 digests parsed from `SHA256SUMS.txt` when present.
 pub fn check_app_update() -> Result<AppUpdateCheckReport, CoreError> {
+    crate::offline_policy::ensure_online_allowed("GitHub Releases update check")?;
     let feed_url = std::env::var("KITE_APP_UPDATE_FEED_URL")
         .ok()
         .map(|s| s.trim().to_string())
@@ -462,6 +463,7 @@ pub fn download_app_update(
         && std::env::var("KITE_APP_UPDATE_FEED_URL")
             .ok()
             .is_some_and(|v| v.trim().starts_with("http://127.0.0.1:"));
+    crate::offline_policy::ensure_online_allowed("GitHub Releases installer download")?;
     validate_update_url(req.download_url.trim(), false, allow_loopback)?;
 
     if let Some(exp) = req.expected_sha256.as_deref().map(str::trim).filter(|s| !s.is_empty()) {

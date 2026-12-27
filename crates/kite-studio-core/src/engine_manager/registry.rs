@@ -319,6 +319,7 @@ pub fn fetch_remote_manifest_json(
         }
     }
 
+    crate::offline_policy::ensure_online_allowed("engine registry refresh")?;
     let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
     let max_size = MAX_REMOTE_MANIFEST_BYTES.to_string();
     let mut cmd = Command::new(curl_bin);
@@ -494,6 +495,7 @@ pub fn download_artifact_with_progress<F>(
 where
     F: FnMut(EngineInstallProgressEvent),
 {
+    crate::offline_policy::ensure_online_allowed("docking engine download")?;
     if cancel_flag.load(Ordering::SeqCst) {
         return Err(CoreError::EngineInstallCancelled(engine_id.as_str().to_string()));
     }

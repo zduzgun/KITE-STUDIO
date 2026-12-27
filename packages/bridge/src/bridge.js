@@ -827,6 +827,76 @@ export class KiteBridge {
       })
     );
   }
+
+  getOfflinePolicyStatus() {
+    if (typeof this.transport.getOfflinePolicyStatus === 'function') {
+      return this.transport.getOfflinePolicyStatus();
+    }
+    return Promise.resolve({
+      offline_enforced: false,
+      source: 'none',
+      policy_path: null,
+      feedback_endpoint_configured: false,
+      feedback_endpoint_host: null,
+      previous_crash_detected: false,
+      previous_crash_version: null,
+    });
+  }
+
+  previewSanitizedDiagnostics(req = {}) {
+    if (typeof this.transport.previewSanitizedDiagnostics === 'function') {
+      return this.transport.previewSanitizedDiagnostics(req);
+    }
+    return Promise.resolve({
+      schema: 1,
+      app_version: '0.3.13',
+      os: 'Other',
+      os_major: 'unknown',
+      arch: 'other',
+      renderer: req?.renderer || 'unknown',
+      gpu_vendor: 'Unknown',
+      active_tab: req?.active_tab || req?.activeTab || 'unknown',
+      operation: req?.operation || 'unknown',
+      engine: req?.engine || null,
+      error_code: req?.error_code || req?.errorCode || null,
+    });
+  }
+
+  exportDiagnosticsZip(req = {}) {
+    if (typeof this.transport.exportDiagnosticsZip === 'function') {
+      return this.transport.exportDiagnosticsZip(req);
+    }
+    return Promise.reject(
+      new KiteStudioError({
+        code: KiteErrorCode.RequiresLiveWindow,
+        message: 'Exporting an offline diagnostic .zip archive requires the desktop application.',
+      })
+    );
+  }
+
+  submitBugReport(req = {}) {
+    if (typeof this.transport.submitBugReport === 'function') {
+      return this.transport.submitBugReport(req);
+    }
+    return Promise.reject(
+      new KiteStudioError({
+        code: KiteErrorCode.RequiresLiveWindow,
+        message: 'Direct private bug submission requires the desktop application.',
+      })
+    );
+  }
+
+  submitUsageSurvey(req = {}) {
+    if (typeof this.transport.submitUsageSurvey === 'function') {
+      return this.transport.submitUsageSurvey(req);
+    }
+    return Promise.reject(
+      new KiteStudioError({
+        code: KiteErrorCode.RequiresLiveWindow,
+        message: 'Direct usage survey submission requires the desktop application.',
+      })
+    );
+  }
 }
 
 export function createKiteBridge(options) {

@@ -374,6 +374,7 @@ pub fn prepare_mmff94_in_dir(
         )));
     }
 
+    crate::offline_policy::ensure_online_allowed("RDKit MMFF94 parameter download")?;
     let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
     let max_size = MAX_RDKIT_PARAMS_BYTES.to_string();
     let mut cmd = Command::new(curl_bin);

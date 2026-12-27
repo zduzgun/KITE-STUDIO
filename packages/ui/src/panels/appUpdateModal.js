@@ -31,8 +31,8 @@ function shortSha(hex, len = 16) {
   return s.length > len ? `${s.slice(0, len)}...` : s;
 }
 
-export function renderAppUpdateTopbarChipHtml({ desktopOnly = '', currentVersion = '0.3.12' } = {}) {
-  const ver = String(currentVersion || '0.3.12').replace(/^v/i, '');
+export function renderAppUpdateTopbarChipHtml({ desktopOnly = '', currentVersion = '0.3.13' } = {}) {
+  const ver = String(currentVersion || '0.3.13').replace(/^v/i, '');
   return `<button id="btn-app-update" data-testid="topbar-app-update-btn" class="kite-update-chip"${desktopOnly} type="button" title="Check for KITE Studio updates on GitHub Releases">v${escapeHtml(ver)}</button>`;
 }
 
@@ -56,7 +56,7 @@ export function renderAppUpdateModalHtml({ desktopOnly = '' } = {}) {
               </div>
               <div class="kite-kv-grid">
                 <span class="kite-kv-k">installed version</span>
-                <span class="kite-kv-v mono" id="app-update-current-ver">v0.3.12</span>
+                <span class="kite-kv-v mono" id="app-update-current-ver">v0.3.13</span>
                 <span class="kite-kv-k">latest GitHub release</span>
                 <span class="kite-kv-v mono" id="app-update-latest-ver">—</span>
                 <span class="kite-kv-k">target platform</span>
@@ -66,6 +66,13 @@ export function renderAppUpdateModalHtml({ desktopOnly = '' } = {}) {
               </div>
               <div id="app-update-summary-callout" class="kite-callout" style="margin-top:8px;">
                 Checks official <code>zduzgun/KITE-STUDIO</code> GitHub Releases directly over HTTPS with zero telemetry.
+              </div>
+              <div class="kite-update-prefs-row" style="margin-top:8px;">
+                <label class="kite-check-inline" for="app-update-auto-check">
+                  <input id="app-update-auto-check" type="checkbox" checked />
+                  <span id="app-update-auto-check-label">Check for updates on launch</span>
+                </label>
+                <span id="app-update-skipped-hint" class="kite-muted" style="font-size:11px;display:none;"></span>
               </div>
             </section>
 
@@ -104,8 +111,9 @@ export function renderAppUpdateModalHtml({ desktopOnly = '' } = {}) {
           </div>
 
           <div id="app-update-startup-footer" class="kite-update-startup-footer" style="display:none;">
-            <span class="kite-update-startup-hint" id="app-update-startup-hint">A newer release is available. Choose <strong>Update Now</strong> or <strong>Later</strong> to continue.</span>
+            <span class="kite-update-startup-hint" id="app-update-startup-hint">A newer release is available. Choose <strong>Update Now</strong>, <strong>Skip This Version</strong>, or <strong>Later</strong> to continue.</span>
             <div class="kite-update-startup-actions">
+              <button id="btn-app-update-skip" class="kite-btn sm" type="button">Skip This Version</button>
               <button id="btn-app-update-later" class="kite-btn" type="button">Later</button>
               <button id="btn-app-update-now" class="kite-btn primary" type="button">Update Now</button>
             </div>
@@ -117,12 +125,16 @@ export function renderAppUpdateModalHtml({ desktopOnly = '' } = {}) {
 export function bindAppUpdateModal({
   mount,
   transportKind,
+  storage = globalThis.localStorage,
   onCheckAppUpdate,
   onDownloadAppUpdate,
   onOpenDownloadedUpdate,
   onOpenOutputFolder,
   onOpenExternalUrl,
 }) {
+  const AUTO_CHECK_KEY = 'kite.update.autoCheck';
+  const SKIPPED_VER_KEY = 'kite.update.skippedVersion';
+
   const chipBtn = mount.querySelector('#btn-app-update');
   const modal = mount.querySelector('#app-update-modal');
   const closeBtn = mount.querySelector('#btn-close-app-update-modal');
@@ -133,6 +145,9 @@ export function bindAppUpdateModal({
   const platformEl = mount.querySelector('#app-update-platform');
   const publishedEl = mount.querySelector('#app-update-published');
   const summaryCallout = mount.querySelector('#app-update-summary-callout');
+  const autoCheckCb = mount.querySelector('#app-update-auto-check');
+  const autoCheckLabel = mount.querySelector('#app-update-auto-check-label');
+  const skippedHintEl = mount.querySelector('#app-update-skipped-hint');
   const notesCard = mount.querySelector('#app-update-notes-card');
   const releaseTitleEl = mount.querySelector('#app-update-release-title');
   const releaseNotesEl = mount.querySelector('#app-update-release-notes');
@@ -147,21 +162,62 @@ export function bindAppUpdateModal({
   const downloadStatusEl = mount.querySelector('#app-update-download-status');
   const startupFooter = mount.querySelector('#app-update-startup-footer');
   const startupHintEl = mount.querySelector('#app-update-startup-hint');
+  const skipBtn = mount.querySelector('#btn-app-update-skip');
   const laterBtn = mount.querySelector('#btn-app-update-later');
   const updateNowBtn = mount.querySelector('#btn-app-update-now');
 
   const DEFAULT_RELEASES_URL = 'https://github.com/zduzgun/KITE-STUDIO/releases';
   const isDesktop = transportKind === 'tauri-ipc';
 
-  let currentVersion = '0.3.12';
+  function readAutoCheckPref() {
+    try {
+      const v = storage?.getItem?.(AUTO_CHECK_KEY);
+      if (v === '0' || v === 'false') return false;
+      return true;
+    } catch {
+      return true;
+    }
+  }
+
+  function writeAutoCheckPref(val) {
+    try {
+      storage?.setItem?.(AUTO_CHECK_KEY, val ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function readSkippedVersion() {
+    try {
+      return String(storage?.getItem?.(SKIPPED_VER_KEY) || '').trim();
+    } catch {
+      return '';
+    }
+  }
+
+  function writeSkippedVersion(ver) {
+    try {
+      if (ver) storage?.setItem?.(SKIPPED_VER_KEY, String(ver).trim());
+      else storage?.removeItem?.(SKIPPED_VER_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  let currentVersion = '0.3.13';
   let latestReport = null;
   let lastDownload = null;
   let checking = false;
   let downloading = false;
   let modalOpen = false;
   let startupPromptActive = false;
+  let lastStartupPromptShown = false;
   let selectedAssetName = '';
   let lastError = null;
+  let autoCheckEnabled = readAutoCheckPref();
+  let skippedVersion = readSkippedVersion();
+  let offlineEnforced = false;
+  let offlineSource = 'none';
 
   function getSelectedAsset() {
     const assets = Array.isArray(latestReport?.platform_assets) ? latestReport.platform_assets : [];
@@ -171,7 +227,7 @@ export function bindAppUpdateModal({
 
   function renderChip() {
     if (!chipBtn) return;
-    const cleanCur = String(currentVersion || '0.3.12').replace(/^v/i, '');
+    const cleanCur = String(currentVersion || '0.3.13').replace(/^v/i, '');
     if (latestReport?.update_available && latestReport.latest_version) {
       chipBtn.textContent = `↑ v${latestReport.latest_version}`;
       chipBtn.classList.add('has-update');
@@ -230,9 +286,27 @@ export function bindAppUpdateModal({
 
   function renderModal() {
     renderChip();
-    const cleanCur = String(currentVersion || '0.3.12').replace(/^v/i, '');
+    const cleanCur = String(currentVersion || '0.3.13').replace(/^v/i, '');
     if (currentVerEl) currentVerEl.textContent = `v${cleanCur}`;
-    if (recheckBtn) recheckBtn.disabled = checking || downloading || !isDesktop;
+    if (recheckBtn) recheckBtn.disabled = checking || downloading || !isDesktop || offlineEnforced;
+    if (autoCheckCb) {
+      autoCheckCb.checked = !offlineEnforced && autoCheckEnabled;
+      autoCheckCb.disabled = offlineEnforced;
+    }
+    if (autoCheckLabel) {
+      autoCheckLabel.textContent = offlineEnforced
+        ? `Check for updates on launch (Disabled by administrator: ${offlineSource})`
+        : 'Check for updates on launch';
+    }
+    if (skippedHintEl) {
+      if (skippedVersion && !offlineEnforced) {
+        skippedHintEl.style.display = '';
+        skippedHintEl.textContent = `Skipped startup prompt for v${skippedVersion}`;
+      } else {
+        skippedHintEl.style.display = 'none';
+        skippedHintEl.textContent = '';
+      }
+    }
     if (modal?.classList) {
       modal.classList.toggle('is-startup-prompt', startupPromptActive);
     }
@@ -241,6 +315,10 @@ export function bindAppUpdateModal({
     }
     if (startupFooter) {
       startupFooter.style.display = startupPromptActive ? 'flex' : 'none';
+    }
+    if (skipBtn) {
+      skipBtn.disabled = downloading || !latestReport?.latest_version;
+      skipBtn.style.display = lastDownload?.saved_path ? 'none' : '';
     }
     if (laterBtn) {
       laterBtn.disabled = downloading;
@@ -266,7 +344,16 @@ export function bindAppUpdateModal({
         : `KITE Studio v${latestReport.latest_version} is available (installed v${cleanCur}). Choose Update Now or Later to continue.`;
     }
 
-    if (checking) {
+    if (offlineEnforced && !checking && !latestReport) {
+      if (statusBadge) {
+        statusBadge.textContent = 'Offline Mode';
+        statusBadge.className = 'kite-badge warn';
+      }
+      if (summaryCallout) {
+        summaryCallout.className = 'kite-callout warn';
+        summaryCallout.textContent = `Disabled by administrator (${offlineSource}). Update checks and downloads are blocked while offline mode is active.`;
+      }
+    } else if (checking) {
       if (statusBadge) {
         statusBadge.textContent = 'Checking...';
         statusBadge.className = 'kite-badge accent';
@@ -387,7 +474,18 @@ export function bindAppUpdateModal({
   }
 
   async function checkNow({ silent = false, promptOnUpdate = false } = {}) {
+    lastStartupPromptShown = false;
     if (!isDesktop || typeof onCheckAppUpdate !== 'function') return null;
+    if (offlineEnforced) {
+      if (!silent) {
+        lastError = `Disabled by administrator (${offlineSource}).`;
+        renderModal();
+      }
+      return null;
+    }
+    if (silent && promptOnUpdate && !autoCheckEnabled) {
+      return null;
+    }
     if (checking) return latestReport;
     checking = true;
     lastError = null;
@@ -412,7 +510,10 @@ export function bindAppUpdateModal({
       return null;
     } finally {
       checking = false;
-      if (promptOnUpdate && latestReport?.update_available) {
+      const latestVerClean = String(latestReport?.latest_version || '').replace(/^v/i, '');
+      const isSkipped = Boolean(latestVerClean && skippedVersion && latestVerClean === skippedVersion);
+      if (promptOnUpdate && latestReport?.update_available && !isSkipped) {
+        lastStartupPromptShown = true;
         openModal({ autoCheck: false, startupPrompt: true });
       } else {
         renderModal();
@@ -472,6 +573,21 @@ export function bindAppUpdateModal({
   laterBtn?.addEventListener('click', () => {
     if (downloading) return;
     closeModal({ force: true });
+  });
+  skipBtn?.addEventListener('click', () => {
+    if (downloading) return;
+    const ver = String(latestReport?.latest_version || '').replace(/^v/i, '');
+    if (ver) {
+      skippedVersion = ver;
+      writeSkippedVersion(ver);
+    }
+    closeModal({ force: true });
+  });
+  autoCheckCb?.addEventListener('change', () => {
+    if (offlineEnforced) return;
+    autoCheckEnabled = Boolean(autoCheckCb.checked);
+    writeAutoCheckPref(autoCheckEnabled);
+    renderModal();
   });
   updateNowBtn?.addEventListener('click', async () => {
     if (downloading || checking) return;
@@ -560,6 +676,11 @@ export function bindAppUpdateModal({
       }
       renderModal();
     },
+    setOfflinePolicyStatus(status) {
+      offlineEnforced = Boolean(status?.offline_enforced);
+      offlineSource = String(status?.source || 'none');
+      renderModal();
+    },
     openModal,
     closeModal,
     checkNow,
@@ -568,8 +689,12 @@ export function bindAppUpdateModal({
         currentVersion,
         modalOpen,
         startupPromptActive,
+        lastStartupPromptShown,
         checking,
         downloading,
+        autoCheckEnabled,
+        skippedVersion,
+        offlineEnforced,
         updateAvailable: Boolean(latestReport?.update_available),
         latestReport,
         lastDownload,

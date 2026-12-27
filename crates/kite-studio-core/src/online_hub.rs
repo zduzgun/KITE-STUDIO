@@ -42,6 +42,7 @@ pub(crate) fn https_get_bytes_allowlisted(
     max_bytes: usize,
     timeout_secs: u32,
 ) -> Result<Vec<u8>, CoreError> {
+    crate::offline_policy::ensure_online_allowed("online scientific database lookup")?;
     if !ALLOWED_HTTPS_PREFIXES
         .iter()
         .any(|prefix| url.starts_with(prefix))

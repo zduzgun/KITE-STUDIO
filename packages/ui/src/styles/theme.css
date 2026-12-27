@@ -1166,7 +1166,50 @@ body.kite-resizing-inspector * {
   font-family: var(--kite-font-mono);
   font-size: 12px;
   display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   z-index: 30;
+}
+
+.kite-error-banner-msg {
+  flex: 1 1 auto;
+  word-break: break-word;
+}
+
+.kite-error-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-family: var(--kite-font-sans);
+}
+
+.kite-error-report-btn {
+  background: #ffffff;
+  color: #b91c1c;
+  border: 1px solid #f87171;
+  font-weight: 600;
+}
+
+.kite-error-report-btn:hover {
+  background: #fef2f2;
+  border-color: #dc2626;
+}
+
+.kite-error-dismiss-btn {
+  background: transparent;
+  border: none;
+  color: #b91c1c;
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 5px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.kite-error-dismiss-btn:hover {
+  background: rgba(185, 28, 28, 0.1);
 }
 
 .kite-engine-install-card.is-attention {
@@ -8688,6 +8731,385 @@ body.kite-resizing-inspector * {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
+}
+
+.kite-update-prefs-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* Bug Reporter, Crash Recovery & Chimera-style Post-Usage Survey */
+.kite-bug-topbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #bfd4f2;
+  background: #f4f8ff;
+  color: #0b63ce;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.kite-bug-topbar-btn:hover {
+  background: #e4effe;
+  border-color: #0b63ce;
+}
+
+.kite-welcome-bug-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1.5px solid #0b63ce;
+  background: #ffffff;
+  color: #0b63ce;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, box-shadow 140ms ease;
+}
+
+.kite-welcome-bug-btn:hover {
+  background: #eef5ff;
+  box-shadow: 0 2px 8px rgba(11, 99, 206, 0.16);
+}
+
+@keyframes kite-bug-pulse-once {
+  0% { box-shadow: 0 0 0 0 rgba(11, 99, 206, 0.36); }
+  70% { box-shadow: 0 0 0 8px rgba(11, 99, 206, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(11, 99, 206, 0); }
+}
+
+.kite-bug-pulse-once {
+  animation: kite-bug-pulse-once 1.4s ease-out 0.6s 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kite-bug-pulse-once {
+    animation: none;
+  }
+}
+
+.kite-crash-banner {
+  position: absolute;
+  top: 12px;
+  left: 16px;
+  right: 16px;
+  z-index: 35;
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #f59e0b;
+  color: #78350f;
+  font-size: 12px;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+
+.kite-crash-banner-text {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.kite-crash-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+#bug-report-modal {
+  z-index: 88;
+}
+
+.kite-bug-modal-dialog {
+  width: min(620px, 94vw);
+}
+
+.kite-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--kite-border);
+  border-radius: 7px;
+  background: #ffffff;
+  color: var(--kite-ink);
+  font-family: var(--kite-font-sans);
+  font-size: 12.5px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.kite-textarea:focus {
+  outline: none;
+  border-color: var(--kite-accent);
+  box-shadow: 0 0 0 2px rgba(11, 99, 206, 0.14);
+}
+
+.kite-bug-privacy-warn {
+  margin-top: 6px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.kite-bug-diag-card {
+  background: #f8fafc;
+}
+
+.kite-bug-diag-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.kite-bug-diag-summary-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.kite-bug-diag-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--kite-muted);
+}
+
+.kite-bug-diag-summary {
+  font-size: 11.5px;
+  color: var(--kite-ink);
+  word-break: break-word;
+}
+
+.kite-bug-diag-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.kite-bug-diag-pre {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: 6px;
+  border: 1px solid var(--kite-border);
+  background: #ffffff;
+  color: var(--kite-ink);
+  font-family: var(--kite-font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.kite-bug-actions-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.kite-bug-github-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--kite-border);
+  font-size: 12px;
+}
+
+.kite-bug-public-tag {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+#usage-survey-modal {
+  z-index: 89;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(2px);
+}
+
+.kite-survey-modal-dialog {
+  width: min(580px, 94vw);
+}
+
+.kite-survey-lead {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--kite-ink);
+}
+
+.kite-req-dot {
+  color: #dc2626;
+  font-weight: 700;
+}
+
+.kite-survey-cat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.kite-survey-cat-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1.5px solid var(--kite-border);
+  background: #ffffff;
+  color: var(--kite-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+
+.kite-survey-cat-btn:hover {
+  border-color: #93c5fd;
+  background: #f8fbff;
+}
+
+.kite-survey-cat-btn.active {
+  border-color: #0b63ce;
+  background: #eef5ff;
+  box-shadow: 0 0 0 2px rgba(11, 99, 206, 0.14);
+}
+
+.kite-survey-cat-label {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.kite-survey-cat-sub {
+  font-size: 11px;
+  color: var(--kite-muted);
+}
+
+.kite-survey-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.kite-survey-privacy {
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--kite-border);
+  background: #f8fafc;
+  font-size: 11.5px;
+  color: var(--kite-muted);
+}
+
+.kite-survey-privacy summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--kite-ink);
+}
+
+.kite-survey-privacy p {
+  margin: 6px 0 0;
+  line-height: 1.45;
+}
+
+.kite-survey-lab-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 11.5px;
+}
+
+.kite-survey-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--kite-border);
+  background: #f8fafc;
+}
+
+.kite-survey-footer-hint {
+  font-size: 11.5px;
+  color: var(--kite-muted);
+  line-height: 1.35;
+}
+
+.kite-survey-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.kite-survey-welcome-card {
+  width: 100%;
+  max-width: 720px;
+  margin: 8px auto 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid #bfd4f2;
+  background: #f4f8ff;
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+}
+
+.kite-survey-welcome-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--kite-ink);
+}
+
+.kite-survey-welcome-copy span {
+  font-size: 11.5px;
+  color: var(--kite-muted);
+}
+
+.kite-survey-welcome-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
 }
 

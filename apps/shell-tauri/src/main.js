@@ -1120,6 +1120,19 @@ async function bootstrap() {
     onCheckAppUpdate: () => bridge.checkAppUpdate(),
     onDownloadAppUpdate: (req) => bridge.downloadAppUpdate(req),
     onOpenDownloadedUpdate: (path) => bridge.openDownloadedUpdate(path),
+    onPreviewDiagnostics: (req) => bridge.previewSanitizedDiagnostics(req),
+    onSubmitBugReport: (req) => bridge.submitBugReport(req),
+    onExportDiagnosticsZip: (req) => bridge.exportDiagnosticsZip(req),
+    onSubmitUsageSurvey: (req) => bridge.submitUsageSurvey(req),
+    getDiagnosticsContextSnapshot: () => {
+      const caps = getStudioPngExportCapabilities();
+      return {
+        renderer: caps?.renderBackend || 'unknown',
+        gpuVendor: 'Unknown',
+        operation: 'unknown',
+      };
+    },
+    isAutomatedSession: Boolean(HIDE_HUD || isWeek1SelfTest),
     onRunBench: () => runIpcBench(),
     onExportPng: async () => {
       ui.openStudioPngModal?.(getStudioPngExportCapabilities());
@@ -10560,8 +10573,23 @@ async function bootstrap() {
         }
       }
       if (!HIDE_HUD && !isWeek1SelfTest) {
-        setTimeout(() => {
-          ui.checkAppUpdateNow?.({ silent: true, promptOnUpdate: true });
+        setTimeout(async () => {
+          const policyStatus = await bridge.getOfflinePolicyStatus().catch(() => null);
+          if (policyStatus) {
+            ui.setOfflinePolicyStatus?.(policyStatus);
+          }
+          const crashDetected = Boolean(policyStatus?.previous_crash_detected);
+          let higherPriorityShown = crashDetected;
+          if (!policyStatus?.offline_enforced) {
+            await ui.checkAppUpdateNow?.({ silent: true, promptOnUpdate: !crashDetected });
+            const updState = ui.getAppUpdateState?.();
+            if (updState?.lastStartupPromptShown || updState?.modalOpen) {
+              higherPriorityShown = true;
+            }
+          }
+          ui.evaluateSurveyStartupPrompt?.({
+            blockedByHigherPriorityModal: higherPriorityShown,
+          });
         }, 350);
       }
     } else if (

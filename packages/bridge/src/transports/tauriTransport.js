@@ -226,6 +226,80 @@ export class TauriTransport {
     return this._invoke('open_downloaded_update', { path: String(path || '') });
   }
 
+  async getOfflinePolicyStatus() {
+    return this._invoke('get_offline_policy_status');
+  }
+
+  async previewSanitizedDiagnostics(req = {}) {
+    return this._invoke('preview_sanitized_diagnostics', {
+      req: {
+        renderer: req?.renderer ?? null,
+        gpu_vendor: req?.gpu_vendor ?? req?.gpuVendor ?? null,
+        active_tab: req?.active_tab ?? req?.activeTab ?? null,
+        operation: req?.operation ?? null,
+        engine: req?.engine ?? null,
+        error_code: req?.error_code ?? req?.errorCode ?? null,
+        include_installed_engines: Boolean(
+          req?.include_installed_engines ?? req?.includeInstalledEngines
+        ),
+      },
+    });
+  }
+
+  async exportDiagnosticsZip(req = {}) {
+    return this._invoke('export_diagnostics_zip', {
+      req: {
+        description: String(req?.description || ''),
+        contact_email: req?.contact_email ?? req?.contactEmail ?? null,
+        include_diagnostics: req?.include_diagnostics !== false && req?.includeDiagnostics !== false,
+        include_installed_engines: Boolean(
+          req?.include_installed_engines ?? req?.includeInstalledEngines
+        ),
+        renderer: req?.renderer ?? null,
+        gpu_vendor: req?.gpu_vendor ?? req?.gpuVendor ?? null,
+        active_tab: req?.active_tab ?? req?.activeTab ?? null,
+        operation: req?.operation ?? null,
+        engine: req?.engine ?? null,
+        error_code: req?.error_code ?? req?.errorCode ?? null,
+        idempotency_key: req?.idempotency_key ?? req?.idempotencyKey ?? null,
+      },
+    });
+  }
+
+  async submitBugReport(req = {}) {
+    return this._invoke('submit_bug_report', {
+      req: {
+        description: String(req?.description || ''),
+        contact_email: req?.contact_email ?? req?.contactEmail ?? null,
+        include_diagnostics: req?.include_diagnostics !== false && req?.includeDiagnostics !== false,
+        include_installed_engines: Boolean(
+          req?.include_installed_engines ?? req?.includeInstalledEngines
+        ),
+        renderer: req?.renderer ?? null,
+        gpu_vendor: req?.gpu_vendor ?? req?.gpuVendor ?? null,
+        active_tab: req?.active_tab ?? req?.activeTab ?? null,
+        operation: req?.operation ?? null,
+        engine: req?.engine ?? null,
+        error_code: req?.error_code ?? req?.errorCode ?? null,
+        idempotency_key: req?.idempotency_key ?? req?.idempotencyKey ?? null,
+      },
+    });
+  }
+
+  async submitUsageSurvey(req = {}) {
+    return this._invoke('submit_usage_survey', {
+      req: {
+        usage_category: String(req?.usage_category ?? req?.usageCategory ?? ''),
+        institution: req?.institution ?? null,
+        country: req?.country ?? null,
+        primary_workflows: Array.isArray(req?.primary_workflows ?? req?.primaryWorkflows)
+          ? (req.primary_workflows ?? req.primaryWorkflows).map(String)
+          : [],
+        idempotency_key: req?.idempotency_key ?? req?.idempotencyKey ?? null,
+      },
+    });
+  }
+
   async getManifest() {
     return this._invoke('get_runtime_manifest');
   }

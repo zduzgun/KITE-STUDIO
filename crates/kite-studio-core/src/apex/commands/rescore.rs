@@ -44,6 +44,9 @@ pub(crate) fn append_affinity_msa_and_featurizer_flags(
                 }
             }
             AffinityMsaMode::AutoMmseqs2 => {
+                crate::offline_policy::ensure_online_allowed(
+                    "Boltz-2 remote MMseqs2 MSA lookup (--auto-msa)",
+                )?;
                 args.push("--auto-msa".to_string());
             }
         }

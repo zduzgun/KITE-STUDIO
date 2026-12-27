@@ -13,3 +13,5 @@ apps/shell-tauri/src-tauri/resources/bin/vina
 apps/shell-tauri/src-tauri/resources/bin/vina.exe
 __pycache__/
 *.py[cod]
+services/feedback-worker/wrangler.local.toml
+services/feedback-worker/.wrangler/

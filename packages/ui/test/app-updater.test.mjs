@@ -81,8 +81,12 @@ function createFakeMount() {
     'app-update-download-status',
     'app-update-startup-footer',
     'app-update-startup-hint',
+    'btn-app-update-skip',
     'btn-app-update-later',
     'btn-app-update-now',
+    'app-update-auto-check',
+    'app-update-auto-check-label',
+    'app-update-skipped-hint',
   ];
   const map = new Map(ids.map((id) => [id, createMiniElement(id)]));
   return {
@@ -95,9 +99,9 @@ function createFakeMount() {
 }
 
 test('app update chip & modal HTML render cleanly', () => {
-  const chip = renderAppUpdateTopbarChipHtml({ currentVersion: '0.3.12' });
+  const chip = renderAppUpdateTopbarChipHtml({ currentVersion: '0.3.13' });
   assert.match(chip, /id="btn-app-update"/);
-  assert.match(chip, />v0\.3\.12</);
+  assert.match(chip, />v0\.3\.13</);
 
   const modal = renderAppUpdateModalHtml();
   assert.match(modal, /id="app-update-modal"/);
@@ -172,7 +176,7 @@ test('app updater lifecycle: silent check, safe release notes, SHA-256 download,
     },
   });
 
-  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.3.12');
+  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.3.13');
   assert.equal(mount.map.get('btn-app-update').classList.contains('has-update'), false);
 
   await ctrl.checkNow({ silent: true });
@@ -326,12 +330,12 @@ test('startup check stays hidden when app is already up to date', async () => {
     mount,
     transportKind: 'tauri-ipc',
     onCheckAppUpdate: async () => ({
-      current_version: '0.3.12',
-      latest_version: '0.3.12',
-      latest_tag: 'v0.3.12',
+      current_version: '0.3.13',
+      latest_version: '0.3.13',
+      latest_tag: 'v0.3.13',
       update_available: false,
-      release_name: 'KITE Studio v0.3.12',
-      release_url: 'https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.3.12',
+      release_name: 'KITE Studio v0.3.13',
+      release_url: 'https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.3.13',
       release_notes: '',
       platform_key: 'macos-aarch64',
       recommended_asset: null,
@@ -342,7 +346,7 @@ test('startup check stays hidden when app is already up to date', async () => {
   await ctrl.checkNow({ silent: true, promptOnUpdate: true });
   assert.equal(ctrl.getState().modalOpen, false);
   assert.equal(ctrl.getState().startupPromptActive, false);
-  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.3.12');
+  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.3.13');
   ctrl.dispose();
 });
 
@@ -355,4 +359,63 @@ test('user-facing UI sources use trademark-safe AI Assistant label (zero Co-Pilo
   assert.doesNotMatch(workbenchSrc, /AI Co-Pilot/i);
   assert.match(panelSrc, /KITE AI Assistant/);
   assert.doesNotMatch(panelSrc, /AI Co-Pilot/i);
+});
+
+test('Skip This Version, auto-check toggle, and enterprise offline lock behave cleanly', async () => {
+  const store = new Map();
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  const mount = createFakeMount();
+  let checkCalls = 0;
+  const ctrl = bindAppUpdateModal({
+    mount,
+    transportKind: 'tauri-ipc',
+    storage,
+    onCheckAppUpdate: async () => {
+      checkCalls += 1;
+      return {
+        current_version: '0.3.12',
+        latest_version: '0.3.13',
+        latest_tag: 'v0.3.13',
+        update_available: true,
+        release_name: 'KITE Studio v0.3.13',
+        release_url: 'https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.3.13',
+        release_notes: 'Update test',
+        platform_key: 'macos-aarch64',
+        recommended_asset: null,
+        platform_assets: [],
+      };
+    },
+  });
+
+  // First startup check opens modal -> user clicks Skip This Version
+  await ctrl.checkNow({ silent: true, promptOnUpdate: true });
+  assert.equal(ctrl.getState().modalOpen, true);
+  assert.equal(ctrl.getState().lastStartupPromptShown, true);
+  mount.map.get('btn-app-update-skip').click();
+  assert.equal(ctrl.getState().modalOpen, false);
+  assert.equal(ctrl.getState().skippedVersion, '0.3.13');
+
+  // Next startup check for same skipped version does NOT reopen startup prompt
+  await ctrl.checkNow({ silent: true, promptOnUpdate: true });
+  assert.equal(ctrl.getState().modalOpen, false);
+  assert.equal(ctrl.getState().lastStartupPromptShown, false);
+
+  // Turning off auto-check prevents silent startup fetch completely
+  const prevCalls = checkCalls;
+  mount.map.get('app-update-auto-check').checked = false;
+  mount.map.get('app-update-auto-check').trigger('change');
+  await ctrl.checkNow({ silent: true, promptOnUpdate: true });
+  assert.equal(checkCalls, prevCalls);
+
+  // Enterprise offline policy locks toggle and blocks manual checks
+  ctrl.setOfflinePolicyStatus({ offline_enforced: true, source: 'env' });
+  assert.equal(mount.map.get('app-update-auto-check').disabled, true);
+  assert.match(mount.map.get('app-update-auto-check-label').textContent, /Disabled by administrator/);
+  await ctrl.checkNow({ silent: false });
+  assert.equal(checkCalls, prevCalls);
+  ctrl.dispose();
 });
