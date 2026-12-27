@@ -1,0 +1,13 @@
+# KITE Studio Public Landing & "Register Your Lab" Portal (Cloudflare Workers Static Assets)
+# Copy to wrangler.local.toml (gitignored) and add your account_id + custom domain route.
+
+name = "kite-studio-site"
+compatibility_date = "2026-01-01"
+
+[assets]
+directory = "./public"
+not_found_handling = "single-page-application"
+
+# [[routes]]
+# pattern = "kitestudio.duzgunlab.com"
+# custom_domain = true

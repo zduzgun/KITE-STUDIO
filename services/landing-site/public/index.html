@@ -1,0 +1,1061 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>KITE Studio — Open-Source Desktop Workbench for Molecular Docking, Structural &amp; MD Analysis, and GPU Rendering</title>
+  <meta name="description" content="Apache-2.0, zero-GPL cross-platform desktop workbench built in Rust + Tauri v2 unifying multi-engine molecular docking, 3D/2D structural validation, streaming MD trajectory analysis, and camera-locked WebGPU Path Tracing + Intel OIDN rendering." />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="canonical" href="https://kitestudio.duzgunlab.com/" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://kitestudio.duzgunlab.com/" />
+  <meta property="og:title" content="KITE Studio — Apache-2.0 Structural Biology &amp; Molecular Docking Workbench" />
+  <meta property="og:description" content="Multi-engine docking (AutoDock Vina 1.2.7, QuickVina 2, GNINA, AutoDock-GPU, Boltz-2 GPU Affinity), 3D/2D structural &amp; density analysis, streaming MD trajectories, and WebGPU + Intel OIDN figures in one zero-GPL desktop app." />
+  <meta property="og:image" content="https://kitestudio.duzgunlab.com/assets/render_ice_glass.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="KITE Studio — Apache-2.0 Structural Biology &amp; Docking Workbench" />
+  <meta name="twitter:description" content="Rust + Tauri v2 + Mol* + WebGPU Path Tracing + Intel OIDN. Zero-GPL installers for Windows, macOS Universal, and Linux." />
+  <meta name="twitter:image" content="https://kitestudio.duzgunlab.com/assets/render_ice_glass.jpg" />
+
+  <style>
+    :root {
+      --bg: #f5f7fa;
+      --surface: #ffffff;
+      --surface-soft: #f8fafc;
+      --border: #d6dde8;
+      --border-soft: #e5ebf3;
+      --ink: #16202e;
+      --muted: #526277;
+      --accent: #0b63ce;
+      --accent-dark: #084da3;
+      --accent-soft: #eef5ff;
+      --teal: #118a7e;
+      --teal-soft: #e8f7f5;
+      --ok: #15803d;
+      --ok-soft: #ecfdf3;
+      --warn: #92400e;
+      --warn-soft: #fffbeb;
+      --radius: 12px;
+      --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 8px 26px rgba(15, 23, 42, 0.07);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .container {
+      width: min(1140px, calc(100% - 32px));
+      margin: 0 auto;
+    }
+
+    /* Sticky Top Navigation */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .topbar-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-height: 62px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--ink);
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.01em;
+    }
+    .brand:hover { text-decoration: none; }
+    .brand img { width: 32px; height: 32px; border-radius: 7px; }
+    .brand-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid #c7dcfb;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      flex-wrap: wrap;
+      font-size: 13.5px;
+      font-weight: 500;
+    }
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover { color: var(--ink); text-decoration: none; }
+    .nav-cta {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 13px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #ffffff !important;
+      font-weight: 600;
+      font-size: 13px;
+      transition: background 140ms ease;
+    }
+    .nav-cta:hover { background: var(--accent-dark); text-decoration: none; }
+
+    /* Hero */
+    .hero {
+      padding: 46px 0 36px;
+      background: linear-gradient(180deg, #ffffff 0%, #f5f7fa 100%);
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .hero-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+    }
+    .pill.accent { background: var(--accent-soft); border-color: #bfd7fb; color: var(--accent); }
+    .pill.teal { background: var(--teal-soft); border-color: #b4e4de; color: var(--teal); }
+    .pill.ok { background: var(--ok-soft); border-color: #b7ebc6; color: var(--ok); }
+    .pill:hover { text-decoration: none; filter: brightness(0.98); }
+
+    .hero h1 {
+      margin: 0 0 14px;
+      font-size: clamp(28px, 4.1vw, 44px);
+      line-height: 1.15;
+      letter-spacing: -0.025em;
+      max-width: 920px;
+    }
+    .hero-sub {
+      margin: 0 0 24px;
+      font-size: 16.5px;
+      color: var(--muted);
+      max-width: 820px;
+    }
+
+    .download-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      box-shadow: var(--shadow-sm);
+      margin-bottom: 28px;
+    }
+    .download-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 10px 16px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 140ms ease;
+    }
+    .btn:hover { background: var(--surface-soft); border-color: #b6c3d6; text-decoration: none; }
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    .btn.primary:hover { background: var(--accent-dark); border-color: var(--accent-dark); color: #ffffff; }
+    .btn.soft {
+      background: var(--accent-soft);
+      border-color: #bfd7fb;
+      color: var(--accent);
+    }
+    .btn.soft:hover { background: #e1eefc; }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .download-meta {
+      margin: 10px 0 0;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .download-meta code {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      background: var(--bg);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    .hero-renders {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .render-frame {
+      margin: 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: var(--shadow-md);
+      cursor: zoom-in;
+    }
+    .render-frame img {
+      display: block;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      object-fit: cover;
+      background: #e9eef5;
+    }
+    .render-frame figcaption {
+      padding: 10px 14px;
+      font-size: 12.5px;
+      color: var(--muted);
+      border-top: 1px solid var(--border-soft);
+      background: var(--surface);
+    }
+    .render-frame figcaption strong { color: var(--ink); }
+
+    /* Sections */
+    section.block { padding: 48px 0; }
+    section.block.alt {
+      background: var(--surface);
+      border-top: 1px solid var(--border-soft);
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .sec-head {
+      margin-bottom: 24px;
+    }
+    .sec-kicker {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      margin-bottom: 6px;
+    }
+    .sec-head h2 {
+      margin: 0 0 8px;
+      font-size: clamp(22px, 2.8vw, 30px);
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+    .sec-head p {
+      margin: 0;
+      color: var(--muted);
+      max-width: 760px;
+      font-size: 15px;
+    }
+
+    /* Pillar Grid */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: var(--shadow-sm);
+    }
+    .card-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+    .card h3 {
+      margin: 0 0 8px;
+      font-size: 16.5px;
+      letter-spacing: -0.01em;
+    }
+    .card p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+
+    /* Validation Table */
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-sm);
+    }
+    table.val-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+    table.val-table th {
+      text-align: left;
+      padding: 12px 14px;
+      background: var(--surface-soft);
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+    table.val-table td {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border-soft);
+      vertical-align: top;
+    }
+    table.val-table tr:last-child td { border-bottom: none; }
+    .mono { font-family: var(--font-mono); font-size: 12.5px; }
+
+    /* Gallery */
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    /* Register Your Lab Form */
+    .lab-layout {
+      display: grid;
+      grid-template-columns: 1.05fr 1.35fr;
+      gap: 24px;
+      align-items: start;
+    }
+    .lab-benefits {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px;
+      box-shadow: var(--shadow-sm);
+    }
+    .lab-benefits h3 { margin: 0 0 10px; font-size: 17px; }
+    .lab-benefits ul {
+      margin: 0 0 14px;
+      padding-left: 18px;
+      color: var(--muted);
+      font-size: 13.5px;
+    }
+    .lab-benefits li { margin-bottom: 7px; }
+    .privacy-box {
+      padding: 12px 14px;
+      border-radius: 9px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border-soft);
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .privacy-box strong { color: var(--ink); }
+
+    .form-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: var(--shadow-md);
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+    .field.full { grid-column: 1 / -1; }
+    .field label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .req { color: #dc2626; }
+    .opt { color: var(--muted); font-weight: 400; }
+    .field input[type="text"],
+    .field input[type="email"],
+    .field input[type="url"],
+    .field select {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #ffffff;
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+    }
+    .field input:focus, .field select:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(11, 99, 206, 0.14);
+    }
+    .wf-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .wf-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+      font-size: 12.5px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .wf-pill input { margin: 0; accent-color: var(--accent); }
+    .consent-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 9px 11px;
+      border-radius: 8px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border-soft);
+      font-size: 12.5px;
+      color: var(--ink);
+      margin-bottom: 10px;
+      cursor: pointer;
+    }
+    .consent-row input { margin-top: 3px; accent-color: var(--accent); }
+    .hp-field {
+      position: absolute;
+      left: -9999px;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+    }
+    .form-status {
+      display: none;
+      margin-top: 12px;
+      padding: 11px 14px;
+      border-radius: 9px;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .form-status.ok {
+      display: block;
+      background: var(--ok-soft);
+      border: 1px solid #86efac;
+      color: #14532d;
+    }
+    .form-status.warn {
+      display: block;
+      background: var(--warn-soft);
+      border: 1px solid #fcd34d;
+      color: var(--warn);
+    }
+
+    /* BibTeX */
+    .bibtex-box {
+      position: relative;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+    }
+    .bibtex-box pre {
+      margin: 0;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--ink);
+    }
+    .bibtex-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    /* Lightbox */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(15, 23, 42, 0.8);
+      backdrop-filter: blur(4px);
+    }
+    .lightbox.open { display: flex; }
+    .lightbox-inner {
+      max-width: min(1080px, 95vw);
+      max-height: 92vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .lightbox img {
+      max-width: 100%;
+      max-height: 82vh;
+      border-radius: 10px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
+    }
+    .lightbox-cap {
+      color: #e2e8f0;
+      font-size: 13px;
+      text-align: center;
+      max-width: 780px;
+    }
+
+    footer {
+      padding: 28px 0 40px;
+      border-top: 1px solid var(--border-soft);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .footer-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    @media (max-width: 860px) {
+      .hero-renders, .grid-2, .gallery-grid, .lab-layout, .form-grid {
+        grid-template-columns: 1fr;
+      }
+      .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .nav-links { gap: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#top">
+        <img src="/assets/logo.svg" alt="KITE Studio golden-ratio emblem" />
+        <span>KITE Studio</span>
+        <span class="brand-tag">v0.3.13</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#download">Download</a>
+        <a href="#pillars">Features</a>
+        <a href="#validation">Validation</a>
+        <a href="#gallery">Gallery</a>
+        <a href="#cite">Cite</a>
+        <a href="https://github.com/zduzgun/KITE-STUDIO" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-cta" href="#register-lab">Register Your Lab</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container">
+        <div class="hero-badges">
+          <a class="pill accent" href="https://github.com/zduzgun/KITE-STUDIO/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0 · Zero-GPL</a>
+          <a class="pill teal" href="https://doi.org/10.5281/zenodo.25691064" target="_blank" rel="noopener">Zenodo DOI: 10.5281/zenodo.25691064</a>
+          <span class="pill ok">Windows · macOS Universal · Linux</span>
+          <span class="pill">Rust + Tauri v2 + Mol* + WebGPU/OIDN</span>
+        </div>
+
+        <h1>One Apache-2.0 desktop workbench for molecular docking, structural &amp; MD analysis, and GPU path-traced figures.</h1>
+        <p class="hero-sub">
+          KITE Studio eliminates atom-index drift, Python environment conflicts, and GPL bundling friction by running chemistry perception, docking orchestration, surface/density validation, and streaming MD analytics in compiled Rust over a 32-byte binary wire protocol — paired with 60+ FPS Mol* 5.13.1 and camera-locked WebGPU Path Tracing + Intel OIDN.
+        </p>
+
+        <div class="download-panel" id="download">
+          <div class="download-row">
+            <a id="dl-win" class="btn primary" href="https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.3.13/KITE.Studio_0.3.13_x64-setup.exe" target="_blank" rel="noopener">Download Windows x64 (.exe)</a>
+            <a id="dl-win-port" class="btn soft" href="https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.3.13/KITE-Studio_v0.3.13_x64_portable.zip" target="_blank" rel="noopener">Windows Portable (.zip · No Admin)</a>
+            <a id="dl-mac" class="btn soft" href="https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.3.13/KITE.Studio_0.3.13_universal.dmg" target="_blank" rel="noopener">macOS Universal (.dmg · Apple Silicon &amp; Intel)</a>
+            <a id="dl-linux" class="btn soft" href="https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.3.13/KITE.Studio_0.3.13_amd64.AppImage" target="_blank" rel="noopener">Linux x64 (.AppImage)</a>
+            <a class="btn" href="https://github.com/zduzgun/KITE-STUDIO/releases/latest" target="_blank" rel="noopener">All Releases &amp; SHA256SUMS.txt &rarr;</a>
+          </div>
+          <p class="download-meta">
+            Bundled installers ship only Apache-2.0 <strong>AutoDock Vina v1.2.7</strong> (<code>0</code> GPL across 83 workspace crates, 436 Tauri crates, and 290 npm packages).
+            Air-gapped &amp; pharma deployments support <code>KITE_OFFLINE=1</code> or machine-wide <code>policy.json</code> for zero outbound network traffic.
+          </p>
+        </div>
+
+        <div class="hero-renders">
+          <figure class="render-frame" data-lightbox-src="/assets/render_ice_glass.jpg" data-lightbox-cap="Human ABL1 Kinase bound to Imatinib (PDB 2HYY, Chain A): Thin-wall Optical Ice Crystal glass with internal satin ribbon &amp; 24K Gold ligand, rendered locally in 15.2 s via Three.js WebGPU Path Tracing + Intel OIDN (1440x1080, 96 spp).">
+            <img src="/assets/render_ice_glass.jpg" alt="ABL1 Kinase bound to Imatinib rendered in Optical Ice Crystal Glass with 24K Gold ligand" />
+            <figcaption><strong>Optical Ice Crystal Glass (2HYY · ABL1 + Imatinib)</strong> — Camera-locked WebGPU Path Tracing + Intel OIDN in 15.2 s.</figcaption>
+          </figure>
+          <figure class="render-frame" data-lightbox-src="/assets/render_beeswax.jpg" data-lightbox-cap="Human ABL1 Kinase bound to Imatinib (PDB 2HYY, Chain A): Warm Beeswax Sculpt SSS with 3D interacting-residue labels, rendered locally in 15.4 s via WebGPU Path Tracing + Intel OIDN.">
+            <img src="/assets/render_beeswax.jpg" alt="ABL1 Kinase bound to Imatinib rendered in Warm Beeswax Sculpt SSS with 3D labels" />
+            <figcaption><strong>Warm Beeswax Sculpt SSS (2HYY · 3D Contact Labels)</strong> — Local WebGPU + OIDN or zero-WebGPU Universal WebGL2 Studio.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="pillars">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-kicker">Architecture &amp; Capabilities</div>
+          <h2>Five integrated modules, zero script juggling</h2>
+          <p>Scientific computation stays in compiled Rust; interactive visualization stays in Mol* and Three.js. Every action logs to a SHA-256-verifiable <code>.kite.jsonl</code> recipe and portable <code>.kiteproj</code> archive.</p>
+        </div>
+
+        <div class="grid-2">
+          <article class="card">
+            <div class="card-num">1</div>
+            <h3>Multi-Engine Docking &amp; M&times;N Campaigns</h3>
+            <p>Built-in Apache-2.0 AutoDock Vina v1.2.7 (pure-Rust <code>.pdbqt</code> prep, <code>vina</code>/<code>vinardo</code>), interactive 3D GridBox, 4-Step Batch Setup Wizard, and one-click SHA-256-verified upstream installation for QuickVina 2.1, QuickVina-W 1.2, smina, GNINA v1.3.3, AutoDock-GPU v1.6, KITE Apex+, and Boltz-2 GPU Affinity (CUDA + Apple Silicon Metal 3.1 / M5 Metal 4 MPP).</p>
+          </article>
+          <article class="card">
+            <div class="card-num">2</div>
+            <h3>3D/2D Structural Analysis &amp; Density Studio</h3>
+            <p>60+ FPS Mol* 5.13.1 synchronized with deterministic <code>kite-ifp-v2</code> contacts (H-bonds, halogen bonds, &pi;-stacking, salt bridges, 9-metal set), RDKit-free 5-theme 2D pocket SVG/PNG diagrams, EDT SES/SAS/vdW surfaces with 192-point FreeSASA-calibrated SASA, BLOSUM62 + Horn/Kabsch superposition, Cromer-Mann CCP4/MRC electron-density validation (RSCC/RSR/LDS), and MedChem ADMET.</p>
+          </article>
+          <article class="card">
+            <div class="card-num">3</div>
+            <h3>Studio Render (WebGPU + Intel OIDN &amp; WebGL2)</h3>
+            <p>One-click camera handoff from Mol* into Three.js WebGPU Path Tracing paired with local Intel OIDN (2.47 MB weights, zero COOP/COEP headers) plus a Universal WebGL2 Studio fallback for non-WebGPU GPUs. Keeps quantitative Scientific views strictly separated from 12 Artistic cover presets, 12&times;72 finishes, and an optional external Blender Cycles bridge.</p>
+          </article>
+          <article class="card">
+            <div class="card-num">4</div>
+            <h3>Streaming MD Analysis, Boltz-2 Affinity &amp; AI Harness</h3>
+            <p>Streaming Rust <code>kite-md</code> reader for <code>.xtc</code>/<code>.dcd</code>/<code>.pdb</code> (COM PBC unwrap, Kabsch-Sander DSSP, RMSD/RMSF/Rg/PCA/FEL/DCCM/SID, and Zero-GPL H.264 <code>.mp4</code> movie export), Boltz-2 GPU Affinity benchmarking, plus an opt-in <code>Ctrl+K</code> AI Assistant (Claude, OpenAI, Gemini, or local Ollama) and 24-tool MCP / <code>kite-cli ctl</code> harness.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="block alt" id="validation">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-kicker">5-Stage Scientific Verification</div>
+          <h2>Calibrated against independent reference standards</h2>
+          <p>Every analytical module ships with deterministic offline parity benchmarks and transparent held-out evaluation boundaries (<a href="https://github.com/zduzgun/KITE-STUDIO/blob/main/docs/08_SCIENTIFIC_VALIDATION_REPORT.md" target="_blank" rel="noopener">Full Validation Report &rarr;</a>).</p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="val-table">
+            <thead>
+              <tr>
+                <th>Module</th>
+                <th>Reference Standard</th>
+                <th>Verified Parity &amp; Held-Out Benchmarks</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>MedChem 2D/3D</strong></td>
+                <td>RDKit 2026.09.3 (60 FDA drugs)</td>
+                <td class="mono">60/60 formula &amp; rings · cLogP MAE 0.0000 (r = 1.000) · TPSA MAE 0.0000 Å²</td>
+              </tr>
+              <tr>
+                <td><strong>Surface SASA</strong></td>
+                <td>C++ FreeSASA (30 complexes)</td>
+                <td class="mono">Total SASA median rel. diff 0.11% (r = 0.999999) · Buried ΔSASA 1.14%</td>
+              </tr>
+              <tr>
+                <td><strong>Density Studio</strong></td>
+                <td>wwPDB XML &amp; PDBe maps (24 X-ray)</td>
+                <td class="mono">RSCC Med |Δ| = 0.0145 (r = 0.862) · RSR Med |Δ| = 0.0370 · 30/30 decoy flip</td>
+              </tr>
+              <tr>
+                <td><strong>Contacts (IFP)</strong></td>
+                <td>PLIP 3.0.2 (30 + PB100 held-out)</td>
+                <td class="mono">Hydrophobic F1 0.903 · π-Stack F1 0.897 · H-Bond F1 0.800 · 9-metal unified set</td>
+              </tr>
+              <tr>
+                <td><strong>MD &amp; Superpose</strong></td>
+                <td>MDTraj 1.11.2 &amp; Biopython 1.89</td>
+                <td class="mono">RMSD/RMSF/PCA r = 1.000 · DSSP Q3 = 99.20% · Superpose Max |ΔRMSD| &lt; 10⁻⁶ Å</td>
+              </tr>
+              <tr>
+                <td><strong>Discovery (Beta)</strong></td>
+                <td>Held-out PB100 (100) &amp; Platinum (402)</td>
+                <td class="mono">Pocket Hunter Top-1 60% / Top-3 74% · HydroSite ≤1.5 Å 72.7% vs 51.2% null · Trust Shield clash 100/100</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="gallery">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-kicker">Workbench &amp; Render Showcase</div>
+          <h2>From crystal structure to cover-ready figure</h2>
+          <p>Click any image below to inspect full resolution.</p>
+        </div>
+
+        <div class="gallery-grid">
+          <figure class="render-frame" data-lightbox-src="/assets/app_welcome.jpg" data-lightbox-cap="KITE Studio Welcome Screen with animated binding-cavity card, built-in AutoDock Vina v1.2.7, 5-stage validation summary, and citation guide.">
+            <img src="/assets/app_welcome.jpg" alt="KITE Studio Welcome Screen" />
+            <figcaption><strong>Welcome Portal</strong> — Quick-load reference complexes (2HYY, 3HTB, 4DFR), built-in validation summary, and citation guide.</figcaption>
+          </figure>
+          <figure class="render-frame" data-lightbox-src="/assets/app_tab2.jpg" data-lightbox-cap="Tab 2 Analyze & 3D showing synchronized 60+ FPS Mol* 5.13.1, deterministic Rust interaction table, and RDKit-free 2D pocket interaction diagram.">
+            <img src="/assets/app_tab2.jpg" alt="KITE Studio Tab 2 Analyze and 2D Pocket Diagram" />
+            <figcaption><strong>Tab 2 · Synchronized 3D + 2D Contacts</strong> — Click any contact in the Rust table or 2D SVG diagram to focus in 3D Mol*.</figcaption>
+          </figure>
+          <figure class="render-frame" data-lightbox-src="/assets/render_kintsugi.jpg" data-lightbox-cap="E. coli DHFR + Methotrexate (PDB 4DFR) rendered in Kintsugi Obsidian Gold style via local WebGPU Path Tracing + Intel OIDN.">
+            <img src="/assets/render_kintsugi.jpg" alt="DHFR Methotrexate rendered in Kintsugi Obsidian Gold" />
+            <figcaption><strong>Kintsugi Obsidian Gold (4DFR · DHFR + Methotrexate)</strong> — Artistic cover preset kept strictly separate from quantitative Scientific views.</figcaption>
+          </figure>
+          <figure class="render-frame" data-lightbox-src="/assets/render_jade.jpg" data-lightbox-cap="T4 Lysozyme (PDB 3HTB) rendered in Celadon Jade Cutaway revealing the active-site cavity via local WebGPU Path Tracing + Intel OIDN.">
+            <img src="/assets/render_jade.jpg" alt="T4 Lysozyme rendered in Celadon Jade Cutaway" />
+            <figcaption><strong>Celadon Jade Cutaway (3HTB · T4 Lysozyme)</strong> — Interactive pocket slab &amp; subsurface scattering directly on desktop GPU.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="block alt" id="register-lab">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-kicker">Voluntary Adoption &amp; Impact Registry</div>
+          <h2>Register Your Laboratory or Share a Publication</h2>
+          <p>KITE Studio runs offline with zero silent usage telemetry. Voluntary laboratory registrations and published citations are our strongest evidence to sustain Apache-2.0 development and research funding.</p>
+        </div>
+
+        <div class="lab-layout">
+          <div class="lab-benefits">
+            <h3>Why register your group?</h3>
+            <ul>
+              <li><strong>Support open scientific software:</strong> Aggregated academic and industry lab counts directly demonstrate real-world impact in grant and university evaluations.</li>
+              <li><strong>Share publications using KITE Studio:</strong> Submit a DOI/preprint link so we can track and celebrate community papers.</li>
+              <li><strong>Optional public recognition:</strong> Only if you explicitly tick the separate public-listing box (and after maintainer verification) will your lab appear on a future community directory.</li>
+            </ul>
+            <div class="privacy-box">
+              <strong>Privacy, KVKK &amp; GDPR Notice:</strong><br />
+              Submissions go over HTTPS to our private first-party Cloudflare D1 registry (<code>kite-feedback.duzgunlab.com</code>, EU WEUR region). No IP addresses are stored in the database, and entries are never published to GitHub Issues. Keep your returned <code>KITE-LAB-XXXXXXXX</code> receipt ID to request deletion at any time.
+            </div>
+          </div>
+
+          <form class="form-card" id="lab-register-form" novalidate>
+            <input class="hp-field" type="text" name="website_hp" tabindex="-1" autocomplete="off" aria-hidden="true" />
+
+            <div class="form-grid">
+              <div class="field full">
+                <label for="lab-name">Laboratory, Research Group, or Team Name <span class="req">*</span></label>
+                <input id="lab-name" name="lab_name" type="text" maxlength="160" required placeholder="e.g. Structural Pharmacology Group" />
+              </div>
+
+              <div class="field">
+                <label for="lab-institution">University, Institute, or Company <span class="req">*</span></label>
+                <input id="lab-institution" name="institution" type="text" maxlength="160" required placeholder="e.g. Giresun University" />
+              </div>
+
+              <div class="field">
+                <label for="lab-country">Country <span class="req">*</span></label>
+                <input id="lab-country" name="country" type="text" maxlength="80" required placeholder="e.g. Türkiye, Germany, USA" />
+              </div>
+
+              <div class="field">
+                <label for="lab-sector">Sector <span class="req">*</span></label>
+                <select id="lab-sector" name="sector" required>
+                  <option value="">Select sector...</option>
+                  <option value="academic">Academic Research</option>
+                  <option value="biotech_pharma">Biotech / Pharmaceutical Industry</option>
+                  <option value="government_nonprofit">Government / Non-Profit Institute</option>
+                  <option value="hospital_clinical">Hospital / Clinical Research</option>
+                  <option value="education">Teaching / University Coursework</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="lab-team-size">Approximate Active Users <span class="req">*</span></label>
+                <select id="lab-team-size" name="team_size" required>
+                  <option value="">Select team size...</option>
+                  <option value="1">1 researcher</option>
+                  <option value="2-5">2-5 users</option>
+                  <option value="6-15">6-15 users</option>
+                  <option value="16-50">16-50 users</option>
+                  <option value="50+">50+ users</option>
+                </select>
+              </div>
+
+              <div class="field full">
+                <label>Primary KITE Studio Modules Used <span class="opt">(optional)</span></label>
+                <div class="wf-pills">
+                  <label class="wf-pill"><input type="checkbox" name="wf" value="docking" /> Docking &amp; Screening</label>
+                  <label class="wf-pill"><input type="checkbox" name="wf" value="analysis" /> 3D/2D &amp; Density</label>
+                  <label class="wf-pill"><input type="checkbox" name="wf" value="studio" /> Studio Render</label>
+                  <label class="wf-pill"><input type="checkbox" name="wf" value="md" /> MD Analysis</label>
+                  <label class="wf-pill"><input type="checkbox" name="wf" value="affinity" /> Boltz-2 Affinity</label>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="lab-contact-name">Contact Name / PI <span class="opt">(optional)</span></label>
+                <input id="lab-contact-name" name="contact_name" type="text" maxlength="120" placeholder="Optional" />
+              </div>
+
+              <div class="field">
+                <label for="lab-contact-email">Institutional Email <span class="opt">(optional)</span></label>
+                <input id="lab-contact-email" name="contact_email" type="email" maxlength="160" placeholder="Requires contact consent below" />
+              </div>
+
+              <div class="field">
+                <label for="lab-website">Lab Website <span class="opt">(optional, https://)</span></label>
+                <input id="lab-website" name="website_url" type="url" maxlength="240" placeholder="https://..." />
+              </div>
+
+              <div class="field">
+                <label for="lab-pub-doi">Publication / Preprint DOI using KITE Studio <span class="opt">(optional)</span></label>
+                <input id="lab-pub-doi" name="publication_doi" type="text" maxlength="240" placeholder="e.g. 10.1101/..." />
+              </div>
+            </div>
+
+            <label class="consent-row">
+              <input id="lab-consent-contact" type="checkbox" />
+              <span><strong>Contact consent (optional):</strong> I consent to KITE Studio storing my optional contact email solely for verification or release/collaboration correspondence.</span>
+            </label>
+
+            <label class="consent-row">
+              <input id="lab-consent-public" type="checkbox" />
+              <span><strong>Public acknowledgment consent (optional):</strong> I am authorized to represent this group and permit listing our lab/institution name publicly as a KITE Studio user after verification.</span>
+            </label>
+
+            <button id="btn-lab-submit" class="btn primary" type="submit" style="width:100%;margin-top:4px;">Submit Voluntary Lab Registration</button>
+            <div id="lab-form-status" class="form-status" role="status"></div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="cite">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-kicker">Academic Attribution</div>
+          <h2>Cite KITE Studio</h2>
+          <p>Cite the permanent Zenodo Concept DOI (<a href="https://doi.org/10.5281/zenodo.25691064" target="_blank" rel="noopener"><code>10.5281/zenodo.25691064</code></a>; <code>v0.3.13</code> archive <a href="https://doi.org/10.5281/zenodo.25691065" target="_blank" rel="noopener"><code>10.5281/zenodo.25691065</code></a>) alongside the upstream engines and methods used in your workflow.</p>
+        </div>
+
+        <div class="bibtex-box">
+          <pre id="bibtex-code">@software{kite_studio_2026,
+  title   = {KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering},
+  author  = {Düzgün, Zekeriya},
+  year    = {2026},
+  version = {0.3.13},
+  license = {Apache-2.0},
+  doi     = {10.5281/zenodo.25691064},
+  url     = {https://github.com/zduzgun/KITE-STUDIO}
+}</pre>
+          <div class="bibtex-actions">
+            <button id="btn-copy-bibtex" class="btn primary" type="button">Copy BibTeX</button>
+            <a class="btn" href="https://github.com/zduzgun/KITE-STUDIO/blob/main/CITATION.cff" target="_blank" rel="noopener">CITATION.cff</a>
+            <a class="btn" href="https://zenodo.org/records/25691065" target="_blank" rel="noopener">Zenodo Record</a>
+            <a class="btn" href="https://github.com/zduzgun/KITE-STUDIO/issues" target="_blank" rel="noopener">Report Issue on GitHub</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Full resolution image preview">
+    <div class="lightbox-inner">
+      <img id="lightbox-img" src="" alt="" />
+      <div id="lightbox-cap" class="lightbox-cap"></div>
+      <button id="lightbox-close" class="btn" type="button">Close (Esc)</button>
+    </div>
+  </div>
+
+  <footer>
+    <div class="container footer-row">
+      <div><strong>KITE Studio</strong> · Developed by Zekeriya Düzgün (Department of Medical Biology, Faculty of Medicine, Giresun University, Türkiye)</div>
+      <div>
+        <a href="https://github.com/zduzgun/KITE-STUDIO" target="_blank" rel="noopener">GitHub</a> ·
+        <a href="https://doi.org/10.5281/zenodo.25691064" target="_blank" rel="noopener">Zenodo DOI</a> ·
+        <a href="https://github.com/zduzgun/KITE-STUDIO/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a> ·
+        <a href="https://github.com/zduzgun/KITE-STUDIO/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      // OS-aware primary download highlight
+      const ua = navigator.userAgent || '';
+      const dlWin = document.getElementById('dl-win');
+      const dlMac = document.getElementById('dl-mac');
+      const dlLinux = document.getElementById('dl-linux');
+      if (/Mac/i.test(ua) && dlMac && dlWin) {
+        dlWin.classList.replace('primary', 'soft');
+        dlMac.classList.replace('soft', 'primary');
+      } else if (/Linux/i.test(ua) && !/Android/i.test(ua) && dlLinux && dlWin) {
+        dlWin.classList.replace('primary', 'soft');
+        dlLinux.classList.replace('soft', 'primary');
+      }
+
+      // Lightbox
+      const lb = document.getElementById('lightbox');
+      const lbImg = document.getElementById('lightbox-img');
+      const lbCap = document.getElementById('lightbox-cap');
+      const lbClose = document.getElementById('lightbox-close');
+      function closeLb() { lb.classList.remove('open'); }
+      document.querySelectorAll('[data-lightbox-src]').forEach((el) => {
+        el.addEventListener('click', () => {
+          lbImg.src = el.getAttribute('data-lightbox-src') || '';
+          lbImg.alt = el.querySelector('img')?.alt || '';
+          lbCap.textContent = el.getAttribute('data-lightbox-cap') || '';
+          lb.classList.add('open');
+        });
+      });
+      lbClose?.addEventListener('click', closeLb);
+      lb?.addEventListener('click', (e) => { if (e.target === lb) closeLb(); });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLb(); });
+
+      // Copy BibTeX
+      const copyBtn = document.getElementById('btn-copy-bibtex');
+      const bibEl = document.getElementById('bibtex-code');
+      copyBtn?.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(bibEl?.textContent || '');
+          copyBtn.textContent = 'Copied BibTeX!';
+          setTimeout(() => { copyBtn.textContent = 'Copy BibTeX'; }, 1800);
+        } catch {
+          copyBtn.textContent = 'Copy manually above';
+        }
+      });
+
+      // Live Voluntary Lab Registration Form
+      const form = document.getElementById('lab-register-form');
+      const statusBox = document.getElementById('lab-form-status');
+      const submitBtn = document.getElementById('btn-lab-submit');
+      const emailInput = document.getElementById('lab-contact-email');
+      const consentContact = document.getElementById('lab-consent-contact');
+      const consentPublic = document.getElementById('lab-consent-public');
+
+      function randomKey() {
+        const b = new Uint8Array(12);
+        crypto.getRandomValues(b);
+        return 'lab_' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+      }
+      let currentKey = randomKey();
+
+      function showStatus(msg, cls) {
+        statusBox.className = 'form-status ' + cls;
+        statusBox.textContent = msg;
+      }
+
+      form?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const labName = document.getElementById('lab-name').value.trim();
+        const institution = document.getElementById('lab-institution').value.trim();
+        const country = document.getElementById('lab-country').value.trim();
+        const sector = document.getElementById('lab-sector').value.trim();
+        const teamSize = document.getElementById('lab-team-size').value.trim();
+        const contactName = document.getElementById('lab-contact-name').value.trim();
+        const contactEmail = emailInput.value.trim();
+        const websiteUrl = document.getElementById('lab-website').value.trim();
+        const pubDoi = document.getElementById('lab-pub-doi').value.trim();
+        const hpVal = form.querySelector('[name="website_hp"]').value;
+
+        if (!labName || !institution || !country || !sector || !teamSize) {
+          showStatus('Please fill in all required (*) fields: lab name, institution, country, sector, and team size.', 'warn');
+          return;
+        }
+        if (contactEmail && !consentContact.checked) {
+          showStatus('Please tick the Contact Consent checkbox to include an institutional email address, or leave the email field empty.', 'warn');
+          return;
+        }
+        if (websiteUrl && !/^https:\/\//i.test(websiteUrl)) {
+          showStatus('Lab website URL must start with https://', 'warn');
+          return;
+        }
+
+        const workflows = Array.from(form.querySelectorAll('input[name="wf"]:checked')).map((c) => c.value);
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Submitting...';
+        try {
+          const resp = await fetch('https://kite-feedback.duzgunlab.com/v1/lab-register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({
+              schema: 1,
+              lab_name: labName,
+              institution,
+              country,
+              sector,
+              team_size: teamSize,
+              contact_name: contactName || null,
+              contact_email: contactEmail || null,
+              website_url: websiteUrl || null,
+              publication_doi: pubDoi || null,
+              primary_workflows: workflows,
+              consent_contact: Boolean(consentContact.checked),
+              consent_public_listing: Boolean(consentPublic.checked),
+              idempotency_key: currentKey,
+              website_hp: hpVal || '',
+            }),
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok || !data.ok) {
+            throw new Error(data.error || ('HTTP ' + resp.status));
+          }
+          showStatus(
+            'Thank you! Your laboratory registration has been recorded privately. Receipt ID: ' +
+              data.receipt_id +
+              ' (save this ID if you ever want to update or delete your record).',
+            'ok'
+          );
+          form.reset();
+          currentKey = randomKey();
+        } catch (err) {
+          showStatus('Could not submit registration right now (' + (err.message || err) + '). Please try again.', 'warn');
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Submit Voluntary Lab Registration';
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -9,9 +9,45 @@
 // - Kill switch (`FEEDBACK_ENABLED=0`) immediately pauses ingestion cleanly.
 
 const MAX_SURVEY_BYTES = 4 * 1024;
+const MAX_LAB_BYTES = 6 * 1024;
 const MAX_BUG_BYTES = 16 * 1024;
 const MAX_DAILY_SURVEYS = 5000;
+const MAX_DAILY_LABS = 500;
 const MAX_DAILY_BUGS = 2000;
+
+const ALLOWED_CORS_ORIGINS = new Set([
+  'https://kitestudio.duzgunlab.com',
+  'https://duzgunlab.com',
+  'https://www.duzgunlab.com',
+]);
+
+const ALLOWED_LAB_KEYS = new Set([
+  'schema',
+  'lab_name',
+  'institution',
+  'country',
+  'sector',
+  'team_size',
+  'contact_name',
+  'contact_email',
+  'website_url',
+  'publication_doi',
+  'primary_workflows',
+  'consent_contact',
+  'consent_public_listing',
+  'idempotency_key',
+  'website_hp',
+]);
+
+const ALLOWED_SECTORS = new Set([
+  'academic',
+  'biotech_pharma',
+  'government_nonprofit',
+  'hospital_clinical',
+  'education',
+]);
+
+const ALLOWED_TEAM_SIZES = new Set(['1', '2-5', '6-15', '16-50', '50+']);
 
 const ALLOWED_SURVEY_KEYS = new Set([
   'schema',
@@ -51,25 +87,45 @@ const ALLOWED_CATEGORIES = new Set(['academic', 'commercial', 'both', 'education
 const ALLOWED_WORKFLOWS = new Set(['docking', 'analysis', 'studio', 'md', 'affinity']);
 const RECEIPT_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
-function jsonResponse(payload, status = 200) {
+function corsHeadersFor(request) {
+  const origin = String(request?.headers?.get?.('origin') || '').trim();
+  if (!ALLOWED_CORS_ORIGINS.has(origin)) return {};
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept',
+    'Access-Control-Max-Age': '600',
+    Vary: 'Origin',
+  };
+}
+
+function jsonResponse(payload, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
+      ...extraHeaders,
     },
   });
 }
 
-function generateReceiptId() {
+function generateReceiptId(prefix = 'KITE-') {
   const bytes = new Uint8Array(8);
   crypto.getRandomValues(bytes);
-  let out = 'KITE-';
+  let out = prefix;
   for (let i = 0; i < bytes.length; i += 1) {
     out += RECEIPT_ALPHABET[bytes[i] % RECEIPT_ALPHABET.length];
   }
   return out;
+}
+
+function cleanOptionalHttpsUrl(val, maxLen = 240) {
+  const s = cleanOptionalString(val, maxLen, true);
+  if (!s) return null;
+  if (!/^https:\/\/[^\s@]+$/i.test(s)) return null;
+  return s;
 }
 
 function hasUnknownKeys(obj, allowedSet) {
@@ -239,6 +295,125 @@ async function handleSurveyPost(request, env) {
   return jsonResponse({ ok: true, receipt_id: receiptId }, 201);
 }
 
+async function handleLabRegisterPost(request, env) {
+  const cors = corsHeadersFor(request);
+  if (!(await checkRateLimit(request, env, 'survey'))) {
+    return jsonResponse({ ok: false, error: 'Rate limit exceeded; please retry shortly.' }, 429, cors);
+  }
+  const parsed = await readJsonBodyWithLimit(request, MAX_LAB_BYTES);
+  if (parsed.error) {
+    return jsonResponse({ ok: false, error: parsed.error }, parsed.status, cors);
+  }
+  const body = parsed.data;
+  const unknown = hasUnknownKeys(body, ALLOWED_LAB_KEYS);
+  if (unknown) {
+    return jsonResponse({ ok: false, error: `Unknown lab registration field: ${unknown}` }, 400, cors);
+  }
+  if (body.schema !== 1) {
+    return jsonResponse({ ok: false, error: 'Unsupported schema version' }, 400, cors);
+  }
+  // Anti-bot honeypot field must stay empty
+  if (typeof body.website_hp === 'string' && body.website_hp.trim().length > 0) {
+    return jsonResponse({ ok: false, error: 'Invalid submission' }, 400, cors);
+  }
+
+  const labName = cleanOptionalString(body.lab_name, 160, true);
+  const institution = cleanOptionalString(body.institution, 160, true);
+  const country = cleanOptionalString(body.country, 80, true);
+  const sector = String(body.sector || '').trim().toLowerCase();
+  const teamSize = String(body.team_size || '').trim();
+  if (!labName || !institution || !country) {
+    return jsonResponse(
+      { ok: false, error: 'Lab/group name, institution, and country are required.' },
+      400,
+      cors
+    );
+  }
+  if (!ALLOWED_SECTORS.has(sector)) {
+    return jsonResponse({ ok: false, error: 'Invalid sector' }, 400, cors);
+  }
+  if (!ALLOWED_TEAM_SIZES.has(teamSize)) {
+    return jsonResponse({ ok: false, error: 'Invalid team_size' }, 400, cors);
+  }
+
+  const idempotencyKey = validateIdempotencyKey(body.idempotency_key);
+  if (!idempotencyKey) {
+    return jsonResponse({ ok: false, error: 'Invalid idempotency_key' }, 400, cors);
+  }
+
+  const consentContact = body.consent_contact === true ? 1 : 0;
+  const consentPublicListing = body.consent_public_listing === true ? 1 : 0;
+  const contactName = cleanOptionalString(body.contact_name, 120, true);
+  const rawEmail = cleanOptionalString(body.contact_email, 160, true);
+  if (rawEmail && !consentContact) {
+    return jsonResponse(
+      { ok: false, error: 'Contact email requires explicit consent checkbox.' },
+      400,
+      cors
+    );
+  }
+  const contactEmail = consentContact ? rawEmail : null;
+  const websiteUrl = cleanOptionalHttpsUrl(body.website_url, 240);
+  const publicationDoi = cleanOptionalString(body.publication_doi, 240, true);
+  const workflows = Array.isArray(body.primary_workflows)
+    ? Array.from(
+        new Set(
+          body.primary_workflows
+            .map((x) => String(x || '').trim().toLowerCase())
+            .filter((x) => ALLOWED_WORKFLOWS.has(x))
+        )
+      )
+    : [];
+
+  const existing = await env.SURVEY_DB.prepare(
+    'SELECT receipt_id FROM lab_registrations WHERE idempotency_key = ?1 LIMIT 1'
+  )
+    .bind(idempotencyKey)
+    .first();
+  if (existing?.receipt_id) {
+    return jsonResponse(
+      { ok: true, receipt_id: existing.receipt_id, deduplicated: true },
+      200,
+      cors
+    );
+  }
+
+  const dailyCountRow = await env.SURVEY_DB.prepare(
+    "SELECT COUNT(*) AS cnt FROM lab_registrations WHERE created_at >= date('now')"
+  ).first();
+  if (Number(dailyCountRow?.cnt || 0) >= MAX_DAILY_LABS) {
+    return jsonResponse({ ok: false, error: 'Daily lab registration cap reached' }, 503, cors);
+  }
+
+  const receiptId = generateReceiptId('KITE-LAB-');
+  await env.SURVEY_DB.prepare(
+    `INSERT OR IGNORE INTO lab_registrations
+      (receipt_id, idempotency_key, lab_name, institution, country, sector, team_size,
+       contact_name, contact_email, website_url, publication_doi, primary_workflows_json,
+       consent_contact, consent_public_listing)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)`
+  )
+    .bind(
+      receiptId,
+      idempotencyKey,
+      labName,
+      institution,
+      country,
+      sector,
+      teamSize,
+      contactName,
+      contactEmail,
+      websiteUrl,
+      publicationDoi,
+      JSON.stringify(workflows),
+      consentContact,
+      consentPublicListing
+    )
+    .run();
+
+  return jsonResponse({ ok: true, receipt_id: receiptId }, 201, cors);
+}
+
 async function handleBugPost(request, env) {
   if (!(await checkRateLimit(request, env, 'bug'))) {
     return jsonResponse({ ok: false, error: 'Rate limit exceeded; please retry shortly.' }, 429);
@@ -330,29 +505,49 @@ async function handleAdminRequest(request, env, url) {
     const byCat = await env.SURVEY_DB.prepare(
       'SELECT usage_category, COUNT(*) AS count FROM survey_responses GROUP BY usage_category ORDER BY count DESC'
     ).all();
+    let recentLabs = [];
+    try {
+      const labsRes = await env.SURVEY_DB.prepare(
+        'SELECT receipt_id, lab_name, institution, country, sector, team_size, consent_public_listing, verified, created_at FROM lab_registrations ORDER BY created_at DESC LIMIT 50'
+      ).all();
+      recentLabs = labsRes.results || [];
+    } catch {
+      recentLabs = [];
+    }
     const openBugs = await env.BUG_DB.prepare(
       'SELECT receipt_id, app_version, error_code, status, created_at FROM bug_reports ORDER BY created_at DESC LIMIT 50'
     ).all();
     return jsonResponse({
       ok: true,
       survey_by_category: byCat.results || [],
+      recent_labs: recentLabs,
       recent_bugs: openBugs.results || [],
     });
   }
   if (request.method === 'DELETE' && url.pathname === '/v1/admin/record') {
     const receiptId = String(url.searchParams.get('receipt_id') || '').trim();
-    if (!/^KITE-[A-Z0-9]{6,12}$/.test(receiptId)) {
+    if (!/^KITE-(LAB-)?[A-Z0-9]{6,12}$/.test(receiptId)) {
       return jsonResponse({ ok: false, error: 'Invalid receipt_id' }, 400);
     }
     const r1 = await env.SURVEY_DB.prepare('DELETE FROM survey_responses WHERE receipt_id = ?1')
       .bind(receiptId)
       .run();
+    let deletedLab = 0;
+    try {
+      const rLab = await env.SURVEY_DB.prepare('DELETE FROM lab_registrations WHERE receipt_id = ?1')
+        .bind(receiptId)
+        .run();
+      deletedLab = rLab.meta?.changes ?? 0;
+    } catch {
+      deletedLab = 0;
+    }
     const r2 = await env.BUG_DB.prepare('DELETE FROM bug_reports WHERE receipt_id = ?1')
       .bind(receiptId)
       .run();
     return jsonResponse({
       ok: true,
       deleted_survey: r1.meta?.changes ?? 0,
+      deleted_lab: deletedLab,
       deleted_bug: r2.meta?.changes ?? 0,
     });
   }
@@ -375,8 +570,15 @@ export default {
     if (env.FEEDBACK_ENABLED === '0') {
       return jsonResponse({ ok: false, error: 'Feedback intake is temporarily paused.' }, 503);
     }
+    if (request.method === 'OPTIONS' && url.pathname === '/v1/lab-register') {
+      const cors = corsHeadersFor(request);
+      return new Response(null, { status: 204, headers: cors });
+    }
     if (request.method === 'POST' && url.pathname === '/v1/survey') {
       return handleSurveyPost(request, env);
+    }
+    if (request.method === 'POST' && url.pathname === '/v1/lab-register') {
+      return handleLabRegisterPost(request, env);
     }
     if (request.method === 'POST' && url.pathname === '/v1/bug') {
       return handleBugPost(request, env);

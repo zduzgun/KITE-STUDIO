@@ -261,6 +261,7 @@ const ALLOWED_EXTERNAL_URL_PREFIXES: &[&str] = &[
     "https://github.com/zduzgun/KITE-STUDIO",
     "https://duzgunlab.com",
     "https://www.duzgunlab.com",
+    "https://kitestudio.duzgunlab.com",
     "https://duzgunlab.org",
     "https://www.duzgunlab.org",
     "https://duzgunlab.net",

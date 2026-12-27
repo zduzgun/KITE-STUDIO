@@ -4,7 +4,7 @@
 
 const USAGE_STORAGE_KEY = 'kite.usage.v1';
 const SURVEY_STORAGE_KEY = 'kite.survey.v1';
-const DEFAULT_LAB_REGISTRY_URL = 'https://github.com/zduzgun/KITE-STUDIO#citing-kite-studio';
+const DEFAULT_LAB_REGISTRY_URL = 'https://kitestudio.duzgunlab.com/#register-lab';
 
 const MIN_ACTIVE_DAYS = 3;
 const MIN_COMPLETED_JOBS = 2;

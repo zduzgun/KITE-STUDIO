@@ -8,6 +8,7 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-0b63ce.svg)](LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25691064.svg)](https://doi.org/10.5281/zenodo.25691064)
+[![Website](https://img.shields.io/badge/Website-kitestudio.duzgunlab.com-118a7e.svg)](https://kitestudio.duzgunlab.com)
 [![Core: Rust + Tauri v2](https://img.shields.io/badge/Core-Rust%20%2B%20Tauri%20v2-16202e.svg)](Cargo.toml)
 [![Zero-GPL Dependency Graph](https://img.shields.io/badge/Dependencies-Zero--GPL%20Graph-16a34a.svg)](scripts/audit_licenses.mjs)
 

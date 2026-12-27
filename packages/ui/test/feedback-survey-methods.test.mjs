@@ -438,6 +438,20 @@ test('Cloudflare Feedback Worker validates strict allowlists, deduplicates idemp
               }
               return { meta: { changes: 0 } };
             }
+            if (sql.startsWith('INSERT OR IGNORE INTO lab_registrations')) {
+              if (!rows.some((r) => r.idempotency_key === params[1])) {
+                rows.push({
+                  receipt_id: params[0],
+                  idempotency_key: params[1],
+                  lab_name: params[2],
+                  institution: params[3],
+                  country: params[4],
+                  sector: params[5],
+                });
+                return { meta: { changes: 1 } };
+              }
+              return { meta: { changes: 0 } };
+            }
             if (sql.startsWith('INSERT OR IGNORE INTO bug_reports')) {
               if (!rows.some((r) => r.idempotency_key === params[1])) {
                 rows.push({
@@ -558,4 +572,70 @@ test('Cloudflare Feedback Worker validates strict allowlists, deduplicates idemp
   // Kill switch pauses intake cleanly
   const paused = await feedbackWorker.fetch(survReq(), { ...env, FEEDBACK_ENABLED: '0' });
   assert.equal(paused.status, 503);
+
+  // Voluntary lab registration: CORS, consent gate, honeypot, and KVKK deletion
+  const preflight = await feedbackWorker.fetch(
+    new Request('https://kite-feedback.duzgunlab.com/v1/lab-register', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://kitestudio.duzgunlab.com' },
+    }),
+    env
+  );
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://kitestudio.duzgunlab.com');
+
+  const noConsentLab = await feedbackWorker.fetch(
+    new Request('https://kite-feedback.duzgunlab.com/v1/lab-register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://kitestudio.duzgunlab.com' },
+      body: JSON.stringify({
+        schema: 1,
+        lab_name: 'Structural Lab',
+        institution: 'Giresun University',
+        country: 'TR',
+        sector: 'academic',
+        team_size: '2-5',
+        contact_email: 'lab@example.edu',
+        consent_contact: false,
+        consent_public_listing: false,
+        idempotency_key: 'lab_noconsent_1234',
+      }),
+    }),
+    env
+  );
+  assert.equal(noConsentLab.status, 400);
+
+  const validLab = await feedbackWorker.fetch(
+    new Request('https://kite-feedback.duzgunlab.com/v1/lab-register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://kitestudio.duzgunlab.com' },
+      body: JSON.stringify({
+        schema: 1,
+        lab_name: 'Duzgun Structural Lab',
+        institution: 'Giresun University',
+        country: 'TR',
+        sector: 'academic',
+        team_size: '2-5',
+        contact_email: 'lab@example.edu',
+        primary_workflows: ['docking', 'studio'],
+        consent_contact: true,
+        consent_public_listing: true,
+        idempotency_key: 'lab_valid_12345678',
+      }),
+    }),
+    env
+  );
+  assert.equal(validLab.status, 201);
+  assert.equal(validLab.headers.get('access-control-allow-origin'), 'https://kitestudio.duzgunlab.com');
+  const labJson = await validLab.json();
+  assert.match(labJson.receipt_id, /^KITE-LAB-[A-Z0-9]{8}$/);
+
+  const delLab = await feedbackWorker.fetch(
+    new Request(`https://kite-feedback.duzgunlab.com/v1/admin/record?receipt_id=${labJson.receipt_id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${env.ADMIN_TOKEN}` },
+    }),
+    env
+  );
+  assert.equal(delLab.status, 200);
 });
