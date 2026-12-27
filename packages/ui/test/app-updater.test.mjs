@@ -79,6 +79,10 @@ function createFakeMount() {
     'btn-app-update-reveal',
     'btn-app-update-github',
     'app-update-download-status',
+    'app-update-startup-footer',
+    'app-update-startup-hint',
+    'btn-app-update-later',
+    'btn-app-update-now',
   ];
   const map = new Map(ids.map((id) => [id, createMiniElement(id)]));
   return {
@@ -215,10 +219,130 @@ test('silent background update check swallows offline network errors without noi
     },
   });
 
-  const res = await ctrl.checkNow({ silent: true });
+  const res = await ctrl.checkNow({ silent: true, promptOnUpdate: true });
   assert.equal(res, null);
   assert.equal(ctrl.getState().lastError, null);
+  assert.equal(ctrl.getState().modalOpen, false);
+  assert.equal(ctrl.getState().startupPromptActive, false);
   assert.equal(mount.map.get('btn-app-update').classList.contains('has-update'), false);
+  ctrl.dispose();
+});
+
+test('startup check blocks dismissal until user explicitly chooses Update Now or Later', async () => {
+  const mount = createFakeMount();
+  const downloaded = [];
+  const opened = [];
+
+  const updateReport = {
+    current_version: '0.3.10',
+    latest_version: '0.3.11',
+    latest_tag: 'v0.3.11',
+    update_available: true,
+    release_name: 'KITE Studio v0.3.11',
+    release_url: 'https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.3.11',
+    published_at: '2026-12-27T09:00:00Z',
+    release_notes: '5 beta-test fixes.',
+    platform_key: 'macos-aarch64',
+    recommended_asset: {
+      name: 'KITE.Studio_0.3.11_universal.dmg',
+      label: 'macOS Universal Installer (.dmg)',
+      download_url:
+        'https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.3.11/KITE.Studio_0.3.11_universal.dmg',
+      size_bytes: 36 * 1024 * 1024,
+      sha256: 'b'.repeat(64),
+      recommended: true,
+    },
+    platform_assets: [
+      {
+        name: 'KITE.Studio_0.3.11_universal.dmg',
+        label: 'macOS Universal Installer (.dmg)',
+        download_url:
+          'https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.3.11/KITE.Studio_0.3.11_universal.dmg',
+        size_bytes: 36 * 1024 * 1024,
+        sha256: 'b'.repeat(64),
+        recommended: true,
+      },
+    ],
+  };
+
+  const ctrl = bindAppUpdateModal({
+    mount,
+    transportKind: 'tauri-ipc',
+    onCheckAppUpdate: async () => updateReport,
+    onDownloadAppUpdate: async (req) => {
+      downloaded.push(req);
+      return {
+        asset_name: req.asset_name,
+        saved_path: '/Users/demo/Downloads/KITE-STUDIO-Updates/v0.3.11/KITE.Studio_0.3.11_universal.dmg',
+        folder_path: '/Users/demo/Downloads/KITE-STUDIO-Updates/v0.3.11',
+        bytes_written: 36 * 1024 * 1024,
+        sha256_actual: 'b'.repeat(64),
+        sha256_verified: true,
+      };
+    },
+    onOpenDownloadedUpdate: async (p) => {
+      opened.push(p);
+      return true;
+    },
+  });
+
+  await ctrl.checkNow({ silent: true, promptOnUpdate: true });
+
+  assert.equal(ctrl.getState().modalOpen, true);
+  assert.equal(ctrl.getState().startupPromptActive, true);
+  assert.equal(mount.map.get('btn-close-app-update-modal').style.display, 'none');
+  assert.equal(mount.map.get('app-update-startup-footer').style.display, 'flex');
+  assert.equal(mount.map.get('btn-app-update-now').textContent, 'Update Now');
+  assert.equal(mount.map.get('btn-app-update-later').textContent, 'Later');
+
+  // Backdrop click and non-forced closeModal MUST NOT dismiss startup prompt
+  mount.map.get('app-update-modal').click();
+  ctrl.closeModal();
+  assert.equal(ctrl.getState().modalOpen, true);
+  assert.equal(ctrl.getState().startupPromptActive, true);
+
+  // Clicking Update Now downloads & verifies, then morphs button to Open Installer
+  mount.map.get('btn-app-update-now').click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(downloaded.length, 1);
+  assert.equal(mount.map.get('btn-app-update-now').textContent, 'Open Installer');
+  assert.equal(mount.map.get('btn-app-update-later').textContent, 'Continue to App');
+
+  mount.map.get('btn-app-update-now').click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(opened.length, 1);
+
+  // Explicit Later / Continue to App cleanly closes startup prompt
+  mount.map.get('btn-app-update-later').click();
+  assert.equal(ctrl.getState().modalOpen, false);
+  assert.equal(ctrl.getState().startupPromptActive, false);
+  assert.equal(mount.map.get('btn-app-update').textContent, '↑ v0.3.11');
+  ctrl.dispose();
+});
+
+test('startup check stays hidden when app is already up to date', async () => {
+  const mount = createFakeMount();
+  const ctrl = bindAppUpdateModal({
+    mount,
+    transportKind: 'tauri-ipc',
+    onCheckAppUpdate: async () => ({
+      current_version: '0.3.11',
+      latest_version: '0.3.11',
+      latest_tag: 'v0.3.11',
+      update_available: false,
+      release_name: 'KITE Studio v0.3.11',
+      release_url: 'https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.3.11',
+      release_notes: '',
+      platform_key: 'macos-aarch64',
+      recommended_asset: null,
+      platform_assets: [],
+    }),
+  });
+
+  await ctrl.checkNow({ silent: true, promptOnUpdate: true });
+  assert.equal(ctrl.getState().modalOpen, false);
+  assert.equal(ctrl.getState().startupPromptActive, false);
+  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.3.11');
   ctrl.dispose();
 });
 

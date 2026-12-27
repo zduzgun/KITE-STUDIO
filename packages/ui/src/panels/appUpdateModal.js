@@ -102,6 +102,14 @@ export function renderAppUpdateModalHtml({ desktopOnly = '' } = {}) {
               <div id="app-update-download-status" class="kite-callout" style="margin-top:8px;display:none;"></div>
             </section>
           </div>
+
+          <div id="app-update-startup-footer" class="kite-update-startup-footer" style="display:none;">
+            <span class="kite-update-startup-hint" id="app-update-startup-hint">A newer release is available. Choose <strong>Update Now</strong> or <strong>Later</strong> to continue.</span>
+            <div class="kite-update-startup-actions">
+              <button id="btn-app-update-later" class="kite-btn" type="button">Later</button>
+              <button id="btn-app-update-now" class="kite-btn primary" type="button">Update Now</button>
+            </div>
+          </div>
         </div>
       </div>`;
 }
@@ -137,6 +145,10 @@ export function bindAppUpdateModal({
   const revealBtn = mount.querySelector('#btn-app-update-reveal');
   const githubBtn = mount.querySelector('#btn-app-update-github');
   const downloadStatusEl = mount.querySelector('#app-update-download-status');
+  const startupFooter = mount.querySelector('#app-update-startup-footer');
+  const startupHintEl = mount.querySelector('#app-update-startup-hint');
+  const laterBtn = mount.querySelector('#btn-app-update-later');
+  const updateNowBtn = mount.querySelector('#btn-app-update-now');
 
   const DEFAULT_RELEASES_URL = 'https://github.com/zduzgun/KITE-STUDIO/releases';
   const isDesktop = transportKind === 'tauri-ipc';
@@ -147,6 +159,7 @@ export function bindAppUpdateModal({
   let checking = false;
   let downloading = false;
   let modalOpen = false;
+  let startupPromptActive = false;
   let selectedAssetName = '';
   let lastError = null;
 
@@ -220,6 +233,38 @@ export function bindAppUpdateModal({
     const cleanCur = String(currentVersion || '0.3.11').replace(/^v/i, '');
     if (currentVerEl) currentVerEl.textContent = `v${cleanCur}`;
     if (recheckBtn) recheckBtn.disabled = checking || downloading || !isDesktop;
+    if (modal?.classList) {
+      modal.classList.toggle('is-startup-prompt', startupPromptActive);
+    }
+    if (closeBtn) {
+      closeBtn.style.display = startupPromptActive ? 'none' : '';
+    }
+    if (startupFooter) {
+      startupFooter.style.display = startupPromptActive ? 'flex' : 'none';
+    }
+    if (laterBtn) {
+      laterBtn.disabled = downloading;
+      laterBtn.textContent = lastDownload?.saved_path ? 'Continue to App' : 'Later';
+    }
+    if (updateNowBtn) {
+      const hasAsset = Boolean(getSelectedAsset());
+      const hasVerifiedFile = Boolean(lastDownload?.saved_path);
+      updateNowBtn.disabled = downloading || checking || (!isDesktop && !latestReport?.release_url);
+      if (downloading) {
+        updateNowBtn.textContent = 'Downloading & Verifying...';
+      } else if (hasVerifiedFile) {
+        updateNowBtn.textContent = 'Open Installer';
+      } else if (hasAsset && isDesktop) {
+        updateNowBtn.textContent = 'Update Now';
+      } else {
+        updateNowBtn.textContent = 'Open Release Page';
+      }
+    }
+    if (startupHintEl && latestReport?.latest_version) {
+      startupHintEl.textContent = lastDownload?.saved_path
+        ? `KITE Studio v${latestReport.latest_version} installer verified. Click Open Installer to upgrade, or Continue to App.`
+        : `KITE Studio v${latestReport.latest_version} is available (installed v${cleanCur}). Choose Update Now or Later to continue.`;
+    }
 
     if (checking) {
       if (statusBadge) {
@@ -341,7 +386,7 @@ export function bindAppUpdateModal({
     }
   }
 
-  async function checkNow({ silent = false } = {}) {
+  async function checkNow({ silent = false, promptOnUpdate = false } = {}) {
     if (!isDesktop || typeof onCheckAppUpdate !== 'function') return null;
     if (checking) return latestReport;
     checking = true;
@@ -367,7 +412,11 @@ export function bindAppUpdateModal({
       return null;
     } finally {
       checking = false;
-      renderModal();
+      if (promptOnUpdate && latestReport?.update_available) {
+        openModal({ autoCheck: false, startupPrompt: true });
+      } else {
+        renderModal();
+      }
     }
   }
 
@@ -398,9 +447,10 @@ export function bindAppUpdateModal({
     }
   }
 
-  function openModal({ autoCheck = true } = {}) {
+  function openModal({ autoCheck = true, startupPrompt = false } = {}) {
     if (!modal) return;
     modalOpen = true;
+    startupPromptActive = Boolean(startupPrompt);
     modal.style.display = 'flex';
     renderModal();
     if (autoCheck && !latestReport && !checking && isDesktop) {
@@ -408,16 +458,41 @@ export function bindAppUpdateModal({
     }
   }
 
-  function closeModal() {
+  function closeModal({ force = false } = {}) {
     if (!modal) return;
+    if (startupPromptActive && !force) return;
     modalOpen = false;
+    startupPromptActive = false;
     modal.style.display = 'none';
+    renderModal();
   }
 
-  chipBtn?.addEventListener('click', () => openModal({ autoCheck: true }));
+  chipBtn?.addEventListener('click', () => openModal({ autoCheck: true, startupPrompt: false }));
   closeBtn?.addEventListener('click', () => closeModal());
+  laterBtn?.addEventListener('click', () => {
+    if (downloading) return;
+    closeModal({ force: true });
+  });
+  updateNowBtn?.addEventListener('click', async () => {
+    if (downloading || checking) return;
+    if (lastDownload?.saved_path && typeof onOpenDownloadedUpdate === 'function') {
+      try {
+        await onOpenDownloadedUpdate(lastDownload.saved_path);
+      } catch (err) {
+        lastError = err?.message || String(err);
+        renderModal();
+      }
+      return;
+    }
+    if (getSelectedAsset() && isDesktop) {
+      await downloadSelected();
+      return;
+    }
+    const href = latestReport?.release_url || DEFAULT_RELEASES_URL;
+    onOpenExternalUrl?.(href);
+  });
   modal?.addEventListener('click', (ev) => {
-    if (ev.target === modal) closeModal();
+    if (ev.target === modal && !startupPromptActive) closeModal();
   });
   recheckBtn?.addEventListener('click', () => {
     lastDownload = null;
@@ -454,7 +529,7 @@ export function bindAppUpdateModal({
   });
 
   const onKeyDown = (ev) => {
-    if (ev.key === 'Escape' && modalOpen) {
+    if (ev.key === 'Escape' && modalOpen && !startupPromptActive) {
       closeModal();
     }
   };
@@ -492,6 +567,7 @@ export function bindAppUpdateModal({
       return {
         currentVersion,
         modalOpen,
+        startupPromptActive,
         checking,
         downloading,
         updateAvailable: Boolean(latestReport?.update_available),

@@ -10561,8 +10561,8 @@ async function bootstrap() {
       }
       if (!HIDE_HUD && !isWeek1SelfTest) {
         setTimeout(() => {
-          ui.checkAppUpdateNow?.({ silent: true });
-        }, 2500);
+          ui.checkAppUpdateNow?.({ silent: true, promptOnUpdate: true });
+        }, 350);
       }
     } else if (
       bridge.transportKind === 'ws-daemon' &&

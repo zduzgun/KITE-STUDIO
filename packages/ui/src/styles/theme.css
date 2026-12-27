@@ -8662,3 +8662,32 @@ body.kite-resizing-inspector * {
   word-break: break-word;
 }
 
+#app-update-modal.is-startup-prompt {
+  z-index: 90;
+  background: rgba(15, 23, 42, 0.52);
+  backdrop-filter: blur(2px);
+}
+
+.kite-update-startup-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--kite-border);
+  background: #f8fafc;
+}
+
+.kite-update-startup-hint {
+  font-size: 12px;
+  color: var(--kite-muted);
+  line-height: 1.4;
+}
+
+.kite-update-startup-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
