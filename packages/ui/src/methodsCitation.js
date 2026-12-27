@@ -166,7 +166,7 @@ export function buildDockingMethodsParagraph({
     (Array.isArray(result?.poses) && result.poses.some((p) => p?.boltz2_affinity != null));
 
   const sentences = [
-    `Molecular docking was performed in KITE Studio v${ver} (Apache-2.0; https://github.com/zduzgun/KITE-STUDIO) using ${engineDesc}.`,
+    `Molecular docking was performed in KITE Studio v${ver} (Apache-2.0; doi:10.5281/zenodo.25691064; https://github.com/zduzgun/KITE-STUDIO) using ${engineDesc}.`,
     prepBits.length > 0
       ? `Receptor preparation was carried out in KITE Studio (${prepBits.join(', ')}).`
       : null,
@@ -178,7 +178,7 @@ export function buildDockingMethodsParagraph({
   ].filter(Boolean);
 
   const refs = [
-    `- KITE Studio: Duzgun, Z. KITE Studio v${ver} (2026), Apache-2.0, https://github.com/zduzgun/KITE-STUDIO`,
+    `- KITE Studio: Duzgun, Z. KITE Studio v${ver} (2026), Apache-2.0, doi:10.5281/zenodo.25691064, https://github.com/zduzgun/KITE-STUDIO`,
     `- Docking engine (${engMeta.name}): ${engMeta.cite}`,
     hasBoltz2 ? '- Affinity rescoring: Passaro et al. (Boltz-2, bioRxiv 2025)' : null,
     '- 3D visualization: Sehnal et al. (Nucleic Acids Res. 2021, 49, W431-W437)',

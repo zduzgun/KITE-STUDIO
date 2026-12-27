@@ -7,6 +7,7 @@
 **Open-source desktop workbench for single & multi-protein docking campaigns, Boltz-2 GPU affinity, 2D/3D structural analysis, streaming MD playback, AI assistant workflows, and GPU path-traced molecular figures**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-0b63ce.svg)](LICENSE)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25691064.svg)](https://doi.org/10.5281/zenodo.25691064)
 [![Core: Rust + Tauri v2](https://img.shields.io/badge/Core-Rust%20%2B%20Tauri%20v2-16202e.svg)](Cargo.toml)
 [![Zero-GPL Dependency Graph](https://img.shields.io/badge/Dependencies-Zero--GPL%20Graph-16a34a.svg)](scripts/audit_licenses.mjs)
 
@@ -455,7 +456,7 @@ npm run audit:licenses
 
 ## Citation & References
 
-If you use KITE Studio in academic work, please cite [`CITATION.cff`](CITATION.cff) alongside upstream scientific engines and methods (see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for PDB DOIs and component notices):
+If you use KITE Studio in academic work, please cite [`CITATION.cff`](CITATION.cff) (Zenodo Concept DOI for all versions: [`10.5281/zenodo.25691064`](https://doi.org/10.5281/zenodo.25691064); `v0.3.13` version DOI: [`10.5281/zenodo.25691065`](https://doi.org/10.5281/zenodo.25691065)) alongside upstream scientific engines and methods (see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for PDB DOIs and component notices):
 
 ```bibtex
 @software{kite_studio_2026,
@@ -464,6 +465,7 @@ If you use KITE Studio in academic work, please cite [`CITATION.cff`](CITATION.c
   year    = {2026},
   version = {0.3.13},
   license = {Apache-2.0},
+  doi     = {10.5281/zenodo.25691064},
   url     = {https://github.com/zduzgun/KITE-STUDIO}
 }
 ```

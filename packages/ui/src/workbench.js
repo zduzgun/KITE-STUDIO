@@ -3274,7 +3274,7 @@ export function createWorkbenchUI({
                       <tbody>
                         <tr>
                           <td><strong>KITE Studio (All Workflows)</strong></td>
-                          <td>Düzgün, Z. <em>KITE Studio</em> (2026), Apache-2.0 (<code>github.com/zduzgun/KITE-STUDIO</code>)</td>
+                          <td>Düzgün, Z. <em>KITE Studio</em> (2026), Apache-2.0, <code>doi:10.5281/zenodo.25691064</code> (<code>github.com/zduzgun/KITE-STUDIO</code>)</td>
                         </tr>
                         <tr>
                           <td><strong>Built-In Docking (Vina / Vinardo)</strong></td>
@@ -10689,10 +10689,11 @@ export function createWorkbenchUI({
   btnWelcomeCopyBibtex?.addEventListener('click', () => {
     const bibtex = [
       '@software{kite_studio_2026,',
-      '  title   = {KITE Studio: Open-Source Molecular Docking, Boltz-2 GPU Affinity, 2D/3D Structural Analysis, MD Trajectory, and WebGPU/Cycles Rendering Workbench},',
+      '  title   = {KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering},',
       '  author  = {Düzgün, Zekeriya},',
       '  year    = {2026},',
       '  license = {Apache-2.0},',
+      '  doi     = {10.5281/zenodo.25691064},',
       '  url     = {https://github.com/zduzgun/KITE-STUDIO}',
       '}',
     ].join('\n');
