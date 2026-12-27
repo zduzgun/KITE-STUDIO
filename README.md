@@ -494,7 +494,7 @@ KITE Studio is prepared for release under the [Apache License, Version 2.0](LICE
 
 Third-party software, model weights, datasets, and other materials retain their respective upstream licenses. See [`NOTICE`](NOTICE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for component-level details.
 
-> **Repository Status:** Local `Apache-2.0` release candidate (`zduzgun/KITE-STUDIO` is currently private pending institutional release confirmation; all existing scientific desktop, WebGPU render, MD, CLI, and MCP features are included under `Apache-2.0` without feature gating).
+> **Repository access.** [KITE Studio](https://github.com/zduzgun/KITE-STUDIO) is public. The Apache-2.0 license covers the project's own desktop, WebGPU rendering, molecular dynamics, CLI and MCP code. Third-party components retain their own licenses.
 
 ### Citation
 
