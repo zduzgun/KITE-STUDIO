@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
+import {
+  renderProjectTopbarControlsHtml,
+} from '../src/panels/projectPanel.js';
 import {
   extractStructuredErrorCode,
   formatInlineDiagnosticsSummary,
@@ -638,4 +643,24 @@ test('Cloudflare Feedback Worker validates strict allowlists, deduplicates idemp
     env
   );
   assert.equal(delLab.status, 200);
+});
+
+test('compact responsive topbar groups Project & Export into menus and wraps cleanly for low-res screens', () => {
+  const projHtml = renderProjectTopbarControlsHtml();
+  assert.match(projHtml, /id="btn-project-menu"/);
+  assert.match(projHtml, /id="project-menu-pop"/);
+  assert.match(projHtml, /id="btn-open-project"/);
+  assert.match(projHtml, /id="btn-save-project"/);
+  assert.match(projHtml, /id="btn-project-audit"/);
+
+  const uiRoot = path.resolve(import.meta.dirname, '..');
+  const wbSrc = fs.readFileSync(path.join(uiRoot, 'src/workbench.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(uiRoot, 'src/styles/theme.css'), 'utf8');
+
+  assert.match(wbSrc, /id="btn-export-menu"/);
+  assert.match(wbSrc, /id="export-menu-pop"/);
+  assert.match(wbSrc, /kite-badge-desktop-quiet/);
+  assert.match(cssSrc, /@media \(max-width: 1180px\)/);
+  assert.match(cssSrc, /\.kite-topbar-menu\s*\{/);
+  assert.match(cssSrc, /\.kite-badge-desktop-quiet\s*\{\s*display:\s*none\s*!important;/);
 });

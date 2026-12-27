@@ -34,11 +34,24 @@ function formatBytesSummary(bytes) {
 
 export function renderProjectTopbarControlsHtml({ desktopOnly = '' } = {}) {
   return `
-          <div class="kite-project-toolbar"${desktopOnly}>
-            <button id="btn-open-project" class="kite-btn sm" type="button" title="Open signed .kiteproj reproducibility bundle">Open .kiteproj</button>
+          <div class="kite-project-toolbar kite-topbar-menu-wrap"${desktopOnly}>
+            <button id="btn-project-menu" data-topbar-menu-trigger="project-menu-pop" class="kite-btn sm kite-topbar-menu-trigger" type="button" aria-haspopup="menu" aria-expanded="false" title="Open/Save .kiteproj bundles &amp; inspect SHA-256 RunManifests">Project <span class="kite-caret" aria-hidden="true">▾</span></button>
             <input id="input-project-file" type="file" accept=".kiteproj" style="display:none" />
-            <button id="btn-save-project" class="kite-btn sm" type="button" title="Save signed .kiteproj reproducibility bundle">Save .kiteproj</button>
-            <button id="btn-project-audit" class="kite-btn sm soft" type="button" title="Inspect SHA-256 RunManifests &amp; bundle integrity">RunManifest</button>
+            <div id="project-menu-pop" class="kite-topbar-menu" role="menu" hidden>
+              <button id="btn-open-project" class="kite-topbar-menu-item" role="menuitem" type="button" title="Open signed .kiteproj reproducibility bundle">
+                <span class="kite-menu-item-title">Open .kiteproj</span>
+                <span class="kite-menu-item-sub">Restore saved workspace bundle</span>
+              </button>
+              <button id="btn-save-project" class="kite-topbar-menu-item" role="menuitem" type="button" title="Save signed .kiteproj reproducibility bundle">
+                <span class="kite-menu-item-title">Save .kiteproj</span>
+                <span class="kite-menu-item-sub">Archive structures, poses &amp; views</span>
+              </button>
+              <div class="kite-topbar-menu-sep" role="separator"></div>
+              <button id="btn-project-audit" class="kite-topbar-menu-item" role="menuitem" type="button" title="Inspect SHA-256 RunManifests &amp; bundle integrity">
+                <span class="kite-menu-item-title">RunManifest</span>
+                <span class="kite-menu-item-sub">Inspect SHA-256 provenance audit</span>
+              </button>
+            </div>
           </div>`;
 }
 

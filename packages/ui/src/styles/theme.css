@@ -59,29 +59,33 @@ body,
 
 /* Top light scientific navigation bar */
 .kite-topbar {
-  height: 50px;
-  min-height: 50px;
+  min-height: 48px;
   background: var(--kite-surface);
   border-bottom: 1px solid var(--kite-border);
-  padding: 0 10px;
+  padding: 5px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  z-index: 20;
+  z-index: 25;
+  overflow: visible;
 }
 
 .kite-brand {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 7px;
   min-width: 0;
   flex-shrink: 0;
 }
 
+.kite-badge-desktop-quiet {
+  display: none !important;
+}
+
 .kite-logo {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border-radius: 6px;
   background: transparent;
   display: inline-flex;
@@ -98,7 +102,7 @@ body,
 }
 
 .kite-title {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--kite-text);
   white-space: nowrap;
@@ -108,17 +112,17 @@ body,
 .kite-tabbar {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   background: var(--kite-bg);
   border: 1px solid var(--kite-border);
   border-radius: 8px;
-  padding: 3px;
+  padding: 2px;
   flex-shrink: 0;
 }
 
 .kite-tab {
-  height: 30px;
-  padding: 0 9px;
+  height: 29px;
+  padding: 0 8px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
@@ -240,22 +244,172 @@ body,
   flex-wrap: nowrap;
   flex-shrink: 1;
   min-width: 0;
-  padding: 4px 3px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  padding: 2px 0;
+  overflow: visible;
 }
 
 .kite-toolbar-controls .kite-btn {
-  padding: 0 7px;
-  font-size: 11px;
+  padding: 0 8px;
+  font-size: 11.5px;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .kite-toolbar-controls .kite-select {
-  max-width: 150px;
+  max-width: 138px;
   padding: 0 6px;
-  font-size: 11px;
+  font-size: 11.5px;
+}
+
+/* Compact topbar dropdown popovers (Project & Export) */
+.kite-topbar-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.kite-topbar-menu-wrap[hidden] {
+  display: none !important;
+}
+
+.kite-topbar-menu-trigger {
+  gap: 4px;
+}
+
+.kite-topbar-menu-trigger.is-menu-open {
+  border-color: var(--kite-accent);
+  box-shadow: 0 0 0 2px rgba(11, 99, 206, 0.15);
+}
+
+.kite-caret {
+  font-size: 10px;
+  opacity: 0.78;
+  line-height: 1;
+}
+
+.kite-topbar-menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  min-width: 215px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--kite-border);
+  background: var(--kite-surface);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 65;
+}
+
+.kite-topbar-menu.align-right {
+  left: auto;
+  right: 0;
+}
+
+.kite-topbar-menu[hidden] {
+  display: none !important;
+}
+
+.kite-topbar-menu-item {
+  width: 100%;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--kite-text);
+  padding: 7px 10px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-family: var(--kite-font-sans);
+  transition: background 110ms ease;
+}
+
+.kite-topbar-menu-item:hover {
+  background: #eef5ff;
+}
+
+.kite-menu-item-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--kite-text);
+}
+
+.kite-menu-item-sub {
+  font-size: 10.5px;
+  color: var(--kite-text-muted);
+}
+
+.kite-topbar-menu-sep {
+  height: 1px;
+  background: var(--kite-border);
+  margin: 3px 4px;
+  opacity: 0.7;
+}
+
+/* Responsive desktop topbar: never clip buttons on 1280px, 1024px, or split-screen windows */
+@media (max-width: 1320px) {
+  .kite-topbar {
+    gap: 6px;
+    padding: 5px 8px;
+  }
+  .kite-tab {
+    padding: 0 6px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  .kite-tab-num {
+    width: 15px;
+    height: 15px;
+    font-size: 9.5px;
+  }
+  .kite-toolbar-controls .kite-select {
+    max-width: 120px;
+  }
+  .kite-toolbar-controls .kite-btn {
+    padding: 0 7px;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 1180px) {
+  .kite-topbar {
+    height: auto;
+    flex-wrap: wrap;
+    row-gap: 6px;
+    padding: 6px 10px;
+  }
+  .kite-tabbar {
+    order: 2;
+    margin-left: auto;
+  }
+  .kite-toolbar-controls {
+    order: 3;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    padding-top: 6px;
+    border-top: 1px solid var(--kite-border);
+  }
+  .kite-toolbar-controls .kite-select {
+    max-width: 180px;
+  }
+  .kite-topbar-menu.align-right {
+    left: 0;
+    right: auto;
+  }
+}
+
+@media (max-width: 780px) {
+  .kite-tabbar {
+    flex: 1 0 100%;
+    margin-left: 0;
+    overflow-x: auto;
+  }
 }
 
 .kite-select,
@@ -8746,9 +8900,12 @@ body.kite-resizing-inspector * {
 .kite-bug-topbar-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: 999px;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0 7px;
+  border-radius: 6px;
   border: 1px solid #bfd4f2;
   background: #f4f8ff;
   color: #0b63ce;
@@ -8756,7 +8913,18 @@ body.kite-resizing-inspector * {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.kite-bug-topbar-label {
+  display: none;
+}
+
+@media (min-width: 1460px) {
+  .kite-bug-topbar-label {
+    display: inline;
+  }
 }
 
 .kite-bug-topbar-btn:hover {

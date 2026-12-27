@@ -1034,11 +1034,10 @@ export function createWorkbenchUI({
     <div class="kite-shell ${hideHud ? 'hud-hidden' : ''}${isWebEdition ? ' kite-web-edition' : ''}">
       <header class="kite-topbar">
         <div class="kite-brand">
-          <span class="kite-logo" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="26" height="26"><defs><linearGradient id="ks-topbar-tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#16325F"/><stop offset="1" stop-color="#0B1A36"/></linearGradient></defs><rect width="1024" height="1024" rx="241.73" fill="url(#ks-topbar-tile)"/><path d="M385.51 597.47A106.68 106.68 0 0 0 354.27 672.9A172.61 172.61 0 0 1 181.66 845.51" fill="none" stroke="#9DB2D6" stroke-width="21.8" stroke-linecap="round"/><circle cx="303.71" cy="794.95" r="46.17" fill="#FF9A6E"/><circle cx="181.66" cy="845.51" r="28.53" fill="#FFFFFF"/><path d="M399.42 583.56A21.8 21.8 0 0 1 393.62 563.14L487.19 166.75A21.8 21.8 0 0 1 508.4 149.96L811.22 149.96A21.8 21.8 0 0 1 826.63 156.35L828.05 157.76L400.83 584.98Z" fill="#FFFFFF"/><path d="M826.63 156.35A21.8 21.8 0 0 1 833.02 171.76L833.02 247.11A92.33 92.33 0 0 0 833.02 431.78L833.02 474.57A21.8 21.8 0 0 1 816.23 495.79L419.84 589.36A21.8 21.8 0 0 1 399.42 583.56Z" fill="#18A595"/><path d="M849.08 296.78L790.35 339.45L849.08 382.11" fill="none" stroke="#FF9A6E" stroke-width="13.47" stroke-linecap="round" stroke-linejoin="round"/><circle cx="790.35" cy="339.45" r="21.8" fill="#FF9A6E"/><circle cx="849.08" cy="296.78" r="21.8" fill="#FF9A6E"/><circle cx="849.08" cy="382.11" r="21.8" fill="#FF9A6E"/></svg></span>
+          <span class="kite-logo" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="24" height="24"><defs><linearGradient id="ks-topbar-tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#16325F"/><stop offset="1" stop-color="#0B1A36"/></linearGradient></defs><rect width="1024" height="1024" rx="241.73" fill="url(#ks-topbar-tile)"/><path d="M385.51 597.47A106.68 106.68 0 0 0 354.27 672.9A172.61 172.61 0 0 1 181.66 845.51" fill="none" stroke="#9DB2D6" stroke-width="21.8" stroke-linecap="round"/><circle cx="303.71" cy="794.95" r="46.17" fill="#FF9A6E"/><circle cx="181.66" cy="845.51" r="28.53" fill="#FFFFFF"/><path d="M399.42 583.56A21.8 21.8 0 0 1 393.62 563.14L487.19 166.75A21.8 21.8 0 0 1 508.4 149.96L811.22 149.96A21.8 21.8 0 0 1 826.63 156.35L828.05 157.76L400.83 584.98Z" fill="#FFFFFF"/><path d="M826.63 156.35A21.8 21.8 0 0 1 833.02 171.76L833.02 247.11A92.33 92.33 0 0 0 833.02 431.78L833.02 474.57A21.8 21.8 0 0 1 816.23 495.79L419.84 589.36A21.8 21.8 0 0 1 399.42 583.56Z" fill="#18A595"/><path d="M849.08 296.78L790.35 339.45L849.08 382.11" fill="none" stroke="#FF9A6E" stroke-width="13.47" stroke-linecap="round" stroke-linejoin="round"/><circle cx="790.35" cy="339.45" r="21.8" fill="#FF9A6E"/><circle cx="849.08" cy="296.78" r="21.8" fill="#FF9A6E"/><circle cx="849.08" cy="382.11" r="21.8" fill="#FF9A6E"/></svg></span>
           <span class="kite-title">KITE Studio</span>
-          <span class="kite-badge ${badge.cls}" id="transport-badge"${isWebEdition ? ' title="Files are processed locally in this browser."' : ''}>${badge.text}</span>
+          <span class="kite-badge ${badge.cls}${transportKind === 'tauri-ipc' ? ' kite-badge-desktop-quiet' : ''}" id="transport-badge"${isWebEdition ? ' title="Files are processed locally in this browser."' : ''}>${badge.text}</span>
           ${renderAppUpdateTopbarChipHtml({ desktopOnly })}
-          ${renderBugReportTopbarBtnHtml()}
           ${isWebEdition ? '<a class="kite-site-link" href="../">&larr; kite.assayhub.app</a>' : ''}
         </div>
 
@@ -1080,8 +1079,20 @@ export function createWorkbenchUI({
 
           <button id="btn-copilot-chat" data-testid="topbar-copilot-btn" class="kite-btn kite-copilot-top-btn"${desktopOnly} type="button" aria-pressed="false" title="Toggle integrated AI Assistant bottom chat bar (Ctrl+K)">✦ AI Assistant</button>
           <button id="btn-ai-bridge" class="kite-btn kite-ai-bridge-btn"${desktopOnly} type="button" aria-pressed="false" title="Toggle local AI Harness &amp; MCP Assistant Bridge (defaults OFF)">AI Bridge: OFF</button>
-          <button id="btn-png" class="kite-btn primary" title="Configure &amp; export true high-resolution Studio PNG (1080p, 4K, 300/600 DPI)">PNG Export…</button>
-          <button id="btn-glb" class="kite-btn" title="Export molecular scene as .glb">Export .glb</button>
+          <div class="kite-topbar-menu-wrap">
+            <button id="btn-export-menu" data-topbar-menu-trigger="export-menu-pop" class="kite-btn primary kite-topbar-menu-trigger" type="button" aria-haspopup="menu" aria-expanded="false" title="Export high-resolution Studio PNG or 3D .glb scene">Export <span class="kite-caret" aria-hidden="true">▾</span></button>
+            <div id="export-menu-pop" class="kite-topbar-menu align-right" role="menu" hidden>
+              <button id="btn-png" class="kite-topbar-menu-item" role="menuitem" type="button" title="Configure &amp; export true high-resolution Studio PNG (1080p, 4K, 300/600 DPI)">
+                <span class="kite-menu-item-title">PNG Export…</span>
+                <span class="kite-menu-item-sub">1080p, 4K &amp; 300/600 DPI Studio image</span>
+              </button>
+              <button id="btn-glb" class="kite-topbar-menu-item" role="menuitem" type="button" title="Export molecular scene as .glb">
+                <span class="kite-menu-item-title">Export .glb</span>
+                <span class="kite-menu-item-sub">3D scene for Blender &amp; glTF viewers</span>
+              </button>
+            </div>
+          </div>
+          ${renderBugReportTopbarBtnHtml()}
         </div>
       </header>
 
@@ -3379,8 +3390,10 @@ export function createWorkbenchUI({
   let bugReportModal = null;
   let usageSurveyModal = null;
   let activityListenerCleanup = null;
+  let topbarMenusCleanup = null;
   const disposeWorkbench = () => {
     disposeToolbarFocusVisibility();
+    topbarMenusCleanup?.();
     appUpdateModal?.dispose?.();
     bugReportModal?.dispose?.();
     usageSurveyModal?.dispose?.();
@@ -4100,6 +4113,54 @@ export function createWorkbenchUI({
     onOpenOutputFolder,
     onOpenExternalUrl,
   });
+  {
+    const menuTriggers = Array.from(mount.querySelectorAll?.('[data-topbar-menu-trigger]') || []);
+    const closeAllTopbarMenus = () => {
+      for (const trig of menuTriggers) {
+        const popId = trig.getAttribute?.('data-topbar-menu-trigger');
+        const pop = popId ? mount.querySelector(`#${popId}`) : null;
+        if (pop) pop.hidden = true;
+        trig.setAttribute?.('aria-expanded', 'false');
+        trig.classList?.remove?.('is-menu-open');
+      }
+    };
+    for (const trig of menuTriggers) {
+      const popId = trig.getAttribute?.('data-topbar-menu-trigger');
+      const pop = popId ? mount.querySelector(`#${popId}`) : null;
+      if (!pop) continue;
+      trig.addEventListener('click', (ev) => {
+        ev?.stopPropagation?.();
+        const willOpen = Boolean(pop.hidden);
+        closeAllTopbarMenus();
+        if (willOpen) {
+          pop.hidden = false;
+          trig.setAttribute?.('aria-expanded', 'true');
+          trig.classList?.add?.('is-menu-open');
+        }
+      });
+      pop.addEventListener('click', () => {
+        closeAllTopbarMenus();
+      });
+    }
+    const onDocClick = (ev) => {
+      const target = ev?.target;
+      if (target && typeof target.closest === 'function' && target.closest('.kite-topbar-menu-wrap')) {
+        return;
+      }
+      closeAllTopbarMenus();
+    };
+    const onDocKeyDown = (ev) => {
+      if (ev?.key === 'Escape') closeAllTopbarMenus();
+    };
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('click', onDocClick);
+      document.addEventListener('keydown', onDocKeyDown);
+      topbarMenusCleanup = () => {
+        document.removeEventListener('click', onDocClick);
+        document.removeEventListener('keydown', onDocKeyDown);
+      };
+    }
+  }
   bugReportModal = bindBugReportModal({
     mount,
     transportKind,

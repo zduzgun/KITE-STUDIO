@@ -157,13 +157,13 @@ export function buildPublicGithubIssueUrl({ description = '', diagnostics = null
 }
 
 export function renderBugReportTopbarBtnHtml() {
-  return `<button id="btn-topbar-bug-report" data-testid="topbar-bug-report-btn" class="kite-bug-topbar-btn" type="button" title="Report a bug or export IP-safe offline diagnostics">
-    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  return `<button id="btn-topbar-bug-report" data-testid="topbar-bug-report-btn" class="kite-bug-topbar-btn" type="button" aria-label="Report a Bug" title="Report a bug or export IP-safe offline diagnostics">
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <rect x="4.5" y="5" width="7" height="7.5" rx="3.5"/>
       <path d="M6 5V3.7a2 2 0 0 1 4 0V5"/>
       <path d="M2 7.5h2.5M11.5 7.5H14M2.5 11l2-1M11.5 10l2 1M3 4.5l1.8 1.2M13 4.5l-1.8 1.2"/>
     </svg>
-    <span>Report Bug</span>
+    <span class="kite-bug-topbar-label">Bug</span>
   </button>`;
 }
 
