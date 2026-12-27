@@ -4,7 +4,7 @@
 
 const USAGE_STORAGE_KEY = 'kite.usage.v1';
 const SURVEY_STORAGE_KEY = 'kite.survey.v1';
-const DEFAULT_LAB_REGISTRY_URL = 'https://kitestudio.duzgunlab.com/#register-lab';
+const DEFAULT_SITE_URL = 'https://kitestudio.duzgunlab.com';
 
 const MIN_ACTIVE_DAYS = 3;
 const MIN_COMPLETED_JOBS = 2;
@@ -278,11 +278,6 @@ export function renderUsageSurveyModalHtml({ desktopOnly = '' } = {}) {
               </p>
             </details>
 
-            <div class="kite-survey-lab-row">
-              <span class="kite-muted">Want to list your lab or share publications using KITE Studio?</span>
-              <button id="btn-survey-register-lab" class="kite-welcome-link-btn" type="button">Register Your Lab &rarr;</button>
-            </div>
-
             <div id="usage-survey-status" class="kite-callout" style="display:none;margin-top:8px;"></div>
           </div>
 
@@ -304,7 +299,7 @@ export function bindUsageSurveyModal({
   storage = globalThis.localStorage,
   nowMs = () => Date.now(),
   isAutomatedSession = false,
-  labRegistryUrl = DEFAULT_LAB_REGISTRY_URL,
+  labRegistryUrl = DEFAULT_SITE_URL,
   onSubmitUsageSurvey,
   onOpenExternalUrl,
 } = {}) {

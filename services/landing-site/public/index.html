@@ -366,137 +366,6 @@
       gap: 16px;
     }
 
-    /* Register Your Lab Form */
-    .lab-layout {
-      display: grid;
-      grid-template-columns: 1.05fr 1.35fr;
-      gap: 24px;
-      align-items: start;
-    }
-    .lab-benefits {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 22px;
-      box-shadow: var(--shadow-sm);
-    }
-    .lab-benefits h3 { margin: 0 0 10px; font-size: 17px; }
-    .lab-benefits ul {
-      margin: 0 0 14px;
-      padding-left: 18px;
-      color: var(--muted);
-      font-size: 13.5px;
-    }
-    .lab-benefits li { margin-bottom: 7px; }
-    .privacy-box {
-      padding: 12px 14px;
-      border-radius: 9px;
-      background: var(--surface-soft);
-      border: 1px solid var(--border-soft);
-      font-size: 12.5px;
-      color: var(--muted);
-    }
-    .privacy-box strong { color: var(--ink); }
-
-    .form-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 24px;
-      box-shadow: var(--shadow-md);
-    }
-    .form-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px;
-    }
-    .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
-    .field.full { grid-column: 1 / -1; }
-    .field label {
-      font-size: 12.5px;
-      font-weight: 600;
-      color: var(--ink);
-    }
-    .req { color: #dc2626; }
-    .opt { color: var(--muted); font-weight: 400; }
-    .field input[type="text"],
-    .field input[type="email"],
-    .field input[type="url"],
-    .field select {
-      width: 100%;
-      padding: 9px 11px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: #ffffff;
-      color: var(--ink);
-      font-family: var(--font-sans);
-      font-size: 13.5px;
-    }
-    .field input:focus, .field select:focus {
-      outline: none;
-      border-color: var(--accent);
-      box-shadow: 0 0 0 3px rgba(11, 99, 206, 0.14);
-    }
-    .wf-pills {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-    .wf-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 10px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--surface-soft);
-      font-size: 12.5px;
-      cursor: pointer;
-      user-select: none;
-    }
-    .wf-pill input { margin: 0; accent-color: var(--accent); }
-    .consent-row {
-      display: flex;
-      align-items: flex-start;
-      gap: 9px;
-      padding: 9px 11px;
-      border-radius: 8px;
-      background: var(--surface-soft);
-      border: 1px solid var(--border-soft);
-      font-size: 12.5px;
-      color: var(--ink);
-      margin-bottom: 10px;
-      cursor: pointer;
-    }
-    .consent-row input { margin-top: 3px; accent-color: var(--accent); }
-    .hp-field {
-      position: absolute;
-      left: -9999px;
-      width: 1px;
-      height: 1px;
-      opacity: 0;
-    }
-    .form-status {
-      display: none;
-      margin-top: 12px;
-      padding: 11px 14px;
-      border-radius: 9px;
-      font-size: 13px;
-      line-height: 1.45;
-    }
-    .form-status.ok {
-      display: block;
-      background: var(--ok-soft);
-      border: 1px solid #86efac;
-      color: #14532d;
-    }
-    .form-status.warn {
-      display: block;
-      background: var(--warn-soft);
-      border: 1px solid #fcd34d;
-      color: var(--warn);
-    }
-
     /* BibTeX */
     .bibtex-box {
       position: relative;
@@ -508,6 +377,8 @@
     .bibtex-box pre {
       margin: 0;
       overflow-x: auto;
+      white-space: pre-wrap;
+      overflow-wrap: break-word;
       font-family: var(--font-mono);
       font-size: 12.5px;
       line-height: 1.55;
@@ -570,7 +441,7 @@
     }
 
     @media (max-width: 860px) {
-      .hero-renders, .grid-2, .gallery-grid, .lab-layout, .form-grid {
+      .hero-renders, .grid-2, .gallery-grid {
         grid-template-columns: 1fr;
       }
       .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -587,13 +458,12 @@
         <span class="brand-tag">v0.3.13</span>
       </a>
       <nav class="nav-links" aria-label="Primary navigation">
-        <a href="#download">Download</a>
         <a href="#pillars">Features</a>
         <a href="#validation">Validation</a>
         <a href="#gallery">Gallery</a>
         <a href="#cite">Cite</a>
         <a href="https://github.com/zduzgun/KITE-STUDIO" target="_blank" rel="noopener">GitHub</a>
-        <a class="nav-cta" href="#register-lab">Register Your Lab</a>
+        <a class="nav-cta" href="#download">Download v0.3.13</a>
       </nav>
     </div>
   </header>
@@ -756,121 +626,7 @@
       </div>
     </section>
 
-    <section class="block alt" id="register-lab">
-      <div class="container">
-        <div class="sec-head">
-          <div class="sec-kicker">Voluntary Adoption &amp; Impact Registry</div>
-          <h2>Register Your Laboratory or Share a Publication</h2>
-          <p>KITE Studio runs offline with zero silent usage telemetry. Voluntary laboratory registrations and published citations are our strongest evidence to sustain Apache-2.0 development and research funding.</p>
-        </div>
-
-        <div class="lab-layout">
-          <div class="lab-benefits">
-            <h3>Why register your group?</h3>
-            <ul>
-              <li><strong>Support open scientific software:</strong> Aggregated academic and industry lab counts directly demonstrate real-world impact in grant and university evaluations.</li>
-              <li><strong>Share publications using KITE Studio:</strong> Submit a DOI/preprint link so we can track and celebrate community papers.</li>
-              <li><strong>Optional public recognition:</strong> Only if you explicitly tick the separate public-listing box (and after maintainer verification) will your lab appear on a future community directory.</li>
-            </ul>
-            <div class="privacy-box">
-              <strong>Privacy, KVKK &amp; GDPR Notice:</strong><br />
-              Submissions go over HTTPS to our private first-party Cloudflare D1 registry (<code>kite-feedback.duzgunlab.com</code>, EU WEUR region). No IP addresses are stored in the database, and entries are never published to GitHub Issues. Keep your returned <code>KITE-LAB-XXXXXXXX</code> receipt ID to request deletion at any time.
-            </div>
-          </div>
-
-          <form class="form-card" id="lab-register-form" novalidate>
-            <input class="hp-field" type="text" name="website_hp" tabindex="-1" autocomplete="off" aria-hidden="true" />
-
-            <div class="form-grid">
-              <div class="field full">
-                <label for="lab-name">Laboratory, Research Group, or Team Name <span class="req">*</span></label>
-                <input id="lab-name" name="lab_name" type="text" maxlength="160" required placeholder="e.g. Structural Pharmacology Group" />
-              </div>
-
-              <div class="field">
-                <label for="lab-institution">University, Institute, or Company <span class="req">*</span></label>
-                <input id="lab-institution" name="institution" type="text" maxlength="160" required placeholder="e.g. Giresun University" />
-              </div>
-
-              <div class="field">
-                <label for="lab-country">Country <span class="req">*</span></label>
-                <input id="lab-country" name="country" type="text" maxlength="80" required placeholder="e.g. Türkiye, Germany, USA" />
-              </div>
-
-              <div class="field">
-                <label for="lab-sector">Sector <span class="req">*</span></label>
-                <select id="lab-sector" name="sector" required>
-                  <option value="">Select sector...</option>
-                  <option value="academic">Academic Research</option>
-                  <option value="biotech_pharma">Biotech / Pharmaceutical Industry</option>
-                  <option value="government_nonprofit">Government / Non-Profit Institute</option>
-                  <option value="hospital_clinical">Hospital / Clinical Research</option>
-                  <option value="education">Teaching / University Coursework</option>
-                </select>
-              </div>
-
-              <div class="field">
-                <label for="lab-team-size">Approximate Active Users <span class="req">*</span></label>
-                <select id="lab-team-size" name="team_size" required>
-                  <option value="">Select team size...</option>
-                  <option value="1">1 researcher</option>
-                  <option value="2-5">2-5 users</option>
-                  <option value="6-15">6-15 users</option>
-                  <option value="16-50">16-50 users</option>
-                  <option value="50+">50+ users</option>
-                </select>
-              </div>
-
-              <div class="field full">
-                <label>Primary KITE Studio Modules Used <span class="opt">(optional)</span></label>
-                <div class="wf-pills">
-                  <label class="wf-pill"><input type="checkbox" name="wf" value="docking" /> Docking &amp; Screening</label>
-                  <label class="wf-pill"><input type="checkbox" name="wf" value="analysis" /> 3D/2D &amp; Density</label>
-                  <label class="wf-pill"><input type="checkbox" name="wf" value="studio" /> Studio Render</label>
-                  <label class="wf-pill"><input type="checkbox" name="wf" value="md" /> MD Analysis</label>
-                  <label class="wf-pill"><input type="checkbox" name="wf" value="affinity" /> Boltz-2 Affinity</label>
-                </div>
-              </div>
-
-              <div class="field">
-                <label for="lab-contact-name">Contact Name / PI <span class="opt">(optional)</span></label>
-                <input id="lab-contact-name" name="contact_name" type="text" maxlength="120" placeholder="Optional" />
-              </div>
-
-              <div class="field">
-                <label for="lab-contact-email">Institutional Email <span class="opt">(optional)</span></label>
-                <input id="lab-contact-email" name="contact_email" type="email" maxlength="160" placeholder="Requires contact consent below" />
-              </div>
-
-              <div class="field">
-                <label for="lab-website">Lab Website <span class="opt">(optional, https://)</span></label>
-                <input id="lab-website" name="website_url" type="url" maxlength="240" placeholder="https://..." />
-              </div>
-
-              <div class="field">
-                <label for="lab-pub-doi">Publication / Preprint DOI using KITE Studio <span class="opt">(optional)</span></label>
-                <input id="lab-pub-doi" name="publication_doi" type="text" maxlength="240" placeholder="e.g. 10.1101/..." />
-              </div>
-            </div>
-
-            <label class="consent-row">
-              <input id="lab-consent-contact" type="checkbox" />
-              <span><strong>Contact consent (optional):</strong> I consent to KITE Studio storing my optional contact email solely for verification or release/collaboration correspondence.</span>
-            </label>
-
-            <label class="consent-row">
-              <input id="lab-consent-public" type="checkbox" />
-              <span><strong>Public acknowledgment consent (optional):</strong> I am authorized to represent this group and permit listing our lab/institution name publicly as a KITE Studio user after verification.</span>
-            </label>
-
-            <button id="btn-lab-submit" class="btn primary" type="submit" style="width:100%;margin-top:4px;">Submit Voluntary Lab Registration</button>
-            <div id="lab-form-status" class="form-status" role="status"></div>
-          </form>
-        </div>
-      </div>
-    </section>
-
-    <section class="block" id="cite">
+    <section class="block alt" id="cite">
       <div class="container">
         <div class="sec-head">
           <div class="sec-kicker">Academic Attribution</div>
@@ -962,97 +718,6 @@
           setTimeout(() => { copyBtn.textContent = 'Copy BibTeX'; }, 1800);
         } catch {
           copyBtn.textContent = 'Copy manually above';
-        }
-      });
-
-      // Live Voluntary Lab Registration Form
-      const form = document.getElementById('lab-register-form');
-      const statusBox = document.getElementById('lab-form-status');
-      const submitBtn = document.getElementById('btn-lab-submit');
-      const emailInput = document.getElementById('lab-contact-email');
-      const consentContact = document.getElementById('lab-consent-contact');
-      const consentPublic = document.getElementById('lab-consent-public');
-
-      function randomKey() {
-        const b = new Uint8Array(12);
-        crypto.getRandomValues(b);
-        return 'lab_' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-      }
-      let currentKey = randomKey();
-
-      function showStatus(msg, cls) {
-        statusBox.className = 'form-status ' + cls;
-        statusBox.textContent = msg;
-      }
-
-      form?.addEventListener('submit', async (ev) => {
-        ev.preventDefault();
-        const labName = document.getElementById('lab-name').value.trim();
-        const institution = document.getElementById('lab-institution').value.trim();
-        const country = document.getElementById('lab-country').value.trim();
-        const sector = document.getElementById('lab-sector').value.trim();
-        const teamSize = document.getElementById('lab-team-size').value.trim();
-        const contactName = document.getElementById('lab-contact-name').value.trim();
-        const contactEmail = emailInput.value.trim();
-        const websiteUrl = document.getElementById('lab-website').value.trim();
-        const pubDoi = document.getElementById('lab-pub-doi').value.trim();
-        const hpVal = form.querySelector('[name="website_hp"]').value;
-
-        if (!labName || !institution || !country || !sector || !teamSize) {
-          showStatus('Please fill in all required (*) fields: lab name, institution, country, sector, and team size.', 'warn');
-          return;
-        }
-        if (contactEmail && !consentContact.checked) {
-          showStatus('Please tick the Contact Consent checkbox to include an institutional email address, or leave the email field empty.', 'warn');
-          return;
-        }
-        if (websiteUrl && !/^https:\/\//i.test(websiteUrl)) {
-          showStatus('Lab website URL must start with https://', 'warn');
-          return;
-        }
-
-        const workflows = Array.from(form.querySelectorAll('input[name="wf"]:checked')).map((c) => c.value);
-        submitBtn.disabled = true;
-        submitBtn.textContent = 'Submitting...';
-        try {
-          const resp = await fetch('https://kite-feedback.duzgunlab.com/v1/lab-register', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-            body: JSON.stringify({
-              schema: 1,
-              lab_name: labName,
-              institution,
-              country,
-              sector,
-              team_size: teamSize,
-              contact_name: contactName || null,
-              contact_email: contactEmail || null,
-              website_url: websiteUrl || null,
-              publication_doi: pubDoi || null,
-              primary_workflows: workflows,
-              consent_contact: Boolean(consentContact.checked),
-              consent_public_listing: Boolean(consentPublic.checked),
-              idempotency_key: currentKey,
-              website_hp: hpVal || '',
-            }),
-          });
-          const data = await resp.json().catch(() => ({}));
-          if (!resp.ok || !data.ok) {
-            throw new Error(data.error || ('HTTP ' + resp.status));
-          }
-          showStatus(
-            'Thank you! Your laboratory registration has been recorded privately. Receipt ID: ' +
-              data.receipt_id +
-              ' (save this ID if you ever want to update or delete your record).',
-            'ok'
-          );
-          form.reset();
-          currentKey = randomKey();
-        } catch (err) {
-          showStatus('Could not submit registration right now (' + (err.message || err) + '). Please try again.', 'warn');
-        } finally {
-          submitBtn.disabled = false;
-          submitBtn.textContent = 'Submit Voluntary Lab Registration';
         }
       });
     })();
