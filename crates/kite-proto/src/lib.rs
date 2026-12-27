@@ -16,6 +16,7 @@ pub mod feedback;
 pub mod frame;
 pub mod md;
 pub mod project;
+pub mod time;
 
 pub use affinity::*;
 pub use agent::*;
@@ -33,3 +34,4 @@ pub use feedback::*;
 pub use frame::*;
 pub use md::*;
 pub use project::*;
+pub use time::*;

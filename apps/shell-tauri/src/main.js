@@ -133,15 +133,20 @@ const defaultComplexList = Object.entries(COMPLEX_CONFIGS).map(([id, cfg]) => ({
 }));
 
 async function bootstrap() {
-  const bridge = createKiteBridge();
+  const wasmUrl = import.meta.env?.VITE_KITE_WEB_WASM === '1' ? './wasm/kite_wasm.wasm' : null;
+  const bridge = createKiteBridge(wasmUrl ? { wasmUrl } : {});
   const mount = document.getElementById('app');
   if (VIEW_MODE === 'blender-render') {
     document.title = 'KITE Studio — Blender Render Output';
     await mountBlenderRenderWindow(mount, bridge);
     return;
   }
-  const isWebEdition = bridge.transportKind === 'vite-static';
-  if (isWebEdition) document.title = 'KITE Studio Web Edition · AssayHub';
+  const isStaticWeb = bridge.transportKind === 'vite-static';
+  const isWasmWeb = bridge.transportKind === 'wasm-local';
+  const isWebEdition = isStaticWeb;
+  const isBrowserOnly = isStaticWeb || isWasmWeb;
+  if (isWasmWeb) document.title = 'KITE Studio Web App · Rust WASM';
+  else if (isStaticWeb) document.title = 'KITE Studio Web Edition · AssayHub';
   const engine = new StudioEngine();
   const molstar = new MolstarViewer();
 
@@ -6044,7 +6049,7 @@ async function bootstrap() {
 
       refreshSideViewProfiles();
 
-      if (blenderStudioOpened && !isWebEdition) {
+      if (blenderStudioOpened && !isBrowserOnly) {
         if (sliceChanged) {
           notifyBlenderStudioStale();
         } else {
@@ -6585,7 +6590,7 @@ async function bootstrap() {
   }
 
   async function refreshBlenderCapabilities(overridePath = null) {
-    if (isWebEdition) return null;
+    if (isBrowserOnly) return null;
     try {
       const targetPath =
         overridePath !== null && overridePath !== undefined
@@ -6659,7 +6664,7 @@ async function bootstrap() {
   }
 
   function notifyBlenderStudioStale() {
-    if (!blenderStudioOpened || isWebEdition) return;
+    if (!blenderStudioOpened || isBrowserOnly) return;
     blenderSceneRev += 1;
     const effVo = normalizeViewOptics(
       resolveEffectiveStudioAppearance(activeSceneAppearance, { forEngine: true })?.viewOptics ??
@@ -10095,7 +10100,7 @@ async function bootstrap() {
       return openPayload;
     };
 
-    if (!isWebEdition) {
+    if (!isBrowserOnly) {
       void refreshBlenderCapabilities(ui.getBlenderConfig?.().blender_bin_path || null);
       if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
         await import('@tauri-apps/api/event')

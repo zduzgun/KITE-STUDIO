@@ -13,7 +13,7 @@ export default defineConfig({
   build: {
     license: { fileName: 'third-party-licenses.md' },
     target: 'esnext',
-    outDir: 'dist',
+    outDir: process.env.VITE_OUT_DIR || 'dist',
     emptyOutDir: true,
   },
 });

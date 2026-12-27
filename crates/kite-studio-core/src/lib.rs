@@ -35,7 +35,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use kite_md::{
     compare_md_reports, export_md_csv, finalize_binding_energy_report, parse_thermodynamics_bytes,
@@ -785,12 +784,21 @@ pub struct StoredDockingRun {
 const MAX_STORED_DOCKING_RUNS: usize = 64;
 const MAX_PROVENANCE_ENTRIES: usize = 2000;
 
+/// Cross-platform temp directory helper that never panics on `wasm32-unknown-unknown`.
+pub(crate) fn safe_temp_dir() -> PathBuf {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::env::temp_dir()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        PathBuf::from("/tmp")
+    }
+}
+
 /// Returns current Unix timestamp in milliseconds.
 pub fn current_epoch_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    kite_proto::safe_epoch_ms()
 }
 
 /// Returns the user-local directory for AI bridge session discovery (`live-session.json` / `headless-session.json`).
@@ -818,7 +826,7 @@ pub fn agent_state_dir() -> PathBuf {
             return PathBuf::from(trimmed).join(".kite-studio").join("agent");
         }
     }
-    std::env::temp_dir().join("kite-studio-agent")
+    safe_temp_dir().join("kite-studio-agent")
 }
 
 /// Returns the default directory used for managed AI agent artifacts and exports.
@@ -2790,6 +2798,12 @@ impl StudioCore {
         })
     }
 
+    /// Returns the stored raw PDB/mmCIF text for a registered receptor (used by WASM/browser Mol* loading).
+    pub fn get_raw_receptor_text(&self, id: &str) -> Option<String> {
+        let reg = self.registry.read().ok()?;
+        reg.get_receptor(id).map(|r| r.raw_text.clone())
+    }
+
     /// Parses and appends one or more ligands (`.sdf`/`.mol2`) to the session screening library.
     pub fn register_ligands(
         &self,
@@ -3155,6 +3169,20 @@ impl StudioCore {
             Some(b64) => Some(decode_base64_standard(b64)?),
             None => None,
         };
+        self.upload_md_session_with_bytes(req, traj_bytes)
+    }
+
+    /// Opens an in-memory MD session from uploaded topology text + optional raw binary trajectory bytes.
+    pub fn upload_md_session_with_bytes(
+        &self,
+        req: MdUploadRequest,
+        traj_bytes: Option<Vec<u8>>,
+    ) -> Result<MdSessionSummary, CoreError> {
+        if req.topology_content.trim().is_empty() {
+            return Err(CoreError::InvalidMdInput(
+                "uploaded MD topology content is empty".to_string(),
+            ));
+        }
         let session_id = self.next_md_session_id(&req.topology_filename);
         let session = Arc::new(
             MdSession::open_memory_with_options(
@@ -3280,7 +3308,7 @@ impl StudioCore {
         &self,
         req: MdBindingEnergyRequest,
     ) -> Result<MdBindingEnergyReport, CoreError> {
-        let t0 = std::time::Instant::now();
+        let t0 = kite_proto::SafeInstant::now();
         let session = self.get_md_session(&req.session_id)?;
         let mut base = session
             .compute_binding_energy_builtin(&req)

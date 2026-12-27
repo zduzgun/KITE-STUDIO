@@ -17,3 +17,6 @@ services/feedback-worker/wrangler.local.toml
 services/feedback-worker/.wrangler/
 services/landing-site/wrangler.local.toml
 services/landing-site/.wrangler/
+services/web-app/wrangler.local.toml
+services/web-app/.wrangler/
+services/web-app/public/

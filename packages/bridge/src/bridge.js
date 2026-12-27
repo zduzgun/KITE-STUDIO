@@ -11,9 +11,16 @@ import {
 } from './bridgeUtils.js';
 import { TauriTransport } from './transports/tauriTransport.js';
 import { WsTransport } from './transports/wsTransport.js';
+import { WasmTransport } from './transports/wasmTransport.js';
 import { StaticFallbackTransport } from './transports/staticFallbackTransport.js';
 
-export { normalizeMolecularSurfaceRequest, TauriTransport, WsTransport, StaticFallbackTransport };
+export {
+  normalizeMolecularSurfaceRequest,
+  TauriTransport,
+  WsTransport,
+  WasmTransport,
+  StaticFallbackTransport,
+};
 
 export class KiteBridge {
   constructor(options = {}) {
@@ -21,12 +28,18 @@ export class KiteBridge {
     const params = new URLSearchParams(search);
     const daemonParam = options.daemonUrl || params.get('daemon');
     const tokenParam = options.token || params.get('token');
+    const wasmSource =
+      options.wasmUrl ||
+      options.wasmBytes ||
+      (typeof window !== 'undefined' ? window.__KITE_WASM_URL__ : null);
     this._rawPdbCache = new Map();
 
     if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
       this.transport = new TauriTransport();
     } else if (daemonParam) {
       this.transport = new WsTransport(daemonParam, tokenParam);
+    } else if (wasmSource) {
+      this.transport = new WasmTransport(wasmSource, options);
     } else {
       this.transport = new StaticFallbackTransport();
     }

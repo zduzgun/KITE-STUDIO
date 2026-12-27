@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Instant;
+use kite_proto::SafeInstant as Instant;
 
 use kite_proto::{
     DensityAtomSupport, DensityCandidatePose, DensityContourMesh, DensityContourRequest,

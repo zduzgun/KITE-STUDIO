@@ -74,14 +74,11 @@ fn default_campaigns_base_dir() -> PathBuf {
         }
         return PathBuf::from(home).join("KITE-Campaigns");
     }
-    std::env::temp_dir().join("KITE-Campaigns")
+    crate::safe_temp_dir().join("KITE-Campaigns")
 }
 
 fn utc_compact_stamp() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let secs = kite_proto::safe_epoch_secs();
     // Civil date from Unix epoch seconds (Howard Hinnant algorithm)
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;

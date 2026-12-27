@@ -1,0 +1,16 @@
+[package]
+name = "kite-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-dependency WebAssembly bridge exposing KITE Studio's compiled Rust scientific core to browser Web Edition."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+kite-md = { path = "../kite-md" }
+kite-proto = { path = "../kite-proto" }
+kite-studio-core = { path = "../kite-studio-core" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

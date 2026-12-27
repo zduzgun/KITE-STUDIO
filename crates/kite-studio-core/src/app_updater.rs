@@ -207,7 +207,7 @@ pub fn default_updates_dir() -> PathBuf {
         }
         return PathBuf::from(home).join("KITE-STUDIO-Updates");
     }
-    std::env::temp_dir().join("KITE-STUDIO-Updates")
+    crate::safe_temp_dir().join("KITE-STUDIO-Updates")
 }
 
 /// Verifies that `target` lies strictly inside [`default_updates_dir()`] before OS launch.

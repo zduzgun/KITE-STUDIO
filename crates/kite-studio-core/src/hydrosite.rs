@@ -11,7 +11,7 @@
 //!    `HOH` waters plus a 0.75 Å pocket probe grid into a **unitless hydration frustration score
 //!    (`site_score ∈ [-1.0, +1.0]`)** without claiming ensemble thermodynamic `kcal/mol` or `-TΔS` values.
 
-use std::time::Instant;
+use kite_proto::SafeInstant as Instant;
 
 use kite_md::{kabsch_transform_in_place, unwrap_pbc_solute_coords};
 use kite_proto::{HydroSiteReport, HydroSiteRequest, HydrationSite, LigandGrowthVector};

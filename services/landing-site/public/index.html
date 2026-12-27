@@ -521,7 +521,8 @@
         <a href="#gallery">Gallery</a>
         <a href="#cite">Cite</a>
         <a href="https://github.com/zduzgun/KITE-STUDIO" target="_blank" rel="noopener">GitHub</a>
-        <a class="nav-cta" href="#download">Download v0.3.14</a>
+        <a href="#download">Download</a>
+        <a class="nav-cta" href="https://app.kitestudio.duzgunlab.com" target="_blank" rel="noopener">Launch Web App &rarr;</a>
       </nav>
     </div>
   </header>
@@ -533,7 +534,7 @@
           <a class="pill accent" href="https://github.com/zduzgun/KITE-STUDIO/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0 · Zero-GPL</a>
           <a class="pill teal" href="https://doi.org/10.5281/zenodo.25691064" target="_blank" rel="noopener">Zenodo DOI: 10.5281/zenodo.25691064</a>
           <a class="pill" href="#cite">bioRxiv Preprint · Cite</a>
-          <span class="pill ok">Windows · macOS Universal · Linux</span>
+          <span class="pill ok">Windows · macOS Universal · Linux · Browser WASM</span>
           <span class="pill">Rust + Tauri v2 + Mol* + WebGPU/OIDN</span>
         </div>
 
@@ -544,6 +545,7 @@
 
         <div class="download-panel" id="download">
           <div class="download-row">
+            <a id="launch-web-app" class="btn primary" href="https://app.kitestudio.duzgunlab.com" target="_blank" rel="noopener" style="background:#0f766e;border-color:#0f766e;">Launch Web App (No Install · Rust WASM) &rarr;</a>
             <a id="dl-win" class="btn primary" href="https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.3.14/KITE.Studio_0.3.14_x64-setup.exe" target="_blank" rel="noopener">Download Windows x64 (.exe)</a>
             <a id="dl-win-port" class="btn soft" href="https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.3.14/KITE-Studio_v0.3.14_x64_portable.zip" target="_blank" rel="noopener">Windows Portable (.zip · No Admin)</a>
             <a id="dl-mac" class="btn soft" href="https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.3.14/KITE.Studio_0.3.14_universal.dmg" target="_blank" rel="noopener">macOS Universal (.dmg · Apple Silicon &amp; Intel)</a>
@@ -551,8 +553,8 @@
             <a class="btn" href="https://github.com/zduzgun/KITE-STUDIO/releases/latest" target="_blank" rel="noopener">All Releases &amp; SHA256SUMS.txt &rarr;</a>
           </div>
           <p class="download-meta">
-            Bundled installers ship only Apache-2.0 <strong>AutoDock Vina v1.2.7</strong> (<code>0</code> GPL across 83 workspace crates, 436 Tauri crates, and 290 npm packages).
-            Air-gapped &amp; pharma deployments support <code>KITE_OFFLINE=1</code> or machine-wide <code>policy.json</code> for zero outbound network traffic.
+            <strong>Web App (<a href="https://app.kitestudio.duzgunlab.com" target="_blank" rel="noopener">app.kitestudio.duzgunlab.com</a>):</strong> runs compiled Rust WebAssembly + Mol* + WebGPU/OIDN 100% locally in your browser (zero file uploads) — covers Tab 2 Analyze &amp; 3D (all 12 modules + Online DB), Tab 3 Studio Render, Tab 4 MD Analysis, Receptor Prep &amp; 3D GridBox, and <code>.kiteproj</code> archives.
+            Desktop installers additionally bundle Apache-2.0 <strong>AutoDock Vina v1.2.7</strong> (<code>0</code> GPL across 84 workspace crates, 436 Tauri crates, and 290 npm packages) plus air-gapped <code>KITE_OFFLINE=1</code> mode.
           </p>
         </div>
 

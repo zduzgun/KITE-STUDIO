@@ -263,6 +263,7 @@ function formatBytesMiB(bytes) {
 function transportBadgeLabel(kind) {
   if (kind === 'tauri-ipc') return { text: 'Tauri IPC', cls: 'ok' };
   if (kind === 'ws-daemon') return { text: 'WS Daemon', cls: 'accent' };
+  if (kind === 'wasm-local') return { text: 'Web App · Rust WASM', cls: 'ok' };
   if (kind === 'vite-static') return { text: 'Web Edition · Client-Side', cls: 'accent' };
   return { text: 'Vite Dev', cls: 'warn' };
 }
@@ -868,7 +869,10 @@ export function createWorkbenchUI({
 }) {
   const badge = transportBadgeLabel(transportKind);
   const isWebEdition = transportKind === 'vite-static';
+  const isWasmWeb = transportKind === 'wasm-local';
+  const isBrowserWeb = isWebEdition || isWasmWeb;
   const desktopOnly = isWebEdition ? ' hidden' : '';
+  const nativeDesktopOnly = isBrowserWeb ? ' hidden' : '';
   let activeTab = initialTab;
   let aiBridgeEnabled = false;
   let gridBoxState = {
@@ -1037,9 +1041,9 @@ export function createWorkbenchUI({
         <div class="kite-brand">
           <span class="kite-logo" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="24" height="24"><defs><linearGradient id="ks-topbar-tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#16325F"/><stop offset="1" stop-color="#0B1A36"/></linearGradient></defs><rect width="1024" height="1024" rx="241.73" fill="url(#ks-topbar-tile)"/><path d="M385.51 597.47A106.68 106.68 0 0 0 354.27 672.9A172.61 172.61 0 0 1 181.66 845.51" fill="none" stroke="#9DB2D6" stroke-width="21.8" stroke-linecap="round"/><circle cx="303.71" cy="794.95" r="46.17" fill="#FF9A6E"/><circle cx="181.66" cy="845.51" r="28.53" fill="#FFFFFF"/><path d="M399.42 583.56A21.8 21.8 0 0 1 393.62 563.14L487.19 166.75A21.8 21.8 0 0 1 508.4 149.96L811.22 149.96A21.8 21.8 0 0 1 826.63 156.35L828.05 157.76L400.83 584.98Z" fill="#FFFFFF"/><path d="M826.63 156.35A21.8 21.8 0 0 1 833.02 171.76L833.02 247.11A92.33 92.33 0 0 0 833.02 431.78L833.02 474.57A21.8 21.8 0 0 1 816.23 495.79L419.84 589.36A21.8 21.8 0 0 1 399.42 583.56Z" fill="#18A595"/><path d="M849.08 296.78L790.35 339.45L849.08 382.11" fill="none" stroke="#FF9A6E" stroke-width="13.47" stroke-linecap="round" stroke-linejoin="round"/><circle cx="790.35" cy="339.45" r="21.8" fill="#FF9A6E"/><circle cx="849.08" cy="296.78" r="21.8" fill="#FF9A6E"/><circle cx="849.08" cy="382.11" r="21.8" fill="#FF9A6E"/></svg></span>
           <span class="kite-title">KITE Studio</span>
-          <span class="kite-badge ${badge.cls}${transportKind === 'tauri-ipc' ? ' kite-badge-desktop-quiet' : ''}" id="transport-badge"${isWebEdition ? ' title="Files are processed locally in this browser."' : ''}>${badge.text}</span>
-          ${renderAppUpdateTopbarChipHtml({ desktopOnly })}
-          ${isWebEdition ? '<a class="kite-site-link" href="../">&larr; kite.assayhub.app</a>' : ''}
+          <span class="kite-badge ${badge.cls}${transportKind === 'tauri-ipc' ? ' kite-badge-desktop-quiet' : ''}" id="transport-badge"${isBrowserWeb ? ' title="All files and analyses run locally in your browser via compiled Rust WebAssembly. Zero data leaves your device."' : ''}>${badge.text}</span>
+          ${renderAppUpdateTopbarChipHtml({ desktopOnly: nativeDesktopOnly })}
+          ${isWasmWeb ? '<a class="kite-site-link" href="https://kitestudio.duzgunlab.com" target="_blank" rel="noopener">&larr; Desktop &amp; Docs</a>' : isWebEdition ? '<a class="kite-site-link" href="../">&larr; kite.assayhub.app</a>' : ''}
         </div>
 
         <nav class="kite-tabbar" role="tablist" aria-label="Workbench Modes">
@@ -1078,8 +1082,8 @@ export function createWorkbenchUI({
           ${renderProjectTopbarControlsHtml({ desktopOnly })}
           <button id="btn-online-db" class="kite-btn"${desktopOnly} type="button" title="Fetch structures &amp; ligands directly from RCSB PDB, AlphaFold DB, PubChem 3D, or ChEMBL">Online DB</button>
 
-          <button id="btn-copilot-chat" data-testid="topbar-copilot-btn" class="kite-btn kite-copilot-top-btn"${desktopOnly} type="button" aria-pressed="false" title="Toggle integrated AI Assistant bottom chat bar (Ctrl+K)">✦ AI Assistant</button>
-          <button id="btn-ai-bridge" class="kite-btn kite-ai-bridge-btn"${desktopOnly} type="button" aria-pressed="false" title="Toggle local AI Harness &amp; MCP Assistant Bridge (defaults OFF)">AI Bridge: OFF</button>
+          <button id="btn-copilot-chat" data-testid="topbar-copilot-btn" class="kite-btn kite-copilot-top-btn"${nativeDesktopOnly} type="button" aria-pressed="false" title="Toggle integrated AI Assistant bottom chat bar (Ctrl+K)">✦ AI Assistant</button>
+          <button id="btn-ai-bridge" class="kite-btn kite-ai-bridge-btn"${nativeDesktopOnly} type="button" aria-pressed="false" title="Toggle local AI Harness &amp; MCP Assistant Bridge (defaults OFF)">AI Bridge: OFF</button>
           <div class="kite-topbar-menu-wrap">
             <button id="btn-export-menu" data-topbar-menu-trigger="export-menu-pop" class="kite-btn primary kite-topbar-menu-trigger" type="button" aria-haspopup="menu" aria-expanded="false" title="Export high-resolution Studio PNG or 3D .glb scene">Export <span class="kite-caret" aria-hidden="true">▾</span></button>
             <div id="export-menu-pop" class="kite-topbar-menu align-right" role="menu" hidden>
@@ -1103,9 +1107,9 @@ export function createWorkbenchUI({
           <div class="kite-tab-panel" data-panel="docking" id="panel-docking">
             <div class="kite-dock-mode-bar" id="dock-workflow-mode-bar" role="tablist" aria-label="Docking Workflow Mode">
               <button id="btn-dock-mode-single" class="kite-dock-mode-btn active" type="button" role="tab" aria-selected="true">Single Docking</button>
-              <button id="btn-dock-mode-batch" class="kite-dock-mode-btn"${desktopOnly} type="button" role="tab" aria-selected="false">Batch Docking <span class="kite-dock-mode-pill" id="dock-mode-batch-pill">0</span></button>
+              <button id="btn-dock-mode-batch" class="kite-dock-mode-btn"${nativeDesktopOnly} type="button" role="tab" aria-selected="false">Batch Docking <span class="kite-dock-mode-pill" id="dock-mode-batch-pill">0</span></button>
             </div>
-            <div class="kite-wizard-entry-bar" id="batch-wizard-launch-row" style="display:none;"${desktopOnly}>
+            <div class="kite-wizard-entry-bar" id="batch-wizard-launch-row" style="display:none;"${nativeDesktopOnly}>
               <button id="btn-open-batch-wizard" class="kite-btn soft sm kite-wizard-entry-btn" type="button" title="Step-by-step guided multi-protein batch docking wizard">&#10022; Setup Wizard</button>
               <span class="kite-wizard-entry-hint">Proteins &rarr; Pockets &rarr; Ligand Groups &rarr; Preflight</span>
             </div>
@@ -1312,14 +1316,44 @@ export function createWorkbenchUI({
               </details>
             </section>
 
-            ${isWebEdition ? `
+            ${isWasmWeb ? `
+              <section class="kite-card highlight" id="web-docking-guide">
+                <div class="kite-card-header">
+                  <span class="kite-card-title">Browser WASM · Prep &amp; GridBox Ready</span>
+                  <span class="kite-badge ok">100% Local</span>
+                </div>
+                <p class="kite-hint" style="margin-top:0;">
+                  Receptor preparation, 3D GridBox, <code>box.json</code>/<code>config.txt</code> export, Tab 2 Analyze &amp; 3D (all 12 Rust modules + Online DB), Tab 3 Studio Render (WebGPU + OIDN), and Tab 4 MD Analysis run directly inside this browser with zero file uploads.
+                </p>
+                <p class="kite-hint">
+                  For multi-core <strong>AutoDock Vina 1.2.7</strong>, QuickVina, smina, GNINA, KITE Apex+, or Boltz-2 GPU docking, download KITE Studio Desktop or connect your local <code>kite-cli serve</code> engine below:
+                </p>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+                  <a class="kite-btn primary sm" href="https://kitestudio.duzgunlab.com/#download" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v0.3.14 &rarr;</a>
+                </div>
+                <details class="kite-details" style="margin-top:8px;">
+                  <summary>Connect Local Engine (<code>kite-cli serve</code>)</summary>
+                  <div class="kite-form-stack" style="margin-top:6px;">
+                    <label class="kite-field">
+                      <span>Local Daemon URL</span>
+                      <input id="web-local-daemon-url" class="kite-text-input mono" type="url" value="http://127.0.0.1:4242" placeholder="http://127.0.0.1:4242" />
+                    </label>
+                    <label class="kite-field">
+                      <span>Session Token (optional)</span>
+                      <input id="web-local-daemon-token" class="kite-text-input mono" type="password" placeholder="Optional bearer token" />
+                    </label>
+                    <button id="btn-web-connect-daemon" class="kite-btn soft sm" type="button">Connect Local Engine</button>
+                  </div>
+                </details>
+              </section>
+            ` : isWebEdition ? `
               <section class="kite-card highlight" id="web-docking-guide">
                 <h2 class="kite-web-guide-title">Desktop App or Local Companion Required for Docking Execution</h2>
                 <p class="kite-hint">Prepare your files and define or export the search box here. Use KITE Studio Desktop or a connected local companion to run docking, batch screening and engine diagnostics.</p>
               </section>
             ` : ''}
             <div id="card-dock-engine-home" style="display:none;" aria-hidden="true"></div>
-            <section class="kite-card" id="card-dock-engine"${desktopOnly}>
+            <section class="kite-card" id="card-dock-engine"${nativeDesktopOnly}>
               <div class="kite-card-header">
                 <span class="kite-card-title" id="dock-engine-title">Docking Engine</span>
                 <span class="kite-badge accent" id="dock-engine-badge">KITE Apex</span>
@@ -1700,7 +1734,7 @@ export function createWorkbenchUI({
               </div>
             </section>
 
-            <section class="kite-card" id="card-dock-batch" style="display:none;"${desktopOnly}>
+            <section class="kite-card" id="card-dock-batch" style="display:none;"${nativeDesktopOnly}>
               <div class="kite-card-header">
                 <span class="kite-card-title">Batch Virtual Screening</span>
                 <span class="kite-badge" id="batch-status-badge">Idle</span>
@@ -1824,7 +1858,7 @@ export function createWorkbenchUI({
               </div>
             </section>
 
-            <section class="kite-card"${desktopOnly}>
+            <section class="kite-card"${nativeDesktopOnly}>
               <div class="kite-card-header">
                 <span class="kite-card-title">Docking Results (Ranked)</span>
                 <div class="kite-header-actions">
@@ -2439,7 +2473,7 @@ export function createWorkbenchUI({
 
             ${renderViewOpticsCardHtml({ prefix: 'studio', escapeHtml, initialOptics: sceneAppearanceState.viewOptics })}
 
-            <section class="kite-card" id="blender-bridge-card"${desktopOnly}>
+            <section class="kite-card" id="blender-bridge-card"${nativeDesktopOnly}>
               <div class="kite-card-header">
                 <span class="kite-card-title">External Render with Blender (Cycles / EEVEE)</span>
                 <span class="kite-badge" id="blender-status-badge">Detecting…</span>
@@ -2955,7 +2989,7 @@ export function createWorkbenchUI({
 
           <!-- TAB 5: AFFINITY (Boltz-2 GPU Affinity, Universal Rescore, kite2 Diffusion & Benchmark) -->
           <div class="kite-tab-panel" data-panel="affinity" id="panel-affinity">
-            ${renderTab5InspectorHtml({ isWebEdition, desktopOnly })}
+            ${renderTab5InspectorHtml({ isWebEdition: isBrowserWeb, desktopOnly: nativeDesktopOnly })}
           </div>
         </aside>
         <div
@@ -3338,9 +3372,9 @@ export function createWorkbenchUI({
         </main>
       </div>
       ${renderProjectModalHtml({ desktopOnly })}
-      ${renderAppUpdateModalHtml({ desktopOnly })}
-      ${renderBugReportModalHtml({ desktopOnly })}
-      ${renderUsageSurveyModalHtml({ desktopOnly })}
+      ${renderAppUpdateModalHtml({ desktopOnly: nativeDesktopOnly })}
+      ${renderBugReportModalHtml({ desktopOnly: nativeDesktopOnly })}
+      ${renderUsageSurveyModalHtml({ desktopOnly: nativeDesktopOnly })}
       ${renderStudioPngModalHtml()}
       ${renderOnlineHubModalHtml()}
       <div id="copilot-modal-host"></div>
@@ -3384,6 +3418,26 @@ export function createWorkbenchUI({
   };
   const btnWelcomeOpenReceptor = mount.querySelector('#btn-welcome-open-receptor');
   const btnWelcomeOpenProject = mount.querySelector('#btn-welcome-open-project');
+  const btnWebConnectDaemon = mount.querySelector('#btn-web-connect-daemon');
+  btnWebConnectDaemon?.addEventListener('click', () => {
+    const urlInput = mount.querySelector('#web-local-daemon-url');
+    const tokInput = mount.querySelector('#web-local-daemon-token');
+    const rawUrl = String(urlInput?.value || '').trim();
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error('Use http:// or https://');
+      }
+      const next = new URL(window.location.href);
+      next.searchParams.set('daemon', parsed.origin);
+      const tok = String(tokInput?.value || '').trim();
+      if (tok) next.searchParams.set('token', tok);
+      else next.searchParams.delete('token');
+      window.location.assign(next.toString());
+    } catch {
+      urlInput?.focus?.();
+    }
+  });
   const btnWelcomeAddLigands = mount.querySelector('#btn-welcome-add-ligands');
   const toolbarControlsEl = mount.querySelector('.kite-toolbar-controls');
   const disposeToolbarFocusVisibility = bindToolbarFocusVisibility(toolbarControlsEl);

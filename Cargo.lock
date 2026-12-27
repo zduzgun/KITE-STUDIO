@@ -329,6 +329,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kite-wasm"
+version = "0.3.14"
+dependencies = [
+ "kite-md",
+ "kite-proto",
+ "kite-studio-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"

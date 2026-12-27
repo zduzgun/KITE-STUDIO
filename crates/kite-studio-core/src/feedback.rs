@@ -364,7 +364,7 @@ pub fn default_state_dir() -> PathBuf {
     if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
         return PathBuf::from(home).join(".local").join("share").join("kite-studio");
     }
-    std::env::temp_dir().join("KITE-STUDIO-State")
+    crate::safe_temp_dir().join("KITE-STUDIO-State")
 }
 
 fn session_marker_path() -> PathBuf {
@@ -420,7 +420,7 @@ pub fn default_diagnostics_dir() -> PathBuf {
         }
         return PathBuf::from(home).join("KITE-STUDIO-Diagnostics");
     }
-    std::env::temp_dir().join("KITE-STUDIO-Diagnostics")
+    crate::safe_temp_dir().join("KITE-STUDIO-Diagnostics")
 }
 
 /// Verifies that an exported diagnostic archive path stays strictly inside [`default_diagnostics_dir()`].

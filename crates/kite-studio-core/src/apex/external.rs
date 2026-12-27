@@ -51,7 +51,7 @@ pub(crate) fn clean_display_path(path: &Path) -> String {
 }
 
 pub(crate) fn default_calibration_cache_path() -> PathBuf {
-    std::env::temp_dir()
+    crate::safe_temp_dir()
         .join("kite_studio_cache")
         .join("apex_calibration.json")
 }

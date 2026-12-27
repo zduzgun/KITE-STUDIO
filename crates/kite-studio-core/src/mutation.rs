@@ -3,7 +3,7 @@
 //! AutoDock Vina empirical ΔΔG resistance scoring, and full binding-pocket Alanine scanning.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Instant;
+use kite_proto::SafeInstant as Instant;
 
 use kite_proto::{
     AlanineScanReport, AlanineScanRequest, AlanineScanResidueRow, InteractionRow,

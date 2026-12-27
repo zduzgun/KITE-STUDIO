@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::PI;
 use std::sync::OnceLock;
-use std::time::Instant;
+use kite_proto::SafeInstant as Instant;
 
 use kite_proto::{
     MdAlignMode, MdAnalysisReport, MdAnalyzeRequest, MdExportKind, MdFrameMetricPoint,

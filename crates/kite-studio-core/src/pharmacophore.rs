@@ -4,7 +4,7 @@
 //! 2. 3D Static & MD-Dynamic Pharmacophore Extractor + Fast 3D Feature-Distance Library Pre-Screener
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Instant;
+use kite_proto::SafeInstant as Instant;
 
 use kite_proto::{
     GridBox, InteractionKind, MdAlignMode, MdEnsembleConformation, MdEnsembleExportReport,

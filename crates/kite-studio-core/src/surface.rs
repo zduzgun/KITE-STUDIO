@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::PI;
-use std::time::Instant;
+use kite_proto::SafeInstant as Instant;
 
 use kite_proto::{
     encode_mesh_chunk_frame, MolecularSurfaceRequest, SurfaceCarveMode, SurfaceMode,

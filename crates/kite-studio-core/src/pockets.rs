@@ -3,7 +3,7 @@
 //! 26-ray LIGSITE burial analysis, alpha-sphere cloud extraction, and MD cryptic pocket tracking.
 
 use std::collections::{BTreeSet, VecDeque};
-use std::time::Instant;
+use kite_proto::SafeInstant as Instant;
 
 use kite_proto::{
     DiscoveredPocket, MdAlignMode, MdCrypticPocketReport, MdCrypticPocketRequest,

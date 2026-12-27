@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::f64::consts::PI;
-use std::time::Instant;
+use kite_proto::SafeInstant as Instant;
 
 use kite_proto::{
     IonizableGroupSite, MicrostateScenarioRow, PoseStrainReport, PoseStrainRequest,

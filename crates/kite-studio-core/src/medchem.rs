@@ -5,7 +5,7 @@
 //!   and Matched Molecular Pair (MMP) Vina ΔΔG & contact diff evaluation.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::time::Instant;
+use kite_proto::SafeInstant as Instant;
 
 use kite_proto::{
     AdmetProfile, InteractionRow, LigandFormat, LigandGrowthVector, MedChemAnalyzeReport,

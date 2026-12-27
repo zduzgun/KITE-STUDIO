@@ -44,7 +44,7 @@ pub(crate) struct TempDirGuard {
 
 impl TempDirGuard {
     pub fn create(prefix: &str) -> Result<Self, CoreError> {
-        let base = std::env::temp_dir();
+        let base = crate::safe_temp_dir();
         Self::create_in(&base, prefix)
     }
 

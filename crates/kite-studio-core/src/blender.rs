@@ -178,7 +178,7 @@ pub fn default_user_prefs_path() -> PathBuf {
             }
         }
     }
-    std::env::temp_dir().join("kite-studio-preferences.json")
+    crate::safe_temp_dir().join("kite-studio-preferences.json")
 }
 
 fn resolve_bridge_script_with_override(
@@ -491,6 +491,7 @@ fn scan_blender_foundation_root(root: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn collect_standard_blender_paths() -> Vec<PathBuf> {
+    #[allow(unused_mut)]
     let mut out = Vec::new();
 
     #[cfg(windows)]
@@ -645,7 +646,7 @@ fn blender_version_slug(version_label: Option<&str>) -> String {
 }
 
 fn blender_stage_root() -> PathBuf {
-    std::env::temp_dir().join("kite-studio-blender")
+    crate::safe_temp_dir().join("kite-studio-blender")
 }
 
 fn prune_old_stages(

@@ -1,0 +1,13 @@
+# KITE Studio 100% Client-Side Rust WASM Web Application (Cloudflare Workers Static Assets)
+# Copy to wrangler.local.toml (gitignored) and add your account_id + custom domain route.
+
+name = "kite-studio-webapp"
+compatibility_date = "2026-01-01"
+
+[assets]
+directory = "./public"
+not_found_handling = "single-page-application"
+
+# [[routes]]
+# pattern = "app.kitestudio.duzgunlab.com"
+# custom_domain = true

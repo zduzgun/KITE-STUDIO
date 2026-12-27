@@ -87,7 +87,7 @@ pub fn default_engines_root_dir() -> PathBuf {
                 .join("engines");
         }
     }
-    std::env::temp_dir().join("kite-studio-engines")
+    crate::safe_temp_dir().join("kite-studio-engines")
 }
 
 /// Returns the managed engine subdirectory `<engines_root>/<engine_id>/` for discovery integration.

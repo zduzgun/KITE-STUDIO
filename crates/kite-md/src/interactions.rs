@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::f64::consts::PI;
-use std::time::Instant;
+use kite_proto::SafeInstant as Instant;
 
 use kite_proto::{
     MdAtomSelector, MdGeometryKind, MdGeometryPoint, MdGeometryPreset, MdGeometrySeriesReport,

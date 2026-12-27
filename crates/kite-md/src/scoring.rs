@@ -2,7 +2,7 @@
 //! Pure-Rust AutoDock Vina (Trott & Olson 2010) empirical intermolecular binding energy scorer
 //! for MD trajectory snapshots, plus snapshot selection helpers for external KITE Apex / Vina engines.
 
-use std::time::Instant;
+use kite_proto::SafeInstant as Instant;
 
 use kite_proto::{
     MdAnalysisReport, MdBindingEnergyPoint, MdBindingEnergyReport, MdBindingEnergyRequest,
