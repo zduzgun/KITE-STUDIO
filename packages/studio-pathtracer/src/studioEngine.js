@@ -9229,6 +9229,7 @@ export class StudioEngine {
     onProgress = null,
     signal = null,
     timeoutMs = 240000,
+    requireWebGPU = false,
   } = {}) {
     if (this._disposed || !this.canvas) {
       throw new Error('StudioEngine is not initialized');
@@ -9256,6 +9257,9 @@ export class StudioEngine {
       }
     }
 
+    if (requireWebGPU && (this.renderBackend !== 'webgpu' || !this.pathTracer)) {
+      throw new Error(this.fallbackReason || 'Studio export requires WebGPU. No fallback image was saved.');
+    }
     const caps = this.getPngExportCapabilities();
     const plan = resolveStudioPngExportPlan({
       presetId: width && height ? 'custom' : presetId,
@@ -9402,6 +9406,21 @@ export class StudioEngine {
         height: plan.height,
       });
 
+      // Measure the export target before finally restores the interactive viewport.
+      let sampleCounts = null;
+      if (requireWebGPU) {
+        const tracer = this.pathTracer;
+        const counts = await tracer.getSampleCountsAsync();
+        if (signal?.aborted || this._deviceLost || this._disposed ||
+            this.renderBackend !== 'webgpu' || tracer !== this.pathTracer ||
+            !this.complete || counts.min !== samples || counts.max !== samples) {
+          throw new Error(
+            'Incomplete WebGPU export. Expected ' + samples + ' spp, measured ' +
+            counts.min + ' to ' + counts.max + ' spp. No image was saved.'
+          );
+        }
+        sampleCounts = { min: counts.min, max: counts.max, avg: counts.avg };
+      }
       const dataUrl = this.exportPngDataUrl();
       if (!dataUrl) {
         throw new Error('Studio canvas returned empty PNG image');
@@ -9419,6 +9438,7 @@ export class StudioEngine {
 
       return {
         bytes: pngBytes,
+        ...(sampleCounts ? { sampleCounts } : {}),
         width: meta.width,
         height: meta.height,
         dpi: meta.dpiX ?? plan.dpi,

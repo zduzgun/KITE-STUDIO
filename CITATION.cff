@@ -2,7 +2,7 @@ cff-version: 1.2.0
 title: "KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering"
 message: "If you use KITE Studio in academic work, please cite this software and the upstream scientific engines used in your workflow."
 type: software
-version: "0.3.13"
+version: "0.3.14"
 date-released: "2026-12-27"
 doi: "10.5281/zenodo.25691064"
 identifiers:

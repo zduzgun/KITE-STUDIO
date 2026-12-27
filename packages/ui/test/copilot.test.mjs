@@ -872,6 +872,16 @@ test('main.js Tauri bootstrap initializes Co-Pilot with configView without Refer
               setLabelLayer() {}
               getCameraSnapshot() { return { position: [0, 0, 40], target: [0, 0, 0], up: [0, 1, 0], fovDeg: 40 }; }
               async applyCameraSnapshot(s) { return s; }
+              async renderHighResPng(opts) {
+                globalThis.__kitePngOptions = opts;
+                const actual = globalThis.__kitePngMock || {};
+                return {
+                  width: opts.width, height: opts.height, backend: 'webgpu',
+                  bytes: new Uint8Array(18), dpi: 300, renderMs: 46821,
+                  sampleCounts: { min: opts.samples, max: opts.samples, avg: opts.samples },
+                  ...actual,
+                };
+              }
               exportPngDataUrl() { return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='; }
               resize() {}
               getState() { return { stage: 'complete', complete: true, samples: { avg: 16 } }; }
@@ -1131,10 +1141,28 @@ test('main.js Tauri bootstrap initializes Co-Pilot with configView without Refer
   const ackRender = await dispatchDirectCmd('req_r1', 'render_figure', {
     complex_id: '2HYY',
     backend: 'studio_webgpu',
-    samples: 4,
+    samples: 192, width: 3840, height: 2160,
   });
-  assert.equal(ackRender.ok, true);
+  assert.equal(ackRender.ok, true, JSON.stringify(ackRender.error));
   assert.ok(ackRender.data.png_base64.length > 10);
+  assert.equal(globalThis.__kitePngOptions.requireWebGPU, true);
+  assert.deepEqual([ackRender.data.width, ackRender.data.height], [3840, 2160]);
+  assert.equal(ackRender.data.sample_counts.min, 192);
+  assert.equal(ackRender.data.sample_counts.max, 192);
+  assert.equal(ackRender.data.render_ms, 46821);
+  for (const [k, invalid] of [
+    { backend: 'webgl2' }, { width: 1352, height: 931 },
+    { sampleCounts: { min: 16, max: 96, avg: 86 } },
+  ].entries()) {
+    globalThis.__kitePngMock = invalid;
+    const rejected = await dispatchDirectCmd('req_bad_render_' + k, 'render_figure', {
+      complex_id: '2HYY', backend: 'studio_webgpu',
+    });
+    assert.equal(rejected.ok, false);
+    assert.equal(globalThis.__kitePngOptions.samples, 96);
+  }
+  delete globalThis.__kitePngMock;
+  delete globalThis.__kitePngOptions;
 
   // 6. apply_view with sync_camera_from_molstar transitions to Studio and syncs exact Mol* camera
   const ackStudioSync = await dispatchDirectCmd('req_v_sync', 'apply_view', {

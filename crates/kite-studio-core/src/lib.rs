@@ -3827,6 +3827,12 @@ pub fn parse_pdb_text_with_preferred(
                         id: canonical_id.clone(),
                         reason: format!("invalid Z coordinate in line: {line}"),
                     })?;
+                if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+                    return Err(CoreError::Parse {
+                        id: canonical_id.clone(),
+                        reason: format!("non-finite coordinates in line: {line}"),
+                    });
+                }
 
                 let b_factor = slice_ascii(bytes, 60, 66)
                     .trim()
@@ -4360,6 +4366,9 @@ fn extract_centered_metal_atoms(
                 ) else {
                     continue;
                 };
+                if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+                    continue;
+                }
 
                 let b_factor = slice_ascii(bytes, 60, 66)
                     .trim()
@@ -6951,5 +6960,95 @@ HETATM    2  RU1 LIG A 401      14.000  10.000  10.000  1.00 14.00          RU  
             .expect_err("anonymous corrupt CCP4 must fail");
         let anon_msg = ccp4_anon.to_string();
         assert!(anon_msg.contains("uploaded CCP4/MRC map") && !anon_msg.contains("uploaded.ccp4"), "{anon_msg}");
+    }
+
+    #[test]
+    fn s22_2_non_finite_coordinates_rejected_in_pdb_mmcif_sdf_and_mol2() {
+        let core = StudioCore::new(workspace_fixtures_dir());
+
+        // 1. PDB with NaN coordinates
+        let nan_pdb = "\
+ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00 20.00           N
+ATOM      2  CA  ALA A   1         nan     nan     nan  1.00 20.00           C
+ATOM      3  C   ALA A   1       2.009   1.420   0.000  1.00 20.00           C
+END
+";
+        let pdb_err = core
+            .register_receptor(UploadReceptorRequest {
+                filename: "nan_atoms.pdb".to_string(),
+                content: nan_pdb.to_string(),
+                format: Some(ReceptorFormat::Pdb),
+                id: Some("NAN_PDB_TEST".to_string()),
+            })
+            .expect_err("PDB with NaN coordinates must be rejected");
+        assert!(matches!(pdb_err, CoreError::Parse { .. }), "got {pdb_err:?}");
+        assert!(
+            pdb_err.to_string().to_ascii_lowercase().contains("non-finite")
+                && pdb_err.to_string().contains("CA  ALA"),
+            "PDB error should mention non-finite and offending line: {pdb_err}"
+        );
+
+        // PDB with Inf coordinates
+        let inf_pdb = "\
+ATOM      1  N   ALA A   1         inf   0.000   0.000  1.00 20.00           N
+END
+";
+        let inf_err = parse_pdb_text("INF_PDB", inf_pdb, "00000000".to_string())
+            .expect_err("PDB with Inf coordinates must be rejected");
+        assert!(matches!(inf_err, CoreError::Parse { .. }));
+
+        // 2. mmCIF with NaN Cartn_x
+        let nan_cif = "\
+data_NAN_CIF
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_comp_id
+_atom_site.auth_asym_id
+_atom_site.auth_seq_id
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+ATOM 1 C CA ALA A 1 NaN 0.000 0.000
+";
+        let cif_err = core
+            .register_receptor(UploadReceptorRequest {
+                filename: "nan_atoms.cif".to_string(),
+                content: nan_cif.to_string(),
+                format: Some(ReceptorFormat::Mmcif),
+                id: Some("NAN_CIF_TEST".to_string()),
+            })
+            .expect_err("mmCIF with NaN coordinates must be rejected");
+        assert!(matches!(cif_err, CoreError::Parse { .. }), "got {cif_err:?}");
+
+        // 3. SDF V2000 with NaN coordinates
+        let nan_sdf = "\
+nan_lig
+  KITE
+
+  1  0  0  0  0  0  0  0  0  0999 V2000
+       nan    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+M  END
+$$$$
+";
+        let sdf_err = formats::sdf::parse_sdf_library("nan_lig.sdf", nan_sdf)
+            .expect_err("SDF with NaN coordinates must be rejected");
+        assert!(matches!(sdf_err, CoreError::Parse { .. }), "got {sdf_err:?}");
+
+        // 4. MOL2 with Inf coordinates
+        let inf_mol2 = "\
+@<TRIPOS>MOLECULE
+inf_lig
+ 1 0 0 0 0
+SMALL
+NO_CHARGES
+@<TRIPOS>ATOM
+      1 C1          inf    0.0000    0.0000 C.3       1 LIG       0.0000
+";
+        let mol2_err = formats::mol2::parse_mol2_library("inf_lig.mol2", inf_mol2)
+            .expect_err("MOL2 with Inf coordinates must be rejected");
+        assert!(matches!(mol2_err, CoreError::Parse { .. }), "got {mol2_err:?}");
     }
 }

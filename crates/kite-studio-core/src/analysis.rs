@@ -88,8 +88,86 @@ pub(crate) fn resolve_active_ligand(
     resolve_active_ligand_with_mode(core, complex, ligand_id, centered_ligand_coords, None)
 }
 
+/// Converts an explicit organic cofactor instance from [`crate::formats::ReceptorAuxData`] into
+/// receptor-centered [`ParsedAtom`] records when the caller intentionally requests
+/// [`kite_proto::LigandTargetMode::Cofactor`] (`S22-1`).
+///
+/// Optional `selector` may be `"RES"` (e.g. `"ACO"`), `"RES CHAIN:SEQ"` (e.g. `"ACO A:266"`),
+/// `"RES:CHAIN:SEQ"`, or `"CHAIN:SEQ"` (e.g. `"A:266"`). When omitted, selects the largest
+/// retained organic cofactor instance deterministically.
+pub(crate) fn resolve_cofactor_ligand_atoms(
+    aux: &crate::formats::ReceptorAuxData,
+    selector: Option<&str>,
+) -> Vec<ParsedAtom> {
+    if aux.cofactor_atoms.is_empty() {
+        return Vec::new();
+    }
+    type CofKey = (u16, String, i32, char, String);
+    let mut grouped: BTreeMap<CofKey, Vec<&crate::formats::AuxHetAtom>> = BTreeMap::new();
+    for atom in &aux.cofactor_atoms {
+        let key = (
+            atom.model,
+            atom.chain.clone(),
+            atom.res_seq,
+            atom.ins_code,
+            atom.res_name.to_ascii_uppercase(),
+        );
+        grouped.entry(key).or_default().push(atom);
+    }
+
+    let filter = selector
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_uppercase);
+
+    let matches_filter = |k: &CofKey, f: &str| -> bool {
+        let ins_s = if k.3 == ' ' {
+            String::new()
+        } else {
+            k.3.to_string()
+        };
+        let label_space = format!("{} {}:{}{}", k.4, k.1, k.2, ins_s);
+        let label_colon = format!("{}:{}:{}{}", k.4, k.1, k.2, ins_s);
+        let chain_seq = format!("{}:{}{}", k.1, k.2, ins_s);
+        k.4 == f || label_space == f || label_colon == f || chain_seq == f
+    };
+
+    let chosen = grouped
+        .into_iter()
+        .filter(|(k, _)| match &filter {
+            Some(f) => matches_filter(k, f),
+            None => true,
+        })
+        .max_by(|(ka, va), (kb, vb)| va.len().cmp(&vb.len()).then_with(|| kb.cmp(ka)));
+
+    let Some((_, atoms)) = chosen else {
+        return Vec::new();
+    };
+    atoms
+        .into_iter()
+        .map(|a| ParsedAtom {
+            id: crate::CanonicalAtomId {
+                model: a.model,
+                chain: a.chain.clone(),
+                res_seq: a.res_seq,
+                ins_code: a.ins_code,
+                res_name: a.res_name.clone(),
+                atom_name: a.atom_name.clone(),
+                alt_loc: ' ',
+            },
+            serial: a.serial,
+            x: a.x as f32,
+            y: a.y as f32,
+            z: a.z as f32,
+            elem: a.elem.clone(),
+            is_hetatm: true,
+            b_factor: None,
+        })
+        .collect()
+}
+
 /// Resolves the active ligand atoms for any structural analysis request while honoring an explicit
-/// [`kite_proto::LigandTargetMode`] (`KS-92`).
+/// [`kite_proto::LigandTargetMode`] (`KS-92`, `S22-1`).
 ///
 /// - `None` / `Some(LigandTargetMode::Auto)`: preserves legacy API behavior (library ligand if `ligand_id`
 ///   is set, else bound `complex.ligand_atoms`, plus optional `centered_ligand_coords` override).
@@ -97,12 +175,34 @@ pub(crate) fn resolve_active_ligand(
 ///   NEVER falls back to `complex.ligand_atoms`, even on crystal-bearing complexes like `2HYY`.
 /// - `Some(LigandTargetMode::Crystal)`: explicitly targets `complex.ligand_atoms` (rejects conflicting
 ///   external `ligand_id` or `centered_ligand_coords`).
+/// - `Some(LigandTargetMode::Cofactor)`: explicitly targets an organic cofactor from `ReceptorAuxData`
+///   (optional `ligand_id` selects a specific cofactor residue such as `"ACO"` or `"ACO A:266"`).
 /// - `Some(LigandTargetMode::Pose)`: explicitly requires `centered_ligand_coords` (never silently falls
 ///   back to bound crystal atoms when pose coordinates are absent).
 /// - `Some(LigandTargetMode::Library)`: explicitly requires a non-empty `ligand_id`.
 pub(crate) fn resolve_active_ligand_with_mode(
     core: &StudioCore,
     complex: &ParsedComplex,
+    ligand_id: Option<&str>,
+    centered_ligand_coords: Option<&[f32]>,
+    target_mode: Option<kite_proto::LigandTargetMode>,
+) -> Result<Vec<ParsedAtom>, CoreError> {
+    resolve_active_ligand_with_mode_and_aux(
+        core,
+        complex,
+        None,
+        ligand_id,
+        centered_ligand_coords,
+        target_mode,
+    )
+}
+
+/// Like [`resolve_active_ligand_with_mode`], reusing already-loaded [`crate::formats::ReceptorAuxData`]
+/// when available (needed by [`kite_proto::LigandTargetMode::Cofactor`]).
+pub(crate) fn resolve_active_ligand_with_mode_and_aux(
+    core: &StudioCore,
+    complex: &ParsedComplex,
+    aux: Option<&crate::formats::ReceptorAuxData>,
     ligand_id: Option<&str>,
     centered_ligand_coords: Option<&[f32]>,
     target_mode: Option<kite_proto::LigandTargetMode>,
@@ -149,6 +249,32 @@ pub(crate) fn resolve_active_ligand_with_mode(
                 });
             }
             return Ok(complex.ligand_atoms.clone());
+        }
+        LigandTargetMode::Cofactor => {
+            if centered_ligand_coords.is_some() {
+                return Err(CoreError::InvalidDockingConfig {
+                    field: "centered_ligand_coords".to_string(),
+                    reason:
+                        "centered_ligand_coords conflicts with explicit ligand_target_mode=cofactor"
+                            .to_string(),
+                });
+            }
+            let atoms = if let Some(a) = aux {
+                resolve_cofactor_ligand_atoms(a, trimmed_lid)
+            } else {
+                let loaded = core.load_receptor_bundle(&complex.summary.id)?;
+                resolve_cofactor_ligand_atoms(&loaded.aux, trimmed_lid)
+            };
+            if atoms.is_empty() {
+                let selector_note = trimmed_lid
+                    .map(|s| format!(" matching {s:?}"))
+                    .unwrap_or_default();
+                return Err(CoreError::NoLigandAtoms(format!(
+                    "{} (no retained organic cofactor atoms{} found for ligand_target_mode=cofactor)",
+                    complex.summary.id, selector_note
+                )));
+            }
+            return Ok(atoms);
         }
         LigandTargetMode::Pose => {
             if centered_ligand_coords.is_none() {

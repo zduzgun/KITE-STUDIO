@@ -11,7 +11,7 @@ use kite_proto::{
     PointMutationSpec, ReceptorFormat, StericClashContact, UploadReceptorRequest,
 };
 
-use crate::analysis::{res3_to_code1, resolve_active_ligand_with_mode};
+use crate::analysis::{res3_to_code1, resolve_active_ligand_with_mode_and_aux};
 use crate::surface::vdw_radius;
 use crate::{
     analyze_interactions_on_parsed, formats, CanonicalAtomId, CoreError, ParsedAtom, ParsedComplex,
@@ -1418,6 +1418,39 @@ fn title_case_res3(res3: &str) -> String {
     }
 }
 
+fn format_no_ligand_error_detail(complex_id: &str, aux: &formats::ReceptorAuxData) -> String {
+    let mut cofactor_labels: BTreeSet<String> = BTreeSet::new();
+    for g in &aux.het_groups {
+        if g.role == "cofactor" {
+            let ins_s = if g.ins_code == ' ' {
+                String::new()
+            } else {
+                g.ins_code.to_string()
+            };
+            cofactor_labels.insert(format!("{} {}:{}{}", g.res_name, g.chain, g.res_seq, ins_s));
+        }
+    }
+    if cofactor_labels.is_empty() {
+        for c in &aux.cofactor_atoms {
+            let ins_s = if c.ins_code == ' ' {
+                String::new()
+            } else {
+                c.ins_code.to_string()
+            };
+            cofactor_labels.insert(format!("{} {}:{}{}", c.res_name, c.chain, c.res_seq, ins_s));
+        }
+    }
+    if cofactor_labels.is_empty() {
+        complex_id.to_string()
+    } else {
+        let joined: Vec<String> = cofactor_labels.into_iter().collect();
+        format!(
+            "{complex_id} (no active ligand atoms; organic cofactor(s) {} are retained in the receptor — pass ligand_target_mode=\"cofactor\" or dock/load a ligand to score ΔΔG)",
+            joined.join(", ")
+        )
+    }
+}
+
 /// Runs a single in-silico point mutation + resistance ΔΔG analysis (optionally registering the mutant complex).
 pub fn run_point_mutation(
     core: &StudioCore,
@@ -1426,13 +1459,20 @@ pub fn run_point_mutation(
     let bundle = core.load_receptor_bundle(&req.complex_id)?;
     let complex = bundle.complex;
     let metals = formats::aux_metals_to_parsed_atoms(&bundle.aux);
-    let active_lig = resolve_active_ligand_with_mode(
+    let active_lig = resolve_active_ligand_with_mode_and_aux(
         core,
         &complex,
+        Some(&bundle.aux),
         req.ligand_id.as_deref(),
         req.centered_ligand_coords.as_deref(),
         req.ligand_target_mode,
     )?;
+    if active_lig.is_empty() {
+        return Err(CoreError::NoLigandAtoms(format_no_ligand_error_detail(
+            &complex.summary.id,
+            &bundle.aux,
+        )));
+    }
 
     let lig_vina: Vec<VinaAtom> = active_lig
         .iter()
@@ -1443,11 +1483,7 @@ pub fn run_point_mutation(
 
     let mut wt_eval_complex = complex.clone();
     wt_eval_complex.ligand_atoms = active_lig.clone();
-    let wt_interactions = if active_lig.is_empty() {
-        Vec::new()
-    } else {
-        analyze_interactions_on_parsed(&wt_eval_complex, &metals, None)
-    };
+    let wt_interactions = analyze_interactions_on_parsed(&wt_eval_complex, &metals, None);
 
     let need_complex = req.register_mutant_complex || req.include_pdb;
     let (mut report, mutant_complex_opt) = evaluate_single_mutation(
@@ -1502,15 +1538,19 @@ pub fn run_alanine_scan(
     let bundle = core.load_receptor_bundle(&req.complex_id)?;
     let complex = bundle.complex;
     let metals = formats::aux_metals_to_parsed_atoms(&bundle.aux);
-    let active_lig = resolve_active_ligand_with_mode(
+    let active_lig = resolve_active_ligand_with_mode_and_aux(
         core,
         &complex,
+        Some(&bundle.aux),
         req.ligand_id.as_deref(),
         req.centered_ligand_coords.as_deref(),
         req.ligand_target_mode,
     )?;
     if active_lig.is_empty() {
-        return Err(CoreError::NoLigandAtoms(complex.summary.id));
+        return Err(CoreError::NoLigandAtoms(format_no_ligand_error_detail(
+            &complex.summary.id,
+            &bundle.aux,
+        )));
     }
 
     let lig_vina: Vec<VinaAtom> = active_lig
@@ -1845,6 +1885,151 @@ mod tests {
         // Sorted descending by ddG
         for w in scan.rows.windows(2) {
             assert!(w[0].ddg_kcal_mol >= w[1].ddg_kcal_mol - 1e-6);
+        }
+    }
+
+    #[test]
+    fn s22_1_rejects_silent_zero_ddg_on_cofactor_only_and_apo_receptors_and_supports_cofactor_mode()
+    {
+        use kite_proto::LigandTargetMode;
+
+        let core = StudioCore::new(fixtures_dir());
+        let cofactor_pdb = "\
+ATOM      1  N   THR A  10       0.000   0.000   0.000  1.00 20.00           N
+ATOM      2  CA  THR A  10       1.458   0.000   0.000  1.00 20.00           C
+ATOM      3  C   THR A  10       2.009   1.420   0.000  1.00 20.00           C
+ATOM      4  O   THR A  10       1.251   2.390   0.000  1.00 20.00           O
+ATOM      5  CB  THR A  10       1.986  -0.760  -1.220  1.00 20.00           C
+ATOM      6  OG1 THR A  10       1.400  -2.060  -1.220  1.00 20.00           O
+ATOM      7  CG2 THR A  10       3.500  -0.850  -1.220  1.00 20.00           C
+HETATM    8  C1  ACO A 266       2.400  -4.100  -1.200  1.00 20.00           C
+HETATM    9  O1  ACO A 266       1.400  -4.800  -1.200  1.00 20.00           O
+HETATM   10  C2  ACO A 266       3.800  -4.100  -1.200  1.00 20.00           C
+HETATM   11  N1  ACO A 266       4.500  -2.900  -1.200  1.00 20.00           N
+HETATM   12  C3  ACO A 266       3.800  -1.700  -1.200  1.00 20.00           C
+HETATM   13  O2  ACO A 266       2.500  -2.800  -2.400  1.00 20.00           O
+END
+";
+        let uploaded = core
+            .register_receptor(UploadReceptorRequest {
+                filename: "3IJW_A_ACO_A266.pdb".to_string(),
+                content: cofactor_pdb.to_string(),
+                format: Some(ReceptorFormat::Pdb),
+                id: Some("S22_ACO_TEST".to_string()),
+            })
+            .expect("register cofactor-only complex");
+        assert_eq!(
+            uploaded.summary.ligand_atom_count, 0,
+            "organic cofactor ACO must remain retained in receptor (T-6a)"
+        );
+
+        // (a) Default point mutation on cofactor-only receptor MUST return NoLigandAtoms (never 0.00 Neutral)
+        let err = run_point_mutation(
+            &core,
+            &PointMutationRequest {
+                complex_id: "S22_ACO_TEST".to_string(),
+                mutation: PointMutationSpec {
+                    chain: "A".to_string(),
+                    res_seq: 10,
+                    ins_code: String::new(),
+                    target_res_name: "ALA".to_string(),
+                },
+                ..Default::default()
+            },
+        )
+        .expect_err("cofactor-only complex must not silently return 0.00 Neutral");
+        match &err {
+            CoreError::NoLigandAtoms(detail) => {
+                assert!(
+                    detail.contains("ACO"),
+                    "NoLigandAtoms message should explain retained cofactor ACO, got: {detail}"
+                );
+            }
+            other => panic!("expected CoreError::NoLigandAtoms, got {other:?}"),
+        }
+
+        // Alanine Scan returns matching NoLigandAtoms error
+        let scan_err = run_alanine_scan(
+            &core,
+            &AlanineScanRequest {
+                complex_id: "S22_ACO_TEST".to_string(),
+                ..Default::default()
+            },
+        )
+        .expect_err("alanine scan on cofactor-only receptor must return NoLigandAtoms");
+        assert!(matches!(scan_err, CoreError::NoLigandAtoms(_)));
+
+        // (c) Explicit ligand_target_mode = Cofactor scores ΔΔG against ACO cleanly
+        let cof_rep = run_point_mutation(
+            &core,
+            &PointMutationRequest {
+                complex_id: "S22_ACO_TEST".to_string(),
+                mutation: PointMutationSpec {
+                    chain: "A".to_string(),
+                    res_seq: 10,
+                    ins_code: String::new(),
+                    target_res_name: "TRP".to_string(),
+                },
+                ligand_id: Some("ACO A:266".to_string()),
+                ligand_target_mode: Some(LigandTargetMode::Cofactor),
+                ..Default::default()
+            },
+        )
+        .expect("explicit cofactor mode should evaluate ΔΔG against ACO");
+        assert!(
+            cof_rep.wt_energy.total_kcal_mol.abs() > 1e-4 || cof_rep.ddg_kcal_mol.abs() > 1e-4,
+            "cofactor targeting should compute real non-zero interaction energy, got wt={} ddg={}",
+            cof_rep.wt_energy.total_kcal_mol,
+            cof_rep.ddg_kcal_mol
+        );
+
+        let cof_scan = run_alanine_scan(
+            &core,
+            &AlanineScanRequest {
+                complex_id: "S22_ACO_TEST".to_string(),
+                ligand_id: Some("ACO".to_string()),
+                ligand_target_mode: Some(LigandTargetMode::Cofactor),
+                pocket_radius_angstrom: 6.0,
+                target_res_name: "ALA".to_string(),
+                ..Default::default()
+            },
+        )
+        .expect("explicit cofactor mode alanine scan");
+        assert_eq!(cof_scan.rows.len(), 1);
+
+        // Pure apo receptor (no ligand, no cofactor) fails cleanly in both Auto and Cofactor modes
+        let apo_pdb = "\
+ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00 20.00           N
+ATOM      2  CA  ALA A   1       1.458   0.000   0.000  1.00 20.00           C
+ATOM      3  C   ALA A   1       2.009   1.420   0.000  1.00 20.00           C
+ATOM      4  O   ALA A   1       1.251   2.390   0.000  1.00 20.00           O
+END
+";
+        core.register_receptor(UploadReceptorRequest {
+            filename: "apo_only.pdb".to_string(),
+            content: apo_pdb.to_string(),
+            format: Some(ReceptorFormat::Pdb),
+            id: Some("S22_APO_TEST".to_string()),
+        })
+        .expect("register apo receptor");
+
+        for mode in [None, Some(LigandTargetMode::Apo), Some(LigandTargetMode::Cofactor)] {
+            let e = run_point_mutation(
+                &core,
+                &PointMutationRequest {
+                    complex_id: "S22_APO_TEST".to_string(),
+                    mutation: PointMutationSpec {
+                        chain: "A".to_string(),
+                        res_seq: 1,
+                        ins_code: String::new(),
+                        target_res_name: "GLY".to_string(),
+                    },
+                    ligand_target_mode: mode,
+                    ..Default::default()
+                },
+            )
+            .expect_err("apo receptor must fail point mutation with NoLigandAtoms");
+            assert!(matches!(e, CoreError::NoLigandAtoms(_)));
         }
     }
 }

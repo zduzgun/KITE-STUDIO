@@ -89,6 +89,7 @@ export function resolveMolstarPosePillLabel({
 export const LIGAND_TARGET_MODES = Object.freeze({
   AUTO: 'auto',
   CRYSTAL: 'crystal',
+  COFACTOR: 'cofactor',
   POSE: 'pose',
   LIBRARY: 'library',
   NONE: 'none',

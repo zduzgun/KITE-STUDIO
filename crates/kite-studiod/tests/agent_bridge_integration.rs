@@ -469,8 +469,10 @@ async fn agent_bridge_enforces_auth_security_bounds_compact_replies_and_live_ws_
                     ok: true,
                     ui_revision: rev,
                     data: Some(json!({
-                        // Minimal 1x1 transparent PNG
-                        "png_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+                        "png_base64": include_str!("studio_1440x1080.png.b64").trim(),
+                        "render_backend": "webgpu",
+                        "sample_counts": { "min": 96, "max": 96, "avg": 96 },
+                        "render_ms": 800,
                         "width": 1440,
                         "height": 1080,
                     })),

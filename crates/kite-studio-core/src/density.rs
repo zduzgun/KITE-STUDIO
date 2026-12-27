@@ -2325,6 +2325,7 @@ fn build_density_report(
         Some(LigandTargetMode::None) => LigandTargetMode::None,
         Some(LigandTargetMode::Apo) => LigandTargetMode::Apo,
         Some(LigandTargetMode::Crystal) => LigandTargetMode::Crystal,
+        Some(LigandTargetMode::Cofactor) => LigandTargetMode::Cofactor,
         Some(LigandTargetMode::Pose) => LigandTargetMode::Pose,
         Some(LigandTargetMode::Library) => LigandTargetMode::Library,
         Some(LigandTargetMode::Auto) | None => {
@@ -4835,6 +4836,23 @@ $$$$
                 centered_ligand_coords: None,
                 ligand_target_mode: Some(LigandTargetMode::None),
                 include_pocket_his: true,
+            }),
+            Err(CoreError::NoLigandAtoms(_))
+        ));
+        assert!(matches!(
+            core.mutate_residue(&kite_proto::PointMutationRequest {
+                complex_id: "2HYY".to_string(),
+                mutation: kite_proto::PointMutationSpec {
+                    chain: "A".to_string(),
+                    res_seq: 315,
+                    ins_code: String::new(),
+                    target_res_name: "ILE".to_string(),
+                },
+                ligand_id: None,
+                centered_ligand_coords: None,
+                ligand_target_mode: Some(LigandTargetMode::None),
+                register_mutant_complex: false,
+                include_pdb: false,
             }),
             Err(CoreError::NoLigandAtoms(_))
         ));

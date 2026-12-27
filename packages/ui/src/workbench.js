@@ -841,6 +841,7 @@ export function createWorkbenchUI({
   onSaveProject,
   onOpenProject,
   onOpenExternalUrl,
+  onClearError,
   onRequestProjectAudit,
   onCheckAppUpdate,
   onDownloadAppUpdate,
@@ -4208,7 +4209,7 @@ export function createWorkbenchUI({
   const btnCopyDockMethods = mount.querySelector('#btn-copy-dock-methods');
   btnCopyDockMethods?.addEventListener('click', async () => {
     if (!lastDockingResult) return;
-    const appVer = appUpdateModal?.getState?.()?.currentVersion || '0.3.13';
+    const appVer = appUpdateModal?.getState?.()?.currentVersion || '0.3.14';
     const rawSeed = String(dockSeedInput?.value || '').trim();
     const text = buildDockingMethodsParagraph({
       appVersion: appVer,
@@ -9678,6 +9679,13 @@ export function createWorkbenchUI({
     selectedResiduesList = clean;
     selectedResiduesSet = seen;
     selectedSeqKey = clean.length > 0 ? clean[clean.length - 1] : null;
+    if (selectedSeqKey) {
+      const [selChain, selResSeqStr] = selectedSeqKey.split(':');
+      const selResSeq = Number.parseInt(selResSeqStr, 10);
+      if (selChain && Number.isFinite(selResSeq)) {
+        mutationLabCtrl?.selectResidue?.(selChain, selResSeq);
+      }
+    }
     syncSequenceResidueClasses(scrollSelected);
     updateSequenceStatusBadge();
     residueSelectionCtrl?.sync();
@@ -12624,6 +12632,9 @@ export function createWorkbenchUI({
       hydrositeCtrl?.setLigandTargetGuard?.(guard);
       trustShieldCtrl?.setLigandTargetGuard?.(guard);
     },
+    setMutationLabLigandTargetGuard(guard = null) {
+      mutationLabCtrl?.setLigandTargetGuard?.(guard);
+    },
     openStudioPngModal(caps = null) {
       studioPngModal.open(caps ?? onGetStudioPngCapabilities?.());
     },
@@ -13550,6 +13561,7 @@ export function createWorkbenchUI({
         dismissBtn.addEventListener('click', () => {
           errorBanner.replaceChildren();
           errorBanner.style.display = 'none';
+          onClearError?.();
         });
 
         actionsWrap.append(reportBtn, dismissBtn);
@@ -13566,6 +13578,7 @@ export function createWorkbenchUI({
         errorBanner.textContent = '';
       }
       errorBanner.style.display = 'none';
+      onClearError?.();
     },
     setProjectAuditSnapshot(snapshot) {
       projectPanel.setProjectAuditSnapshot(snapshot);

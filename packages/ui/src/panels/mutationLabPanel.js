@@ -361,11 +361,41 @@ export function createMutationLabController({
   function renderGuardNotice(hostEl) {
     if (!hostEl || !ligandTargetGuard?.blocked) return;
     const cryBtn = ligandTargetGuard.canSelectCrystal
-      ? `<div style="margin-top:5px"><button type="button" class="kite-btn sm soft kite-switch-crystal-btn">Switch to ${esc(ligandTargetGuard.crystalLabel || 'Crystal Ligand')}</button></div>`
+      ? `<button type="button" class="kite-btn sm soft kite-switch-crystal-btn">Switch to ${esc(ligandTargetGuard.crystalLabel || 'Crystal Ligand')}</button>`
       : '';
-    hostEl.innerHTML = `<div role="status" style="color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;padding:6px 8px;font-size:11px;line-height:1.45">${esc(ligandTargetGuard.reason || 'Select a valid pose or Crystal ligand before running Mutation Lab.')}${cryBtn}</div>`;
+    const cofactorBtns = Array.isArray(ligandTargetGuard.cofactors)
+      ? ligandTargetGuard.cofactors
+          .slice(0, 4)
+          .map(
+            (c) =>
+              `<button type="button" class="kite-btn sm soft kite-target-cofactor-btn" data-cofactor-selector="${esc(c.selector || c.label)}">Target Cofactor ${esc(c.label || c.selector)}</button>`,
+          )
+          .join('')
+      : '';
+    const actionRow = cryBtn || cofactorBtns
+      ? `<div style="margin-top:5px;display:flex;gap:5px;flex-wrap:wrap">${cryBtn}${cofactorBtns}</div>`
+      : '';
+    hostEl.innerHTML = `<div role="status" style="color:#92400e;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;padding:6px 8px;font-size:11px;line-height:1.45">${esc(ligandTargetGuard.reason || 'Select a valid pose or Crystal ligand before running Mutation Lab.')}${actionRow}</div>`;
     hostEl.querySelector('.kite-switch-crystal-btn')?.addEventListener('click', () => {
       ligandTargetGuard?.onSelectCrystal?.();
+    });
+    hostEl.querySelectorAll('.kite-target-cofactor-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const selector = btn.getAttribute('data-cofactor-selector') || '';
+        const match = (ligandTargetGuard?.cofactors || []).find(
+          (c) => (c.selector || c.label) === selector,
+        );
+        ligandTargetGuard?.onSelectCofactor?.(match || { selector, label: selector });
+      });
+    });
+  }
+
+  function renderActiveCofactorNotice(hostEl) {
+    if (!hostEl || !ligandTargetGuard?.cofactorTarget) return;
+    const label = ligandTargetGuard.cofactorTarget.label || ligandTargetGuard.cofactorTarget.selector || 'Cofactor';
+    hostEl.innerHTML = `<div role="status" style="color:#0f5132;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:6px;padding:5px 8px;font-size:10.5px;line-height:1.4;display:flex;align-items:center;justify-content:space-between;gap:6px"><span>Explicit cofactor target: <strong>${esc(label)}</strong></span><button type="button" class="kite-btn sm kite-clear-cofactor-btn">Exit</button></div>`;
+    hostEl.querySelector('.kite-clear-cofactor-btn')?.addEventListener('click', () => {
+      ligandTargetGuard?.onClearCofactor?.();
     });
   }
 
@@ -484,16 +514,20 @@ export function createMutationLabController({
       renderMutationReport(null);
       renderAlanineScanReport(null);
       if (blocked) {
-        setBadge('No Pose');
+        setBadge(ligandTargetGuard?.badge || 'No Pose');
+        renderGuardNotice(resultHost);
         renderGuardNotice(scanHost);
+      } else if (ligandTargetGuard?.cofactorTarget) {
+        setBadge(`Cofactor ${ligandTargetGuard.cofactorTarget.resName || ligandTargetGuard.cofactorTarget.label || ''}`.trim(), 'accent');
+        renderActiveCofactorNotice(resultHost);
       } else {
         setBadge('Ready');
       }
       onClearOverlay?.();
     },
     setLigandTargetGuard(guard = null) {
-      ligandTargetGuard = guard?.blocked ? { ...guard } : null;
-      const blocked = Boolean(ligandTargetGuard);
+      ligandTargetGuard = guard && (guard.blocked || guard.cofactorTarget) ? { ...guard } : null;
+      const blocked = Boolean(ligandTargetGuard?.blocked);
       if (runBtn) runBtn.disabled = blocked || residueEntries.length === 0;
       if (scanBtn) scanBtn.disabled = blocked;
       if (blocked) {
@@ -501,9 +535,14 @@ export function createMutationLabController({
         busy = false;
         renderMutationReport(null);
         renderAlanineScanReport(null);
-        setBadge('No Pose');
+        setBadge(ligandTargetGuard?.badge || 'No Pose');
+        renderGuardNotice(resultHost);
         renderGuardNotice(scanHost);
         onClearOverlay?.();
+      } else if (ligandTargetGuard?.cofactorTarget) {
+        setBadge(`Cofactor ${ligandTargetGuard.cofactorTarget.resName || ligandTargetGuard.cofactorTarget.label || ''}`.trim(), 'accent');
+        if (scanHost && scanHost.querySelector('[role="status"]')) renderAlanineScanReport(null);
+        if (!lastMutationReport) renderActiveCofactorNotice(resultHost);
       } else {
         setBadge('Ready');
         if (scanHost && scanHost.querySelector('[role="status"]')) renderAlanineScanReport(null);

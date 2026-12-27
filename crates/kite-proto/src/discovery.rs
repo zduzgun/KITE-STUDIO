@@ -29,6 +29,9 @@ pub enum LigandTargetMode {
     Pose,
     /// Explicitly target a registered library ligand (`ligand_id` required).
     Library,
+    /// Explicitly target a retained organic cofactor from receptor aux records (`S22-1`).
+    /// Optional `ligand_id` selects a specific cofactor (e.g. `"ACO"` or `"ACO A:266"`).
+    Cofactor,
     /// Explicitly NO active ligand target (e.g., failed/0-pose batch row on a crystal-bearing receptor).
     None,
     /// Explicitly apo receptor (no ligand target).

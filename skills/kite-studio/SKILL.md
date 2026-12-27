@@ -115,6 +115,16 @@ kite-cli replay <artifact_dir>/workflow.jsonl --verify
 kite-cli replay <artifact_dir>/workflow.jsonl --verify --strict
 ```
 
+### WebGPU export from a live Studio session
+
+Open the complex in the desktop app, choose the Studio Render camera and enable the local AI Bridge. Use the CLI from the same build.
+
+~~~sh
+kite-cli ctl --session live render --backend studio_webgpu --width 3840 --height 2160 --samples 192 --name complex-4k
+~~~
+
+The Studio path tracer renders to the requested target and waits for completion. The bridge checks the PNG dimensions and minimum and maximum sample counts before saving the artifact. The reply includes `render_backend`, `render_ms` and `sample_counts` (min, max and avg). WebGPU must be available. The supported width is 256 to 3840 pixels, height 256 to 2160 pixels and sample count 1 to 512. The default is 1440 by 1080 at 96 samples per pixel. Use `workbench_capture` when a screenshot of the current viewport is intended. The renderer allows 240 seconds for convergence. The Studio relay allows 300 seconds and the CLI allows 330 seconds for the render response.
+
 ## 5. Browser Session Bridge (`kite-cli serve --enable-ai-bridge`)
 
 When running in Chromium/Edge (`WS Daemon`), pass `--enable-ai-bridge` on `kite-cli serve` and add `&ai_bridge=1` to the browser URL so the browser tab enrolls on `/api/agent/ui-ws`.

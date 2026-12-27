@@ -150,7 +150,8 @@ impl AgentConnection {
                 "POST",
                 "/api/agent/call",
                 Some(payload.as_bytes()),
-                Duration::from_secs(35),
+                // Allow the Studio render and its relay deadline to finish before the client exits.
+                Duration::from_secs(if tool == "kite_render" { 330 } else { 35 }),
             )
             .await?;
         let parsed: Value = serde_json::from_str(&body)

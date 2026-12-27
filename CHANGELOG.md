@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.14] - 2026-12-27
+
+### Mutation Lab Scientific Guard, Coordinate Validation & Compact Responsive Topbar
+- **Mutation Lab Ligand-Free & Cofactor-Only Honesty (`S22-1`, `crates/kite-proto/src/discovery.rs`, `crates/kite-studio-core/src/{analysis.rs,mutation.rs}`, `packages/ui/src/panels/mutationLabPanel.js`, `apps/shell-tauri/src/main.js`):** `run_point_mutation` now rejects structures with zero active ligand atoms (including cofactor-only complexes such as `ACO`, `FMN`, `NAD`, `COA`, `SAH`, `BTN` where cofactors are retained in the receptor under `T-6a`) with `NO_LIGAND_ATOMS` instead of silently returning `0.00 kcal/mol Neutral`, matching Alanine Scan. Added explicit opt-in `LigandTargetMode::Cofactor` (`"cofactor"`) support in Rust and a `No Ligand` guard + explicit **Target Cofactor** selector in the Mutation Lab panel.
+- **Non-Finite Coordinate Rejection (`S22-2`, `crates/kite-studio-core/src/{lib.rs,formats/mod.rs,formats/mol2.rs}`):** PDB and MOL2 parsers now reject `NaN`/`Inf` atom coordinates at load time with `PARSE_ERROR`, matching mmCIF and SDF V2000/V3000.
+- **Compact Responsive Desktop Topbar (`S22-5`, `packages/ui/src/{workbench.js,panels/projectPanel.js,panels/bugReportModal.js,styles/theme.css}`):** Grouped `Open/Save/RunManifest` under `Project ▾` and `PNG/GLB` under primary `Export ▾`, hid redundant desktop `Tauri IPC` badge, moved Bug Report to a compact right-side icon button, and enabled clean two-row responsive wrapping at `<= 1180px` so low-resolution (`1280px`/`1024px`) screens never clip controls.
+- **Sequence-to-Mutation Residue Sync & Error State Cleanup (`S22-4`, `S22-6`, `packages/ui/src/workbench.js`, `apps/shell-tauri/src/main.js`):** Selecting or focusing a residue via the Sequence Strip, 3D viewer, or `focusSequenceResidue` now keeps Mutation Lab's **Target Residue** selector synchronized, and `ui.clearError()` now clears `window.__KITE_ERROR__`.
+- **Survey Modal & Portal Sync (`packages/ui/src/panels/usageSurveyModal.js`, `services/landing-site/public/index.html`):** Removed the redundant lab-registration section and updated `https://kitestudio.duzgunlab.com` with primary bioRxiv preprint citation (`BIORXIV/2026/776865`) alongside Zenodo DOI `10.5281/zenodo.25691064`.
+
+## [0.3.13] - 2026-12-27
+
+### Enterprise Offline Mode, IP-Safe Bug Reporter, Post-Usage Survey & Zenodo DOI
+- **Enterprise Air-Gapped Mode (`crates/kite-studio-core/src/offline_policy.rs`):** Added `KITE_OFFLINE=1` and machine-wide `policy.json` enforcement across update checks, online structure/ChEMBL fetches, engine downloads, Boltz-2 remote MSA, feedback submission, and external URL opening.
+- **IP-Safe Diagnostics, Crash Detector & Bug Reporter (`crates/kite-proto/src/feedback.rs`, `crates/kite-studio-core/src/feedback.rs`, `packages/ui/src/panels/bugReportModal.js`):** Added strict typed allowlist diagnostics (zero raw banners, paths, SMILES, or stdout/stderr), pure-Rust offline `.zip` export, unexpected-exit crash banner, and private EU-WEUR Cloudflare Worker submission (`https://kite-feedback.duzgunlab.com`).
+- **UCSF Chimera-Style Delayed Survey, `Copy Methods & Citation`, & Zenodo Archive (`packages/ui/src/panels/usageSurveyModal.js`, `packages/ui/src/methodsCitation.js`, `CITATION.cff`):** Added local-eligibility post-usage survey (`Send` / `Later`), one-click Methods & Citation generator in Docking Results, `Skip This Version` + auto-check toggle in the updater, and minted permanent Zenodo Concept DOI `10.5281/zenodo.25691064`.
+
 ## [0.3.12] - 2026-12-27
 
 ### Blocking Startup Update Recommendation (`Update Now` / `Later`)

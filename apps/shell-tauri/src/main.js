@@ -1,6 +1,7 @@
 import '@kite-studio/ui/theme.css';
 import {
   BatchExportFormat,
+  LIGAND_TARGET_MODES,
   MdAlignMode,
   MdExportKind,
   MeasurementKind,
@@ -221,6 +222,7 @@ async function bootstrap() {
   let activeLoadedPayload = null;
   let activeLigandCentroid = [0, 0, 0];
   let activeReceptorPrep = null;
+  let activeMutationCofactorTarget = null;
   let activeCapabilities = null;
   let activeGridBox = { center: [0, 0, 0], size: [20, 20, 20], padding_angstrom: 4.0, visible: true };
   let activeDockingResult = null;
@@ -491,6 +493,10 @@ async function bootstrap() {
       poseEpoch += 1;
     } else if (scope === 'pose') {
       poseEpoch += 1;
+    }
+
+    if (scope === 'project' || scope === 'complex' || scope === 'ligand') {
+      activeMutationCofactorTarget = null;
     }
 
     if (scope === 'project' || scope === 'complex') {
@@ -1116,6 +1122,10 @@ async function bootstrap() {
     onSaveProject: (opts) => saveProject(opts),
     onOpenProject: (file) => openProject(file),
     onOpenExternalUrl: (url) => bridge.openExternalUrl(url),
+    onClearError: () => {
+      window.__KITE_ERROR__ = null;
+      activeDeviceLossErrorMsg = null;
+    },
     onRequestProjectAudit: () => refreshProjectAudit(),
     onCheckAppUpdate: () => bridge.checkAppUpdate(),
     onDownloadAppUpdate: (req) => bridge.downloadAppUpdate(req),
@@ -1580,6 +1590,7 @@ async function bootstrap() {
       }
 
       if (action === 'render_figure') {
+        if (highResPngAbortController) throw new Error('A high-resolution export is already in progress.');
         if (payload.complex_id && payload.complex_id !== activeComplex) {
           await selectComplex(payload.complex_id);
         }
@@ -1594,7 +1605,7 @@ async function bootstrap() {
         const backend = String(payload.backend || 'studio_webgpu');
         const width = Math.max(256, Math.min(3840, Number(payload.width) || 1440));
         const height = Math.max(256, Math.min(2160, Number(payload.height) || 1080));
-        const samples = Math.max(1, Math.min(512, Number(payload.samples) || 32));
+        const samples = Math.max(1, Math.min(512, Number(payload.samples) || 96));
 
         if (backend === 'blender_cycles' || backend === 'blender_eevee') {
           await ensureStudioReady();
@@ -1640,16 +1651,22 @@ async function bootstrap() {
           if (payload.preset) {
             await selectPreset(String(payload.preset));
           }
-          const deadline = Date.now() + 16000;
-          const targetSampleCount = Math.min(samples, 16);
-          while (Date.now() < deadline) {
-            const st = engine.getState?.();
-            if (st?.complete || (st?.samples?.avg ?? 0) >= targetSampleCount) {
-              break;
+          if (backend === 'studio_webgpu') {
+            const rendered = await renderHighResStudioPng({
+              width, height, samples, requireWebGPU: true, skipDownload: true, returnBytes: true,
+            });
+            if (rendered.backend !== 'webgpu' || rendered.width !== width || rendered.height !== height ||
+                rendered.sampleCounts?.min !== samples || rendered.sampleCounts?.max !== samples) {
+              throw new Error('Studio did not produce the requested WebGPU dimensions and sample count.');
             }
-            await new Promise((r) => setTimeout(r, 150));
+            sendAck(true, {
+              png_base64: uint8ArrayToBase64(rendered.bytes),
+              width: rendered.width, height: rendered.height, render_backend: rendered.backend,
+              sample_counts: rendered.sampleCounts, render_ms: rendered.renderMs,
+            });
+            return;
           }
-          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          // A workbench capture is intentionally an immediate image of the viewport.
           dataUrl = engine.exportPngDataUrl?.();
           outW = ui.canvas?.width || width;
           outH = ui.canvas?.height || height;
@@ -3012,14 +3029,20 @@ async function bootstrap() {
     if (target.requires_target_selection) {
       throw new Error(target.block_reason || 'Select a valid pose or Crystal ligand before running Mutation Lab.');
     }
+    const useCofactor = !target.has_valid_ligand && Boolean(activeMutationCofactorTarget);
+    if (!target.has_valid_ligand && !useCofactor) {
+      throw new Error(
+        `Complex "${activeComplex || 'receptor'}" contains no active ligand atoms for Mutation Lab ΔΔG scoring.`
+      );
+    }
     const ctx = snapshotWorkContext();
     const rev = mutationGuard.next();
     const req = {
       complex_id: activeComplex,
       mutation: spec,
-      ligand_id: target.ligand_id,
-      centered_ligand_coords: target.centered_ligand_coords,
-      ligand_target_mode: target.ligand_target_mode,
+      ligand_id: useCofactor ? activeMutationCofactorTarget.selector : target.ligand_id,
+      centered_ligand_coords: useCofactor ? null : target.centered_ligand_coords,
+      ligand_target_mode: useCofactor ? LIGAND_TARGET_MODES.COFACTOR : target.ligand_target_mode,
       register_mutant_complex: Boolean(register),
       include_pdb: Boolean(includePdb),
     };
@@ -3040,13 +3063,19 @@ async function bootstrap() {
     if (target.requires_target_selection) {
       throw new Error(target.block_reason || 'Select a valid pose or Crystal ligand before running Alanine Scan.');
     }
+    const useCofactor = !target.has_valid_ligand && Boolean(activeMutationCofactorTarget);
+    if (!target.has_valid_ligand && !useCofactor) {
+      throw new Error(
+        `Complex "${activeComplex || 'receptor'}" contains no active ligand atoms for Alanine Scan.`
+      );
+    }
     const ctx = snapshotWorkContext();
     const rev = mutationGuard.next();
     const report = await bridge.runAlanineScan({
       complex_id: activeComplex,
-      ligand_id: target.ligand_id,
-      centered_ligand_coords: target.centered_ligand_coords,
-      ligand_target_mode: target.ligand_target_mode,
+      ligand_id: useCofactor ? activeMutationCofactorTarget.selector : target.ligand_id,
+      centered_ligand_coords: useCofactor ? null : target.centered_ligand_coords,
+      ligand_target_mode: useCofactor ? LIGAND_TARGET_MODES.COFACTOR : target.ligand_target_mode,
       pocket_radius_angstrom: Number(opts.pocket_radius_angstrom ?? 5.0),
       target_res_name: String(opts.target_res_name || 'ALA'),
     });
@@ -3396,12 +3425,33 @@ async function bootstrap() {
     return true;
   }
 
+  function resolveActiveOrganicCofactors() {
+    const groups = Array.isArray(activeReceptorPrep?.het_groups) ? activeReceptorPrep.het_groups : [];
+    const seen = new Set();
+    const out = [];
+    for (const g of groups) {
+      if (String(g?.role || '').toLowerCase() !== 'cofactor') continue;
+      const resName = String(g.res_name || '').trim().toUpperCase();
+      const chain = String(g.chain || 'A').trim();
+      const resSeq = Number(g.res_seq);
+      const ins = String(g.ins_code || '').trim();
+      if (!resName || !Number.isFinite(resSeq)) continue;
+      const selector = `${resName} ${chain}:${resSeq}${ins}`;
+      if (seen.has(selector)) continue;
+      seen.add(selector);
+      out.push({ selector, label: selector, resName, chain, resSeq });
+    }
+    return out;
+  }
+
   function syncAnalyzeLigandTargetGuard() {
     const target = resolveActiveAnalyzeLigandRequest();
     const crystalLigRes = resolveActiveCrystalLigandResName();
     if (target.requires_target_selection) {
+      activeMutationCofactorTarget = null;
       ui.setAnalysisLigandTargetGuard?.({
         blocked: true,
+        badge: 'No Pose',
         reason: target.block_reason,
         canSelectCrystal: Boolean(crystalLigRes),
         crystalLabel: crystalLigRes ? `Crystal ${crystalLigRes}` : 'Crystal Ligand',
@@ -3409,8 +3459,43 @@ async function bootstrap() {
           void selectCrystalLigandForAnalyze();
         },
       });
-    } else {
-      ui.setAnalysisLigandTargetGuard?.(null);
+      return;
+    }
+    ui.setAnalysisLigandTargetGuard?.(null);
+    if (!target.has_valid_ligand) {
+      const cofactors = resolveActiveOrganicCofactors();
+      if (activeMutationCofactorTarget) {
+        const stillValid = cofactors.some((c) => c.selector === activeMutationCofactorTarget.selector);
+        if (!stillValid) activeMutationCofactorTarget = null;
+      }
+      if (activeMutationCofactorTarget) {
+        ui.setMutationLabLigandTargetGuard?.({
+          blocked: false,
+          cofactorTarget: activeMutationCofactorTarget,
+          onClearCofactor: () => {
+            activeMutationCofactorTarget = null;
+            syncAnalyzeLigandTargetGuard();
+          },
+        });
+      } else {
+        const cofNote =
+          cofactors.length > 0
+            ? ` Retained organic cofactor(s) (${cofactors.map((c) => c.label).join(', ')}) remain part of the receptor — dock/load a ligand or explicitly target a cofactor below to score ΔΔG.`
+            : ' Dock or load a ligand to compute binding ΔΔG and pocket Alanine scan.';
+        ui.setMutationLabLigandTargetGuard?.({
+          blocked: true,
+          badge: 'No Ligand',
+          reason: `Complex "${activeComplex || 'receptor'}" contains no active ligand atoms.${cofNote}`,
+          canSelectCrystal: false,
+          cofactors,
+          onSelectCofactor: (cof) => {
+            activeMutationCofactorTarget = cof;
+            syncAnalyzeLigandTargetGuard();
+          },
+        });
+      }
+    } else if (activeMutationCofactorTarget) {
+      activeMutationCofactorTarget = null;
     }
   }
 
@@ -3877,6 +3962,7 @@ async function bootstrap() {
       const prep = await bridge.getReceptorPrep(activeComplex, prepConfig, gb);
       activeReceptorPrep = prep;
       ui.setReceptorPrep(prep);
+      syncAnalyzeLigandTargetGuard();
       return prep;
     } catch (err) {
       reportError(err);
@@ -6347,6 +6433,7 @@ async function bootstrap() {
 
   async function renderHighResStudioPng(opts = {}, { onProgress = null } = {}) {
     if (highResPngAbortController) {
+      if (opts.requireWebGPU) throw new Error('A high-resolution export is already in progress.');
       highResPngAbortController.abort();
     }
     const abortCtrl = new AbortController();
@@ -6361,6 +6448,7 @@ async function bootstrap() {
         dpi: opts.dpi ?? 300,
         background: opts.background || 'current',
         samples: opts.samples ?? null,
+        requireWebGPU: opts.requireWebGPU === true,
         onProgress,
         signal: abortCtrl.signal,
       });
@@ -6376,6 +6464,7 @@ async function bootstrap() {
           dpi: rendered.dpi,
           renderMs: rendered.renderMs,
           backend: rendered.backend,
+          sampleCounts: rendered.sampleCounts,
           bytesWritten: 0,
           byteLength: rendered.bytes.byteLength,
           ...(opts.returnBytes ? { bytes: rendered.bytes } : {}),
@@ -9746,6 +9835,7 @@ async function bootstrap() {
       if (prep) {
         activeReceptorPrep = prep;
         ui.setReceptorPrep(prep);
+        syncAnalyzeLigandTargetGuard();
       }
       const savedBox = !isEph
         ? receptorGridBoxes.get(id) || receptorGridBoxes.get(String(id).toUpperCase())

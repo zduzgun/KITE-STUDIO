@@ -27,6 +27,9 @@ fn parse_mol2_atom_fields(parts: &[&str]) -> Option<(i64, Option<String>, f64, f
             parts[3].parse::<f64>(),
             parts[4].parse::<f64>(),
         ) {
+            if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+                return None;
+            }
             return Some((
                 id,
                 Some(parts[1].trim().to_string()),
@@ -44,6 +47,9 @@ fn parse_mol2_atom_fields(parts: &[&str]) -> Option<(i64, Option<String>, f64, f
             parts[2].parse::<f64>(),
             parts[3].parse::<f64>(),
         ) {
+            if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+                return None;
+            }
             return Some((id, None, x, y, z, parts[4].trim().to_string()));
         }
     }

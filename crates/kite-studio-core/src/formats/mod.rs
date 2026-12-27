@@ -640,6 +640,9 @@ pub fn parse_pdb_aux_records_with_instance(
                 ) else {
                     continue;
                 };
+                if !rx.is_finite() || !ry.is_finite() || !rz.is_finite() {
+                    continue;
+                }
                 let x = rx - centroid[0];
                 let y = ry - centroid[1];
                 let z = rz - centroid[2];

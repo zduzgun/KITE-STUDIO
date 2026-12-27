@@ -393,6 +393,25 @@ pub(crate) async fn tool_view(
     }))
 }
 
+// Check the PNG header, not just the frontend's requested canvas size. Old clients
+// returned a preview after 16 samples even when the request specified more.
+fn verified_studio_export(
+    data: &Value,
+    png: &[u8],
+    width: u32,
+    height: u32,
+    samples: u32,
+) -> bool {
+    png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+        && png.get(16..20) == Some(width.to_be_bytes().as_slice())
+        && png.get(20..24) == Some(height.to_be_bytes().as_slice())
+        && data["render_backend"] == "webgpu"
+        && data["width"] == width
+        && data["height"] == height
+        && data["sample_counts"]["min"] == samples
+        && data["sample_counts"]["max"] == samples
+}
+
 pub(crate) async fn tool_render(
     broker: &AgentBroker,
     args: Value,
@@ -412,21 +431,17 @@ pub(crate) async fn tool_render(
             format!("Unsupported render backend '{backend}'"),
         ));
     }
-    let width = args
-        .get("width")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(1440)
-        .clamp(256, 3840) as u32;
-    let height = args
-        .get("height")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(1080)
-        .clamp(256, 2160) as u32;
-    let samples = args
-        .get("samples")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(96)
-        .clamp(1, 512) as u32;
+    let dimension = |field: &str, default: u32, min: u32, max: u32| match args.get(field) {
+        None => Ok(default),
+        Some(value) => value
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| (min..=max).contains(n))
+            .ok_or_else(|| bad_req(field, format!("Expected an integer from {min} to {max}."))),
+    };
+    let width = dimension("width", 1440, 256, 3840)?;
+    let height = dimension("height", 1080, 256, 2160)?;
+    let samples = dimension("samples", 96, 1, 512)?;
     let complex_id = arg_str(&args, "complex_id").map(|s| s.to_string());
     let preset = arg_str(&args, "preset").map(|s| s.to_string());
     let name = arg_str(&args, "name").map(|s| s.to_string());
@@ -445,7 +460,8 @@ pub(crate) async fn tool_render(
                 "height": height,
                 "samples": samples,
             }),
-            Duration::from_secs(24),
+            // The WebGPU exporter allows 240 s for tracing, plus scene setup, PNG and IPC.
+            Duration::from_secs(if backend == "studio_webgpu" { 300 } else { 24 }),
         )
         .await
         .map_err(|err| {
@@ -473,6 +489,21 @@ pub(crate) async fn tool_render(
             )
         })?;
     let png_bytes = decode_base64_standard(b64).map_err(core_err_pair)?;
+    let studio = backend == "studio_webgpu";
+    let details = data.as_ref().expect("render response contains png_base64");
+    if studio && !verified_studio_export(details, &png_bytes, width, height, samples) {
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            StructuredError {
+                code: KiteErrorCode::InternalError,
+                message: format!(
+                    "Cannot verify WebGPU PNG at {width}x{height} and {samples} spp. Check the connected Studio version."
+                ),
+                field: None,
+                detail: None,
+            },
+        ));
+    }
     let out_w = data
         .as_ref()
         .and_then(|d| d.get("width"))
@@ -504,14 +535,20 @@ pub(crate) async fn tool_render(
         json!({ "backend": backend, "preset": preset, "width": out_w, "height": out_h, "samples": samples }),
         None,
         Some(artifact.sha256.clone()),
-        Some(json!({ "bytes": artifact.bytes })),
+        Some(json!({ "bytes": artifact.bytes, "sample_counts": details.get("sample_counts") })),
     );
 
-    Ok(json!({
+    let mut response = json!({
         "status": "completed",
         "backend": backend,
         "artifact": artifact,
-    }))
+    });
+    if studio {
+        for key in ["render_backend", "sample_counts", "render_ms"] {
+            response[key] = details[key].clone();
+        }
+    }
+    Ok(response)
 }
 
 pub(crate) async fn tool_export(
@@ -757,4 +794,35 @@ pub(crate) async fn tool_export(
     Ok(json!({
         "artifact": artifact,
     }))
+}
+
+#[cfg(test)]
+mod studio_export_tests {
+    use super::*;
+
+    #[test]
+    fn reject_preview_wrong_header_or_partial_trace() {
+        let png = decode_base64_standard(
+            include_str!("../../../tests/studio_1440x1080.png.b64").trim(),
+        )
+        .unwrap();
+        let mut ack = json!({
+            "render_backend": "webgpu", "width": 1440, "height": 1080,
+            "sample_counts": { "min": 192, "max": 192, "avg": 192 }
+        });
+        let valid = |data: &Value, bytes: &[u8]| {
+            verified_studio_export(data, bytes, 1440, 1080, 192)
+        };
+        assert!(valid(&ack, &png));
+        assert!(!valid(&ack, &png[..19]));
+        assert!(!valid(&json!({"width": 1440, "height": 1080}), &png));
+        let mut viewport = png.clone();
+        viewport[16..20].copy_from_slice(&1352_u32.to_be_bytes());
+        assert!(!valid(&ack, &viewport));
+        ack["sample_counts"]["min"] = json!(16);
+        assert!(!valid(&ack, &png));
+        ack["sample_counts"]["min"] = json!(192);
+        ack["render_backend"] = json!("webgl2");
+        assert!(!valid(&ack, &png));
+    }
 }

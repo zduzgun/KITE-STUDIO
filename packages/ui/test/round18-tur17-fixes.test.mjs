@@ -99,12 +99,32 @@ function makeFakeEl(id = '', tag = 'div') {
         if (!this._switchBtn) this._switchBtn = makeFakeEl('switch-crystal', 'button');
         return this._switchBtn;
       }
+      if (sel === '.kite-clear-cofactor-btn' && _innerHTML.includes('kite-clear-cofactor-btn')) {
+        if (!this._clearCofBtn) this._clearCofBtn = makeFakeEl('clear-cofactor', 'button');
+        return this._clearCofBtn;
+      }
+      if (sel === '.kite-target-cofactor-btn' && _innerHTML.includes('kite-target-cofactor-btn')) {
+        return this.querySelectorAll('.kite-target-cofactor-btn')[0] || null;
+      }
       if (sel === '[role="status"]' && _innerHTML.includes('role="status"')) {
         return { tagName: 'DIV' };
       }
       return null;
     },
-    querySelectorAll() {
+    querySelectorAll(sel) {
+      if (sel === '.kite-target-cofactor-btn' && _innerHTML.includes('kite-target-cofactor-btn')) {
+        if (!this._cofBtns) {
+          this._cofBtns = [];
+          const re = /data-cofactor-selector="([^"]+)"/g;
+          let m;
+          while ((m = re.exec(_innerHTML)) !== null) {
+            const b = makeFakeEl('target-cofactor', 'button');
+            b.setAttribute('data-cofactor-selector', m[1]);
+            this._cofBtns.push(b);
+          }
+        }
+        return this._cofBtns;
+      }
       return [];
     },
     get innerHTML() {
@@ -113,6 +133,8 @@ function makeFakeEl(id = '', tag = 'div') {
     set innerHTML(v) {
       _innerHTML = String(v ?? '');
       this._switchBtn = null;
+      this._clearCofBtn = null;
+      this._cofBtns = null;
     },
   };
   return el;
@@ -1737,4 +1759,81 @@ test('KS-99: ensureToolbarControlVisible & bindToolbarFocusVisibility keep focus
   assert.equal(normH.stats().activeResizeObservers, 0);
   normH.dispose();
   assert.equal(normH.stats().activeResizeObservers, 0);
+});
+
+test('S22-1 / S22-4 / S22-6: Mutation Lab blocks ligand-free complexes, supports explicit cofactor targeting, and clears error state', () => {
+  assert.equal(LIGAND_TARGET_MODES.COFACTOR, 'cofactor');
+
+  let mutateInvoked = 0;
+  let scanInvoked = 0;
+  let chosenCofactor = null;
+  let clearedCofactor = 0;
+
+  const mutRoot = makeFakeRoot([
+    ['mut-lab-badge', 'span'],
+    ['mut-residue-select', 'select'],
+    ['mut-target-aa', 'select'],
+    ['btn-run-point-mutation', 'button'],
+    ['btn-clear-mutation-overlay', 'button'],
+    ['mut-result-host', 'div'],
+    ['btn-run-alanine-scan', 'button'],
+    ['btn-export-alascan-csv', 'button'],
+    ['mut-alascan-host', 'div'],
+  ]);
+  const mutCtrl = createMutationLabController({
+    root: mutRoot,
+    onMutateResidue: async () => { mutateInvoked += 1; return {}; },
+    onRunAlanineScan: async () => { scanInvoked += 1; return {}; },
+  });
+  mutCtrl.populateResidues({
+    chains: [
+      {
+        residues: [
+          { chain: 'A', res_seq: 248, ins_code: '', res_name: 'LEU', code1: 'L', is_pocket: true },
+          { chain: 'A', res_seq: 315, ins_code: '', res_name: 'THR', code1: 'T', is_pocket: true },
+        ],
+      },
+    ],
+  });
+
+  // S22-4: selectResidue moves selector from default A:248 to A:315
+  assert.equal(mutRoot.map.get('mut-residue-select').value, 'A:248:');
+  mutCtrl.selectResidue('A', 315);
+  assert.equal(mutRoot.map.get('mut-residue-select').value, 'A:315:');
+
+  // S22-1: Ligand-free cofactor-only complex blocks BOTH Mutate and Scan with No Ligand badge + cofactor option
+  mutCtrl.setLigandTargetGuard({
+    blocked: true,
+    badge: 'No Ligand',
+    reason: 'Complex "3IJW" contains no active ligand atoms. Retained organic cofactor(s) (ACO A:266) remain part of the receptor.',
+    canSelectCrystal: false,
+    cofactors: [{ selector: 'ACO A:266', label: 'ACO A:266', resName: 'ACO' }],
+    onSelectCofactor: (c) => { chosenCofactor = c; },
+  });
+  assert.equal(mutRoot.map.get('mut-lab-badge').textContent, 'No Ligand');
+  assert.equal(mutRoot.map.get('btn-run-point-mutation').disabled, true);
+  assert.equal(mutRoot.map.get('btn-run-alanine-scan').disabled, true);
+  assert.match(mutRoot.map.get('mut-result-host').innerHTML, /contains no active ligand atoms/);
+  mutRoot.map.get('btn-run-point-mutation').click();
+  mutRoot.map.get('btn-run-alanine-scan').click();
+  assert.equal(mutateInvoked, 0);
+  assert.equal(scanInvoked, 0);
+
+  // Explicit cofactor opt-in triggers callback and unblocks Mutation Lab with visible badge & exit control
+  const cofBtn = mutRoot.map.get('mut-result-host').querySelector('.kite-target-cofactor-btn');
+  assert.ok(cofBtn, 'Target Cofactor button should render in guard notice');
+  cofBtn.click();
+  assert.equal(chosenCofactor?.selector, 'ACO A:266');
+
+  mutCtrl.setLigandTargetGuard({
+    blocked: false,
+    cofactorTarget: chosenCofactor,
+    onClearCofactor: () => { clearedCofactor += 1; },
+  });
+  assert.equal(mutRoot.map.get('btn-run-point-mutation').disabled, false);
+  assert.equal(mutRoot.map.get('btn-run-alanine-scan').disabled, false);
+  assert.equal(mutRoot.map.get('mut-lab-badge').textContent, 'Cofactor ACO');
+  assert.match(mutRoot.map.get('mut-result-host').innerHTML, /Explicit cofactor target/);
+  mutRoot.map.get('mut-result-host').querySelector('.kite-clear-cofactor-btn').click();
+  assert.equal(clearedCofactor, 1);
 });
