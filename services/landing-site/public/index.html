@@ -372,10 +372,68 @@
       background: var(--surface-soft);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 16px 18px;
+      padding: 18px 20px;
+    }
+    .cite-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .cite-tabs {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 3px;
+      border-radius: 9px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    .cite-tab {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .cite-tab.active {
+      background: var(--accent);
+      color: #ffffff;
+    }
+    .cite-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid #bfdbfe;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .cite-plain {
+      margin: 0 0 12px;
+      padding: 11px 14px;
+      border-radius: 9px;
+      background: var(--surface);
+      border: 1px solid var(--border-soft);
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: var(--ink);
     }
     .bibtex-box pre {
       margin: 0;
+      padding: 12px 14px;
+      border-radius: 9px;
+      background: var(--surface);
+      border: 1px solid var(--border-soft);
       overflow-x: auto;
       white-space: pre-wrap;
       overflow-wrap: break-word;
@@ -474,6 +532,7 @@
         <div class="hero-badges">
           <a class="pill accent" href="https://github.com/zduzgun/KITE-STUDIO/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0 · Zero-GPL</a>
           <a class="pill teal" href="https://doi.org/10.5281/zenodo.25691064" target="_blank" rel="noopener">Zenodo DOI: 10.5281/zenodo.25691064</a>
+          <a class="pill" href="#cite">bioRxiv Preprint · Cite</a>
           <span class="pill ok">Windows · macOS Universal · Linux</span>
           <span class="pill">Rust + Tauri v2 + Mol* + WebGPU/OIDN</span>
         </div>
@@ -631,21 +690,31 @@
         <div class="sec-head">
           <div class="sec-kicker">Academic Attribution</div>
           <h2>Cite KITE Studio</h2>
-          <p>Cite the permanent Zenodo Concept DOI (<a href="https://doi.org/10.5281/zenodo.25691064" target="_blank" rel="noopener"><code>10.5281/zenodo.25691064</code></a>; <code>v0.3.13</code> archive <a href="https://doi.org/10.5281/zenodo.25691065" target="_blank" rel="noopener"><code>10.5281/zenodo.25691065</code></a>) alongside the upstream engines and methods used in your workflow.</p>
+          <p>If you use KITE Studio in academic work, please cite the <strong>bioRxiv preprint</strong> (manuscript <code>BIORXIV/2026/776865</code>; public bioRxiv DOI will be linked here upon posting) alongside the permanent Zenodo Concept DOI (<a href="https://doi.org/10.5281/zenodo.25691064" target="_blank" rel="noopener"><code>10.5281/zenodo.25691064</code></a>; <code>v0.3.13</code> archive <a href="https://doi.org/10.5281/zenodo.25691065" target="_blank" rel="noopener"><code>10.5281/zenodo.25691065</code></a>) and the upstream scientific engines used in your workflow.</p>
         </div>
 
         <div class="bibtex-box">
-          <pre id="bibtex-code">@software{kite_studio_2026,
+          <div class="cite-header">
+            <div class="cite-tabs" role="tablist" aria-label="Citation format">
+              <button class="cite-tab active" type="button" role="tab" aria-selected="true" data-cite-tab="preprint">bioRxiv Preprint (Primary)</button>
+              <button class="cite-tab" type="button" role="tab" aria-selected="false" data-cite-tab="software">Software Archive (Zenodo)</button>
+            </div>
+            <span class="cite-status" id="cite-status-badge">BIORXIV/2026/776865 · DOI pending screening</span>
+          </div>
+
+          <p class="cite-plain" id="cite-plain-text">Düzgün, Z. (2026). KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering. bioRxiv (manuscript BIORXIV/2026/776865; DOI pending screening). Software archive: https://doi.org/10.5281/zenodo.25691064</p>
+
+          <pre id="bibtex-code">@article{duzgun_kite_studio_2026,
   title   = {KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering},
   author  = {Düzgün, Zekeriya},
+  journal = {bioRxiv},
   year    = {2026},
-  version = {0.3.13},
-  license = {Apache-2.0},
-  doi     = {10.5281/zenodo.25691064},
-  url     = {https://github.com/zduzgun/KITE-STUDIO}
+  note    = {Submitted preprint (BIORXIV/2026/776865; bioRxiv DOI pending screening). Software archive DOI: 10.5281/zenodo.25691064},
+  url     = {https://kitestudio.duzgunlab.com}
 }</pre>
           <div class="bibtex-actions">
-            <button id="btn-copy-bibtex" class="btn primary" type="button">Copy BibTeX</button>
+            <button id="btn-copy-bibtex" class="btn primary" type="button">Copy Preprint BibTeX</button>
+            <button id="btn-copy-plain" class="btn soft" type="button">Copy Plain Citation</button>
             <a class="btn" href="https://github.com/zduzgun/KITE-STUDIO/blob/main/CITATION.cff" target="_blank" rel="noopener">CITATION.cff</a>
             <a class="btn" href="https://zenodo.org/records/25691065" target="_blank" rel="noopener">Zenodo Record</a>
             <a class="btn" href="https://github.com/zduzgun/KITE-STUDIO/issues" target="_blank" rel="noopener">Report Issue on GitHub</a>
@@ -708,16 +777,78 @@
       lb?.addEventListener('click', (e) => { if (e.target === lb) closeLb(); });
       document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLb(); });
 
-      // Copy BibTeX
+      // Citation switcher (bioRxiv Preprint primary + Zenodo Software Archive)
+      const CITATIONS = {
+        preprint: {
+          status: 'BIORXIV/2026/776865 · DOI pending screening',
+          btnLabel: 'Copy Preprint BibTeX',
+          plain: 'Düzgün, Z. (2026). KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering. bioRxiv (manuscript BIORXIV/2026/776865; DOI pending screening). Software archive: https://doi.org/10.5281/zenodo.25691064',
+          bibtex: `@article{duzgun_kite_studio_2026,
+  title   = {KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering},
+  author  = {Düzgün, Zekeriya},
+  journal = {bioRxiv},
+  year    = {2026},
+  note    = {Submitted preprint (BIORXIV/2026/776865; bioRxiv DOI pending screening). Software archive DOI: 10.5281/zenodo.25691064},
+  url     = {https://kitestudio.duzgunlab.com}
+}`,
+        },
+        software: {
+          status: 'Zenodo Concept DOI: 10.5281/zenodo.25691064',
+          btnLabel: 'Copy Software BibTeX',
+          plain: 'Düzgün, Z. (2026). KITE Studio (v0.3.13) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25691064',
+          bibtex: `@software{kite_studio_2026,
+  title   = {KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering},
+  author  = {Düzgün, Zekeriya},
+  year    = {2026},
+  version = {0.3.13},
+  license = {Apache-2.0},
+  doi     = {10.5281/zenodo.25691064},
+  url     = {https://github.com/zduzgun/KITE-STUDIO}
+}`,
+        },
+      };
+      let activeCiteKey = 'preprint';
       const copyBtn = document.getElementById('btn-copy-bibtex');
+      const copyPlainBtn = document.getElementById('btn-copy-plain');
       const bibEl = document.getElementById('bibtex-code');
+      const plainEl = document.getElementById('cite-plain-text');
+      const statusBadgeEl = document.getElementById('cite-status-badge');
+      const tabButtons = document.querySelectorAll('[data-cite-tab]');
+      function setCiteTab(key) {
+        const item = CITATIONS[key] || CITATIONS.preprint;
+        activeCiteKey = key in CITATIONS ? key : 'preprint';
+        if (bibEl) bibEl.textContent = item.bibtex;
+        if (plainEl) plainEl.textContent = item.plain;
+        if (statusBadgeEl) statusBadgeEl.textContent = item.status;
+        if (copyBtn) copyBtn.textContent = item.btnLabel;
+        tabButtons.forEach((btn) => {
+          const on = btn.getAttribute('data-cite-tab') === activeCiteKey;
+          btn.classList.toggle('active', on);
+          btn.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+      }
+      tabButtons.forEach((btn) => {
+        btn.addEventListener('click', () => setCiteTab(btn.getAttribute('data-cite-tab') || 'preprint'));
+      });
       copyBtn?.addEventListener('click', async () => {
+        const defaultLabel = CITATIONS[activeCiteKey].btnLabel;
         try {
           await navigator.clipboard.writeText(bibEl?.textContent || '');
           copyBtn.textContent = 'Copied BibTeX!';
-          setTimeout(() => { copyBtn.textContent = 'Copy BibTeX'; }, 1800);
+          setTimeout(() => { copyBtn.textContent = CITATIONS[activeCiteKey].btnLabel; }, 1800);
         } catch {
           copyBtn.textContent = 'Copy manually above';
+          setTimeout(() => { copyBtn.textContent = defaultLabel; }, 1800);
+        }
+      });
+      copyPlainBtn?.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(plainEl?.textContent || '');
+          copyPlainBtn.textContent = 'Copied Citation!';
+          setTimeout(() => { copyPlainBtn.textContent = 'Copy Plain Citation'; }, 1800);
+        } catch {
+          copyPlainBtn.textContent = 'Copy manually above';
+          setTimeout(() => { copyPlainBtn.textContent = 'Copy Plain Citation'; }, 1800);
         }
       });
     })();
