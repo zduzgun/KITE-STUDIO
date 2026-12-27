@@ -351,6 +351,56 @@ body,
   opacity: 0.7;
 }
 
+.kite-topbar-menu-item.kite-ai-bridge-btn {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.kite-topbar-menu-item.kite-copilot-top-btn.active {
+  background: var(--kite-accent-soft);
+  color: var(--kite-accent);
+  font-weight: 600;
+}
+
+.kite-ai-menu-trigger {
+  gap: 5px;
+}
+
+.kite-ai-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #94a3b8;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.kite-ai-menu-trigger.bridge-active .kite-ai-status-dot {
+  background: #f59e0b;
+}
+
+.kite-ai-menu-trigger.bridge-connected {
+  background: #eff6ff;
+  border-color: #0b63ce;
+  color: #0b63ce;
+}
+
+.kite-ai-menu-trigger.bridge-connected .kite-ai-status-dot {
+  background: #16a34a;
+}
+
+.kite-ai-menu-trigger.bridge-busy .kite-ai-status-dot {
+  background: #0b63ce;
+}
+
+.kite-ai-menu-trigger.chat-active {
+  background: var(--kite-accent-soft);
+  border-color: var(--kite-accent);
+  color: var(--kite-accent);
+  font-weight: 600;
+}
+
 /* Responsive desktop topbar: never clip buttons on 1280px, 1024px, or split-screen windows */
 @media (max-width: 1320px) {
   .kite-topbar {
@@ -368,7 +418,7 @@ body,
     font-size: 9.5px;
   }
   .kite-toolbar-controls .kite-select {
-    max-width: 120px;
+    max-width: 138px;
   }
   .kite-toolbar-controls .kite-btn {
     padding: 0 7px;
@@ -396,7 +446,7 @@ body,
     border-top: 1px solid var(--kite-border);
   }
   .kite-toolbar-controls .kite-select {
-    max-width: 180px;
+    max-width: 210px;
   }
   .kite-topbar-menu.align-right {
     left: 0;
@@ -433,7 +483,10 @@ body,
 }
 
 .kite-select {
-  max-width: 240px;
+  display: inline-block;
+  text-align: left;
+  max-width: 220px;
+  overflow: hidden;
   text-overflow: ellipsis;
 }
 
@@ -669,13 +722,28 @@ body.kite-resizing-inspector * {
   .kite-web-edition .kite-topbar {
     height: auto;
     flex-wrap: wrap;
-    padding-block: 8px;
-    gap: 6px 12px;
+    padding-block: 6px;
+    gap: 6px 10px;
   }
 
-  .kite-web-edition .kite-tabbar,
-  .kite-web-edition .kite-toolbar-controls {
+  .kite-web-edition .kite-tabbar {
+    order: 2;
+    margin-left: auto;
     max-width: 100%;
+  }
+
+  .kite-web-edition .kite-toolbar-controls {
+    order: 3;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    max-width: 100%;
+    padding-top: 6px;
+    border-top: 1px solid var(--kite-border);
+  }
+
+  .kite-web-edition .kite-toolbar-controls .kite-select {
+    max-width: 220px;
   }
 }
 

@@ -1082,8 +1082,14 @@ export function createWorkbenchUI({
           ${renderProjectTopbarControlsHtml({ desktopOnly })}
           <button id="btn-online-db" class="kite-btn"${desktopOnly} type="button" title="Fetch structures &amp; ligands directly from RCSB PDB, AlphaFold DB, PubChem 3D, or ChEMBL">Online DB</button>
 
-          <button id="btn-copilot-chat" data-testid="topbar-copilot-btn" class="kite-btn kite-copilot-top-btn"${nativeDesktopOnly} type="button" aria-pressed="false" title="Toggle integrated AI Assistant bottom chat bar (Ctrl+K)">✦ AI Assistant</button>
-          <button id="btn-ai-bridge" class="kite-btn kite-ai-bridge-btn"${nativeDesktopOnly} type="button" aria-pressed="false" title="Toggle local AI Harness &amp; MCP Assistant Bridge (defaults OFF)">AI Bridge: OFF</button>
+          <div id="ai-menu-wrap" class="kite-topbar-menu-wrap"${nativeDesktopOnly}>
+            <button id="btn-ai-menu" data-topbar-menu-trigger="ai-menu-pop" class="kite-btn kite-topbar-menu-trigger kite-ai-menu-trigger"${nativeDesktopOnly} type="button" aria-haspopup="menu" aria-expanded="false" title="AI Assistant (Ctrl+K) &amp; local MCP AI Bridge"><span class="kite-ai-status-dot" aria-hidden="true"></span><span>✦ AI</span><span class="kite-caret" aria-hidden="true">▾</span></button>
+            <div id="ai-menu-pop" class="kite-topbar-menu align-right" role="menu" hidden>
+              <button id="btn-copilot-chat" data-testid="topbar-copilot-btn" class="kite-topbar-menu-item kite-copilot-top-btn"${nativeDesktopOnly} role="menuitem" type="button" aria-pressed="false" title="Toggle integrated AI Assistant bottom chat bar (Ctrl+K)">✦ AI Assistant</button>
+              <div class="kite-topbar-menu-sep" role="separator"></div>
+              <button id="btn-ai-bridge" class="kite-topbar-menu-item kite-ai-bridge-btn"${nativeDesktopOnly} role="menuitem" type="button" aria-pressed="false" title="Toggle local AI Harness &amp; MCP Assistant Bridge (defaults OFF)">AI Bridge: OFF</button>
+            </div>
+          </div>
           <div class="kite-topbar-menu-wrap">
             <button id="btn-export-menu" data-topbar-menu-trigger="export-menu-pop" class="kite-btn primary kite-topbar-menu-trigger" type="button" aria-haspopup="menu" aria-expanded="false" title="Export high-resolution Studio PNG or 3D .glb scene">Export <span class="kite-caret" aria-hidden="true">▾</span></button>
             <div id="export-menu-pop" class="kite-topbar-menu align-right" role="menu" hidden>
@@ -3468,6 +3474,7 @@ export function createWorkbenchUI({
   const pngBtn = mount.querySelector('#btn-png');
   const glbBtn = mount.querySelector('#btn-glb');
   const onlineDbBtn = mount.querySelector('#btn-online-db');
+  const btnAiMenu = mount.querySelector('#btn-ai-menu');
   const btnAiBridge = mount.querySelector('#btn-ai-bridge');
   const btnCopilotChat = mount.querySelector('#btn-copilot-chat');
   const workspaceEl = mount.querySelector('#kite-workspace');
@@ -13410,6 +13417,18 @@ export function createWorkbenchUI({
     setBlenderResult() {},
     setAiBridgeBadge({ enabled = false, connected = false, activeTool = null, error = null } = {}) {
       aiBridgeEnabled = Boolean(enabled);
+      if (btnAiMenu) {
+        btnAiMenu.classList.toggle('bridge-active', aiBridgeEnabled);
+        btnAiMenu.classList.toggle('bridge-connected', aiBridgeEnabled && Boolean(connected));
+        btnAiMenu.classList.toggle('bridge-busy', aiBridgeEnabled && Boolean(activeTool));
+        btnAiMenu.title = !aiBridgeEnabled
+          ? 'AI Assistant (Ctrl+K) · AI Bridge: OFF'
+          : activeTool
+            ? `AI Bridge active — executing ${activeTool}`
+            : connected
+              ? 'AI Assistant (Ctrl+K) · AI Bridge: ON (connected)'
+              : 'AI Assistant (Ctrl+K) · AI Bridge: Connecting';
+      }
       if (!btnAiBridge) return;
       btnAiBridge.setAttribute('aria-pressed', String(aiBridgeEnabled));
       btnAiBridge.classList.toggle('active', aiBridgeEnabled);

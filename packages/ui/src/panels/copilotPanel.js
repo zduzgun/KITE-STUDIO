@@ -819,7 +819,11 @@ export function bindCopilotPanel({
     const enabled = isEnabled();
     topbarBtn.classList.toggle('active', enabled);
     topbarBtn.setAttribute('aria-pressed', String(enabled));
-    topbarBtn.textContent = enabled ? '✦ AI Chat: ON' : '✦ AI Chat';
+    topbarBtn.textContent = enabled ? '✦ AI Assistant: ON' : '✦ AI Assistant';
+    const aiMenuBtn = mount?.querySelector?.('#btn-ai-menu');
+    if (aiMenuBtn) {
+      aiMenuBtn.classList.toggle('chat-active', enabled);
+    }
   }
 
   function renderApprovalCardListInto(container, list, prefixId) {

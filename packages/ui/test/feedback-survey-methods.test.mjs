@@ -659,8 +659,11 @@ test('compact responsive topbar groups Project & Export into menus and wraps cle
 
   assert.match(wbSrc, /id="btn-export-menu"/);
   assert.match(wbSrc, /id="export-menu-pop"/);
+  assert.match(wbSrc, /id="btn-ai-menu"/);
+  assert.match(wbSrc, /id="ai-menu-pop"/);
   assert.match(wbSrc, /kite-badge-desktop-quiet/);
   assert.match(cssSrc, /@media \(max-width: 1180px\)/);
   assert.match(cssSrc, /\.kite-topbar-menu\s*\{/);
   assert.match(cssSrc, /\.kite-badge-desktop-quiet\s*\{\s*display:\s*none\s*!important;/);
+  assert.match(cssSrc, /\.kite-select\s*\{[^}]*display:\s*inline-block;[^}]*text-align:\s*left;/s);
 });
