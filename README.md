@@ -457,7 +457,7 @@ npm run audit:licenses
 
 ## Citation & References
 
-If you use KITE Studio in academic work, please cite [`CITATION.cff`](CITATION.cff) (Zenodo Concept DOI for all versions: [`10.5281/zenodo.25691064`](https://doi.org/10.5281/zenodo.25691064); `v0.3.13` version DOI: [`10.5281/zenodo.25691065`](https://doi.org/10.5281/zenodo.25691065)) alongside upstream scientific engines and methods (see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for PDB DOIs and component notices):
+If you use KITE Studio in academic work, please cite [`CITATION.cff`](CITATION.cff) (Zenodo Concept DOI for all versions: [`10.5281/zenodo.25691064`](https://doi.org/10.5281/zenodo.25691064); `v0.3.14` version DOI: [`10.5281/zenodo.25694284`](https://doi.org/10.5281/zenodo.25694284)) alongside upstream scientific engines and methods (see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for PDB DOIs and component notices):
 
 ```bibtex
 @software{kite_studio_2026,
