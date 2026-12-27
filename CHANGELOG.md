@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.12] - 2026-12-27
+
+### Blocking Startup Update Recommendation (`Update Now` / `Later`)
+- **Launch-Time Update Check & Explicit Choice Prompt (`apps/shell-tauri/src/main.js`, `packages/ui/src/panels/appUpdateModal.js`, `packages/ui/src/styles/theme.css`):** Desktop launches now check GitHub Releases automatically right after first paint (`350 ms`). When the app is up to date or offline, startup remains completely silent; when a newer stable release exists, **KITE Studio Updates** opens automatically over the Welcome screen (`z-index: 90`) and requires an explicit **Update Now** (SHA-256 verified download → **Open Installer**) or **Later** choice before proceeding (backdrop clicks and `Esc` are ignored in startup prompt mode, and the topbar `↑ vX.Y.Z` chip stays highlighted if deferred).
+
 ## [0.3.11] - 2026-12-27
 
 ### macOS Beta Hardening: MD Ligand Detection, `.kiteproj` Engine Drift & CLI Replay Fixes

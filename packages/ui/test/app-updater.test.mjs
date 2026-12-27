@@ -95,9 +95,9 @@ function createFakeMount() {
 }
 
 test('app update chip & modal HTML render cleanly', () => {
-  const chip = renderAppUpdateTopbarChipHtml({ currentVersion: '0.3.11' });
+  const chip = renderAppUpdateTopbarChipHtml({ currentVersion: '0.3.12' });
   assert.match(chip, /id="btn-app-update"/);
-  assert.match(chip, />v0\.3\.11</);
+  assert.match(chip, />v0\.3\.12</);
 
   const modal = renderAppUpdateModalHtml();
   assert.match(modal, /id="app-update-modal"/);
@@ -172,7 +172,7 @@ test('app updater lifecycle: silent check, safe release notes, SHA-256 download,
     },
   });
 
-  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.3.11');
+  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.3.12');
   assert.equal(mount.map.get('btn-app-update').classList.contains('has-update'), false);
 
   await ctrl.checkNow({ silent: true });
@@ -326,12 +326,12 @@ test('startup check stays hidden when app is already up to date', async () => {
     mount,
     transportKind: 'tauri-ipc',
     onCheckAppUpdate: async () => ({
-      current_version: '0.3.11',
-      latest_version: '0.3.11',
-      latest_tag: 'v0.3.11',
+      current_version: '0.3.12',
+      latest_version: '0.3.12',
+      latest_tag: 'v0.3.12',
       update_available: false,
-      release_name: 'KITE Studio v0.3.11',
-      release_url: 'https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.3.11',
+      release_name: 'KITE Studio v0.3.12',
+      release_url: 'https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.3.12',
       release_notes: '',
       platform_key: 'macos-aarch64',
       recommended_asset: null,
@@ -342,7 +342,7 @@ test('startup check stays hidden when app is already up to date', async () => {
   await ctrl.checkNow({ silent: true, promptOnUpdate: true });
   assert.equal(ctrl.getState().modalOpen, false);
   assert.equal(ctrl.getState().startupPromptActive, false);
-  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.3.11');
+  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.3.12');
   ctrl.dispose();
 });
 
