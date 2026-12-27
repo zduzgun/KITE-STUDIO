@@ -171,10 +171,14 @@ pub async fn run_ctl(raw_args: &[String]) -> Result<(), String> {
         serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string())
     );
 
-    if status >= 400 || val.get("error").is_some() {
+    if is_tool_failure_response(status, &val) {
         return Err(format!("tool '{tool_name}' failed (HTTP {status})"));
     }
     Ok(())
+}
+
+fn is_tool_failure_response(status: u16, val: &Value) -> bool {
+    status >= 400 || val.get("error").is_some_and(|v| !v.is_null())
 }
 
 fn add_root(roots: &mut Vec<PathBuf>, raw: &str) -> Result<(), String> {
@@ -1530,7 +1534,7 @@ fn parse_export_args(args: &[String]) -> Result<Value, String> {
             "--batch-id" => {
                 map.insert("batch_id".into(), json!(next_val(args, &mut i, "--batch-id")?));
             }
-            "--session-id" => {
+            "--session-id" | "--md-session" => {
                 map.insert("session_id".into(), json!(next_val(args, &mut i, "--session-id")?));
             }
             "--name" => {
@@ -1777,5 +1781,29 @@ mod tests {
         let cleared = parse_view_args(&clear_args).expect("show-all-residues parse");
         assert_eq!(cleared["selected_residues"], json!([]));
         assert_eq!(cleared["residue_overrides"]["hidden"], json!([]));
+    }
+
+    #[test]
+    fn tool_failure_check_ignores_null_error_field_on_http_200() {
+        assert!(!is_tool_failure_response(
+            200,
+            &json!({ "status": "ok", "error": null })
+        ));
+        assert!(is_tool_failure_response(
+            200,
+            &json!({ "error": { "code": "INVALID_DOCKING_CONFIG" } })
+        ));
+        assert!(is_tool_failure_response(400, &json!({ "status": "ok" })));
+    }
+
+    #[test]
+    fn parse_export_args_accepts_md_session_alias() {
+        let args: Vec<String> = ["md_timeseries_csv", "--md-session", "md_demo_1"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let parsed = parse_export_args(&args).expect("parse export with --md-session");
+        assert_eq!(parsed["kind"], json!("md_timeseries_csv"));
+        assert_eq!(parsed["session_id"], json!("md_demo_1"));
     }
 }

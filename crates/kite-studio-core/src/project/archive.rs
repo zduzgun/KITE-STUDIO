@@ -383,7 +383,7 @@ fn parse_and_verify_archive(
         }
     }
 
-    // Check binary drift against host capabilities (warning-only).
+    // Check binary drift against host capabilities & managed engines (warning-only).
     let caps = core.docking_capabilities();
     let host_kite = caps
         .resolved_kite_bin_path
@@ -418,6 +418,26 @@ fn parse_and_verify_archive(
                 None,
             )
         });
+    let mut host_managed_engines: BTreeMap<kite_proto::EngineId, BinaryFingerprint> =
+        BTreeMap::new();
+    for entry in core.list_docking_engines() {
+        if let Some(ref bin_path) = entry.resolved_binary_path {
+            let ver = entry
+                .installed_version
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&entry.version);
+            host_managed_engines.insert(
+                entry.id,
+                fingerprint_binary(
+                    entry.id.as_str(),
+                    bin_path,
+                    &format!("{} {ver}", entry.name),
+                    None,
+                ),
+            );
+        }
+    }
 
     let mut binary_drift_warnings = Vec::new();
     let mut seen_warn = BTreeSet::new();
@@ -434,17 +454,19 @@ fn parse_and_verify_archive(
         let Some(ref archived_sha) = fp.sha256 else {
             continue;
         };
-        let host_match = match fp.role.as_str() {
-            "boltz2_affinity" | "batch_stage_b" => host_aff.as_ref().or(host_kite.as_ref()),
-            _ => {
-                if fp.binary_path.to_ascii_lowercase().contains("vina")
-                    || fp.binary_version.to_ascii_lowercase().contains("vina")
-                {
-                    host_vina.as_ref()
-                } else {
-                    host_kite.as_ref()
-                }
-            }
+        let host_match = match infer_archived_engine_id(fp) {
+            Some(kite_proto::EngineId::Boltz2Affinity) => host_aff
+                .as_ref()
+                .or_else(|| host_managed_engines.get(&kite_proto::EngineId::Boltz2Affinity))
+                .or(host_kite.as_ref()),
+            Some(kite_proto::EngineId::AutoDockVina) => host_vina
+                .as_ref()
+                .or_else(|| host_managed_engines.get(&kite_proto::EngineId::AutoDockVina)),
+            Some(kite_proto::EngineId::KiteApex) => host_kite
+                .as_ref()
+                .or_else(|| host_managed_engines.get(&kite_proto::EngineId::KiteApex)),
+            Some(eng_id) => host_managed_engines.get(&eng_id),
+            None => host_kite.as_ref(),
         };
         let warn_msg = match host_match {
             None => Some(format!(
@@ -540,6 +562,67 @@ fn parse_and_verify_archive(
         provenance,
         blobs,
     })
+}
+
+/// Infers which catalog [`kite_proto::EngineId`] produced an archived [`BinaryFingerprint`]
+/// so `.kiteproj` binary-drift checks compare each run against its own matching host engine
+/// (preventing QuickVina 2 / QuickVina-W / smina / GNINA / AutoDock-GPU from being falsely
+/// compared against bundled AutoDock Vina).
+fn infer_archived_engine_id(fp: &BinaryFingerprint) -> Option<kite_proto::EngineId> {
+    use kite_proto::EngineId;
+
+    if matches!(fp.role.as_str(), "boltz2_affinity" | "batch_stage_b") {
+        return Some(EngineId::Boltz2Affinity);
+    }
+    let path_low = fp.binary_path.to_ascii_lowercase();
+    let ver_low = fp.binary_version.to_ascii_lowercase();
+    let file_low = Path::new(&fp.binary_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let combined = format!("{file_low} {path_low} {ver_low}");
+
+    if combined.contains("qvina-w")
+        || combined.contains("qvina_w")
+        || combined.contains("quickvina-w")
+        || combined.contains("quickvina_w")
+    {
+        return Some(EngineId::QuickVinaW);
+    }
+    if combined.contains("qvina2") || combined.contains("quickvina") || file_low.starts_with("qvina")
+    {
+        return Some(EngineId::QuickVina2);
+    }
+    if combined.contains("smina") {
+        return Some(EngineId::Smina);
+    }
+    if combined.contains("autodock_gpu")
+        || combined.contains("autodock-gpu")
+        || combined.contains("autogrid4")
+    {
+        return Some(EngineId::AutoDockGpu);
+    }
+    if combined.contains("kite-affinity")
+        || combined.contains("kite_affinity")
+        || combined.contains("boltz2")
+    {
+        return Some(EngineId::Boltz2Affinity);
+    }
+    if combined.contains("kite-apex")
+        || combined.contains("kite_apex")
+        || file_low == "kite"
+        || file_low == "kite.exe"
+    {
+        return Some(EngineId::KiteApex);
+    }
+    if combined.contains("gnina") {
+        return Some(EngineId::GninaStandalone);
+    }
+    if combined.contains("vina") {
+        return Some(EngineId::AutoDockVina);
+    }
+    None
 }
 
 fn resolve_matching_external_trajectory_with_policy(
@@ -2274,6 +2357,80 @@ $$$$
         assert!(
             loaded_bogus.active_docking_result.is_none(),
             "Genuine receptor content mismatch MUST still be rejected"
+        );
+    }
+
+    #[test]
+    fn infer_archived_engine_id_distinguishes_managed_vina_family_engines() {
+        use kite_proto::EngineId;
+
+        let fp = |role: &str, path: &str, ver: &str| BinaryFingerprint {
+            role: role.to_string(),
+            binary_path: path.to_string(),
+            binary_version: ver.to_string(),
+            sha256: Some("0".repeat(64)),
+            file_bytes: Some(1024),
+            host_os: "macos".to_string(),
+            host_arch: "aarch64".to_string(),
+            gpu_device: None,
+            compute_device: None,
+        };
+
+        assert_eq!(
+            infer_archived_engine_id(&fp(
+                "docking",
+                "/Users/demo/Library/Application Support/KITE-STUDIO/engines/qvina2/qvina2",
+                "2.1"
+            )),
+            Some(EngineId::QuickVina2)
+        );
+        assert_eq!(
+            infer_archived_engine_id(&fp(
+                "docking",
+                "/Users/demo/Library/Application Support/KITE-STUDIO/engines/qvina_w/qvina-w",
+                "1.2"
+            )),
+            Some(EngineId::QuickVinaW)
+        );
+        assert_eq!(
+            infer_archived_engine_id(&fp(
+                "docking",
+                "/Applications/KITE Studio.app/Contents/Resources/resources/bin/vina",
+                "AutoDock Vina v1.2.7"
+            )),
+            Some(EngineId::AutoDockVina)
+        );
+        assert_eq!(
+            infer_archived_engine_id(&fp("docking", "/engines/smina/smina", "2020.12.10")),
+            Some(EngineId::Smina)
+        );
+        assert_eq!(
+            infer_archived_engine_id(&fp("docking", "/engines/gnina/gnina", "1.3.3")),
+            Some(EngineId::GninaStandalone)
+        );
+        assert_eq!(
+            infer_archived_engine_id(&fp(
+                "docking",
+                "/engines/autodock_gpu/autodock_gpu_128wi",
+                "1.6"
+            )),
+            Some(EngineId::AutoDockGpu)
+        );
+        assert_eq!(
+            infer_archived_engine_id(&fp(
+                "docking",
+                "/engines/kite_apex_metal/kite-apex-plus-aff",
+                "1.0.0-alpha.4"
+            )),
+            Some(EngineId::KiteApex)
+        );
+        assert_eq!(
+            infer_archived_engine_id(&fp(
+                "boltz2_affinity",
+                "/engines/kite_apex_metal/kite-apex-plus-aff",
+                "1.0.0-alpha.4"
+            )),
+            Some(EngineId::Boltz2Affinity)
         );
     }
 }

@@ -367,6 +367,16 @@ fn is_solvent_or_monovalent_ion(res: &str) -> bool {
     )
 }
 
+fn is_crystallization_buffer_or_excipient(res: &str) -> bool {
+    matches!(
+        res,
+        "SO4" | "PO4" | "BME" | "GOL" | "EDO" | "PEG" | "PG4" | "PGE" | "1PE" | "2PE"
+            | "P6G" | "BOG" | "BGC" | "LMT" | "DMU" | "EPE" | "ACT" | "CIT" | "FMT" | "IMD"
+            | "UNX" | "HED" | "DMS" | "DMSO" | "MPD" | "TRS" | "MES" | "ACE" | "NH2" | "NO3"
+            | "CO3" | "SCN" | "BCT" | "DTT" | "IPA" | "NHE" | "OGA" | "C8E" | "OLA"
+    )
+}
+
 fn is_metal_atom(res: &str, elem: &str) -> bool {
     if is_protein_res(res) || is_nucleic_res(res) {
         return false;
@@ -977,23 +987,43 @@ fn build_topology(
         .map(|s| s.trim().to_ascii_uppercase())
         .filter(|s| !s.is_empty());
 
-    // Identify primary non-solvent organic ligand residue if no explicit override was provided
-    let mut het_counts: BTreeMap<String, usize> = BTreeMap::new();
+    // Identify primary non-solvent, non-buffer organic ligand residue if no explicit override was provided.
+    // Count heavy atoms per individual residue instance `(chain, res_seq, res_name)` so repeated
+    // crystallization buffers (e.g. multiple PO4/SO4/EDO copies) never outrank a true organic ligand.
+    let mut het_instance_counts: BTreeMap<(String, i32, String), (usize, usize)> = BTreeMap::new();
     for a in &raw_atoms {
         let res_up = a.res_name.as_str();
         if !is_protein_res(res_up)
             && !is_nucleic_res(res_up)
             && !is_solvent_or_monovalent_ion(res_up)
+            && !is_crystallization_buffer_or_excipient(res_up)
             && !is_metal_atom(res_up, &a.elem)
         {
-            *het_counts.entry(a.res_name.clone()).or_insert(0) += 1;
+            let entry = het_instance_counts
+                .entry((a.chain.clone(), a.res_seq, a.res_name.clone()))
+                .or_insert((0, 0));
+            entry.0 += 1;
+            if !a.elem.eq_ignore_ascii_case("H") {
+                entry.1 += 1;
+            }
         }
     }
     let detected_ligand_res = lig_override.or_else(|| {
-        het_counts
+        let mut best_by_res: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+        for ((_, _, res), (total_atoms, heavy_atoms)) in het_instance_counts {
+            if total_atoms < 4 {
+                continue;
+            }
+            let cur = best_by_res.entry(res).or_insert((0, 0));
+            if (heavy_atoms, total_atoms) > *cur {
+                *cur = (heavy_atoms, total_atoms);
+            }
+        }
+        best_by_res
             .into_iter()
-            .filter(|(_, count)| *count >= 4)
-            .max_by_key(|(_, count)| *count)
+            .max_by(|(res_a, score_a), (res_b, score_b)| {
+                score_a.cmp(score_b).then_with(|| res_b.cmp(res_a))
+            })
             .map(|(res, _)| res)
     });
 
@@ -1211,4 +1241,76 @@ fn build_topology(
         source_filename: String::new(),
         raw_text: std::sync::Arc::new(String::new()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_ligand_detection_prefers_organic_ligand_over_crystallization_buffers() {
+        // Mirrors 3HTB: two PO4 crystallization buffer ions (5 + 5 = 10 atoms total)
+        // alongside one 10-atom organic ligand JZ4. Auto-detection MUST pick JZ4, not PO4.
+        let mut lines = vec![
+            "ATOM      1  N   ALA A   1      10.000  10.000  10.000  1.00 10.00           N".to_string(),
+            "ATOM      2  CA  ALA A   1      11.450  10.000  10.000  1.00 10.00           C".to_string(),
+            "ATOM      3  C   ALA A   1      12.000  11.400  10.000  1.00 10.00           C".to_string(),
+            "ATOM      4  O   ALA A   1      11.300  12.400  10.000  1.00 10.00           O".to_string(),
+        ];
+        let mut serial = 5usize;
+        for (res_seq, ox) in [(165, 20.0_f32), (166, 25.0_f32)] {
+            for (idx, (aname, elem)) in [("P", "P"), ("O1", "O"), ("O2", "O"), ("O3", "O"), ("O4", "O")]
+                .iter()
+                .enumerate()
+            {
+                lines.push(format!(
+                    "HETATM{serial:5} {aname:<4} PO4 A{res_seq:4}    {:8.3}{:8.3}{:8.3}  1.00 20.00          {:>2}",
+                    ox + idx as f32 * 0.5,
+                    10.0,
+                    10.0,
+                    elem
+                ));
+                serial += 1;
+            }
+        }
+        for idx in 0..10 {
+            let elem = if idx == 0 { "O" } else { "C" };
+            let aname = format!("{elem}{idx}");
+            lines.push(format!(
+                "HETATM{serial:5} {aname:<4} JZ4 A 200    {:8.3}{:8.3}{:8.3}  1.00 15.00          {:>2}",
+                30.0 + idx as f32 * 0.5,
+                10.0,
+                10.0,
+                elem
+            ));
+            serial += 1;
+        }
+        lines.push("END".to_string());
+        let pdb = lines.join("\n");
+
+        let topo = MdTopology::from_text("3htb_like.pdb", &pdb, true, None).expect("parse topo");
+        assert_eq!(topo.ligand_res.as_deref(), Some("JZ4"));
+        assert_eq!(topo.ligand_indices.len(), 10);
+        // PO4 buffers are treated as solvent and stripped when strip_solvent=true
+        assert!(topo.solute_atoms.iter().all(|a| a.res_name != "PO4"));
+    }
+
+    #[test]
+    fn explicit_ligand_override_still_allows_inspecting_buffer_ion() {
+        let pdb = "\
+ATOM      1  CA  ALA A   1      10.000  10.000  10.000  1.00 10.00           C
+HETATM    2  P   PO4 A 165      15.000  10.000  10.000  1.00 20.00           P
+HETATM    3  O1  PO4 A 165      16.000  10.000  10.000  1.00 20.00           O
+HETATM    4  O2  PO4 A 165      14.000  10.000  10.000  1.00 20.00           O
+HETATM    5  O3  PO4 A 165      15.000  11.000  10.000  1.00 20.00           O
+HETATM    6  O4  PO4 A 165      15.000   9.000  10.000  1.00 20.00           O
+END
+";
+        let auto_topo = MdTopology::from_text("apo_po4.pdb", pdb, true, None).expect("auto");
+        assert_eq!(auto_topo.ligand_res, None);
+        let override_topo =
+            MdTopology::from_text("apo_po4.pdb", pdb, true, Some("PO4")).expect("override");
+        assert_eq!(override_topo.ligand_res.as_deref(), Some("PO4"));
+        assert_eq!(override_topo.ligand_indices.len(), 5);
+    }
 }

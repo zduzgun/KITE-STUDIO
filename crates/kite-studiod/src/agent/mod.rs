@@ -185,10 +185,15 @@ pub fn validate_allowed_read_path(
         .map(|s| s.to_ascii_lowercase())
         .unwrap_or_default();
     if !allowed_exts.iter().any(|allowed| *allowed == ext) {
+        let ext_display = if ext.is_empty() {
+            "(none)".to_string()
+        } else {
+            format!(".{ext}")
+        };
         return Err(StructuredError {
             code: KiteErrorCode::UnsupportedFormat,
             message: format!(
-                "Unsupported file extension '.{ext}'. Allowed: {}",
+                "Unsupported file extension '{ext_display}'. Allowed: {}",
                 allowed_exts.join(", ")
             ),
             field: Some("path".to_string()),

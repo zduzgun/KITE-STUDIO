@@ -85,6 +85,7 @@ pub fn cmd_replay(args: &[String]) -> Result<(), String> {
     let mut verified_entries = 0usize;
     let mut matched_digests = 0usize;
     let mut skipped_external = 0usize;
+    let mut skipped_complex_ids = std::collections::BTreeSet::<String>::new();
     let mut mismatches = Vec::<Value>::new();
 
     for entry in &entries {
@@ -101,6 +102,9 @@ pub fn cmd_replay(args: &[String]) -> Result<(), String> {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
                 if uploaded {
+                    if !cid.trim().is_empty() {
+                        skipped_complex_ids.insert(cid.trim().to_ascii_uppercase());
+                    }
                     skipped_external += 1;
                     continue;
                 }
@@ -140,6 +144,10 @@ pub fn cmd_replay(args: &[String]) -> Result<(), String> {
                     .get("complex_id")
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
+                if skipped_complex_ids.contains(&cid.trim().to_ascii_uppercase()) {
+                    skipped_external += 1;
+                    continue;
+                }
                 let mode = entry
                     .params
                     .get("mode")
@@ -205,6 +213,12 @@ pub fn cmd_replay(args: &[String]) -> Result<(), String> {
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
+                if skipped_complex_ids.contains(&reference_id.trim().to_ascii_uppercase())
+                    || skipped_complex_ids.contains(&mobile_id.trim().to_ascii_uppercase())
+                {
+                    skipped_external += 1;
+                    continue;
+                }
                 let mode = match entry.params.get("mode").and_then(|v| v.as_str()).unwrap_or("ca_sequence") {
                     "backbone" => SuperposeMode::Backbone,
                     "pocket_5a" => SuperposeMode::Pocket5A,
@@ -254,6 +268,10 @@ pub fn cmd_replay(args: &[String]) -> Result<(), String> {
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
+                if skipped_complex_ids.contains(&cid.trim().to_ascii_uppercase()) {
+                    skipped_external += 1;
+                    continue;
+                }
                 let mode = match entry.params.get("mode").and_then(|v| v.as_str()).unwrap_or("ses") {
                     "sas" => SurfaceMode::Sas,
                     "vdw" => SurfaceMode::Vdw,
@@ -315,6 +333,11 @@ pub fn cmd_replay(args: &[String]) -> Result<(), String> {
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
                 let cid = entry.params.get("complex_id").and_then(|v| v.as_str());
+                if cid.is_some_and(|c| skipped_complex_ids.contains(&c.trim().to_ascii_uppercase()))
+                {
+                    skipped_external += 1;
+                    continue;
+                }
                 let run_id = entry
                     .params
                     .get("run_id")
@@ -413,7 +436,9 @@ pub fn cmd_replay(args: &[String]) -> Result<(), String> {
                     .get("complex_id")
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
-                if entry.params.get("run_id").is_some_and(|v| !v.is_null()) {
+                if skipped_complex_ids.contains(&cid.trim().to_ascii_uppercase())
+                    || entry.params.get("run_id").is_some_and(|v| !v.is_null())
+                {
                     skipped_external += 1;
                     continue;
                 }
@@ -451,7 +476,9 @@ pub fn cmd_replay(args: &[String]) -> Result<(), String> {
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
-                if entry.params.get("run_id").is_some_and(|v| !v.is_null()) {
+                if skipped_complex_ids.contains(&cid.trim().to_ascii_uppercase())
+                    || entry.params.get("run_id").is_some_and(|v| !v.is_null())
+                {
                     skipped_external += 1;
                     continue;
                 }
@@ -543,4 +570,75 @@ fn max_abs_diff3(a: [f32; 3], b: [f32; 3]) -> f32 {
         .abs()
         .max((a[1] - b[1]).abs())
         .max((a[2] - b[2]).abs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn replay_skips_follow_up_actions_on_skipped_uploaded_structures() {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let fixtures_dir = manifest_dir.join("../../fixtures");
+        let recipe_path = std::env::temp_dir().join(format!(
+            "kite_replay_uploaded_skip_{}.jsonl",
+            std::process::id()
+        ));
+        let lines = [
+            serde_json::json!({
+                "seq": 1,
+                "timestamp_ms": 1,
+                "actor": "agent",
+                "action": "kite_load_structure",
+                "params": { "complex_id": "2HYY", "uploaded": false }
+            }),
+            serde_json::json!({
+                "seq": 2,
+                "timestamp_ms": 2,
+                "actor": "agent",
+                "action": "kite_load_structure",
+                "params": { "complex_id": "MINI_METALLO", "uploaded": true }
+            }),
+            serde_json::json!({
+                "seq": 3,
+                "timestamp_ms": 3,
+                "actor": "agent",
+                "action": "kite_interactions",
+                "params": { "complex_id": "MINI_METALLO" }
+            }),
+        ];
+        let body = lines
+            .iter()
+            .map(|v| v.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(&recipe_path, body).expect("write temp recipe");
+
+        let non_strict_args = vec![
+            recipe_path.display().to_string(),
+            "--verify".to_string(),
+            "--fixtures".to_string(),
+            fixtures_dir.display().to_string(),
+        ];
+        let non_strict = cmd_replay(&non_strict_args);
+        assert!(
+            non_strict.is_ok(),
+            "non-strict replay should pass as PARTIALLY_VERIFIED when uploaded complex steps are skipped: {non_strict:?}"
+        );
+
+        let strict_args = vec![
+            recipe_path.display().to_string(),
+            "--verify".to_string(),
+            "--strict".to_string(),
+            "--fixtures".to_string(),
+            fixtures_dir.display().to_string(),
+        ];
+        let strict_res = cmd_replay(&strict_args);
+        assert!(
+            strict_res.is_err(),
+            "strict replay must still fail when external/uploaded steps are skipped"
+        );
+        let _ = std::fs::remove_file(&recipe_path);
+    }
 }
