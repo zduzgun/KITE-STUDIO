@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.11] - 2026-12-27
+
+### macOS Beta Hardening: MD Ligand Detection, `.kiteproj` Engine Drift & CLI Replay Fixes
+- **MD Auto-Ligand Detection Buffer Exclusion (`crates/kite-md/src/topology.rs`):** Excluded crystallization buffer ions and excipients (`PO4`, `SO4`, `EDO`, `GOL`, `PEG`, `DMS`, `ACT`, `CIT`, etc.) from automatic MD ligand selection and ranked candidate organic ligands by per-instance `(chain, res_seq)` heavy-atom count rather than summed residue-name totals, ensuring complexes such as `3HTB` select `JZ4` instead of buffer `PO4` across both MD analytics and frame snapshots (explicit `ligand_res_override` remains supported).
+- **Engine-Aware `.kiteproj` Binary Drift Matching (`crates/kite-studio-core/src/project/archive.rs`):** Added `infer_archived_engine_id` and full `list_docking_engines()` host resolution during `project inspect`, eliminating false-positive `binary_drift_warnings` for managed `QuickVina 2.1`, `QuickVina-W 1.2`, `smina`, `GNINA v1.3.3`, and `AutoDock-GPU` runs while preserving real cross-host drift detection.
+- **CLI & Agent Hardening (`crates/kite-cli/src/{ctl.rs, replay.rs}`, `crates/kite-studiod/src/agent/mod.rs`):** Fixed `kite-cli ctl` treating HTTP `200` payloads with `"error": null` (e.g., `kite_affinity doctor`) as errors, added `--md-session` as a CLI alias for `kite-cli ctl export --session-id`, improved extensionless path errors (`'(none)'` instead of `'.'`), and tracked skipped `uploaded` complexes in `kite-cli replay --verify` so follow-up steps report `PARTIALLY_VERIFIED` cleanly (while keeping `--strict` strict).
+
 ## [0.3.10] - 2026-12-26
 
 ### Built-In SHA-256 Release Updater & Trademark-Safe AI Assistant Rename

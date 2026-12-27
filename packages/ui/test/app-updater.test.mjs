@@ -91,9 +91,9 @@ function createFakeMount() {
 }
 
 test('app update chip & modal HTML render cleanly', () => {
-  const chip = renderAppUpdateTopbarChipHtml({ currentVersion: '0.3.10' });
+  const chip = renderAppUpdateTopbarChipHtml({ currentVersion: '0.3.11' });
   assert.match(chip, /id="btn-app-update"/);
-  assert.match(chip, />v0\.3\.10</);
+  assert.match(chip, />v0\.3\.11</);
 
   const modal = renderAppUpdateModalHtml();
   assert.match(modal, /id="app-update-modal"/);
@@ -168,7 +168,7 @@ test('app updater lifecycle: silent check, safe release notes, SHA-256 download,
     },
   });
 
-  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.3.10');
+  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.3.11');
   assert.equal(mount.map.get('btn-app-update').classList.contains('has-update'), false);
 
   await ctrl.checkNow({ silent: true });
