@@ -211,6 +211,20 @@ const pinnedLabels = resolveResidueLabels(sampleSeq, sampleInteractions, { scope
 assert.deepEqual(pinnedLabels.map((l) => l.text), ['Asp18']);
 assert.equal(resolveResidueLabels(sampleSeq, sampleInteractions, { scope: 'all' }).length, 3);
 assert.equal(normalizeResidueLabelConfig({ fontSize: 99, scope: 'invalid' }).fontSize, 20);
+const normOffsets = normalizeResidueLabelConfig({
+  scope: 'pinned',
+  pinnedKeys: ['A:25'],
+  labelOffsets: {
+    'A:25': [999, -750],
+    'meas:dist_1': [14.26, -8.42],
+    'A:0': [0.1, 0.2],
+    bad: ['nan', 5],
+  },
+}).labelOffsets;
+assert.deepEqual(normOffsets, {
+  'A:25': [600, -600],
+  'meas:dist_1': [14.3, -8.4],
+});
 
 // 8. Scene appearance, 12 materials, VIEW_SHORTCUTS, and preset visibility preservation
 assert.equal(Object.keys(MATERIAL_TEXTURE_DEFINITIONS).length, 12);

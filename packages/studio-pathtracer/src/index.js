@@ -10,3 +10,4 @@ export * from './blenderLookCatalog.js';
 export * from './mdMovieExporter.js';
 export * from './mdMovieStoryboard.js';
 export * from './pngExport.js';
+export * from './overlayLabels.js';

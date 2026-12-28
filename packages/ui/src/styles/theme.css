@@ -2082,21 +2082,42 @@ body.kite-resizing-inspector * {
   grid-template-columns: 1fr 1fr 1fr auto;
 }
 
-.kite-kind-pill.dist {
-  background: var(--kite-cyan-bg);
-  color: var(--kite-cyan);
+.kite-measure-manual.dihedral-mode {
+  grid-template-columns: 1fr 1fr;
 }
 
-.kite-kind-pill.angle {
+.kite-measure-manual.dihedral-mode #btn-measure-add {
+  grid-column: 1 / -1;
+}
+
+.kite-kind-pill.dist {
   background: var(--kite-purple-bg);
   color: var(--kite-purple);
 }
 
-.kite-measure-actions {
+.kite-kind-pill.angle {
+  background: var(--kite-cyan-bg);
+  color: var(--kite-cyan);
+}
+
+.kite-kind-pill.dihedral {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.kite-measure-actions,
+.kite-contact-actions {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
   gap: 2px;
+  white-space: nowrap;
+}
+
+.kite-icon-btn.is-pinned {
+  color: var(--kite-accent);
+  background: var(--kite-accent-soft);
+  border-color: #b7d4fa;
 }
 
 /* Tab 2: Residue Labels & Tab 3: Per-Component Material ("Doku") Controls */
@@ -2122,6 +2143,52 @@ body.kite-resizing-inspector * {
   pointer-events: none;
   overflow: hidden;
   z-index: 6;
+}
+
+.kite-studio-overlay-chip {
+  transition: outline-color 120ms ease, filter 120ms ease;
+}
+
+.kite-studio-overlay-chip:hover {
+  outline: 1.5px dashed rgba(11, 99, 206, 0.72);
+  outline-offset: 2px;
+  filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.16));
+}
+
+.kite-studio-overlay-chip.is-custom-offset:hover {
+  outline-style: solid;
+}
+
+.kite-studio-annot-bar {
+  margin-top: 6px;
+  padding: 7px 8px;
+  border: 1px solid var(--kite-border);
+  border-radius: 7px;
+  background: var(--kite-surface-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kite-studio-annot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.kite-studio-annot-grid {
+  display: grid;
+  grid-template-columns: 1fr 62px auto;
+  gap: 5px;
+  align-items: end;
+}
+
+.kite-studio-annot-tip {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: var(--kite-text-muted);
 }
 
 .kite-comp-list {

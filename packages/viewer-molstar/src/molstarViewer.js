@@ -107,6 +107,8 @@ const LIGAND_POLARITY_COLORS = Array.from({ length: 64 }, (_, i) => {
 
 const MEASUREMENT_DISTANCE_COLOR = Color(0x6d28d9);
 const MEASUREMENT_ANGLE_COLOR = Color(0x0f766e);
+const MEASUREMENT_DIHEDRAL_COLOR = Color(0xd97706);
+const MEASUREMENT_PENDING_COLOR = Color(0x0284c7);
 const METAL_RESIDUES = new Set(['ZN', 'MG', 'FE', 'CU', 'CA', 'MN', 'CO', 'NI', 'CD', 'FE2', 'CU1', '3CO', '3NI']);
 const WATER_RESIDUES = new Set(['HOH', 'WAT', 'DOD']);
 
@@ -199,9 +201,11 @@ function normalizeMeasurementsList(measurements) {
   for (let i = 0; i < measurements.length; i++) {
     const m = measurements[i];
     if (!m || typeof m !== 'object') continue;
-    const kind = String(m.kind ?? 'distance').trim().toLowerCase() === 'angle' ? 'angle' : 'distance';
+    const rawKind = String(m.kind ?? 'distance').trim().toLowerCase();
+    const kind =
+      rawKind === 'dihedral' ? 'dihedral' : rawKind === 'angle' ? 'angle' : 'distance';
     const rawAtoms = Array.isArray(m.atoms) ? m.atoms : [];
-    const reqCount = kind === 'angle' ? 3 : 2;
+    const reqCount = kind === 'dihedral' ? 4 : kind === 'angle' ? 3 : 2;
     if (rawAtoms.length < reqCount) continue;
     const atoms = [];
     let valid = true;
@@ -225,9 +229,16 @@ function normalizeMeasurementsList(measurements) {
     }
     if (!valid) continue;
     const value = Number(m.value);
-    const unit = String(m.unit || (kind === 'angle' ? '°' : 'Å'));
+    const unit = String(m.unit || (kind === 'distance' ? 'Å' : '°'));
     const label = String(
-      m.label || (Number.isFinite(value) ? (kind === 'angle' ? `${value.toFixed(1)}°` : `${value.toFixed(2)} Å`) : '')
+      m.label ||
+        (Number.isFinite(value)
+          ? kind === 'dihedral'
+            ? (Math.abs(value) < 0.05 ? '0.0°' : `${value > 0 ? '+' : ''}${value.toFixed(1)}°`)
+            : kind === 'angle'
+              ? `${value.toFixed(1)}°`
+              : `${value.toFixed(2)} Å`
+          : '')
     );
     normalized.push({
       measurement_id: String(m.measurement_id || m.id || `${kind}_${i + 1}`),
@@ -239,6 +250,50 @@ function normalizeMeasurementsList(measurements) {
     });
   }
   return normalized;
+}
+
+function computeDihedralArcPoints(pA, pB, pC, pD, segments = 12) {
+  const b1 = Vec3.sub(Vec3(), pC, pB);
+  const b1Len = Vec3.magnitude(b1);
+  const mid = Vec3.scale(Vec3(), Vec3.add(Vec3(), pB, pC), 0.5);
+  if (b1Len <= 1e-4) {
+    return { points: [], labelPos: mid };
+  }
+  const b1u = Vec3.scale(Vec3(), b1, 1 / b1Len);
+  const b0 = Vec3.sub(Vec3(), pA, pB);
+  const b2 = Vec3.sub(Vec3(), pD, pC);
+  const v = Vec3.scaleAndAdd(Vec3(), b0, b1u, -Vec3.dot(b0, b1u));
+  const w = Vec3.scaleAndAdd(Vec3(), b2, b1u, -Vec3.dot(b2, b1u));
+  const vLen = Vec3.magnitude(v);
+  const wLen = Vec3.magnitude(w);
+  if (vLen <= 1e-4 || wLen <= 1e-4) {
+    return { points: [], labelPos: mid };
+  }
+  const uV = Vec3.scale(Vec3(), v, 1 / vLen);
+  const uW = Vec3.scale(Vec3(), w, 1 / wLen);
+  const ortho = Vec3.cross(Vec3(), b1u, uV);
+  const phi = Math.atan2(Vec3.dot(ortho, uW), Vec3.dot(uV, uW));
+  const arcRadius = Math.max(0.55, Math.min(1.25, 0.42 * b1Len));
+  const points = [];
+  if (Math.abs(phi) > 1e-3) {
+    for (let k = 0; k <= segments; k++) {
+      const ang = (k / segments) * phi;
+      const dir = Vec3.add(
+        Vec3(),
+        Vec3.scale(Vec3(), uV, Math.cos(ang)),
+        Vec3.scale(Vec3(), ortho, Math.sin(ang))
+      );
+      points.push(Vec3.scaleAndAdd(Vec3(), mid, dir, arcRadius));
+    }
+  }
+  const halfAng = 0.5 * phi;
+  const midDir = Vec3.add(
+    Vec3(),
+    Vec3.scale(Vec3(), uV, Math.cos(halfAng)),
+    Vec3.scale(Vec3(), ortho, Math.sin(halfAng))
+  );
+  const labelPos = Vec3.scaleAndAdd(Vec3(), mid, midDir, arcRadius + 0.42);
+  return { points, labelPos };
 }
 
 function computeAngleArcPoints(pA, pB, pC, segments = 12) {
@@ -297,11 +352,12 @@ function computeAngleArcPoints(pA, pB, pC, segments = 12) {
  */
 const KiteMeasurementsShapeTransform = PluginStateTransform.BuiltIn({
   name: 'kite-measurements-3d',
-  display: { name: 'KITE Geometry Measurements', description: '3D distance and angle geometry overlays' },
+  display: { name: 'KITE Geometry Measurements', description: '3D distance, angle, and dihedral geometry overlays' },
   from: SO.Root,
   to: SO.Shape.Provider,
   params: {
     measurements: PD.Value([], { isHidden: true }),
+    pendingAtoms: PD.Value([], { isHidden: true }),
   },
 })({
   canAutoUpdate() {
@@ -311,10 +367,14 @@ const KiteMeasurementsShapeTransform = PluginStateTransform.BuiltIn({
     return Task.create('KITE Geometry Measurements', async () => {
       return new SO.Shape.Provider({
         label: 'Geometry Measurements',
-        data: { measurements: params.measurements || [] },
+        data: {
+          measurements: params.measurements || [],
+          pendingAtoms: params.pendingAtoms || [],
+        },
         params: Mesh.Params,
         getShape: (_, data, __, prev) => {
           const items = Array.isArray(data.measurements) ? data.measurements : [];
+          const pending = Array.isArray(data.pendingAtoms) ? data.pendingAtoms : [];
           const state = MeshBuilder.createState(512, 256, prev?.geometry);
           const groupColors = [];
           const groupLabels = [];
@@ -337,12 +397,19 @@ const KiteMeasurementsShapeTransform = PluginStateTransform.BuiltIn({
 
           for (let i = 0; i < items.length; i++) {
             const m = items[i];
+            const isDihedral = m.kind === 'dihedral';
             const isAngle = m.kind === 'angle';
-            groupColors.push(isAngle ? MEASUREMENT_ANGLE_COLOR : MEASUREMENT_DISTANCE_COLOR);
-            groupLabels.push(m.label || (isAngle ? 'Angle' : 'Distance'));
+            groupColors.push(
+              isDihedral
+                ? MEASUREMENT_DIHEDRAL_COLOR
+                : isAngle
+                  ? MEASUREMENT_ANGLE_COLOR
+                  : MEASUREMENT_DISTANCE_COLOR
+            );
+            groupLabels.push(m.label || (isDihedral ? 'Dihedral' : isAngle ? 'Angle' : 'Distance'));
             state.currentGroup = i;
 
-            if (!isAngle && m.atoms?.length >= 2) {
+            if (!isAngle && !isDihedral && m.atoms?.length >= 2) {
               const pA = Vec3.create(...m.atoms[0].coords);
               const pB = Vec3.create(...m.atoms[1].coords);
               includePt(pA);
@@ -399,6 +466,82 @@ const KiteMeasurementsShapeTransform = PluginStateTransform.BuiltIn({
                     addSimpleCylinder(state, points[k], points[k + 1], arcProps);
                   }
                 }
+              }
+            } else if (isDihedral && m.atoms?.length >= 4) {
+              const pA = Vec3.create(...m.atoms[0].coords);
+              const pB = Vec3.create(...m.atoms[1].coords);
+              const pC = Vec3.create(...m.atoms[2].coords);
+              const pD = Vec3.create(...m.atoms[3].coords);
+              includePt(pA);
+              includePt(pB);
+              includePt(pC);
+              includePt(pD);
+              addSphere(state, pA, 0.23, 2);
+              addSphere(state, pB, 0.26, 2);
+              addSphere(state, pC, 0.26, 2);
+              addSphere(state, pD, 0.23, 2);
+
+              const outerProps = {
+                radiusTop: 0.06,
+                radiusBottom: 0.06,
+                radialSegments: 10,
+                topCap: true,
+                bottomCap: true,
+              };
+              const axisProps = {
+                radiusTop: 0.095,
+                radiusBottom: 0.095,
+                radialSegments: 12,
+                topCap: true,
+                bottomCap: true,
+              };
+              if (Vec3.distance(pA, pB) > 1e-4) addSimpleCylinder(state, pA, pB, outerProps);
+              if (Vec3.distance(pB, pC) > 1e-4) addSimpleCylinder(state, pB, pC, axisProps);
+              if (Vec3.distance(pC, pD) > 1e-4) addSimpleCylinder(state, pC, pD, outerProps);
+
+              const { points } = computeDihedralArcPoints(pA, pB, pC, pD, 12);
+              if (points.length >= 2) {
+                const arcProps = {
+                  radiusTop: 0.055,
+                  radiusBottom: 0.055,
+                  radialSegments: 8,
+                  topCap: true,
+                  bottomCap: true,
+                };
+                for (let k = 0; k < points.length - 1; k++) {
+                  if (Vec3.distance(points[k], points[k + 1]) > 1e-5) {
+                    addSimpleCylinder(state, points[k], points[k + 1], arcProps);
+                  }
+                }
+              }
+            }
+          }
+
+          if (pending.length > 0) {
+            const pendGroup = groupColors.length;
+            groupColors.push(MEASUREMENT_PENDING_COLOR);
+            groupLabels.push('Pending Pick');
+            state.currentGroup = pendGroup;
+            const pts = [];
+            for (const atom of pending) {
+              const coords = normalizeMeasurementCoords(atom?.coords_override ?? atom?.coords);
+              if (!coords) continue;
+              const p = Vec3.create(...coords);
+              includePt(p);
+              addSphere(state, p, 0.29, 2);
+              pts.push(p);
+            }
+            for (let k = 0; k < pts.length - 1; k++) {
+              const dist = Vec3.distance(pts[k], pts[k + 1]);
+              if (dist > 1e-4) {
+                const segCount = Math.max(4, Math.min(20, Math.round(dist * 2.0) & ~1));
+                addFixedCountDashedCylinder(state, pts[k], pts[k + 1], 1.0, segCount, false, {
+                  radiusTop: 0.065,
+                  radiusBottom: 0.065,
+                  radialSegments: 8,
+                  topCap: true,
+                  bottomCap: true,
+                });
               }
             }
           }
@@ -2310,6 +2453,7 @@ export class MolstarViewer {
 
     this._measurementMode = 'off';
     this._measurements = [];
+    this._pendingMeasureAtoms = [];
     this._callbacks = {};
     this._hoverSub = null;
     this._clickSub = null;
@@ -6198,21 +6342,42 @@ export class MolstarViewer {
   }
 
   /**
-   * Switches Mol* picking granularity between `'residue'` (`off`) and `'element'` (`distance`/`angle`).
+   * Switches Mol* picking granularity between `'residue'` (`off`) and `'element'` (`distance`/`angle`/`dihedral`).
    *
-   * @param {'off' | 'distance' | 'angle'} mode
-   * @returns {'off' | 'distance' | 'angle'}
+   * @param {'off' | 'distance' | 'angle' | 'dihedral'} mode
+   * @returns {'off' | 'distance' | 'angle' | 'dihedral'}
    */
   setMeasurementMode(mode = 'off') {
     const raw = String(mode ?? 'off').trim().toLowerCase();
-    const normalized = raw === 'distance' || raw === 'angle' ? raw : 'off';
+    const normalized =
+      raw === 'distance' || raw === 'angle' || raw === 'dihedral' ? raw : 'off';
     this._measurementMode = normalized;
+    if (normalized === 'off' && this._pendingMeasureAtoms.length > 0) {
+      this._pendingMeasureAtoms = [];
+      void this._enqueue(() => this._syncMeasurementsShape());
+    }
     if (this.plugin && !this._disposed) {
       this.plugin.managers.interactivity.setProps({
         granularity: normalized === 'off' ? 'residue' : 'element',
       });
     }
     return this._measurementMode;
+  }
+
+  /**
+   * Highlights currently picked (in-progress) measurement atoms in 3D before the measurement completes.
+   *
+   * @param {Array<object>} [atoms]
+   */
+  async setPendingMeasurementAtoms(atoms = []) {
+    this._pendingMeasureAtoms = Array.isArray(atoms) ? [...atoms] : [];
+    return this._enqueue(async () => {
+      if (!this.plugin || this._disposed) {
+        return [...this._pendingMeasureAtoms];
+      }
+      await this._syncMeasurementsShape();
+      return [...this._pendingMeasureAtoms];
+    });
   }
 
   /**
@@ -6389,13 +6554,14 @@ export class MolstarViewer {
     const plugin = this.plugin;
     const state = plugin.state.data;
     const items = this._measurements;
+    const pending = this._pendingMeasureAtoms;
     const hasExisting =
       this._measureShapeProviderRef &&
       state.cells.has(this._measureShapeProviderRef) &&
       this._measureShapeReprRef &&
       state.cells.has(this._measureShapeReprRef);
 
-    if (items.length === 0) {
+    if (items.length === 0 && pending.length === 0) {
       if (hasExisting) {
         setSubtreeVisibility(state, this._measureShapeReprRef, true);
       }
@@ -6404,7 +6570,7 @@ export class MolstarViewer {
       return;
     }
 
-    const payload = { measurements: items };
+    const payload = { measurements: items, pendingAtoms: pending };
     if (!hasExisting) {
       const builder = plugin.build();
       const providerNode = builder
@@ -6819,7 +6985,13 @@ export class MolstarViewer {
       const pill = layer.children[i];
       let worldPos = null;
 
-      if (m.kind === 'angle' && m.atoms.length >= 3) {
+      if (m.kind === 'dihedral' && m.atoms.length >= 4) {
+        const pA = Vec3.create(...m.atoms[0].coords);
+        const pB = Vec3.create(...m.atoms[1].coords);
+        const pC = Vec3.create(...m.atoms[2].coords);
+        const pD = Vec3.create(...m.atoms[3].coords);
+        worldPos = computeDihedralArcPoints(pA, pB, pC, pD, 12).labelPos;
+      } else if (m.kind === 'angle' && m.atoms.length >= 3) {
         const pA = Vec3.create(...m.atoms[0].coords);
         const pB = Vec3.create(...m.atoms[1].coords);
         const pC = Vec3.create(...m.atoms[2].coords);
@@ -6858,8 +7030,9 @@ export class MolstarViewer {
         continue;
       }
 
+      const isDihedral = m.kind === 'dihedral';
       const isAngle = m.kind === 'angle';
-      const accent = isAngle ? '#0f766e' : '#6d28d9';
+      const accent = isDihedral ? '#b45309' : isAngle ? '#0f766e' : '#6d28d9';
       pill.textContent = m.label;
       pill.style.color = accent;
       pill.style.border = `1px solid ${accent}`;

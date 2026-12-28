@@ -269,6 +269,7 @@ fn kiteproj_full_round_trip_with_run_manifest_batch_and_md_policies() {
                     "scope": "interacting",
                     "showInStudio": true
                 })),
+                measurements: Vec::new(),
             }),
             campaign: None,
             grid_boxes: Default::default(),

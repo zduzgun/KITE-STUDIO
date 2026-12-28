@@ -1112,6 +1112,7 @@ pub(crate) async fn tool_analyze(
             let kind = match kind_str.trim().to_ascii_lowercase().as_str() {
                 "distance" => kite_proto::MeasurementKind::Distance,
                 "angle" => kite_proto::MeasurementKind::Angle,
+                "dihedral" | "torsion" => kite_proto::MeasurementKind::Dihedral,
                 other => return Err(bad_req("measure_kind", format!("Unsupported kind '{other}'"))),
             };
             let atoms_val = args

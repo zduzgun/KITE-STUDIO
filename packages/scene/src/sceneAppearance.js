@@ -330,6 +330,7 @@ export const DEFAULT_RESIDUE_LABEL_CONFIG = Object.freeze({
   color: '#16202e',
   showInStudio: true,
   pinnedKeys: [],
+  labelOffsets: {},
 });
 
 export const SCENE_COMPONENT_IDS = Object.freeze([
@@ -2324,6 +2325,21 @@ export function normalizeResidueLabelConfig(input = {}) {
   const pinnedKeys = Array.isArray(raw.pinnedKeys)
     ? Array.from(new Set(raw.pinnedKeys.map((k) => String(k || '').trim()).filter(Boolean)))
     : [];
+  const labelOffsets = {};
+  if (raw.labelOffsets && typeof raw.labelOffsets === 'object' && !Array.isArray(raw.labelOffsets)) {
+    for (const [k, pair] of Object.entries(raw.labelOffsets)) {
+      const cleanKey = String(k || '').trim();
+      if (!cleanKey || !Array.isArray(pair) || pair.length < 2) continue;
+      const dx = Number(pair[0]);
+      const dy = Number(pair[1]);
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) continue;
+      const clampedX = Math.round(Math.max(-600, Math.min(600, dx)) * 10) / 10;
+      const clampedY = Math.round(Math.max(-600, Math.min(600, dy)) * 10) / 10;
+      if (Math.abs(clampedX) >= 0.5 || Math.abs(clampedY) >= 0.5) {
+        labelOffsets[cleanKey] = [clampedX, clampedY];
+      }
+    }
+  }
 
   return {
     scope,
@@ -2334,6 +2350,7 @@ export function normalizeResidueLabelConfig(input = {}) {
     color,
     showInStudio,
     pinnedKeys,
+    labelOffsets,
   };
 }
 

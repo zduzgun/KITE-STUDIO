@@ -184,6 +184,7 @@ pub enum MeasurementKind {
     #[default]
     Distance,
     Angle,
+    Dihedral,
 }
 
 /// Single polymer residue summary synchronized between sequence strip and 3D Mol* view.
@@ -258,7 +259,7 @@ pub struct AtomSelector {
     pub coords_override: Option<[f32; 3]>,
 }
 
-/// Request payload for deterministic distance (2-atom) or angle (3-atom) measurement.
+/// Request payload for deterministic distance (2-atom), angle (3-atom), or dihedral torsion (4-atom) measurement.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MeasureGeometryRequest {
     pub complex_id: String,

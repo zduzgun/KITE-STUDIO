@@ -1783,6 +1783,113 @@ test('Tab 2 Geometry Measurements mode switching, manual add, table actions, and
   assert.equal(events.cleared, 1);
 });
 
+test('Tab 2 Dihedral 4pt, Contact 1-click Pin/Measure, and Tab 3 Quick Annotations sync cleanly', () => {
+  const events = {
+    modes: [],
+    manualAdds: [],
+    contactMeasures: [],
+    labelConfigs: [],
+  };
+  const { mount, ui } = createMountedWorkbench({
+    onMeasurementModeChange: (m) => events.modes.push(m),
+    onAddManualMeasurement: (req) => events.manualAdds.push(req),
+    onMeasureInteractionContact: (row) => events.contactMeasures.push(row),
+    onResidueLabelConfigChange: (cfg) => events.labelConfigs.push(cfg),
+  });
+
+  ui.setSequenceReport({
+    complex_id: '2HYY',
+    total_residues: 2,
+    pocket_residue_count: 1,
+    chains: [
+      {
+        chain_id: 'A',
+        residue_count: 2,
+        residues: [
+          { chain: 'A', res_seq: 318, ins_code: '', res_name: 'MET', code1: 'M', ss: 'coil', is_pocket: true, atom_count: 8 },
+          { chain: 'A', res_seq: 319, ins_code: '', res_name: 'THR', code1: 'T', ss: 'coil', is_pocket: false, atom_count: 7 },
+        ],
+      },
+    ],
+    selectable_atoms: [
+      { atom_key: 'r:1', label: 'MET A:318.N', source: 'receptor', chain: 'A', res_seq: 318, res_name: 'MET', atom_name: 'N', elem: 'N', coords: [0, 1, 1] },
+      { atom_key: 'r:2', label: 'MET A:318.CA', source: 'receptor', chain: 'A', res_seq: 318, res_name: 'MET', atom_name: 'CA', elem: 'C', coords: [0, 0, 1] },
+      { atom_key: 'r:3', label: 'MET A:318.C', source: 'receptor', chain: 'A', res_seq: 318, res_name: 'MET', atom_name: 'C', elem: 'C', coords: [0, 0, 0] },
+      { atom_key: 'r:4', label: 'THR A:319.N', source: 'receptor', chain: 'A', res_seq: 319, res_name: 'THR', atom_name: 'N', elem: 'N', coords: [1, 0, 0] },
+    ],
+  });
+
+  // 1. Dihedral 4pt mode unlocks Atom C & Atom D and adds 4-atom measurement
+  const atomD = mount.querySelector('#measure-atom-d');
+  assert.equal(atomD.disabled, true);
+  mount.querySelector('#btn-measure-dihedral').click();
+  assert.deepEqual(events.modes, ['dihedral']);
+  assert.equal(atomD.disabled, false);
+  assert.equal(atomD.style.display, '');
+  mount.querySelector('#btn-measure-add').click();
+  assert.equal(events.manualAdds.length, 1);
+  assert.equal(events.manualAdds[0].kind, 'dihedral');
+  assert.equal(events.manualAdds[0].atomKeys.length, 4);
+
+  // 2. Dihedral badge + CSV export button enablement + Tab 3 summary sync
+  const csvBtn = mount.querySelector('#btn-measure-export-csv');
+  assert.equal(csvBtn.disabled, true);
+  ui.setMeasurements([
+    {
+      measurement_id: 'dih_test',
+      kind: 'dihedral',
+      value: -62.4,
+      unit: '°',
+      label: '-62.4°',
+      atoms: [
+        { label: 'MET A:318.N', coords: [0, 1, 1] },
+        { label: 'MET A:318.CA', coords: [0, 0, 1] },
+        { label: 'MET A:318.C', coords: [0, 0, 0] },
+        { label: 'THR A:319.N', coords: [1, 0, 0] },
+      ],
+    },
+  ]);
+  assert.equal(csvBtn.disabled, false);
+  assert.ok(mount.querySelector('#measurements-tbody').innerHTML.includes('-62.4°'));
+  assert.ok(mount.querySelector('#studio-annot-summary').textContent.includes('1 meas'));
+
+  // 3. Contacts 1-click Pin & Measure icons
+  ui.setInteractions([
+    {
+      kind: 'HydrogenBond',
+      chain: 'A',
+      res_seq: 318,
+      res_name: 'MET',
+      protein_atom: 'N',
+      ligand_atom: 'N3',
+      distance_angstrom: 2.94,
+    },
+  ]);
+  const pinBtn = mount.querySelector('[data-contact-pin="A:318"]');
+  const measBtn = mount.querySelector('[data-contact-measure="0"]');
+  assert.ok(pinBtn && measBtn);
+  pinBtn.click();
+  assert.ok(events.labelConfigs.at(-1).pinnedKeys.includes('A:318'));
+  measBtn.click();
+  assert.equal(events.contactMeasures.length, 1);
+  assert.equal(events.contactMeasures[0].protein_atom, 'N');
+
+  // 4. Tab 3 Studio quick annotations sync + Reset Drag button
+  ui.setResidueLabelConfig({
+    scope: 'pinned',
+    pinnedKeys: ['A:318'],
+    style: 'halo',
+    fontSize: 12,
+    labelOffsets: { 'A:318': [32, -18] },
+  });
+  const resetDragBtn = mount.querySelector('#btn-studio-reset-label-offsets');
+  assert.equal(resetDragBtn.disabled, false);
+  assert.match(resetDragBtn.textContent, /Reset Drag \(1\)/);
+  resetDragBtn.click();
+  assert.deepEqual(events.labelConfigs.at(-1).labelOffsets, {});
+  assert.equal(resetDragBtn.disabled, true);
+});
+
 test('main.js window.__KITE_STUDIO__ integrates getSequence, setMeasurementMode, measureGeometry, focusSequenceResidue, and clearMeasurements', async (t) => {
   const prevWindow = globalThis.window;
   const prevDocument = globalThis.document;

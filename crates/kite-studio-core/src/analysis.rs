@@ -1079,7 +1079,7 @@ fn resolve_selector_atom(
     })
 }
 
-/// Computes deterministic Euclidean distance (A) or vertex angle (deg) from resolved crystal atom coordinates.
+/// Computes deterministic Euclidean distance (A), vertex angle (deg), or IUPAC signed dihedral torsion (deg) from resolved crystal atom coordinates.
 pub fn measure_geometry(
     core: &StudioCore,
     req: MeasureGeometryRequest,
@@ -1091,6 +1091,7 @@ pub fn measure_geometry(
     let expected_atoms = match req.kind {
         MeasurementKind::Distance => 2,
         MeasurementKind::Angle => 3,
+        MeasurementKind::Dihedral => 4,
     };
     if req.atoms.len() != expected_atoms {
         return Err(CoreError::InvalidMeasurement(format!(
@@ -1170,6 +1171,80 @@ pub fn measure_geometry(
             let unit = "°".to_string();
             let label = format!("{value:.1}°");
             (value, unit, label, "ang")
+        }
+        MeasurementKind::Dihedral => {
+            let p0 = resolved_atoms[0].coords;
+            let p1 = resolved_atoms[1].coords;
+            let p2 = resolved_atoms[2].coords;
+            let p3 = resolved_atoms[3].coords;
+
+            // Praxeolitic IUPAC right-handed signed dihedral torsion (-180°, +180°]
+            let b0 = [
+                f64::from(p0[0]) - f64::from(p1[0]),
+                f64::from(p0[1]) - f64::from(p1[1]),
+                f64::from(p0[2]) - f64::from(p1[2]),
+            ];
+            let b1 = [
+                f64::from(p2[0]) - f64::from(p1[0]),
+                f64::from(p2[1]) - f64::from(p1[1]),
+                f64::from(p2[2]) - f64::from(p1[2]),
+            ];
+            let b2 = [
+                f64::from(p3[0]) - f64::from(p2[0]),
+                f64::from(p3[1]) - f64::from(p2[1]),
+                f64::from(p3[2]) - f64::from(p2[2]),
+            ];
+            let b1_len = (b1[0] * b1[0] + b1[1] * b1[1] + b1[2] * b1[2]).sqrt();
+            if !b1_len.is_finite() || b1_len < 1e-6 {
+                return Err(CoreError::InvalidMeasurement(
+                    "degenerate central bond vector for dihedral measurement".to_string(),
+                ));
+            }
+            let b1u = [b1[0] / b1_len, b1[1] / b1_len, b1[2] / b1_len];
+            let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            let cross = |a: [f64; 3], b: [f64; 3]| {
+                [
+                    a[1] * b[2] - a[2] * b[1],
+                    a[2] * b[0] - a[0] * b[2],
+                    a[0] * b[1] - a[1] * b[0],
+                ]
+            };
+            let d0 = dot(b0, b1u);
+            let d2 = dot(b2, b1u);
+            let v = [b0[0] - d0 * b1u[0], b0[1] - d0 * b1u[1], b0[2] - d0 * b1u[2]];
+            let w = [b2[0] - d2 * b1u[0], b2[1] - d2 * b1u[1], b2[2] - d2 * b1u[2]];
+            let v_len = dot(v, v).sqrt();
+            let w_len = dot(w, w).sqrt();
+            if !v_len.is_finite() || !w_len.is_finite() || v_len < 1e-6 || w_len < 1e-6 {
+                return Err(CoreError::InvalidMeasurement(
+                    "degenerate collinear atoms for dihedral measurement".to_string(),
+                ));
+            }
+            let x = dot(v, w);
+            let y = dot(cross(b1u, v), w);
+            let mut deg = y.atan2(x).to_degrees();
+            if !deg.is_finite() {
+                return Err(CoreError::InvalidMeasurement(
+                    "non-finite dihedral measurement".to_string(),
+                ));
+            }
+            if deg <= -180.0 {
+                deg = 180.0;
+            }
+            let mut rounded = (deg * 100.0).round() / 100.0;
+            if rounded == 0.0 {
+                rounded = 0.0;
+            } else if rounded <= -180.0 {
+                rounded = 180.0;
+            }
+            let value = rounded as f32;
+            let unit = "°".to_string();
+            let label = if value.abs() < 0.05 {
+                "0.0°".to_string()
+            } else {
+                format!("{value:+.1}°")
+            };
+            (value, unit, label, "dih")
         }
     };
 

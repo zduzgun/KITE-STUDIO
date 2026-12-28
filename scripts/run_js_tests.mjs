@@ -8,6 +8,7 @@ const TEST_FILES = [
   'packages/bridge/test/dockingConfig.test.mjs',
   'packages/scene/test/scene.test.mjs',
   'packages/studio-pathtracer/test/studioAppearance.test.mjs',
+  'packages/studio-pathtracer/test/overlayLabels.test.mjs',
   'packages/studio-pathtracer/test/blenderStudio.test.mjs',
   'packages/studio-pathtracer/test/mdMovie.test.mjs',
   'packages/ui/test/diagram2d.test.mjs',

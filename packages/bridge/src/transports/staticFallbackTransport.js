@@ -966,7 +966,7 @@ export class StaticFallbackTransport {
       value = Number(dist.toFixed(3));
       unit = 'Å';
       label = `${dist.toFixed(2)} Å`;
-    } else {
+    } else if (normalized.kind === MeasurementKind.Angle) {
       const [a, b, c] = resolved;
       const bax = a.coords[0] - b.coords[0];
       const bay = a.coords[1] - b.coords[1];
@@ -988,9 +988,55 @@ export class StaticFallbackTransport {
       value = Number(deg.toFixed(2));
       unit = '°';
       label = `${deg.toFixed(1)}°`;
+    } else {
+      const [p0, p1, p2, p3] = resolved;
+      const b0 = [p0.coords[0] - p1.coords[0], p0.coords[1] - p1.coords[1], p0.coords[2] - p1.coords[2]];
+      const b1 = [p2.coords[0] - p1.coords[0], p2.coords[1] - p1.coords[1], p2.coords[2] - p1.coords[2]];
+      const b2 = [p3.coords[0] - p2.coords[0], p3.coords[1] - p2.coords[1], p3.coords[2] - p2.coords[2]];
+      const b1Len = Math.hypot(b1[0], b1[1], b1[2]);
+      if (!Number.isFinite(b1Len) || b1Len <= 1e-6) {
+        throw new KiteStudioError({
+          code: KiteErrorCode.InvalidMeasurement,
+          message: 'Degenerate central bond vector for dihedral measurement',
+          field: 'atoms',
+        });
+      }
+      const b1u = [b1[0] / b1Len, b1[1] / b1Len, b1[2] / b1Len];
+      const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+      const cross = (u, v) => [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+      ];
+      const d0 = dot(b0, b1u);
+      const d2 = dot(b2, b1u);
+      const v = [b0[0] - d0 * b1u[0], b0[1] - d0 * b1u[1], b0[2] - d0 * b1u[2]];
+      const w = [b2[0] - d2 * b1u[0], b2[1] - d2 * b1u[1], b2[2] - d2 * b1u[2]];
+      const vLen = Math.hypot(v[0], v[1], v[2]);
+      const wLen = Math.hypot(w[0], w[1], w[2]);
+      if (!Number.isFinite(vLen) || !Number.isFinite(wLen) || vLen <= 1e-6 || wLen <= 1e-6) {
+        throw new KiteStudioError({
+          code: KiteErrorCode.InvalidMeasurement,
+          message: 'Degenerate collinear atoms for dihedral measurement',
+          field: 'atoms',
+        });
+      }
+      let deg = (Math.atan2(dot(cross(b1u, v), w), dot(v, w)) * 180) / Math.PI;
+      if (deg <= -180) deg = 180;
+      let rounded = Math.round(deg * 100) / 100;
+      if (Object.is(rounded, -0)) rounded = 0;
+      if (rounded <= -180) rounded = 180;
+      value = rounded;
+      unit = '°';
+      label = Math.abs(value) < 0.05 ? '0.0°' : `${value > 0 ? '+' : ''}${value.toFixed(1)}°`;
     }
 
-    const prefix = normalized.kind === MeasurementKind.Angle ? 'ang' : 'dist';
+    const prefix =
+      normalized.kind === MeasurementKind.Dihedral
+        ? 'dih'
+        : normalized.kind === MeasurementKind.Angle
+          ? 'ang'
+          : 'dist';
     const sig = resolved
       .map((r) => `${r.label}@${r.coords.map((v) => v.toFixed(3)).join(',')}`)
       .join('|');

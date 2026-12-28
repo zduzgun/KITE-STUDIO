@@ -356,10 +356,10 @@ pub fn agent_tool_definitions() -> Value {
                     "chain": { "type": "string" },
                     "offset": { "type": "integer", "minimum": 0, "default": 0 },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 120, "default": 80 },
-                    "measure_kind": { "type": "string", "enum": ["distance", "angle"], "default": "distance" },
+                    "measure_kind": { "type": "string", "enum": ["distance", "angle", "dihedral"], "default": "distance" },
                     "atoms": {
                         "type": "array",
-                        "description": "2 atoms for distance or 3 atoms [arm1, vertex, arm2] for angle.",
+                        "description": "2 atoms for distance, 3 atoms [arm1, vertex, arm2] for angle, or 4 atoms [a, b, c, d] for dihedral torsion.",
                         "items": {
                             "type": "object",
                             "properties": {

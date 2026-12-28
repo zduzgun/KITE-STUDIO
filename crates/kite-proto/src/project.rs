@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::analysis::MeasurementResult;
 use crate::batch::BatchDockingReport;
 use crate::campaign::CampaignSpec;
 use crate::docking::{
@@ -208,6 +209,8 @@ pub struct ProjectViewBookmark {
     pub scene_appearance: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub residue_label_config: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub measurements: Vec<MeasurementResult>,
 }
 
 /// Entity counts captured in [`ProjectManifest`].
@@ -447,8 +450,17 @@ mod tests {
                 })),
                 residue_label_config: Some(serde_json::json!({
                     "scope": "interacting",
-                    "showInStudio": true
+                    "showInStudio": true,
+                    "labelOffsets": { "A:318": [18.5, -24.0] }
                 })),
+                measurements: vec![MeasurementResult {
+                    measurement_id: "dist_00001234".to_string(),
+                    kind: crate::analysis::MeasurementKind::Distance,
+                    value: 2.91,
+                    unit: "Å".to_string(),
+                    label: "2.91 Å".to_string(),
+                    atoms: Vec::new(),
+                }],
                 ..Default::default()
             }),
             campaign: None,
@@ -458,8 +470,8 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&save_req).unwrap()).unwrap();
         assert_eq!(rt_req, save_req);
 
-        // Legacy bookmark JSON omitting `scene_appearance` and `residue_label_config`
-        // must deserialize cleanly with `None`.
+        // Legacy bookmark JSON omitting `scene_appearance`, `residue_label_config`, and `measurements`
+        // must deserialize cleanly with `None` / empty `Vec`.
         let legacy_bm: ProjectViewBookmark = serde_json::from_value(serde_json::json!({
             "active_tab": "studio",
             "active_complex": "2HYY",
@@ -469,6 +481,7 @@ mod tests {
         assert_eq!(legacy_bm.studio_preset.as_deref(), Some("waxy-sss"));
         assert_eq!(legacy_bm.scene_appearance, None);
         assert_eq!(legacy_bm.residue_label_config, None);
+        assert!(legacy_bm.measurements.is_empty());
 
         let storage_ext = MdTrajectoryStorage::ExternalFileRef {
             original_filename: "traj.xtc".to_string(),

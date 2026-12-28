@@ -375,6 +375,7 @@ export const AtomSourceKind = Object.freeze({
 export const MeasurementKind = Object.freeze({
   Distance: 'distance',
   Angle: 'angle',
+  Dihedral: 'dihedral',
 });
 
 export const KiteErrorCode = Object.freeze({
@@ -2002,7 +2003,8 @@ export function validateMeasureGeometryRequestClient(req) {
     });
   }
 
-  const expectedAtoms = req.kind === MeasurementKind.Angle ? 3 : 2;
+  const expectedAtoms =
+    req.kind === MeasurementKind.Dihedral ? 4 : req.kind === MeasurementKind.Angle ? 3 : 2;
   if (!Array.isArray(req.atoms) || req.atoms.length !== expectedAtoms) {
     throw new KiteStudioError({
       code: KiteErrorCode.InvalidMeasurement,

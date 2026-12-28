@@ -862,3 +862,87 @@ fn supports_external_library_ligand_with_shifted_centered_coords_and_rejects_inv
         .unwrap_err();
     assert_error_code(err, KiteErrorCode::InvalidLigandCoords);
 }
+
+#[test]
+fn dihedral_torsion_measures_exact_signed_iupac_angles_and_rejects_degenerate_cases() {
+    let core = StudioCore::new(fixtures_dir());
+    let mk_atom = |res_seq: i32, atom_name: &str, coords: [f32; 3]| AtomSelector {
+        source: AtomSourceKind::Receptor,
+        chain: "A".to_string(),
+        res_seq,
+        atom_name: atom_name.to_string(),
+        res_name: Some("ALA".to_string()),
+        atom_index: None,
+        coords_override: Some(coords),
+    };
+
+    // Looking down B (0,0,1) -> C (0,0,0) along -Z with A at +Y (0,1,1):
+    // D at (1,0,0) is +90° clockwise; D at (-1,0,0) is -90°; D at (0,1,0) is 0°; D at (0,-1,0) is +180°.
+    let cases: &[([f32; 3], f32, &str)] = &[
+        ([1.0, 0.0, 0.0], 90.0, "+90.0°"),
+        ([-1.0, 0.0, 0.0], -90.0, "-90.0°"),
+        ([0.0, 1.0, 0.0], 0.0, "0.0°"),
+        ([0.0, -1.0, 0.0], 180.0, "+180.0°"),
+        ([-0.8660254, 0.5, 0.0], -60.0, "-60.0°"),
+    ];
+
+    for (d_coords, expected_deg, expected_label) in cases {
+        let res = core
+            .measure_geometry(MeasureGeometryRequest {
+                complex_id: "2HYY".to_string(),
+                kind: MeasurementKind::Dihedral,
+                atoms: vec![
+                    mk_atom(235, "N", [0.0, 1.0, 1.0]),
+                    mk_atom(235, "CA", [0.0, 0.0, 1.0]),
+                    mk_atom(235, "C", [0.0, 0.0, 0.0]),
+                    mk_atom(236, "N", *d_coords),
+                ],
+                ligand_id: None,
+                centered_ligand_coords: None,
+            })
+            .expect("valid dihedral measurement");
+        assert_eq!(res.kind, MeasurementKind::Dihedral);
+        assert_eq!(res.unit, "°");
+        assert!(res.measurement_id.starts_with("dih_"));
+        assert!(
+            (res.value - *expected_deg).abs() < 0.05,
+            "expected {expected_deg}°, got {}°",
+            res.value
+        );
+        assert_eq!(res.label, *expected_label);
+        assert_eq!(res.atoms.len(), 4);
+    }
+
+    // Wrong atom count (3 instead of 4) -> InvalidMeasurement
+    let err = core
+        .measure_geometry(MeasureGeometryRequest {
+            complex_id: "2HYY".to_string(),
+            kind: MeasurementKind::Dihedral,
+            atoms: vec![
+                mk_atom(235, "N", [0.0, 1.0, 1.0]),
+                mk_atom(235, "CA", [0.0, 0.0, 1.0]),
+                mk_atom(235, "C", [0.0, 0.0, 0.0]),
+            ],
+            ligand_id: None,
+            centered_ligand_coords: None,
+        })
+        .unwrap_err();
+    assert_error_code(err, KiteErrorCode::InvalidMeasurement);
+
+    // Collinear A-B-C -> InvalidMeasurement
+    let err = core
+        .measure_geometry(MeasureGeometryRequest {
+            complex_id: "2HYY".to_string(),
+            kind: MeasurementKind::Dihedral,
+            atoms: vec![
+                mk_atom(235, "N", [0.0, 0.0, 2.0]),
+                mk_atom(235, "CA", [0.0, 0.0, 1.0]),
+                mk_atom(235, "C", [0.0, 0.0, 0.0]),
+                mk_atom(236, "N", [1.0, 0.0, 0.0]),
+            ],
+            ligand_id: None,
+            centered_ligand_coords: None,
+        })
+        .unwrap_err();
+    assert_error_code(err, KiteErrorCode::InvalidMeasurement);
+}

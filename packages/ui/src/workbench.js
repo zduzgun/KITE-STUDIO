@@ -718,6 +718,7 @@ export function createWorkbenchUI({
   onViewShortcut,
   onFocusLigand,
   onFocusInteraction,
+  onMeasureInteractionContact,
   onHoverSequenceResidue,
   onSelectSequenceResidue,
   onDoubleClickSequenceResidue,
@@ -2253,19 +2254,24 @@ export function createWorkbenchUI({
             <section class="kite-card" data-analyze-group="view">
               <div class="kite-card-header">
                 <span class="kite-card-title">Geometry Measurements</span>
-                <span class="kite-badge" id="measurements-count-badge">0</span>
+                <div style="display:flex;align-items:center;gap:4px;">
+                  <span class="kite-badge" id="measurements-count-badge">0</span>
+                  <button class="kite-chip xs" id="btn-measure-export-csv" type="button" title="Copy measurement table as CSV for publication tables" disabled>Copy CSV</button>
+                </div>
               </div>
               <div class="kite-chip-row">
                 <button class="kite-chip active" id="btn-measure-off" data-measure-mode="off" type="button">Inspect</button>
                 <button class="kite-chip" id="btn-measure-dist" data-measure-mode="distance" type="button">Distance 2pt</button>
                 <button class="kite-chip" id="btn-measure-angle" data-measure-mode="angle" type="button">Angle 3pt</button>
+                <button class="kite-chip" id="btn-measure-dihedral" data-measure-mode="dihedral" type="button">Dihedral 4pt</button>
                 <button class="kite-btn sm" id="btn-measure-clear" type="button">Clear</button>
               </div>
-              <div class="kite-measure-banner" id="measure-pending-banner">Inspect mode · Select Distance 2pt or Angle 3pt to pick atoms in 3D or below.</div>
+              <div class="kite-measure-banner" id="measure-pending-banner">Inspect mode · Select Distance 2pt, Angle 3pt, or Dihedral 4pt to pick atoms in 3D or below.</div>
               <div class="kite-measure-manual" id="measure-manual-row">
                 <select id="measure-atom-a" class="kite-select-sm" aria-label="Atom A"></select>
                 <select id="measure-atom-b" class="kite-select-sm" aria-label="Atom B"></select>
                 <select id="measure-atom-c" class="kite-select-sm" aria-label="Atom C" disabled style="display:none"></select>
+                <select id="measure-atom-d" class="kite-select-sm" aria-label="Atom D" disabled style="display:none"></select>
                 <button id="btn-measure-add" class="kite-btn soft sm" type="button" disabled>Measure</button>
               </div>
               <div class="kite-table-wrap">
@@ -2415,14 +2421,15 @@ export function createWorkbenchUI({
                       <th>Residue</th>
                       <th>Atoms</th>
                       <th class="num">Dist (&Aring;)</th>
+                      <th></th>
                     </tr>
                   </thead>
                   <tbody id="interactions-tbody">
-                    <tr><td colspan="4" class="kite-empty-row">Loading deterministic Rust contacts...</td></tr>
+                    <tr><td colspan="5" class="kite-empty-row">Loading deterministic Rust contacts...</td></tr>
                   </tbody>
                 </table>
               </div>
-              <p class="kite-hint">Click any contact row to focus the interacting residue in Mol*.</p>
+              <p class="kite-hint">Click any row to focus in 3D · Use pin or ruler icons to add publication labels &amp; 3D dashed distances.</p>
             </section>
 
             <section class="kite-card" id="diagram-2d-card" data-analyze-group="contacts">
@@ -2571,6 +2578,32 @@ export function createWorkbenchUI({
                   <input id="studio-include-labels" type="checkbox" checked />
                   <span>Include Residue &amp; Measurement Labels</span>
                 </label>
+              </div>
+              <div class="kite-studio-annot-bar" id="studio-annotations-quick">
+                <div class="kite-studio-annot-head">
+                  <div class="kite-chip-row compact" style="margin:0;">
+                    <button class="kite-chip xs active" data-studio-rlabel-scope="off" type="button">Off</button>
+                    <button class="kite-chip xs" data-studio-rlabel-scope="interacting" type="button">Contacts</button>
+                    <button class="kite-chip xs" data-studio-rlabel-scope="pocket" type="button">Pocket</button>
+                    <button class="kite-chip xs" data-studio-rlabel-scope="pinned" type="button">Pinned</button>
+                  </div>
+                  <span class="kite-badge" id="studio-annot-summary">0 labels</span>
+                </div>
+                <div class="kite-studio-annot-grid">
+                  <div class="kite-field">
+                    <label for="studio-rlabel-style">Label Style</label>
+                    <select id="studio-rlabel-style" class="kite-select-sm">
+                      <option value="halo" selected>Halo Text</option>
+                      <option value="pill">Badge Pill</option>
+                    </select>
+                  </div>
+                  <div class="kite-field">
+                    <label for="studio-rlabel-size">Size</label>
+                    <input id="studio-rlabel-size" type="number" min="9" max="20" value="12" />
+                  </div>
+                  <button id="btn-studio-reset-label-offsets" class="kite-btn sm" type="button" title="Reset all manually dragged label positions" disabled>Reset Drag</button>
+                </div>
+                <p class="kite-studio-annot-tip">Drag any label or measurement badge on canvas to reposition · Double-click to reset.</p>
               </div>
               ${renderManualLightRigHtml({ escapeHtml, initialAppearance: sceneAppearanceState })}
               <div id="studio-browser-handoff-box" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #d6dde8;">
@@ -3902,6 +3935,11 @@ export function createWorkbenchUI({
   const studioShadowStrength = mount.querySelector('#studio-shadow-strength');
   const studioShadowStrengthVal = mount.querySelector('#studio-shadow-strength-val');
   const studioIncludeLabels = mount.querySelector('#studio-include-labels');
+  const studioAnnotationsQuick = mount.querySelector('#studio-annotations-quick');
+  const studioAnnotSummary = mount.querySelector('#studio-annot-summary');
+  const studioRlabelStyle = mount.querySelector('#studio-rlabel-style');
+  const studioRlabelSize = mount.querySelector('#studio-rlabel-size');
+  const btnStudioResetLabelOffsets = mount.querySelector('#btn-studio-reset-label-offsets');
   const manualLightRigCtrl = createManualLightRigController({
     mount,
     getAppearance: () => resolveEffectiveStudioAppearance(sceneAppearanceState, { forEngine: false }),
@@ -4186,12 +4224,15 @@ export function createWorkbenchUI({
   const btnMeasureOff = mount.querySelector('#btn-measure-off');
   const btnMeasureDist = mount.querySelector('#btn-measure-dist');
   const btnMeasureAngle = mount.querySelector('#btn-measure-angle');
+  const btnMeasureDihedral = mount.querySelector('#btn-measure-dihedral');
   const btnMeasureClear = mount.querySelector('#btn-measure-clear');
+  const btnMeasureExportCsv = mount.querySelector('#btn-measure-export-csv');
   const measurePendingBanner = mount.querySelector('#measure-pending-banner');
   const measureManualRow = mount.querySelector('#measure-manual-row');
   const measureAtomA = mount.querySelector('#measure-atom-a');
   const measureAtomB = mount.querySelector('#measure-atom-b');
   const measureAtomC = mount.querySelector('#measure-atom-c');
+  const measureAtomD = mount.querySelector('#measure-atom-d');
   const btnMeasureAdd = mount.querySelector('#btn-measure-add');
   const measurementsCountBadge = mount.querySelector('#measurements-count-badge');
 
@@ -6306,7 +6347,7 @@ export function createWorkbenchUI({
     }
 
     if (!filtered.length) {
-      tbody.innerHTML = `<tr><td colspan="4" class="kite-empty-row">${
+      tbody.innerHTML = `<tr><td colspan="5" class="kite-empty-row">${
         allInteractions.length === 0
           ? 'No non-covalent interactions detected within cutoffs.'
           : 'No contacts match the selected filter.'
@@ -6314,6 +6355,7 @@ export function createWorkbenchUI({
       return;
     }
 
+    const pinnedSet = new Set(residueLabelConfig.pinnedKeys || []);
     tbody.innerHTML = filtered
       .map((row, idx) => {
         const meta = normalizeInteractionKind(row.kind);
@@ -6321,16 +6363,39 @@ export function createWorkbenchUI({
         const atomsLabel = `${row.protein_atom}–${row.ligand_atom}`;
         const dist = Number(row.distance_angstrom).toFixed(2);
         const isActive = idx === selectedInteractionIdx;
+        const rk = normalizeResidueKey(`${row.chain}:${row.res_seq}`) || `${row.chain}:${row.res_seq}`;
+        const isPinned = pinnedSet.has(rk);
         return `
           <tr data-iidx="${idx}" class="${isActive ? 'active' : ''}">
             <td><span class="kite-kind-pill ${meta.cls}">${escapeHtml(meta.label)}</span></td>
             <td>${escapeHtml(resLabel)}</td>
             <td>${escapeHtml(atomsLabel)}</td>
             <td class="num">${dist}</td>
+            <td class="num kite-contact-actions">
+              <button type="button" class="kite-icon-btn${isPinned ? ' is-pinned' : ''}" data-contact-pin="${escapeHtml(rk)}" title="${isPinned ? 'Unpin 3D residue label' : 'Pin 3D residue label'}">&#128204;</button>
+              <button type="button" class="kite-icon-btn" data-contact-measure="${idx}" title="Add 3D distance measurement (shown in 3D &amp; Studio Render)">&#8596;</button>
+            </td>
           </tr>
         `;
       })
       .join('');
+
+    tbody.querySelectorAll('[data-contact-pin]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev?.stopPropagation?.();
+        const rk = btn.dataset.contactPin;
+        if (rk) togglePinResidueLabels([rk]);
+      });
+    });
+
+    tbody.querySelectorAll('[data-contact-measure]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev?.stopPropagation?.();
+        const idx = parseInt(btn.dataset.contactMeasure, 10);
+        const item = filtered[idx];
+        if (item) onMeasureInteractionContact?.(item);
+      });
+    });
 
     tbody.querySelectorAll('tr[data-iidx]').forEach((tr) => {
       tr.addEventListener('click', () => {
@@ -9019,12 +9084,34 @@ export function createWorkbenchUI({
     mount.querySelectorAll('[data-rlabel-scope]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.rlabelScope === residueLabelConfig.scope);
     });
+    mount.querySelectorAll('[data-studio-rlabel-scope]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.studioRlabelScope === residueLabelConfig.scope);
+    });
     resLabelFormat.value = residueLabelConfig.format;
     resLabelStyle.value = residueLabelConfig.style;
     resLabelSize.value = String(residueLabelConfig.fontSize);
     resLabelCustomTemplate.value = residueLabelConfig.customTemplate;
     resLabelCustomWrap.style.display = residueLabelConfig.format === 'custom' ? 'block' : 'none';
     resLabelStudioSync.checked = Boolean(residueLabelConfig.showInStudio);
+    if (studioRlabelStyle) studioRlabelStyle.value = residueLabelConfig.style;
+    if (studioRlabelSize) studioRlabelSize.value = String(residueLabelConfig.fontSize);
+    const customOffsetCount = Object.keys(residueLabelConfig.labelOffsets || {}).length;
+    if (btnStudioResetLabelOffsets) {
+      btnStudioResetLabelOffsets.disabled = customOffsetCount === 0;
+      btnStudioResetLabelOffsets.textContent =
+        customOffsetCount > 0 ? `Reset Drag (${customOffsetCount})` : 'Reset Drag';
+    }
+    if (studioAnnotSummary) {
+      const measCount = measurementsList.length;
+      const lblPart = residueLabelConfig.scope === 'off' ? '0 labels' : `${residueLabelCount} labels`;
+      studioAnnotSummary.textContent = measCount > 0 ? `${lblPart} · ${measCount} meas` : lblPart;
+      studioAnnotSummary.className = `kite-badge ${
+        (residueLabelConfig.scope !== 'off' && residueLabelCount > 0) || measCount > 0 ? 'ok' : ''
+      }`;
+    }
+    if (studioAnnotationsQuick) {
+      studioAnnotationsQuick.style.display = studioIncludeLabels?.checked ? '' : 'none';
+    }
     if (residueLabelConfig.scope === 'off') {
       resLabelsBadge.textContent = 'Off';
       resLabelsBadge.className = 'kite-badge';
@@ -9037,8 +9124,13 @@ export function createWorkbenchUI({
   function emitResidueLabelChange() {
     residueLabelConfig = normalizeResidueLabelConfig(residueLabelConfig);
     syncResidueLabelControls();
+    renderInteractionsTable();
     renderDiagram2dViews();
-    onResidueLabelConfigChange?.({ ...residueLabelConfig, pinnedKeys: [...residueLabelConfig.pinnedKeys] });
+    onResidueLabelConfigChange?.({
+      ...residueLabelConfig,
+      pinnedKeys: [...residueLabelConfig.pinnedKeys],
+      labelOffsets: { ...(residueLabelConfig.labelOffsets || {}) },
+    });
   }
 
   mount.querySelectorAll('[data-rlabel-scope]').forEach((btn) => {
@@ -9046,6 +9138,27 @@ export function createWorkbenchUI({
       residueLabelConfig.scope = btn.dataset.rlabelScope || 'off';
       emitResidueLabelChange();
     });
+  });
+  mount.querySelectorAll('[data-studio-rlabel-scope]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      residueLabelConfig.scope = btn.dataset.studioRlabelScope || 'off';
+      if (residueLabelConfig.scope !== 'off') {
+        residueLabelConfig.showInStudio = true;
+      }
+      emitResidueLabelChange();
+    });
+  });
+  studioRlabelStyle?.addEventListener('change', () => {
+    residueLabelConfig.style = studioRlabelStyle.value;
+    emitResidueLabelChange();
+  });
+  studioRlabelSize?.addEventListener('change', () => {
+    residueLabelConfig.fontSize = Number(studioRlabelSize.value) || 12;
+    emitResidueLabelChange();
+  });
+  btnStudioResetLabelOffsets?.addEventListener('click', () => {
+    residueLabelConfig.labelOffsets = {};
+    emitResidueLabelChange();
   });
   resLabelFormat.addEventListener('change', () => {
     residueLabelConfig.format = resLabelFormat.value;
@@ -9422,6 +9535,9 @@ export function createWorkbenchUI({
     }
     if (studioShadowStrengthVal) studioShadowStrengthVal.textContent = `${Math.round(shStrNum * 100)}%`;
     studioIncludeLabels.checked = Boolean(effStudio.includeLabels);
+    if (studioAnnotationsQuick) {
+      studioAnnotationsQuick.style.display = studioIncludeLabels.checked ? '' : 'none';
+    }
     if (surfaceModeSelect) surfaceModeSelect.value = sceneAppearanceState.surfaceMode || 'ses';
     if (surfaceColormodeSelect) {
       surfaceColormodeSelect.value = effStudio.components.surface.colorMode || 'chain';
@@ -9965,6 +10081,9 @@ export function createWorkbenchUI({
   });
   studioIncludeLabels.addEventListener('change', () => {
     const checked = Boolean(studioIncludeLabels.checked);
+    if (studioAnnotationsQuick) {
+      studioAnnotationsQuick.style.display = checked ? '' : 'none';
+    }
     if (sceneAppearanceState.studioMode === 'artistic') {
       sceneAppearanceState.artisticProfile = normalizeArtisticProfile({
         ...sceneAppearanceState.artisticProfile,
@@ -10784,7 +10903,7 @@ export function createWorkbenchUI({
   function renderPendingMeasureBanner() {
     if (measurementMode === 'off') {
       measurePendingBanner.textContent =
-        'Inspect mode · Select Distance 2pt or Angle 3pt to pick atoms in 3D or below.';
+        'Inspect mode · Select Distance 2pt, Angle 3pt, or Dihedral 4pt to pick atoms in 3D or below.';
       measurePendingBanner.classList.remove('active');
       return;
     }
@@ -10798,7 +10917,7 @@ export function createWorkbenchUI({
       } else {
         measurePendingBanner.textContent = `Measuring distance (${pickedStr})...`;
       }
-    } else {
+    } else if (measurementMode === 'angle') {
       if (pendingMeasureAtoms.length === 0) {
         measurePendingBanner.textContent = 'Select 3 atoms in 3D (A - vertex B - C) or pick below';
       } else if (pendingMeasureAtoms.length === 1) {
@@ -10808,23 +10927,42 @@ export function createWorkbenchUI({
       } else {
         measurePendingBanner.textContent = `Measuring angle (${pickedStr})...`;
       }
+    } else {
+      if (pendingMeasureAtoms.length === 0) {
+        measurePendingBanner.textContent = 'Select 4 atoms in 3D (A - B - C - D torsion) or pick below';
+      } else if (pendingMeasureAtoms.length === 1) {
+        measurePendingBanner.textContent = `Picked: ${pickedStr} -> select 2nd atom (B)`;
+      } else if (pendingMeasureAtoms.length === 2) {
+        measurePendingBanner.textContent = `Picked: ${pickedStr} -> select 3rd atom (C)`;
+      } else if (pendingMeasureAtoms.length === 3) {
+        measurePendingBanner.textContent = `Picked: ${pickedStr} -> select 4th atom (D)`;
+      } else {
+        measurePendingBanner.textContent = `Measuring dihedral (${pickedStr})...`;
+      }
     }
   }
 
   function syncMeasurementControls() {
     const isAngle = measurementMode === 'angle';
+    const isDihedral = measurementMode === 'dihedral';
     btnMeasureOff.classList.toggle('active', measurementMode === 'off');
     btnMeasureDist.classList.toggle('active', measurementMode === 'distance');
     btnMeasureAngle.classList.toggle('active', isAngle);
+    btnMeasureDihedral?.classList.toggle('active', isDihedral);
 
-    measureAtomC.disabled = !isAngle;
-    measureAtomC.style.display = isAngle ? '' : 'none';
+    measureAtomC.disabled = !(isAngle || isDihedral);
+    measureAtomC.style.display = isAngle || isDihedral ? '' : 'none';
+    if (measureAtomD) {
+      measureAtomD.disabled = !isDihedral;
+      measureAtomD.style.display = isDihedral ? '' : 'none';
+    }
     measureManualRow.classList.toggle('angle-mode', isAngle);
+    measureManualRow.classList.toggle('dihedral-mode', isDihedral);
 
     const atoms = Array.isArray(sequenceReport?.selectable_atoms)
       ? sequenceReport.selectable_atoms
       : [];
-    const needed = isAngle ? 3 : 2;
+    const needed = isDihedral ? 4 : isAngle ? 3 : 2;
     btnMeasureAdd.disabled = atoms.length < needed;
     renderPendingMeasureBanner();
   }
@@ -10834,6 +10972,7 @@ export function createWorkbenchUI({
     const prevA = measureAtomA.value;
     const prevB = measureAtomB.value;
     const prevC = measureAtomC.value;
+    const prevD = measureAtomD ? measureAtomD.value : '';
     const validKeys = new Set(list.map((a) => a.atom_key));
 
     const optionsHtml = list.length
@@ -10850,6 +10989,7 @@ export function createWorkbenchUI({
     measureAtomA.innerHTML = optionsHtml;
     measureAtomB.innerHTML = optionsHtml;
     measureAtomC.innerHTML = optionsHtml;
+    if (measureAtomD) measureAtomD.innerHTML = optionsHtml;
 
     if (list.length > 0) {
       measureAtomA.value = validKeys.has(prevA) ? prevA : list[0].atom_key;
@@ -10859,6 +10999,11 @@ export function createWorkbenchUI({
       measureAtomC.value = validKeys.has(prevC)
         ? prevC
         : list[Math.min(2, list.length - 1)].atom_key;
+      if (measureAtomD) {
+        measureAtomD.value = validKeys.has(prevD)
+          ? prevD
+          : list[Math.min(3, list.length - 1)].atom_key;
+      }
     }
   }
 
@@ -10866,6 +11011,10 @@ export function createWorkbenchUI({
     const tbody = mount.querySelector('#measurements-tbody');
     measurementsCountBadge.textContent = String(measurementsList.length);
     measurementsCountBadge.className = `kite-badge ${measurementsList.length > 0 ? 'ok' : ''}`;
+    if (btnMeasureExportCsv) {
+      btnMeasureExportCsv.disabled = measurementsList.length === 0;
+    }
+    syncResidueLabelControls();
 
     if (!measurementsList.length) {
       tbody.innerHTML =
@@ -10875,17 +11024,21 @@ export function createWorkbenchUI({
 
     tbody.innerHTML = measurementsList
       .map((m) => {
-        const isAngle = String(m.kind || '').toLowerCase() === 'angle';
-        const kindLabel = isAngle ? 'Angle' : 'Dist';
-        const kindCls = isAngle ? 'angle' : 'dist';
-        const valText = isAngle
-          ? `${Number(m.value).toFixed(1)}°`
-          : `${Number(m.value).toFixed(2)} Å`;
+        const rawKind = String(m.kind || '').toLowerCase();
+        const isDihedral = rawKind === 'dihedral';
+        const isAngle = rawKind === 'angle';
+        const kindLabel = isDihedral ? 'Dih' : isAngle ? 'Angle' : 'Dist';
+        const kindCls = isDihedral ? 'dihedral' : isAngle ? 'angle' : 'dist';
+        const numVal = Number(m.value);
+        const valText = isDihedral
+          ? (Math.abs(numVal) < 0.05 ? '0.0°' : `${numVal > 0 ? '+' : ''}${numVal.toFixed(1)}°`)
+          : isAngle
+            ? `${numVal.toFixed(1)}°`
+            : `${numVal.toFixed(2)} Å`;
         const atomsText =
-          m.label ||
-          (Array.isArray(m.atoms)
-            ? m.atoms.map(formatPickedAtomLabel).join(isAngle ? ' – ' : ' ↔ ')
-            : '');
+          Array.isArray(m.atoms) && m.atoms.length > 0
+            ? m.atoms.map(formatPickedAtomLabel).join(isDihedral || isAngle ? ' – ' : ' ↔ ')
+            : (m.label || '');
         return `
           <tr data-measurement-id="${escapeHtml(m.measurement_id)}">
             <td><span class="kite-kind-pill ${kindCls}">${kindLabel}</span></td>
@@ -11024,7 +11177,7 @@ export function createWorkbenchUI({
   });
 
   // Geometry measurement controls
-  [btnMeasureOff, btnMeasureDist, btnMeasureAngle].forEach((btn) => {
+  [btnMeasureOff, btnMeasureDist, btnMeasureAngle, btnMeasureDihedral].filter(Boolean).forEach((btn) => {
     btn.addEventListener('click', () => {
       const nextMode = btn.dataset.measureMode || 'off';
       measurementMode = nextMode;
@@ -11040,14 +11193,84 @@ export function createWorkbenchUI({
     onClearMeasurements?.();
   });
 
+  btnMeasureExportCsv?.addEventListener('click', async () => {
+    if (!measurementsList.length) return;
+    const csvEsc = (v) => {
+      const s = String(v ?? '');
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const header = 'Type,Atom1,Atom2,Atom3,Atom4,Value,Unit';
+    const rows = measurementsList.map((m) => {
+      const atoms = Array.isArray(m.atoms) ? m.atoms.map(formatPickedAtomLabel) : [];
+      return [
+        m.kind || 'distance',
+        atoms[0] || '',
+        atoms[1] || '',
+        atoms[2] || '',
+        atoms[3] || '',
+        Number.isFinite(Number(m.value)) ? Number(m.value).toFixed(3) : '',
+        m.unit || (m.kind === 'distance' ? 'Å' : '°'),
+      ]
+        .map(csvEsc)
+        .join(',');
+    });
+    const csvText = [header, ...rows].join('\n');
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(csvText);
+      }
+      const prevText = btnMeasureExportCsv.textContent;
+      btnMeasureExportCsv.textContent = 'Copied!';
+      setTimeout(() => {
+        if (btnMeasureExportCsv) btnMeasureExportCsv.textContent = prevText || 'Copy CSV';
+      }, 1400);
+    } catch (_) {
+      // Fallback: download CSV blob
+      if (typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
+        const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `kite_measurements_${activeReferenceComplexId || 'complex'}.csv`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    }
+  });
+
   btnMeasureAdd.addEventListener('click', () => {
-    const kind = measurementMode === 'angle' ? 'angle' : 'distance';
+    const kind =
+      measurementMode === 'dihedral'
+        ? 'dihedral'
+        : measurementMode === 'angle'
+          ? 'angle'
+          : 'distance';
     const atomKeys =
-      kind === 'angle'
-        ? [measureAtomA.value, measureAtomB.value, measureAtomC.value]
-        : [measureAtomA.value, measureAtomB.value];
+      kind === 'dihedral'
+        ? [measureAtomA.value, measureAtomB.value, measureAtomC.value, measureAtomD?.value]
+        : kind === 'angle'
+          ? [measureAtomA.value, measureAtomB.value, measureAtomC.value]
+          : [measureAtomA.value, measureAtomB.value];
     onAddManualMeasurement?.({ kind, atomKeys });
   });
+
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('keydown', (ev) => {
+      if (ev?.key !== 'Escape' || measurementMode === 'off') return;
+      const tag = String(ev?.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (pendingMeasureAtoms.length > 0) {
+        pendingMeasureAtoms = [];
+        renderPendingMeasureBanner();
+        onMeasurementModeChange?.(measurementMode);
+      } else {
+        measurementMode = 'off';
+        pendingMeasureAtoms = [];
+        syncMeasurementControls();
+        onMeasurementModeChange?.('off');
+      }
+    });
+  }
 
   function readSuperposeRequestFromUI() {
     const cutoffRaw = parseFloat(superposePruneCutoff.value || '2.0');
@@ -13563,7 +13786,7 @@ export function createWorkbenchUI({
       return applyDiagram2dDockHeight(heightPx);
     },
     setMeasurementMode(mode) {
-      const normalized = ['off', 'distance', 'angle'].includes(mode) ? mode : 'off';
+      const normalized = ['off', 'distance', 'angle', 'dihedral'].includes(mode) ? mode : 'off';
       measurementMode = normalized;
       pendingMeasureAtoms = [];
       syncMeasurementControls();
@@ -13965,10 +14188,15 @@ export function createWorkbenchUI({
     setResidueLabelConfig(cfg) {
       residueLabelConfig = normalizeResidueLabelConfig(cfg);
       syncResidueLabelControls();
+      renderInteractionsTable();
       renderDiagram2dViews();
     },
     getResidueLabelConfig() {
-      return { ...residueLabelConfig, pinnedKeys: [...residueLabelConfig.pinnedKeys] };
+      return {
+        ...residueLabelConfig,
+        pinnedKeys: [...residueLabelConfig.pinnedKeys],
+        labelOffsets: { ...(residueLabelConfig.labelOffsets || {}) },
+      };
     },
     setResidueLabelCount(count, cfg = null) {
       residueLabelCount = Math.max(0, Number(count) || 0);

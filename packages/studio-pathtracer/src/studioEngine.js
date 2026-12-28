@@ -91,6 +91,10 @@ import {
   inspectPngMetadata,
   resolveStudioPngExportPlan,
 } from './pngExport.js';
+import {
+  buildStudioOverlayLayout,
+  drawStudioOverlayToCanvas2D,
+} from './overlayLabels.js';
 
 export { COMPLEX_CONFIGS, PRESET_DEFINITIONS };
 
@@ -1142,9 +1146,14 @@ export class StudioEngine {
     this.focusWorldPoint = null;
 
     this._labelLayerEl = null;
+    this._labelSvgEl = null;
+    this._labelChipEls = [];
+    this._onLabelOffsetChange = null;
+    this._labelDragState = null;
     this._overlayLabels = {
       residueLabels: [],
       measurements: [],
+      labelOffsets: {},
       style: 'halo',
       fontSize: 12,
       color: '#16202e',
@@ -1279,9 +1288,12 @@ export class StudioEngine {
     onUpdate,
     onError,
     onViewOpticsSync = null,
+    onLabelOffsetChange = null,
   }) {
     this.canvas = canvas;
     this._labelLayerEl = labelLayer || null;
+    this._labelSvgEl = null;
+    this._labelChipEls = [];
     this._mobileProfile = mobileProfile || detectMobileStudioProfile();
     this._onCanvasReplaced = typeof onCanvasReplaced === 'function' ? onCanvasReplaced : null;
     this.useOidn = useOidn;
@@ -1289,6 +1301,9 @@ export class StudioEngine {
     this._onUpdate = onUpdate || null;
     this._onError = onError || null;
     this._onViewOpticsSync = typeof onViewOpticsSync === 'function' ? onViewOpticsSync : null;
+    if (typeof onLabelOffsetChange === 'function') {
+      this._onLabelOffsetChange = onLabelOffsetChange;
+    }
     this._initParams = {
       weightsBaseUrl,
       useOidn,
@@ -4187,13 +4202,26 @@ export class StudioEngine {
     });
   }
 
-  setLabelLayer(labelLayer) {
+  setLabelLayer(labelLayer, { onLabelOffsetChange = null } = {}) {
     this._labelLayerEl = labelLayer || null;
+    this._labelSvgEl = null;
+    this._labelChipEls = [];
+    if (typeof onLabelOffsetChange === 'function') {
+      this._onLabelOffsetChange = onLabelOffsetChange;
+    }
     this._renderStudioOverlayLabels();
+  }
+
+  setLabelOffsetCallback(cb) {
+    this._onLabelOffsetChange = typeof cb === 'function' ? cb : null;
   }
 
   setOverlayLabels(spec = {}) {
     if (!spec || typeof spec !== 'object') return;
+    const nextOffsets =
+      spec.labelOffsets && typeof spec.labelOffsets === 'object'
+        ? { ...spec.labelOffsets }
+        : this._overlayLabels.labelOffsets || {};
     this._overlayLabels = {
       residueLabels: Array.isArray(spec.residueLabels)
         ? spec.residueLabels
@@ -4201,6 +4229,7 @@ export class StudioEngine {
       measurements: Array.isArray(spec.measurements)
         ? spec.measurements
         : this._overlayLabels.measurements,
+      labelOffsets: nextOffsets,
       style: spec.style || this._overlayLabels.style || 'halo',
       fontSize: Number.isFinite(Number(spec.fontSize))
         ? Number(spec.fontSize)
@@ -4234,92 +4263,236 @@ export class StudioEngine {
     return { x, y };
   }
 
-  _computeMeasurementScreenPos(m, width, height) {
-    if (!m || !Array.isArray(m.atoms) || m.atoms.length < 2) return null;
-    if (m.kind === 'angle' && m.atoms.length >= 3) {
-      const pB = m.atoms[1].coords;
-      const pA = m.atoms[0].coords;
-      const pC = m.atoms[2].coords;
-      const vA = new THREE.Vector3(pA[0] - pB[0], pA[1] - pB[1], pA[2] - pB[2]).normalize();
-      const vC = new THREE.Vector3(pC[0] - pB[0], pC[1] - pB[1], pC[2] - pB[2]).normalize();
-      const bis = vA.add(vC);
-      if (bis.lengthSq() > 1e-6) bis.normalize();
-      else bis.set(0, 1, 0);
-      return this._projectCrystalCoordToScreen(
-        [pB[0] + bis.x * 0.9, pB[1] + bis.y * 0.9, pB[2] + bis.z * 0.9],
-        width,
-        height
-      );
+  _getVisibleOverlayResidueLabels() {
+    const rawResItems = this._overlayLabels.residueLabels || [];
+    const roHiddenSet = new Set(normalizeResidueOverrides(this.sceneAppearance?.residueOverrides).hidden);
+    if (roHiddenSet.size === 0) return rawResItems;
+    return rawResItems.filter((lbl) => {
+      const rk = normalizeResidueKey(lbl.key);
+      return !rk || !roHiddenSet.has(rk);
+    });
+  }
+
+  _ensureStudioLabelLayerDom(layer) {
+    if (!layer || typeof document === 'undefined') return null;
+    if (!this._labelSvgEl || this._labelSvgEl.parentNode !== layer) {
+      const SVG_NS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(SVG_NS, 'svg');
+      svg.setAttribute('class', 'kite-studio-overlay-svg');
+      svg.setAttribute('aria-hidden', 'true');
+      Object.assign(svg.style, {
+        position: 'absolute',
+        inset: '0',
+        width: '100%',
+        height: '100%',
+        pointerEvents: 'none',
+        overflow: 'visible',
+      });
+      layer.insertBefore(svg, layer.firstChild || null);
+      this._labelSvgEl = svg;
     }
-    const a = m.atoms[0].coords;
-    const b = m.atoms[1].coords;
-    return this._projectCrystalCoordToScreen(
-      [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5],
-      width,
-      height
-    );
+    return this._labelSvgEl;
+  }
+
+  _startStudioLabelDrag(ev, chipEl) {
+    if (!ev || ev.button !== 0 || !chipEl) return;
+    const offsetKey = chipEl.dataset.offsetKey;
+    const ax = Number(chipEl.dataset.anchorX);
+    const ay = Number(chipEl.dataset.anchorY);
+    const curX = Number(chipEl.dataset.posX);
+    const curY = Number(chipEl.dataset.posY);
+    if (!offsetKey || !Number.isFinite(ax) || !Number.isFinite(ay)) return;
+    ev.stopPropagation();
+    ev.preventDefault();
+
+    const startClientX = Number(ev.clientX || 0);
+    const startClientY = Number(ev.clientY || 0);
+    const baseDx = Number.isFinite(curX) ? curX - ax : 0;
+    const baseDy = Number.isFinite(curY) ? curY - ay : 0;
+    let moved = false;
+    let lastDx = baseDx;
+    let lastDy = baseDy;
+    chipEl.style.cursor = 'grabbing';
+
+    const onMove = (moveEv) => {
+      if (this._disposed) return;
+      const dx = Math.round(Math.max(-600, Math.min(600, baseDx + (moveEv.clientX - startClientX))) * 10) / 10;
+      const dy = Math.round(Math.max(-600, Math.min(600, baseDy + (moveEv.clientY - startClientY))) * 10) / 10;
+      if (Math.abs(moveEv.clientX - startClientX) > 2 || Math.abs(moveEv.clientY - startClientY) > 2) {
+        moved = true;
+      }
+      lastDx = dx;
+      lastDy = dy;
+      this._overlayLabels.labelOffsets = {
+        ...(this._overlayLabels.labelOffsets || {}),
+        [offsetKey]: [dx, dy],
+      };
+      this._renderStudioOverlayLabels();
+    };
+
+    const cleanup = () => {
+      chipEl.style.cursor = 'grab';
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      this._labelDragState = null;
+    };
+
+    const onUp = () => {
+      cleanup();
+      if (moved) {
+        this._onLabelOffsetChange?.(offsetKey, [lastDx, lastDy]);
+      }
+    };
+
+    this._labelDragState = { cleanup };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   }
 
   _renderStudioOverlayLabels() {
     const layer = this._labelLayerEl;
     if (!layer) return;
     if (!this.camera || !this.canvas || this._disposed || !this._overlayLabels.visible) {
-      for (let i = 0; i < layer.children.length; i++) {
-        layer.children[i].style.display = 'none';
-      }
+      if (this._labelSvgEl) this._labelSvgEl.innerHTML = '';
+      for (const chip of this._labelChipEls) chip.style.display = 'none';
       return;
     }
 
     const width = this.canvas.clientWidth || this.canvas.width || 0;
     const height = this.canvas.clientHeight || this.canvas.height || 0;
     if (width <= 0 || height <= 0) {
-      for (let i = 0; i < layer.children.length; i++) {
-        layer.children[i].style.display = 'none';
-      }
+      if (this._labelSvgEl) this._labelSvgEl.innerHTML = '';
+      for (const chip of this._labelChipEls) chip.style.display = 'none';
       return;
     }
 
-    const rawResItems = this._overlayLabels.residueLabels || [];
-    const roHiddenSet = new Set(normalizeResidueOverrides(this.sceneAppearance?.residueOverrides).hidden);
-    const resItems = roHiddenSet.size > 0
-      ? rawResItems.filter((lbl) => {
-          const rk = normalizeResidueKey(lbl.key);
-          return !rk || !roHiddenSet.has(rk);
-        })
-      : rawResItems;
+    const svgEl = this._ensureStudioLabelLayerDom(layer);
+    const resItems = this._getVisibleOverlayResidueLabels();
     const measItems = this._overlayLabels.measurements || [];
-    const total = resItems.length + measItems.length;
-
-    while (layer.children.length < total) {
-      const el = document.createElement('div');
-      Object.assign(el.style, {
-        position: 'absolute',
-        left: '0',
-        top: '0',
-        pointerEvents: 'none',
-        whiteSpace: 'nowrap',
-        display: 'none',
-        fontFamily: '"Segoe UI", system-ui, -apple-system, sans-serif',
-      });
-      layer.appendChild(el);
-    }
-    for (let i = total; i < layer.children.length; i++) {
-      layer.children[i].style.display = 'none';
-    }
-
-    let idx = 0;
     const styleKind = this._overlayLabels.style || 'halo';
     const fontSize = this._overlayLabels.fontSize || 12;
     const textColor = this._overlayLabels.color || '#16202e';
 
-    for (const lbl of resItems) {
-      const el = layer.children[idx++];
-      const pos = this._projectCrystalCoordToScreen(lbl.coords, width, height);
-      if (!pos) {
-        el.style.display = 'none';
-        continue;
+    const layout = buildStudioOverlayLayout({
+      residueLabels: resItems,
+      measurements: measItems,
+      projectCoord: (coords) => this._projectCrystalCoordToScreen(coords, width, height),
+      width,
+      height,
+      fontSize,
+      style: styleKind,
+      labelOffsets: this._overlayLabels.labelOffsets,
+      dpr: 1,
+      offsetScaleX: 1,
+      offsetScaleY: 1,
+    });
+
+    // 1. Render crisp SVG vector overlay (dashed distance lines, angle/dihedral arcs, dots, leader lines)
+    if (svgEl) {
+      svgEl.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      const parts = [];
+      for (const vec of layout.measurementVectors) {
+        for (const seg of vec.lines) {
+          const dashAttr = seg.dashed ? ' stroke-dasharray="6 4"' : '';
+          const lw = seg.weight.toFixed(2);
+          const haloLw = (seg.weight + 2.2).toFixed(2);
+          parts.push(
+            `<line x1="${seg.x1.toFixed(1)}" y1="${seg.y1.toFixed(1)}" x2="${seg.x2.toFixed(1)}" y2="${seg.y2.toFixed(1)}" stroke="rgba(255,255,255,0.85)" stroke-width="${haloLw}" stroke-linecap="round"${dashAttr}/>`
+          );
+          parts.push(
+            `<line x1="${seg.x1.toFixed(1)}" y1="${seg.y1.toFixed(1)}" x2="${seg.x2.toFixed(1)}" y2="${seg.y2.toFixed(1)}" stroke="${vec.stroke}" stroke-width="${lw}" stroke-linecap="round"${dashAttr}/>`
+          );
+        }
+        if (vec.arc.length >= 2) {
+          const ptsStr = vec.arc.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+          parts.push(
+            `<polyline points="${ptsStr}" fill="none" stroke="rgba(255,255,255,0.82)" stroke-width="3.65" stroke-linecap="round" stroke-linejoin="round"/>`
+          );
+          parts.push(
+            `<polyline points="${ptsStr}" fill="none" stroke="${vec.stroke}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>`
+          );
+        }
+        for (const pt of vec.atoms) {
+          parts.push(
+            `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="4.4" fill="#ffffff"/>`
+          );
+          parts.push(
+            `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="3.1" fill="${vec.stroke}"/>`
+          );
+        }
       }
-      el.textContent = lbl.text;
+
+      const pushLeader = (leader, strokeColor) => {
+        if (!leader) return;
+        parts.push(
+          `<line x1="${leader.x1.toFixed(1)}" y1="${leader.y1.toFixed(1)}" x2="${leader.x2.toFixed(1)}" y2="${leader.y2.toFixed(1)}" stroke="rgba(255,255,255,0.72)" stroke-width="2.2" stroke-linecap="round"/>`
+        );
+        parts.push(
+          `<line x1="${leader.x1.toFixed(1)}" y1="${leader.y1.toFixed(1)}" x2="${leader.x2.toFixed(1)}" y2="${leader.y2.toFixed(1)}" stroke="${strokeColor}" stroke-width="0.95" stroke-linecap="round"/>`
+        );
+        parts.push(
+          `<circle cx="${leader.x1.toFixed(1)}" cy="${leader.y1.toFixed(1)}" r="1.8" fill="${strokeColor}"/>`
+        );
+      };
+      for (const item of layout.residueItems) {
+        pushLeader(item.leader, 'rgba(22, 32, 46, 0.52)');
+      }
+      for (const item of layout.measurementItems) {
+        pushLeader(item.leader, item.border || 'rgba(22, 32, 46, 0.52)');
+      }
+      svgEl.innerHTML = parts.join('');
+    }
+
+    // 2. Render interactive draggable label & measurement badge chips
+    const total = layout.residueItems.length + layout.measurementItems.length;
+    while (this._labelChipEls.length < total) {
+      const el = document.createElement('div');
+      el.className = 'kite-studio-overlay-chip';
+      Object.assign(el.style, {
+        position: 'absolute',
+        left: '0',
+        top: '0',
+        pointerEvents: 'auto',
+        cursor: 'grab',
+        userSelect: 'none',
+        touchAction: 'none',
+        whiteSpace: 'nowrap',
+        display: 'none',
+        fontFamily: '"Segoe UI", system-ui, -apple-system, sans-serif',
+      });
+      el.title = 'Drag to reposition · Double-click to reset';
+      el.addEventListener('pointerdown', (ev) => this._startStudioLabelDrag(ev, el));
+      el.addEventListener('dblclick', (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+        const key = el.dataset.offsetKey;
+        if (!key || !this._overlayLabels.labelOffsets?.[key]) return;
+        const next = { ...(this._overlayLabels.labelOffsets || {}) };
+        delete next[key];
+        this._overlayLabels.labelOffsets = next;
+        this._renderStudioOverlayLabels();
+        this._onLabelOffsetChange?.(key, null);
+      });
+      layer.appendChild(el);
+      this._labelChipEls.push(el);
+    }
+    for (let i = total; i < this._labelChipEls.length; i++) {
+      this._labelChipEls[i].style.display = 'none';
+    }
+
+    let idx = 0;
+    for (const item of layout.residueItems) {
+      const el = this._labelChipEls[idx++];
+      el.dataset.offsetKey = item.offsetKey;
+      el.dataset.anchorX = String(item.ax);
+      el.dataset.anchorY = String(item.ay);
+      el.dataset.posX = String(item.x);
+      el.dataset.posY = String(item.y);
+      el.classList.toggle('is-custom-offset', Boolean(item.isCustomOffset));
+      el.textContent = item.text;
+      el.style.fontFamily = '"Segoe UI", system-ui, -apple-system, sans-serif';
       el.style.fontSize = `${fontSize}px`;
       el.style.fontWeight = '700';
       el.style.color = textColor;
@@ -4333,36 +4506,36 @@ export class StudioEngine {
       } else {
         el.style.background = 'transparent';
         el.style.border = 'none';
-        el.style.borderRadius = '0';
-        el.style.padding = '0';
+        el.style.borderRadius = '4px';
+        el.style.padding = '1px 3px';
         el.style.boxShadow = 'none';
         el.style.textShadow =
           '0 0 3px #ffffff, 1px 0 2px #ffffff, -1px 0 2px #ffffff, 0 1px 2px #ffffff, 0 -1px 2px #ffffff';
       }
-      el.style.transform = `translate(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px) translate(-50%, -135%)`;
+      el.style.transform = `translate(${item.x.toFixed(1)}px, ${item.y.toFixed(1)}px) translate(-50%, -50%)`;
       el.style.display = 'block';
     }
 
-    for (const m of measItems) {
-      const el = layer.children[idx++];
-      const pos = this._computeMeasurementScreenPos(m, width, height);
-      if (!pos) {
-        el.style.display = 'none';
-        continue;
-      }
-      const isAngle = String(m.kind || '').toLowerCase() === 'angle';
-      const accent = isAngle ? '#0f766e' : '#6d28d9';
-      el.textContent = m.label || '';
+    for (const item of layout.measurementItems) {
+      const el = this._labelChipEls[idx++];
+      el.dataset.offsetKey = item.offsetKey;
+      el.dataset.anchorX = String(item.ax);
+      el.dataset.anchorY = String(item.ay);
+      el.dataset.posX = String(item.x);
+      el.dataset.posY = String(item.y);
+      el.classList.toggle('is-custom-offset', Boolean(item.isCustomOffset));
+      el.textContent = item.text;
+      el.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       el.style.fontSize = '11px';
       el.style.fontWeight = '600';
-      el.style.color = accent;
-      el.style.background = 'rgba(255, 255, 255, 0.95)';
-      el.style.border = `1px solid ${accent}`;
+      el.style.color = item.accent;
+      el.style.background = 'rgba(255, 255, 255, 0.96)';
+      el.style.border = `1px solid ${item.border}`;
       el.style.borderRadius = '999px';
       el.style.padding = '2px 7px';
       el.style.boxShadow = '0 2px 6px rgba(15, 23, 42, 0.12)';
       el.style.textShadow = 'none';
-      el.style.transform = `translate(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px) translate(-50%, -50%)`;
+      el.style.transform = `translate(${item.x.toFixed(1)}px, ${item.y.toFixed(1)}px) translate(-50%, -50%)`;
       el.style.display = 'block';
     }
   }
@@ -7974,139 +8147,36 @@ export class StudioEngine {
 
     const scaleX = w / Math.max(1, this.canvas.clientWidth || w);
     const scaleY = h / Math.max(1, this.canvas.clientHeight || h);
+    const dpr = Math.max(1, Math.min(scaleX, scaleY));
     const styleKind = this._overlayLabels.style || 'halo';
-    const fontSize = Math.round((this._overlayLabels.fontSize || 12) * Math.min(scaleX, scaleY));
+    const baseFontSize = this._overlayLabels.fontSize || 12;
     const textColor = this._overlayLabels.color || '#16202e';
 
-    ctx.save();
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'center';
-    ctx.font = `700 ${fontSize}px "Segoe UI", system-ui, -apple-system, sans-serif`;
-
-    const placedLabels = [];
-    const dpr = Math.max(1, Math.min(scaleX, scaleY));
-    const padX = Math.round(6 * dpr);
-    const padY = Math.round(3 * dpr);
-
-    // Project all residue labels first and resolve 2D overlaps cleanly so none collide
-    const projectedLabels = [];
-    for (const lbl of resItems) {
-      const pos = this._projectCrystalCoordToScreen(lbl.coords, w, h);
-      if (!pos) continue;
-      const metrics = ctx.measureText(lbl.text);
-      const bw = metrics.width + padX * 2;
-      const bh = fontSize + padY * 2;
-      projectedLabels.push({
-        text: lbl.text,
-        ax: pos.x,
-        ay: pos.y,
-        x: pos.x,
-        y: pos.y - fontSize * 0.9,
-        bw,
-        bh,
-      });
-    }
-
-    const offsets = [
-      [0, 0],
-      [0, -1],
-      [0, 1],
-      [1, -0.6],
-      [-1, -0.6],
-      [1, 0.6],
-      [-1, 0.6],
-      [0, -2],
-      [0, 2],
-      [1.4, 0],
-      [-1.4, 0],
-      [1.2, -1.6],
-      [-1.2, -1.6],
-      [1.2, 1.6],
-      [-1.2, 1.6],
-    ];
-    for (const item of projectedLabels) {
-      let bestX = item.x;
-      let bestY = item.y;
-      const margin = 4 * dpr;
-      for (const [ox, oy] of offsets) {
-        const cx = Math.min(w - item.bw * 0.5 - margin, Math.max(item.bw * 0.5 + margin, item.ax + ox * (item.bw * 0.62)));
-        const cy = Math.min(h - item.bh * 0.5 - margin, Math.max(item.bh * 0.5 + margin, item.ay - fontSize * 0.9 + oy * (item.bh * 1.08)));
-        const collides = placedLabels.some(
-          (p) =>
-            Math.abs(p.x - cx) < (p.bw + item.bw) * 0.5 + margin * 0.6 &&
-            Math.abs(p.y - cy) < (p.bh + item.bh) * 0.5 + margin * 0.6
-        );
-        if (!collides) {
-          bestX = cx;
-          bestY = cy;
-          break;
-        }
-      }
-      item.x = bestX;
-      item.y = bestY;
-      placedLabels.push(item);
-    }
-
-    for (const item of placedLabels) {
-      const dist = Math.hypot(item.x - item.ax, item.y - item.ay);
-      if (dist > item.bh * 0.95) {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(22, 32, 46, 0.42)';
-        ctx.lineWidth = Math.max(1, dpr * 0.9);
-        ctx.beginPath();
-        ctx.moveTo(item.ax, item.ay);
-        ctx.lineTo(item.x, item.y);
-        ctx.stroke();
-        ctx.restore();
-      }
-      if (styleKind === 'pill') {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
-        ctx.strokeStyle = '#c2ccda';
-        ctx.lineWidth = Math.max(1, dpr);
-        ctx.beginPath();
-        if (ctx.roundRect) {
-          ctx.roundRect(item.x - item.bw * 0.5, item.y - item.bh * 0.5, item.bw, item.bh, item.bh * 0.5);
-        } else {
-          ctx.rect(item.x - item.bw * 0.5, item.y - item.bh * 0.5, item.bw, item.bh);
-        }
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = textColor;
-        ctx.fillText(item.text, item.x, item.y);
-      } else {
-        ctx.lineJoin = 'round';
-        ctx.lineWidth = 3.5 * dpr;
-        ctx.strokeStyle = '#ffffff';
-        ctx.strokeText(item.text, item.x, item.y);
-        ctx.fillStyle = textColor;
-        ctx.fillText(item.text, item.x, item.y);
-      }
-    }
-
-    ctx.font = `600 ${Math.round(11 * Math.min(scaleX, scaleY))}px Consolas, monospace`;
-    for (const m of measItems) {
-      const pos = this._computeMeasurementScreenPos(m, w, h);
-      if (!pos || !m.label) continue;
-      const isAngle = String(m.kind || '').toLowerCase() === 'angle';
-      const accent = isAngle ? '#0f766e' : '#6d28d9';
-      const metrics = ctx.measureText(m.label);
-      const bw = metrics.width + 14;
-      const bh = Math.round(18 * Math.min(scaleX, scaleY));
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      if (ctx.roundRect) {
-        ctx.roundRect(pos.x - bw * 0.5, pos.y - bh * 0.5, bw, bh, bh * 0.5);
-      } else {
-        ctx.rect(pos.x - bw * 0.5, pos.y - bh * 0.5, bw, bh);
-      }
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = accent;
-      ctx.fillText(m.label, pos.x, pos.y);
-    }
-    ctx.restore();
+    const layout = buildStudioOverlayLayout({
+      residueLabels: resItems,
+      measurements: measItems,
+      projectCoord: (coords) => this._projectCrystalCoordToScreen(coords, w, h),
+      width: w,
+      height: h,
+      fontSize: baseFontSize,
+      style: styleKind,
+      labelOffsets: this._overlayLabels.labelOffsets,
+      dpr,
+      offsetScaleX: scaleX,
+      offsetScaleY: scaleY,
+      measureTextWidth: (text, px, mono) => {
+        ctx.font = mono
+          ? `600 ${px}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`
+          : `700 ${px}px "Segoe UI", system-ui, -apple-system, sans-serif`;
+        return ctx.measureText(text).width;
+      },
+    });
+    drawStudioOverlayToCanvas2D(ctx, layout, {
+      style: styleKind,
+      fontSize: baseFontSize,
+      textColor,
+      dpr,
+    });
     return offscreen.toDataURL('image/png');
   }
 

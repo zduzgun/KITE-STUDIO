@@ -133,14 +133,35 @@ const storedMeasurements = await viewer.setMeasurements([
     ],
   },
   {
+    measurement_id: 'dih_1',
+    kind: 'dihedral',
+    value: -62.4,
+    unit: '°',
+    label: '-62.4°',
+    atoms: [
+      { label: 'A1', source: 'receptor', chain: 'A', res_seq: 25, res_name: 'ASP', atom_name: 'N', elem: 'N', coords: [0, 1, 1] },
+      { label: 'A2', source: 'receptor', chain: 'A', res_seq: 25, res_name: 'ASP', atom_name: 'CA', elem: 'C', coords: [0, 0, 1] },
+      { label: 'A3', source: 'receptor', chain: 'A', res_seq: 25, res_name: 'ASP', atom_name: 'C', elem: 'C', coords: [0, 0, 0] },
+      { label: 'A4', source: 'receptor', chain: 'A', res_seq: 26, res_name: 'GLY', atom_name: 'N', elem: 'N', coords: [-0.866, 0.5, 0] },
+    ],
+  },
+  {
     measurement_id: 'invalid_ignored',
     kind: 'distance',
     value: 1.0,
     atoms: [{ coords: [0, 0, 0] }],
   },
 ]);
-assert.equal(storedMeasurements.length, 2);
-assert.equal(viewer.getStats().measurementCount, 2);
+assert.equal(storedMeasurements.length, 3);
+assert.equal(viewer.getStats().measurementCount, 3);
+
+assert.equal(viewer.setMeasurementMode('dihedral'), 'dihedral');
+const pendingStored = await viewer.setPendingMeasurementAtoms([
+  { atom_name: 'CA', coords: [0, 0, 1] },
+  { atom_name: 'C', coords: [0, 0, 0] },
+]);
+assert.equal(pendingStored.length, 2);
+assert.equal(viewer.setMeasurementMode('off'), 'off');
 
 await viewer.setMeasurements([]);
 assert.equal(viewer.getStats().measurementCount, 0);

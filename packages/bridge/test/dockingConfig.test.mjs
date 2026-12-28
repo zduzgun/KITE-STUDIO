@@ -1685,3 +1685,26 @@ test('KS-03a/KS-03b/KS-05 canonical profile engines, seed capability, and honest
   );
   assert.equal(vinaSummary.compactPill, 'Vina -8.40 kcal/mol');
 });
+
+test('MeasurementKind.Dihedral validates exactly 4 atoms across client schema', () => {
+  assert.equal(MeasurementKind.Dihedral, 'dihedral');
+  const validReq = normalizeMeasureGeometryRequest({
+    complex_id: '2HYY',
+    kind: MeasurementKind.Dihedral,
+    atoms: [
+      { source: 'receptor', chain: 'A', res_seq: 25, atom_name: 'N', coords: [0, 1, 1] },
+      { source: 'receptor', chain: 'A', res_seq: 25, atom_name: 'CA', coords: [0, 0, 1] },
+      { source: 'receptor', chain: 'A', res_seq: 25, atom_name: 'C', coords: [0, 0, 0] },
+      { source: 'receptor', chain: 'A', res_seq: 26, atom_name: 'N', coords: [1, 0, 0] },
+    ],
+  });
+  assert.doesNotThrow(() => validateMeasureGeometryRequestClient(validReq));
+  assert.throws(
+    () =>
+      validateMeasureGeometryRequestClient({
+        ...validReq,
+        atoms: validReq.atoms.slice(0, 3),
+      }),
+    /4 atoms/
+  );
+});

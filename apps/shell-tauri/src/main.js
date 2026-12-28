@@ -792,6 +792,7 @@ async function bootstrap() {
       }
       return focusResidue(row.chain, row.res_seq);
     },
+    onMeasureInteractionContact: (row) => measureInteractionContact(row),
     onHoverSequenceResidue: (res) => {
       if (!molstarInitialized) return;
       if (res) molstar.highlightResidue?.(res.chain, res.res_seq);
@@ -2111,21 +2112,36 @@ async function bootstrap() {
         },
       ];
       if (info.atomName && Array.isArray(info.coords)) {
+        const pickedAtomPayload = {
+          source: info.source,
+          chain,
+          resSeq,
+          resName: info.resName,
+          atomName: info.atomName,
+          elem: info.elem,
+          coords: info.coords,
+          atomIndex: info.atomIndex ?? null,
+        };
         items.push({ separator: true });
         items.push({
-          label: `Measure Distance from ${info.atomName}`,
+          label: `Measure Distance (2pt) from ${info.atomName}`,
           onClick: () => {
             setMeasurementMode(MeasurementKind.Distance);
-            void handlePickAtomFrom3D({
-              source: info.source,
-              chain,
-              resSeq,
-              resName: info.resName,
-              atomName: info.atomName,
-              elem: info.elem,
-              coords: info.coords,
-              atomIndex: info.atomIndex ?? null,
-            });
+            void handlePickAtomFrom3D(pickedAtomPayload);
+          },
+        });
+        items.push({
+          label: `Measure Angle (3pt) from ${info.atomName}`,
+          onClick: () => {
+            setMeasurementMode(MeasurementKind.Angle);
+            void handlePickAtomFrom3D(pickedAtomPayload);
+          },
+        });
+        items.push({
+          label: `Measure Dihedral (4pt) from ${info.atomName}`,
+          onClick: () => {
+            setMeasurementMode(MeasurementKind.Dihedral);
+            void handlePickAtomFrom3D(pickedAtomPayload);
           },
         });
       }
@@ -2204,21 +2220,36 @@ async function bootstrap() {
         },
       ];
       if (info.atomName && Array.isArray(info.coords)) {
+        const pickedAtomPayload = {
+          source: info.source,
+          chain,
+          resSeq,
+          resName: info.resName,
+          atomName: info.atomName,
+          elem: info.elem,
+          coords: info.coords,
+          atomIndex: info.atomIndex ?? null,
+        };
         ligItems.push({ separator: true });
         ligItems.push({
-          label: `Measure Distance from ${info.atomName}`,
+          label: `Measure Distance (2pt) from ${info.atomName}`,
           onClick: () => {
             setMeasurementMode(MeasurementKind.Distance);
-            void handlePickAtomFrom3D({
-              source: info.source,
-              chain,
-              resSeq,
-              resName: info.resName,
-              atomName: info.atomName,
-              elem: info.elem,
-              coords: info.coords,
-              atomIndex: info.atomIndex ?? null,
-            });
+            void handlePickAtomFrom3D(pickedAtomPayload);
+          },
+        });
+        ligItems.push({
+          label: `Measure Angle (3pt) from ${info.atomName}`,
+          onClick: () => {
+            setMeasurementMode(MeasurementKind.Angle);
+            void handlePickAtomFrom3D(pickedAtomPayload);
+          },
+        });
+        ligItems.push({
+          label: `Measure Dihedral (4pt) from ${info.atomName}`,
+          onClick: () => {
+            setMeasurementMode(MeasurementKind.Dihedral);
+            void handlePickAtomFrom3D(pickedAtomPayload);
           },
         });
       }
@@ -2279,21 +2310,36 @@ async function bootstrap() {
         },
       ];
       if (info.atomName && Array.isArray(info.coords)) {
+        const pickedAtomPayload = {
+          source: info.source,
+          chain,
+          resSeq,
+          resName: info.resName,
+          atomName: info.atomName,
+          elem: info.elem,
+          coords: info.coords,
+          atomIndex: info.atomIndex ?? null,
+        };
         ionItems.push({ separator: true });
         ionItems.push({
-          label: `Measure Distance from ${info.atomName}`,
+          label: `Measure Distance (2pt) from ${info.atomName}`,
           onClick: () => {
             setMeasurementMode(MeasurementKind.Distance);
-            void handlePickAtomFrom3D({
-              source: info.source,
-              chain,
-              resSeq,
-              resName: info.resName,
-              atomName: info.atomName,
-              elem: info.elem,
-              coords: info.coords,
-              atomIndex: info.atomIndex ?? null,
-            });
+            void handlePickAtomFrom3D(pickedAtomPayload);
+          },
+        });
+        ionItems.push({
+          label: `Measure Angle (3pt) from ${info.atomName}`,
+          onClick: () => {
+            setMeasurementMode(MeasurementKind.Angle);
+            void handlePickAtomFrom3D(pickedAtomPayload);
+          },
+        });
+        ionItems.push({
+          label: `Measure Dihedral (4pt) from ${info.atomName}`,
+          onClick: () => {
+            setMeasurementMode(MeasurementKind.Dihedral);
+            void handlePickAtomFrom3D(pickedAtomPayload);
           },
         });
       }
@@ -2495,6 +2541,16 @@ async function bootstrap() {
         },
         onViewOpticsSync: (nextVo) => {
           void applyViewOptics(nextVo, { replace: true, fromEngine: 'studio' });
+        },
+        onLabelOffsetChange: (offsetKey, nextPair) => {
+          if (!offsetKey) return;
+          const nextOffsets = { ...(activeResidueLabelConfig.labelOffsets || {}) };
+          if (Array.isArray(nextPair) && nextPair.length >= 2) {
+            nextOffsets[offsetKey] = [Number(nextPair[0]), Number(nextPair[1])];
+          } else {
+            delete nextOffsets[offsetKey];
+          }
+          setResidueLabelConfig({ labelOffsets: nextOffsets });
         },
         onError: (err) => {
           const isDeviceLoss =
@@ -2776,6 +2832,7 @@ async function bootstrap() {
       engine.setOverlayLabels?.({
         residueLabels: studioRes,
         measurements: studioMeas,
+        labelOffsets: activeResidueLabelConfig.labelOffsets || {},
         style: activeResidueLabelConfig.style,
         fontSize: activeResidueLabelConfig.fontSize,
         color: activeResidueLabelConfig.color,
@@ -2795,13 +2852,14 @@ async function bootstrap() {
   }
 
   function setMeasurementMode(mode = 'off') {
-    const normalized = ['off', 'distance', 'angle'].includes(mode) ? mode : 'off';
+    const normalized = ['off', 'distance', 'angle', 'dihedral'].includes(mode) ? mode : 'off';
     activeMeasurementMode = normalized;
     pendingMeasureAtoms = [];
     ui.setMeasurementMode(normalized);
     ui.setPendingMeasurementAtoms([]);
     if (molstarInitialized) {
       molstar.setMeasurementMode?.(normalized);
+      void molstar.setPendingMeasurementAtoms?.([]);
     }
     return activeMeasurementMode;
   }
@@ -2813,7 +2871,12 @@ async function bootstrap() {
         throw new Error('bridge.measureGeometry is unavailable');
       }
       const kind = String(
-        req.kind || (activeMeasurementMode === MeasurementKind.Angle ? MeasurementKind.Angle : MeasurementKind.Distance)
+        req.kind ||
+          (activeMeasurementMode === MeasurementKind.Dihedral
+            ? MeasurementKind.Dihedral
+            : activeMeasurementMode === MeasurementKind.Angle
+              ? MeasurementKind.Angle
+              : MeasurementKind.Distance)
       ).toLowerCase();
       let resolvedAtoms = Array.isArray(req.atoms) ? req.atoms : null;
       if ((!resolvedAtoms || resolvedAtoms.length === 0) && Array.isArray(req.atomKeys)) {
@@ -2841,7 +2904,12 @@ async function bootstrap() {
           req.centered_ligand_coords ??
           (activePose?.coords_centered ? Array.from(activePose.coords_centered) : null),
       });
-      activeMeasurements = [...activeMeasurements, result];
+      const alreadyExists =
+        Boolean(req.dedupe) &&
+        activeMeasurements.some((m) => m.measurement_id === result.measurement_id);
+      activeMeasurements = alreadyExists
+        ? activeMeasurements.map((m) => (m.measurement_id === result.measurement_id ? result : m))
+        : [...activeMeasurements, result];
       ui.setMeasurements(activeMeasurements);
       if (molstarInitialized) {
         molstar.setMeasurements?.(activeMeasurements);
@@ -2852,6 +2920,75 @@ async function bootstrap() {
       reportError(err);
       throw err;
     }
+  }
+
+  async function measureInteractionContact(row) {
+    if (!row || typeof row !== 'object') return null;
+    const isMetal = String(row.kind || '').toLowerCase().includes('metal');
+    const chain = String(row.chain || 'A').trim() || 'A';
+    const resSeq = Number(row.res_seq);
+    const resName = String(row.res_name || '').trim();
+    const protAtomName = String(row.protein_atom || '').trim();
+    const ligAtomName = String(row.ligand_atom || '').trim();
+
+    const selectable = Array.isArray(activeSequenceReport?.selectable_atoms)
+      ? activeSequenceReport.selectable_atoms
+      : [];
+    const matchedProt = selectable.find(
+      (a) =>
+        String(a.chain || '').trim() === chain &&
+        Number(a.res_seq) === resSeq &&
+        String(a.atom_name || '').trim().toUpperCase() === protAtomName.toUpperCase()
+    );
+    const matchedLig = selectable.find(
+      (a) =>
+        String(a.source || '').toLowerCase() === 'ligand' &&
+        String(a.atom_name || '').trim().toUpperCase() === ligAtomName.toUpperCase()
+    );
+
+    const diagramContact = (activeDiagram2dReport?.contacts || []).find(
+      (c) =>
+        String(c.chain || '').trim() === chain &&
+        Number(c.res_seq) === resSeq &&
+        String(c.protein_atom || '').trim().toUpperCase() === protAtomName.toUpperCase() &&
+        String(c.ligand_atom || '').trim().toUpperCase() === ligAtomName.toUpperCase()
+    );
+
+    const protCoords =
+      matchedProt?.coords ||
+      (Array.isArray(diagramContact?.protein_coords_3d) ? diagramContact.protein_coords_3d : null);
+    const ligCoords =
+      matchedLig?.coords ||
+      (Array.isArray(diagramContact?.ligand_coords_3d) ? diagramContact.ligand_coords_3d : null);
+
+    const atoms = [
+      {
+        source: matchedProt?.source || (isMetal ? 'metal' : 'receptor'),
+        chain,
+        res_seq: resSeq,
+        res_name: resName || matchedProt?.res_name || null,
+        atom_name: protAtomName,
+        coords_override: protCoords,
+      },
+      {
+        source: 'ligand',
+        chain: matchedLig?.chain || 'L',
+        res_seq: matchedLig?.res_seq ?? 1,
+        res_name: matchedLig?.res_name || null,
+        atom_name: ligAtomName,
+        coords_override: ligCoords,
+      },
+    ];
+
+    const res = await measureGeometry({
+      kind: MeasurementKind.Distance,
+      atoms,
+      dedupe: true,
+    });
+    if (res?.atoms?.length && molstarInitialized) {
+      molstar.focusAtoms?.(res.atoms.map((a) => a.coords));
+    }
+    return res;
   }
 
   async function handlePickAtomFrom3D(atomInfo) {
@@ -2872,14 +3009,25 @@ async function bootstrap() {
     };
     pendingMeasureAtoms = [...pendingMeasureAtoms, selector];
     ui.setPendingMeasurementAtoms(pendingMeasureAtoms);
+    if (molstarInitialized) {
+      void molstar.setPendingMeasurementAtoms?.(pendingMeasureAtoms);
+    }
 
-    const needed = activeMeasurementMode === MeasurementKind.Angle ? 3 : 2;
+    const needed =
+      activeMeasurementMode === MeasurementKind.Dihedral
+        ? 4
+        : activeMeasurementMode === MeasurementKind.Angle
+          ? 3
+          : 2;
     if (pendingMeasureAtoms.length < needed) {
       return null;
     }
     const picked = pendingMeasureAtoms.slice(0, needed);
     pendingMeasureAtoms = [];
     ui.setPendingMeasurementAtoms([]);
+    if (molstarInitialized) {
+      void molstar.setPendingMeasurementAtoms?.([]);
+    }
     return await measureGeometry({
       kind: activeMeasurementMode,
       atoms: picked,
@@ -2903,6 +3051,7 @@ async function bootstrap() {
     ui.setMeasurements([]);
     if (molstarInitialized) {
       molstar.setMeasurements?.([]);
+      void molstar.setPendingMeasurementAtoms?.([]);
     }
     syncResidueLabels();
     return [];
@@ -9140,6 +9289,7 @@ async function bootstrap() {
       residue_overrides: normalizeResidueOverrides(activeSceneAppearance?.residueOverrides),
       scene_appearance: prepareSceneAppearanceForProjectSave(activeSceneAppearance),
       residue_label_config: normalizeResidueLabelConfig(activeResidueLabelConfig),
+      measurements: [...activeMeasurements],
     };
   }
 
@@ -9331,6 +9481,14 @@ async function bootstrap() {
 
     if (bookmark?.residue_label_config && typeof bookmark.residue_label_config === 'object') {
       setResidueLabelConfig(bookmark.residue_label_config);
+    }
+    if (Array.isArray(bookmark?.measurements) && bookmark.measurements.length > 0) {
+      activeMeasurements = [...bookmark.measurements];
+      ui.setMeasurements(activeMeasurements);
+      if (molstarInitialized) {
+        molstar.setMeasurements?.(activeMeasurements);
+      }
+      syncResidueLabels();
     }
 
     const restoredCamera = normalizeBookmarkCameraSnapshot(bookmark?.camera);
@@ -9785,6 +9943,16 @@ async function bootstrap() {
       hasSyncedCamera = false;
       activeMeasurements = [];
       pendingMeasureAtoms = [];
+      if (Object.keys(activeResidueLabelConfig.labelOffsets || {}).length > 0) {
+        activeResidueLabelConfig = normalizeResidueLabelConfig({
+          ...activeResidueLabelConfig,
+          labelOffsets: {},
+        });
+        ui.setResidueLabelConfig(activeResidueLabelConfig);
+      }
+      if (molstarInitialized) {
+        void molstar.setPendingMeasurementAtoms?.([]);
+      }
       activeSuperposeResult = null;
       latestSurfaceMetrics = null;
       latestSurfaceMetricsKey = null;
@@ -10411,7 +10579,11 @@ async function bootstrap() {
       setRepresentations: (reps) => setRepresentations(reps),
       applyViewShortcut: (shortcutId) => applyViewShortcut(shortcutId),
       setResidueLabelConfig: (cfg) => setResidueLabelConfig(cfg),
-      getResidueLabelConfig: () => ({ ...activeResidueLabelConfig, pinnedKeys: [...activeResidueLabelConfig.pinnedKeys] }),
+      getResidueLabelConfig: () => ({
+        ...activeResidueLabelConfig,
+        pinnedKeys: [...activeResidueLabelConfig.pinnedKeys],
+        labelOffsets: { ...(activeResidueLabelConfig.labelOffsets || {}) },
+      }),
       getResidueLabels: () => [...activeResidueLabels],
       setSceneAppearance: (app) => updateSceneAppearance(app),
       getSceneAppearance: () => normalizeSceneAppearance(activeSceneAppearance),
