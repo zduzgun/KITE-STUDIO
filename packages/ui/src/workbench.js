@@ -142,6 +142,8 @@ import {
 import {
   renderOnlineHubModalHtml,
   createOnlineHubController,
+  parseQuickLigandQueries,
+  MAX_QUICK_LIGAND_BATCH,
 } from './panels/onlineHubModal.js';
 import {
   renderManualLightRigHtml,
@@ -1149,6 +1151,32 @@ export function createWorkbenchUI({
                 <button id="btn-clear-ligands" class="kite-btn sm" type="button" disabled>Clear</button>
               </div>
               <div id="dropzone-files" class="kite-dropzone" tabindex="0">Drop .pdb / .cif receptor or .sdf / .mol2 ligands here</div>
+              <div class="kite-quick-lig-box" id="dock-quick-ligand-box">
+                <div class="kite-quick-lig-head">
+                  <label class="kite-quick-lig-label" for="dock-quick-ligand-input">Quick Fetch 3D (Drug Name, CID, or SMILES)</label>
+                </div>
+                <div class="kite-quick-lig-row">
+                  <input
+                    id="dock-quick-ligand-input"
+                    class="kite-text-input"
+                    type="text"
+                    placeholder="Dasatinib, 5291, or CC(=O)Oc1ccccc1C(=O)O"
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-label="Fetch 3D ligand by drug name, PubChem CID, or SMILES"
+                  />
+                  <button id="btn-dock-quick-ligand-fetch" class="kite-btn primary sm" type="button" title="Download 3D .sdf conformer from PubChem and add to Docking Library (separate multiple queries with ;)">Fetch 3D</button>
+                </div>
+                <div class="kite-quick-lig-presets" aria-label="Quick PubChem 3D examples">
+                  <span class="kite-quick-lig-hint">Try:</span>
+                  <button type="button" class="kite-chip xs" data-quick-lig="Dasatinib" title="Fetch Dasatinib 3D SDF from PubChem">Dasatinib</button>
+                  <button type="button" class="kite-chip xs" data-quick-lig="Imatinib" title="Fetch Imatinib 3D SDF from PubChem">Imatinib</button>
+                  <button type="button" class="kite-chip xs" data-quick-lig="Osimertinib" title="Fetch Osimertinib 3D SDF from PubChem">Osimertinib</button>
+                  <button type="button" class="kite-chip xs" data-quick-lig="Acetazolamide" title="Fetch Acetazolamide 3D SDF from PubChem">Acetazolamide</button>
+                  <button type="button" class="kite-chip xs" id="btn-dock-open-online-hub" title="Open Online DB Hub (RCSB PDB, AlphaFold DB, PubChem 3D, ChEMBL Actives)">More DBs&hellip;</button>
+                </div>
+                <div id="dock-quick-ligand-status" class="kite-quick-lig-status" role="status" aria-live="polite" style="display:none;"></div>
+              </div>
               <div id="dock-single-ligand-row" style="margin-top:6px;">
                 <div class="kite-field">
                   <label for="dock-ligand-select">Target Ligand</label>
@@ -4187,6 +4215,11 @@ export function createWorkbenchUI({
   const inputLigandFiles = mount.querySelector('#input-ligand-files');
   const btnClearLigands = mount.querySelector('#btn-clear-ligands');
   const dropzoneFiles = mount.querySelector('#dropzone-files');
+  const dockQuickLigandInput = mount.querySelector('#dock-quick-ligand-input');
+  const btnDockQuickLigandFetch = mount.querySelector('#btn-dock-quick-ligand-fetch');
+  const btnDockOpenOnlineHub = mount.querySelector('#btn-dock-open-online-hub');
+  const dockQuickLigandStatus = mount.querySelector('#dock-quick-ligand-status');
+  const dockQuickLigandPresetBtns = Array.from(mount.querySelectorAll?.('[data-quick-lig]') || []);
   const ligandSelectAll = mount.querySelector('#ligand-select-all');
   const ligandLibBadge = mount.querySelector('#ligand-lib-badge');
 
@@ -11171,6 +11204,149 @@ export function createWorkbenchUI({
   });
   onlineDbBtn?.addEventListener('click', () => onlineHubCtrl.open());
   mount.querySelector('#btn-welcome-online-db')?.addEventListener('click', () => onlineHubCtrl.open());
+  btnDockOpenOnlineHub?.addEventListener('click', () => onlineHubCtrl.open('pubchem'));
+
+  let quickLigBusy = false;
+  function setQuickLigandStatus(msg, kind = 'info') {
+    if (!dockQuickLigandStatus) return;
+    const text = String(msg || '').trim();
+    if (!text) {
+      dockQuickLigandStatus.style.display = 'none';
+      dockQuickLigandStatus.textContent = '';
+      dockQuickLigandStatus.className = 'kite-quick-lig-status';
+      return;
+    }
+    dockQuickLigandStatus.style.display = 'block';
+    dockQuickLigandStatus.textContent = text;
+    dockQuickLigandStatus.className = `kite-quick-lig-status${
+      kind === 'ok' ? ' is-ok' : kind === 'warn' ? ' is-warn' : kind === 'error' ? ' is-error' : ''
+    }`;
+  }
+
+  function setQuickLigandControlsBusy(busy) {
+    quickLigBusy = Boolean(busy);
+    if (btnDockQuickLigandFetch) {
+      btnDockQuickLigandFetch.disabled = quickLigBusy;
+      btnDockQuickLigandFetch.textContent = quickLigBusy ? 'Fetching…' : 'Fetch 3D';
+    }
+    if (dockQuickLigandInput) dockQuickLigandInput.disabled = quickLigBusy;
+    for (const chip of dockQuickLigandPresetBtns) {
+      chip.disabled = quickLigBusy;
+    }
+  }
+
+  async function runQuickLigandFetch(rawOverride = null) {
+    if (quickLigBusy) return;
+    const rawText = rawOverride !== null ? String(rawOverride) : String(dockQuickLigandInput?.value || '');
+    if (rawOverride !== null && dockQuickLigandInput) {
+      dockQuickLigandInput.value = rawText;
+    }
+    const { entries, truncatedCount } = parseQuickLigandQueries(rawText, {
+      maxEntries: MAX_QUICK_LIGAND_BATCH,
+    });
+    if (entries.length === 0) {
+      setQuickLigandStatus('Enter a drug name (e.g. Dasatinib), PubChem CID, or SMILES.', 'warn');
+      return;
+    }
+    if (typeof onFetchOnlineLigand !== 'function') {
+      setQuickLigandStatus('Online PubChem fetch is unavailable in this environment.', 'error');
+      return;
+    }
+
+    setQuickLigandControlsBusy(true);
+    const addedIds = [];
+    let count3d = 0;
+    let count2d = 0;
+    let failed = 0;
+    let totalMs = 0;
+    let lastErr = '';
+    try {
+      for (let idx = 0; idx < entries.length; idx += 1) {
+        const entry = entries[idx];
+        const disp = entry.label || entry.query;
+        setQuickLigandStatus(
+          entries.length === 1
+            ? `Fetching "${disp}" (3D SDF) from PubChem…`
+            : `Fetching ${idx + 1}/${entries.length}: "${disp}" from PubChem…`,
+          'info'
+        );
+        try {
+          const rep = await onFetchOnlineLigand(entry);
+          totalMs += Number(rep?.compute_ms || 0);
+          const ids = Array.isArray(rep?.ligand_ids) ? rep.ligand_ids.filter(Boolean) : [];
+          for (const lid of ids) addedIds.push(lid);
+          if (rep?.is_3d_conformer) count3d += Math.max(1, ids.length || Number(rep?.added_count || 0));
+          else count2d += Math.max(1, ids.length || Number(rep?.added_count || 0));
+        } catch (err) {
+          failed += 1;
+          lastErr = err?.message || String(err);
+        }
+      }
+
+      if (addedIds.length > 0) {
+        // In Single Docking mode, auto-select the freshly fetched ligand so Run Docking uses it immediately.
+        if (dockWorkflowMode === 'single') {
+          if (addedIds.length === 1) {
+            dockTargetLigandId = addedIds[0];
+            syncDockLigandSelector();
+            notifyDockingSettingsChanged('target ligand fetched from PubChem');
+          } else if (getSelectedLibraryIds().length > 1) {
+            dockTargetLigandId = TARGET_SELECTED_LIBRARY_BATCH;
+            syncDockLigandSelector();
+            notifyDockingSettingsChanged('batch ligands fetched from PubChem');
+          }
+        }
+        if (failed === 0 && dockQuickLigandInput) {
+          dockQuickLigandInput.value = '';
+        }
+        const firstLabel = entries[0]?.label || entries[0]?.query || 'ligand';
+        const truncNote = truncatedCount > 0 ? ` · ${truncatedCount} extra skipped (max ${MAX_QUICK_LIGAND_BATCH})` : '';
+        if (entries.length === 1 && failed === 0) {
+          if (count2d > 0 && count3d === 0) {
+            setQuickLigandStatus(
+              `⚠ Added ${firstLabel} as 2D fallback (flat Z=0 coords) in ${totalMs} ms — convert to 3D before docking.${truncNote}`,
+              'warn'
+            );
+          } else {
+            const targetHint = dockWorkflowMode === 'single' ? ' · selected as Target Ligand' : ' · added to Batch Library';
+            setQuickLigandStatus(
+              `✓ Added ${firstLabel} (3D SDF) in ${totalMs} ms${targetHint}.${truncNote}`,
+              'ok'
+            );
+          }
+        } else {
+          const detailParts = [];
+          if (count3d > 0) detailParts.push(`${count3d} 3D`);
+          if (count2d > 0) detailParts.push(`${count2d} 2D fallback`);
+          if (failed > 0) detailParts.push(`${failed} failed`);
+          setQuickLigandStatus(
+            `${count2d > 0 || failed > 0 ? '⚠' : '✓'} Added ${addedIds.length}/${entries.length} ligands (${detailParts.join(', ')})${truncNote}.`,
+            count2d > 0 || failed > 0 ? 'warn' : 'ok'
+          );
+        }
+      } else {
+        setQuickLigandStatus(lastErr || 'PubChem ligand fetch failed.', 'error');
+      }
+    } finally {
+      setQuickLigandControlsBusy(false);
+    }
+  }
+
+  btnDockQuickLigandFetch?.addEventListener('click', () => {
+    void runQuickLigandFetch();
+  });
+  dockQuickLigandInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void runQuickLigandFetch();
+    }
+  });
+  for (const chip of dockQuickLigandPresetBtns) {
+    chip.addEventListener('click', () => {
+      const q = chip.getAttribute?.('data-quick-lig') || chip.dataset?.quickLig || '';
+      if (q) void runQuickLigandFetch(q);
+    });
+  }
   btnAiBridge?.addEventListener('click', () => onToggleAiBridge?.(!aiBridgeEnabled));
 
   // Local receptor & ligand library upload wiring
@@ -12226,6 +12402,11 @@ export function createWorkbenchUI({
         }
       }
       renderLigandLibrary();
+    },
+    selectTargetLigand(ligandId) {
+      const target = String(ligandId || '').trim();
+      dockTargetLigandId = target.length > 0 ? target : null;
+      syncDockLigandSelector();
     },
     getSelectedLigandIds() {
       return ligandLibraryItems

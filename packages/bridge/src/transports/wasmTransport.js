@@ -50,16 +50,45 @@ function uint8ToBase64(bytes) {
   return btoa(binary);
 }
 
-function classifyPubchemQueryKind(rawKind, query) {
+export function classifyPubchemQueryKind(rawKind, query) {
   const rk = String(rawKind || '').trim().toLowerCase();
   if (rk === 'cid' || rk === 'name' || rk === 'smiles') return rk;
   const q = String(query || '').trim();
+  if (!q) return 'name';
   if (/^\d+$/.test(q)) return 'cid';
-  if (/[=#()[\]@]/.test(q) && !/\s/.test(q)) return 'smiles';
+  if (
+    !/\s/.test(q) &&
+    !q.startsWith('(+)-') &&
+    !q.startsWith('(-)-') &&
+    !q.startsWith('(±)-') &&
+    !q.startsWith('(R)-') &&
+    !q.startsWith('(S)-') &&
+    !q.startsWith('N-(') &&
+    !q.startsWith('2-(') &&
+    (q.includes('=') ||
+      q.includes('#') ||
+      q.includes('[') ||
+      q.includes('@') ||
+      (q.includes('(') && q.includes(')') && /[cCNO]/.test(q) && !q.includes('-')) ||
+      (q.includes('c') && q.includes('1')))
+  ) {
+    return 'smiles';
+  }
   return 'name';
 }
 
-function buildPubchemSdfUrl(kind, query, record3d) {
+export function desaltSmilesParent(smiles) {
+  const trimmed = String(smiles || '').trim();
+  if (!trimmed.includes('.')) return null;
+  let best = '';
+  for (const raw of trimmed.split('.')) {
+    const frag = raw.trim();
+    if (frag.length > best.length) best = frag;
+  }
+  return best.length > 0 && best.length < trimmed.length ? best : null;
+}
+
+export function buildPubchemSdfUrl(kind, query, record3d) {
   const q = String(query || '').trim();
   const enc = encodeURIComponent(q);
   if (kind === 'smiles') {
@@ -616,23 +645,92 @@ export class WasmTransport {
         message: 'Enter a PubChem compound name, CID, or SMILES.',
       });
     }
-    const kind = classifyPubchemQueryKind(req?.query_kind, query);
-    let is3d = true;
-    let sourceUrl = buildPubchemSdfUrl(kind, query, true);
-    let resp = await fetch(sourceUrl);
-    if (!resp.ok) {
-      is3d = false;
-      sourceUrl = buildPubchemSdfUrl(kind, query, false);
-      resp = await fetch(sourceUrl);
+    const rawKind = String(req?.query_kind || '').trim().toLowerCase();
+    const isAuto = rawKind !== 'cid' && rawKind !== 'smiles' && rawKind !== 'name';
+    const kind = classifyPubchemQueryKind(rawKind, query);
+
+    const tryFetchSdf = async (k, qStr, record3d) => {
+      const url = buildPubchemSdfUrl(k, qStr, record3d);
+      const resp = await fetch(url);
+      if (!resp.ok) {
+        return { ok: false, status: resp.status, url };
+      }
+      const txt = await resp.text();
+      if (!txt.includes('V2000') && !txt.includes('V3000')) {
+        return { ok: false, status: 422, url, reason: 'PubChem response did not contain a V2000/V3000 SDF block' };
+      }
+      return { ok: true, txt, url };
+    };
+
+    const parentSmiles = kind === 'smiles' ? desaltSmilesParent(query) : null;
+    let fetched = null;
+    let lastErrStatus = 404;
+
+    // 1) Prefer 3D conformer; for salt SMILES try desalted parent 3D before falling back to flat 2D
+    const r1 = await tryFetchSdf(kind, query, true);
+    if (r1.ok) {
+      fetched = { sdfText: r1.txt, is3d: true, sourceUrl: r1.url };
+    } else {
+      lastErrStatus = r1.status;
+      if (parentSmiles) {
+        const rSalt3d = await tryFetchSdf('smiles', parentSmiles, true);
+        if (rSalt3d.ok) {
+          fetched = { sdfText: rSalt3d.txt, is3d: true, sourceUrl: rSalt3d.url };
+        }
+      }
     }
-    if (!resp.ok) {
+
+    // 2) If `auto` guessed `smiles` on a chemical name like `(2R)-...` and 3D failed, retry `name` 3D first
+    if (!fetched && isAuto && kind === 'smiles') {
+      const rName3d = await tryFetchSdf('name', query, true);
+      if (rName3d.ok) {
+        fetched = { sdfText: rName3d.txt, is3d: true, sourceUrl: rName3d.url };
+      }
+    }
+
+    // 3) Last resort: 2D SDF fallback (desalted parent for salt SMILES, then primary kind / auto-name)
+    if (!fetched) {
+      if (parentSmiles) {
+        const rSalt2d = await tryFetchSdf('smiles', parentSmiles, false);
+        if (rSalt2d.ok) {
+          fetched = { sdfText: rSalt2d.txt, is3d: false, sourceUrl: rSalt2d.url };
+        }
+      }
+      if (!fetched) {
+        const r2d = await tryFetchSdf(kind, query, false);
+        if (r2d.ok) {
+          fetched = { sdfText: r2d.txt, is3d: false, sourceUrl: r2d.url };
+        } else {
+          lastErrStatus = r2d.status;
+          if (isAuto && kind === 'smiles') {
+            const rName2d = await tryFetchSdf('name', query, false);
+            if (rName2d.ok) {
+              fetched = { sdfText: rName2d.txt, is3d: false, sourceUrl: rName2d.url };
+            }
+          }
+        }
+      }
+    }
+
+    if (!fetched) {
       throw new KiteStudioError({
         code: KiteErrorCode.LigandNotFound,
-        message: `PubChem returned HTTP ${resp.status} for "${query}".`,
+        message: `PubChem returned HTTP ${lastErrStatus} for "${query}".`,
       });
     }
-    const sdfText = await resp.text();
-    const safeStem = String(req?.label || query)
+
+    // Replace numeric PubChem CID title line with human-friendly label when provided or queried by name
+    let sdfText = fetched.sdfText;
+    const explicitLabel = String(req?.label || '').trim();
+    const titleOverride = explicitLabel || (kind === 'name' ? query : '');
+    if (titleOverride) {
+      const nlIdx = sdfText.indexOf('\n');
+      if (nlIdx >= 0) {
+        sdfText = `${titleOverride}${sdfText.slice(nlIdx)}`;
+      }
+    }
+
+    const safeStem = String(explicitLabel || query)
       .replace(/[^A-Za-z0-9._-]+/g, '_')
       .slice(0, 40) || 'pubchem_lig';
     const up = await this.uploadLigands({
@@ -640,12 +738,18 @@ export class WasmTransport {
       content: sdfText,
       format: 'sdf',
     });
+    const addedItems = Array.isArray(up?.added)
+      ? up.added
+      : Array.isArray(up?.ligands)
+        ? up.ligands
+        : [];
+    const ligandIds = addedItems.map((l) => l?.ligand_id || l?.id).filter(Boolean);
     return {
       query,
-      source_url: sourceUrl,
-      is_3d_conformer: is3d,
-      added_count: Number(up?.added_count ?? (up?.ligands?.length || 0)),
-      ligand_ids: Array.isArray(up?.ligands) ? up.ligands.map((l) => l.id) : [],
+      source_url: fetched.sourceUrl,
+      is_3d_conformer: fetched.is3d,
+      added_count: Number(up?.added_count ?? addedItems.length),
+      ligand_ids: ligandIds,
       compute_ms: Math.max(1, Math.round(performance.now() - t0)),
     };
   }

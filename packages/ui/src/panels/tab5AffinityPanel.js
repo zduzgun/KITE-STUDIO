@@ -377,7 +377,7 @@ export function renderTab5InspectorHtml({ isWebEdition = false, desktopOnly = ''
 
 export function renderTab5WorkbenchDockHtml() {
   return `
-    <div class="kite-affinity-dock" id="affinity-workbench-dock" style="display:none;height:106px;">
+    <div class="kite-affinity-dock" id="affinity-workbench-dock" style="display:none;height:auto;">
       <div
         class="kite-md-dock-resizer"
         id="affinity-dock-resizer"
@@ -684,7 +684,7 @@ export function bindTab5AffinityPanel({
     dockCollapsed = Boolean(collapsed);
     if (fromUser) userPinnedDockCollapsed = dockCollapsed;
     if (dockBodyEl) dockBodyEl.style.display = dockCollapsed ? 'none' : 'flex';
-    if (dockEl) dockEl.style.height = dockCollapsed ? '106px' : `${dockHeightPx}px`;
+    if (dockEl) dockEl.style.height = dockCollapsed ? 'auto' : `${dockHeightPx}px`;
     if (btnDockToggle) {
       btnDockToggle.textContent = dockCollapsed ? 'Expand' : 'Collapse';
       btnDockToggle.setAttribute('aria-expanded', dockCollapsed ? 'false' : 'true');

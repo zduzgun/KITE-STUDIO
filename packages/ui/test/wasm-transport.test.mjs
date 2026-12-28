@@ -5,6 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { KiteBridge, WasmTransport } from '../../bridge/src/bridge.js';
+import {
+  buildPubchemSdfUrl,
+  classifyPubchemQueryKind,
+  desaltSmilesParent,
+} from '../../bridge/src/transports/wasmTransport.js';
 import { resolveInitialTab } from '../../../apps/shell-tauri/src/startup.js';
 
 const repoRoot = path.resolve(import.meta.dirname, '..', '..', '..');
@@ -83,5 +88,77 @@ test(
 
     // Desktop-only docking rejects honestly with structured error
     await assert.rejects(() => bridge.runDockingJob({ complex_id: '2HYY' }), /Desktop|kite-cli serve/i);
+
+    // PubChem 3D fetch returns real added_count & ligand_ids from Rust UploadLigandsResponse (`up.added`),
+    // replaces numeric CID title line with drug name, and tries desalted parent 3D before 2D fallback.
+    const mini3dSdf = [
+      '3062316',
+      '  PubChem3D',
+      '',
+      '  3  2  0  0  0  0  0  0  0  0999 V2000',
+      '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+      '    1.5400    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+      '    2.2000    1.2000    0.5000 O   0  0  0  0  0  0  0  0  0  0  0  0',
+      '  1  2  1  0  0  0  0',
+      '  2  3  1  0  0  0  0',
+      'M  END',
+      '$$$$',
+      '',
+    ].join('\n');
+
+    const prevFetch = globalThis.fetch;
+    const requestedUrls = [];
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      requestedUrls.push(u);
+      // Simulate salt SMILES failing 3D, while desalted parent succeeds 3D
+      if (u.includes('%5BNa%2B%5D') || u.includes('.[Na+]')) {
+        return { ok: false, status: 404, text: async () => '' };
+      }
+      return { ok: true, status: 200, text: async () => mini3dSdf };
+    };
+    try {
+      const repName = await bridge.fetchOnlineLigand({ query_kind: 'auto', query: 'Dasatinib' });
+      assert.equal(repName.is_3d_conformer, true);
+      assert.equal(repName.added_count, 1);
+      assert.equal(repName.ligand_ids.length, 1);
+      const libs1 = await bridge.listLigands();
+      const added1 = libs1.find((l) => l.ligand_id === repName.ligand_ids[0]);
+      assert.ok(added1, 'Fetched ligand must exist in WASM library');
+      assert.equal(added1.name, 'Dasatinib', 'Numeric PubChem CID title must be replaced with drug name');
+
+      const repSalt = await bridge.fetchOnlineLigand({
+        query_kind: 'auto',
+        query: 'CC(=O)Oc1ccccc1C(=O)O.[Na+]',
+        label: 'AspirinNa',
+      });
+      assert.equal(repSalt.is_3d_conformer, true, 'Salt SMILES should fall back to desalted parent 3D');
+      assert.equal(repSalt.added_count, 1);
+      assert.equal(repSalt.ligand_ids.length, 1);
+      assert.ok(
+        requestedUrls.some((u) => u.includes('smiles=CC') && u.includes('record_type=3d') && !u.includes('Na')),
+        'Must request desalted parent 3D URL'
+      );
+      const libs2 = await bridge.listLigands();
+      const added2 = libs2.find((l) => l.ligand_id === repSalt.ligand_ids[0]);
+      assert.equal(added2?.name, 'AspirinNa');
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
   }
 );
+
+test('WasmTransport PubChem query classifier, URL builder, and desalt helper match Rust online_hub parity', () => {
+  assert.equal(classifyPubchemQueryKind('auto', '5291'), 'cid');
+  assert.equal(classifyPubchemQueryKind('auto', 'Imatinib'), 'name');
+  assert.equal(classifyPubchemQueryKind('auto', 'c1ccccc1'), 'smiles');
+  assert.equal(classifyPubchemQueryKind('auto', 'CC(=O)Oc1ccccc1C(=O)O'), 'smiles');
+  assert.equal(classifyPubchemQueryKind('auto', '(R)-ibuprofen'), 'name');
+  assert.equal(classifyPubchemQueryKind('auto', 'N-(2-chloro-6-methylphenyl)acetamide'), 'name');
+  assert.equal(desaltSmilesParent('CC(=O)Oc1ccccc1C(=O)O.[Na+]'), 'CC(=O)Oc1ccccc1C(=O)O');
+  assert.equal(desaltSmilesParent('c1ccccc1'), null);
+  assert.equal(
+    buildPubchemSdfUrl('smiles', 'C/C=C/C#N', true),
+    'https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/SDF?smiles=C%2FC%3DC%2FC%23N&record_type=3d'
+  );
+});

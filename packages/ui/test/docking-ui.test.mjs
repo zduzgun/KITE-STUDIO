@@ -7,6 +7,7 @@ import {
   buildCombinedAffinitySvgSheet,
   computeSideViewMapping,
   createWorkbenchUI,
+  parseQuickLigandQueries,
   renderAffinityMethodComparisonSvg,
   renderAffinityScatterSvg,
   renderDualHeadBasinSvg,
@@ -7919,4 +7920,177 @@ test('theme.css keeps guided simplification rules strictly before mobile <= 780p
   const mobileIdx = css.lastIndexOf('@media (max-width: 780px)');
   assert.ok(subtabIdx > 0, 'Missing .kite-subtab-bar styles');
   assert.ok(mobileIdx > subtabIdx, 'Mobile @media (max-width: 780px) must stay at end of theme.css');
+  assert.match(
+    css,
+    /\.kite-aff-kpi-strip\s*\{[^}]*repeat\(auto-fit,\s*minmax\(84px,\s*1fr\)\)/,
+    'Tab 5 KPI strip must use responsive auto-fit grid so narrow viewports never clip'
+  );
+  assert.match(
+    css,
+    /\.kite-select\s*\{[^}]*appearance:\s*none;/,
+    'Topbar .kite-select must render single-line with custom chevron arrow'
+  );
+  assert.match(
+    css,
+    /\.kite-select:hover,\s*\.kite-btn:hover:not\(:disabled\)\s*\{[^}]*background-color:\s*#f0f4fa;/,
+    '.kite-select:hover must use background-color so the inline SVG chevron stays visible on hover'
+  );
+});
+
+test('parseQuickLigandQueries parses drug names, CIDs, bare/labeled SMILES, multi-entry batches, and preserves IUPAC commas', () => {
+  assert.deepEqual(parseQuickLigandQueries('Dasatinib').entries, [
+    { query: 'Dasatinib', query_kind: 'auto' },
+  ]);
+  assert.deepEqual(parseQuickLigandQueries('5291').entries, [
+    { query: '5291', query_kind: 'auto' },
+  ]);
+  assert.deepEqual(parseQuickLigandQueries('CC(=O)Oc1ccccc1C(=O)O').entries, [
+    { query: 'CC(=O)Oc1ccccc1C(=O)O', query_kind: 'smiles' },
+  ]);
+  assert.deepEqual(parseQuickLigandQueries('c1ccccc1').entries, [
+    { query: 'c1ccccc1', query_kind: 'smiles' },
+  ]);
+  // Daylight .smi `<SMILES> <Label>` and `<SMILES>\t<Label>`
+  assert.deepEqual(parseQuickLigandQueries('CC(=O)Oc1ccccc1C(=O)O Aspirin').entries, [
+    { query: 'CC(=O)Oc1ccccc1C(=O)O', query_kind: 'smiles', label: 'Aspirin' },
+  ]);
+  assert.deepEqual(parseQuickLigandQueries('c1ccccc1\tBenzene').entries, [
+    { query: 'c1ccccc1', query_kind: 'smiles', label: 'Benzene' },
+  ]);
+  // Multi-word & IUPAC comma names must NOT be split or misclassified as SMILES
+  assert.deepEqual(parseQuickLigandQueries('Acetylsalicylic acid').entries, [
+    { query: 'Acetylsalicylic acid', query_kind: 'auto' },
+  ]);
+  assert.deepEqual(parseQuickLigandQueries('2,4-dichlorophenoxyacetic acid').entries, [
+    { query: '2,4-dichlorophenoxyacetic acid', query_kind: 'auto' },
+  ]);
+  assert.deepEqual(parseQuickLigandQueries('(R)-ibuprofen').entries, [
+    { query: '(R)-ibuprofen', query_kind: 'auto' },
+  ]);
+  assert.deepEqual(parseQuickLigandQueries('N-(2-chloro-6-methylphenyl)acetamide').entries, [
+    { query: 'N-(2-chloro-6-methylphenyl)acetamide', query_kind: 'auto' },
+  ]);
+  // Semicolon + newline batch separation, dedup, and 12-entry cap
+  const batch = parseQuickLigandQueries('Dasatinib; Imatinib\nDasatinib; Nilotinib');
+  assert.deepEqual(
+    batch.entries.map((e) => e.query),
+    ['Dasatinib', 'Imatinib', 'Nilotinib']
+  );
+  assert.equal(batch.truncatedCount, 0);
+
+  const overCap = parseQuickLigandQueries(
+    Array.from({ length: 15 }, (_, i) => `Drug_${i + 1}`).join('; ')
+  );
+  assert.equal(overCap.entries.length, 12);
+  assert.equal(overCap.truncatedCount, 3);
+});
+
+test('Tab 1 Quick Fetch 3D (Drug Name / CID / SMILES) fetches, auto-selects Target Ligand in Single Docking, handles 2D fallback/errors, and opens Online DB Hub', async () => {
+  const mount = new MockElement('div');
+  const fetchedCalls = [];
+  let nextMode = '3d';
+  let uiRef = null;
+  let libItems = [];
+
+  const ui = createWorkbenchUI({
+    mount,
+    complexes: [{ id: '2HYY', title: 'Human ABL1 Kinase + Imatinib (2HYY)' }],
+    presets: [{ id: 'studio-clay', label: 'Studio Clay' }],
+    initialComplex: '2HYY',
+    initialPreset: 'studio-clay',
+    initialTab: 'docking',
+    transportKind: 'tauri-ipc',
+    onFetchOnlineLigand: async (req) => {
+      fetchedCalls.push(req);
+      if (nextMode === 'error') {
+        throw new Error('Offline policy active');
+      }
+      const id = `lig_${fetchedCalls.length}`;
+      const name = req.label || req.query;
+      libItems = [
+        ...libItems,
+        {
+          ligand_id: id,
+          name,
+          format: 'sdf',
+          heavy_atom_count: 33,
+          rotatable_bonds: 7,
+          molecular_weight: 488.0,
+          source_file: `${name}.sdf`,
+        },
+      ];
+      uiRef.setLigandLibrary(libItems);
+      return {
+        query: req.query,
+        is_3d_conformer: nextMode === '3d',
+        added_count: 1,
+        ligand_ids: [id],
+        compute_ms: 120,
+      };
+    },
+  });
+  uiRef = ui;
+
+  const input = mount.querySelector('#dock-quick-ligand-input');
+  const btn = mount.querySelector('#btn-dock-quick-ligand-fetch');
+  const status = mount.querySelector('#dock-quick-ligand-status');
+  const targetSel = mount.querySelector('#dock-ligand-select');
+  const moreBtn = mount.querySelector('#btn-dock-open-online-hub');
+  const presetDasatinib = mount.querySelector('[data-quick-lig="Dasatinib"]');
+  assert.ok(input && btn && status && targetSel && moreBtn && presetDasatinib);
+
+  // 1) Click quick preset chip -> fetches Dasatinib 3D & auto-selects it in Target Ligand
+  presetDasatinib.dispatchEvent('click');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(fetchedCalls.length, 1);
+  assert.equal(fetchedCalls[0].query, 'Dasatinib');
+  assert.equal(targetSel.value, 'lig_1', 'Single Docking must auto-select newly fetched ligand');
+  assert.match(status.textContent, /Added Dasatinib \(3D SDF\)/);
+  assert.match(status.className, /\bis-ok\b/);
+  assert.equal(input.value, '');
+
+  // 2) Type labeled SMILES with 2D fallback -> honest amber warning
+  nextMode = '2d';
+  input.value = 'CC(=O)Oc1ccccc1C(=O)O Aspirin';
+  btn.dispatchEvent('click');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(fetchedCalls.length, 2);
+  assert.deepEqual(fetchedCalls[1], {
+    query: 'CC(=O)Oc1ccccc1C(=O)O',
+    query_kind: 'smiles',
+    label: 'Aspirin',
+  });
+  assert.equal(targetSel.value, 'lig_2');
+  assert.match(status.textContent, /2D fallback/i);
+  assert.match(status.className, /\bis-warn\b/);
+
+  // 3) Offline / error path -> shows error and cleanly re-enables button
+  nextMode = 'error';
+  input.value = 'NonexistentDrugXYZ';
+  btn.dispatchEvent('click');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(status.textContent, /Offline policy active/);
+  assert.match(status.className, /\bis-error\b/);
+  assert.equal(btn.disabled, false);
+  assert.equal(input.disabled, false);
+
+  // 4) Multi-query semicolon batch in Single mode -> adds all and switches Target Ligand to Batch
+  nextMode = '3d';
+  input.value = 'Imatinib; Nilotinib';
+  btn.dispatchEvent('click');
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(fetchedCalls.length, 5);
+  assert.equal(targetSel.value, '__selected_library_batch__');
+  assert.match(status.textContent, /Added 2\/2 ligands \(2 3D\)/);
+
+  // 5) "More DBs..." opens Online Hub modal on PubChem 3D tab
+  moreBtn.dispatchEvent('click');
+  assert.equal(mount.querySelector('#online-hub-backdrop').style.display, 'flex');
+  assert.equal(
+    mount.querySelector('[data-hub-pane="pubchem"]').style.display,
+    'block',
+    'More DBs shortcut should open Online Hub directly on PubChem 3D tab'
+  );
+
+  ui.dispose();
 });

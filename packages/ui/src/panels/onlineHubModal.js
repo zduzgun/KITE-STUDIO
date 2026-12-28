@@ -9,6 +9,70 @@ function esc(v) {
     .replace(/"/g, '&quot;');
 }
 
+export const MAX_QUICK_LIGAND_BATCH = 12;
+
+export function looksLikeSmilesToken(token) {
+  const q = String(token || '').trim();
+  if (!q || /\s/.test(q) || /^\d+$/.test(q)) return false;
+  if (
+    q.startsWith('(+)-') ||
+    q.startsWith('(-)-') ||
+    q.startsWith('(±)-') ||
+    q.startsWith('(R)-') ||
+    q.startsWith('(S)-') ||
+    q.startsWith('N-(') ||
+    q.startsWith('2-(')
+  ) {
+    return false;
+  }
+  return (
+    q.includes('=') ||
+    q.includes('#') ||
+    q.includes('[') ||
+    q.includes('@') ||
+    (q.includes('(') && q.includes(')') && /[cCNO]/.test(q) && !q.includes('-')) ||
+    (q.includes('c') && q.includes('1'))
+  );
+}
+
+/**
+ * Parses one or more quick ligand queries (separated by `;` or newlines — never commas,
+ * preserving IUPAC names like `2,4-dichlorophenol`). Also supports Daylight `.smi`
+ * `<SMILES><space/tab><Label>` lines when the first token is unambiguously SMILES.
+ */
+export function parseQuickLigandQueries(rawText, { maxEntries = MAX_QUICK_LIGAND_BATCH } = {}) {
+  const parts = String(rawText || '')
+    .split(/[;\r\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const entries = [];
+  const seen = new Set();
+  let truncatedCount = 0;
+
+  for (const part of parts) {
+    const wsMatch = part.match(/^(\S+)\s+(.+)$/);
+    let query = part;
+    let query_kind = 'auto';
+    let label = null;
+    if (wsMatch && looksLikeSmilesToken(wsMatch[1])) {
+      query = wsMatch[1].trim();
+      query_kind = 'smiles';
+      label = wsMatch[2].trim();
+    } else if (looksLikeSmilesToken(part)) {
+      query_kind = 'smiles';
+    }
+    const dedupKey = `${query_kind}:${query.toLowerCase()}`;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    if (entries.length >= maxEntries) {
+      truncatedCount += 1;
+      continue;
+    }
+    entries.push(label ? { query, query_kind, label } : { query, query_kind });
+  }
+  return { entries, truncatedCount };
+}
+
 export function renderOnlineHubModalHtml() {
   return `
     <div id="online-hub-backdrop" style="display:none;position:fixed;inset:0;z-index:1200;background:rgba(15,23,42,0.42);align-items:center;justify-content:center;padding:16px">
@@ -198,10 +262,12 @@ export function createOnlineHubController({
   async function doPubchemFetch() {
     const q = (pcInput?.value || '').trim();
     if (busy || !q) return;
+    const { entries } = parseQuickLigandQueries(q, { maxEntries: 1 });
+    const req = entries[0] || { query_kind: 'auto', query: q };
     busy = true;
-    setStatus(`Downloading 3D conformer for "${q}" from PubChem...`);
+    setStatus(`Downloading 3D conformer for "${req.label || req.query}" from PubChem...`);
     try {
-      const rep = await onFetchLigand?.({ query_kind: 'auto', query: q });
+      const rep = await onFetchLigand?.(req);
       if (rep) {
         if (rep.is_3d_conformer) {
           setStatus(
