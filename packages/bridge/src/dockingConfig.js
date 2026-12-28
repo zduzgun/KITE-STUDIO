@@ -539,7 +539,9 @@ export function getNativeScoreUnitMeta(sourceEngine, pipeline = null) {
   }
   if (
     eng === 'vina' ||
+    eng === 'vina_wasm' ||
     eng === 'vinardo' ||
+    eng === 'vinardo_wasm' ||
     eng === 'qvina2' ||
     eng === 'qvina_w' ||
     eng === 'qvina' ||
@@ -556,21 +558,25 @@ export function getNativeScoreUnitMeta(sourceEngine, pipeline = null) {
     pipe === ApexPipeline.AutoDockGpu
   ) {
     const tag =
-      eng === 'vinardo'
-        ? 'Vinardo'
-        : eng === 'smina_vinardo'
-          ? 'smina (Vinardo)'
-          : eng === 'smina' || pipe === ApexPipeline.Smina
-            ? 'smina'
-            : eng === 'qvina_w' || pipe === ApexPipeline.QuickVinaW
-              ? 'QuickVina-W'
-              : eng === 'qvina2' || pipe === ApexPipeline.QuickVina2
-                ? 'QuickVina 2'
-                : eng === 'gnina' || pipe === ApexPipeline.GninaOriginal || pipe === ApexPipeline.GninaStandalone
-                  ? 'GNINA'
-                  : eng === 'autodock_gpu' || pipe === ApexPipeline.AutoDockGpu
-                    ? 'AutoDock-GPU'
-                    : 'Vina';
+      eng === 'vinardo_wasm'
+        ? 'Vinardo WASM'
+        : eng === 'vina_wasm'
+          ? 'Vina WASM'
+          : eng === 'vinardo'
+            ? 'Vinardo'
+            : eng === 'smina_vinardo'
+              ? 'smina (Vinardo)'
+              : eng === 'smina' || pipe === ApexPipeline.Smina
+                ? 'smina'
+                : eng === 'qvina_w' || pipe === ApexPipeline.QuickVinaW
+                  ? 'QuickVina-W'
+                  : eng === 'qvina2' || pipe === ApexPipeline.QuickVina2
+                    ? 'QuickVina 2'
+                    : eng === 'gnina' || pipe === ApexPipeline.GninaOriginal || pipe === ApexPipeline.GninaStandalone
+                      ? 'GNINA'
+                      : eng === 'autodock_gpu' || pipe === ApexPipeline.AutoDockGpu
+                        ? 'AutoDock-GPU'
+                        : 'Vina';
     return {
       label: `Native (${tag})`,
       shortLabel: tag,

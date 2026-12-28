@@ -86,8 +86,38 @@ test(
     assert.ok(mdSum.session_id.startsWith('md_2hyy'));
     assert.equal(mdSum.frame_count, 1);
 
-    // Desktop-only docking rejects honestly with structured error
-    await assert.rejects(() => bridge.runDockingJob({ complex_id: '2HYY' }), /Desktop|kite-cli serve/i);
+    // Browser-native Pure-Rust WASM AutoDock Vina docking runs end-to-end with live progress!
+    const caps = await bridge.getDockingCapabilities();
+    assert.equal(caps.vina_available, true);
+    assert.ok(caps.available_engines.includes('vina'));
+
+    const box3htb = await bridge.autoGridBox('3HTB', 4.0);
+    const progressEvents = [];
+    const dockRes = await bridge.runDockingJob(
+      {
+        complex_id: '3HTB',
+        grid_box: box3htb,
+        pipeline: 'vina',
+        exhaustiveness: 4,
+        num_modes: 5,
+        seed: 42,
+      },
+      { onProgress: (evt) => progressEvents.push(evt) }
+    );
+    assert.ok(progressEvents.length >= 4, `Expected live chunked progress events, got ${progressEvents.length}`);
+    assert.ok(dockRes.poses.length >= 1, 'Expected docked poses from WASM Vina engine');
+    assert.ok(
+      dockRes.poses[0].affinity_kcal < -5.5,
+      `Expected favorable 3HTB WASM affinity < -5.5 kcal/mol, got ${dockRes.poses[0].affinity_kcal}`
+    );
+    assert.ok(
+      dockRes.best_crystal_rmsd_angstrom < 2.0,
+      `Expected 3HTB redocking RMSD < 2.0 A, got ${dockRes.best_crystal_rmsd_angstrom}`
+    );
+    assert.ok(dockRes.artifacts?.poses_sdf?.includes('VINA_SCORE'));
+
+    // Multi-ligand desktop batch screening still rejects honestly with structured error
+    await assert.rejects(() => bridge.runBatchDocking({ complex_id: '2HYY', ligand_ids: [] }), /Desktop|kite-cli serve/i);
 
     // PubChem 3D fetch returns real added_count & ligand_ids from Rust UploadLigandsResponse (`up.added`),
     // replaces numeric CID title line with drug name, and tries desalted parent 3D before 2D fallback.

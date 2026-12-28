@@ -448,6 +448,13 @@ export class KiteBridge {
     return this.transport.runDockingJob(spec, options);
   }
 
+  cancelDockingJob() {
+    if (typeof this.transport.cancelDockingJob === 'function') {
+      return this.transport.cancelDockingJob();
+    }
+    return Promise.resolve(false);
+  }
+
   runBatchDocking(spec, options = {}) {
     return this.transport.runBatchDocking(spec, options);
   }

@@ -10,6 +10,7 @@ pub(crate) mod parse;
 pub mod prep;
 pub mod vina;
 pub mod vina_family;
+pub mod vina_wasm;
 pub(crate) mod writers;
 
 use kite_proto::{

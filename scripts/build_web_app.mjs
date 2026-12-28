@@ -49,7 +49,7 @@ fs.copyFileSync(wasmSrc, wasmDest);
 
 const headersContent = `/wasm/*.wasm
   Content-Type: application/wasm
-  Cache-Control: public, max-age=3600
+  Cache-Control: public, max-age=0, must-revalidate
 
 /weights/*
   Cache-Control: public, max-age=86400

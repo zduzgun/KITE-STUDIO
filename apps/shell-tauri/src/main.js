@@ -672,6 +672,7 @@ async function bootstrap() {
     onExportPocketFile: ({ filename, mimeType, content }) =>
       downloadBinaryFile(filename, mimeType || 'text/plain;charset=utf-8', new TextEncoder().encode(content || '')),
     onRunDocking: (opts) => runDocking(opts),
+    onCancelDocking: () => bridge.cancelDockingJob?.(),
     onSelectPose: (pose) => selectPose(pose.pose_id),
     onToggleCrystalOverlay: (visible) => setCrystalOverlayVisible(visible),
     onSelectAnalyzeLigandTarget: (target) => selectAnalyzeLigandTarget(target),
@@ -4367,9 +4368,12 @@ async function bootstrap() {
         });
       } catch (dockErr) {
         if (dockingGuard.isCurrent(dockRev) && isWorkContextCurrent(dockCtx, 'complex')) {
-          reportError(dockErr);
           const errCode = dockErr?.code || dockErr?.error?.code || '';
           const errMsg = dockErr?.message || String(dockErr);
+          if (errCode === 'CANCELLED' || /cancelled/i.test(errMsg)) {
+            return null;
+          }
+          reportError(dockErr);
           if (
             errCode === 'STEREO_DEFINING_H_LOSS' ||
             errMsg.includes('STEREO_DEFINING_H_LOSS')

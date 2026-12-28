@@ -8,25 +8,33 @@
 //!   with zero external WASM crates or codegen CLIs, guaranteeing Zero-GPL compliance.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use kite_proto::{
     AffinityValidationRequest, AlanineScanRequest, DensityContourRequest, DensityLoadRequest,
-    GridBox, HydroSiteRequest, KiteErrorCode, LigandTargetMode, MdAlignMode, MdAnalyzeRequest,
-    MdBindingEnergyRequest, MdComparisonRequest, MdCrypticPocketRequest, MdEnsembleExportRequest,
-    MdExportKind, MdGeometrySeriesRequest, MdThermodynamicsRequest, MdUploadRequest,
-    MeasureGeometryRequest, MedChemAnalyzeRequest, MolecularSurfaceRequest, MultiProteinBatchSpec,
-    PharmacophoreExtractRequest, PharmacophoreScreenRequest, PocketDiscoveryRequest,
-    PointMutationRequest, PoseComparisonRequest, PoseStrainRequest, PrepConfig, ProjectSaveRequest,
-    ProtonationSensitivityRequest, RGroupMutateRequest, StructuredError, SuperposeRequest,
-    UploadLigandsRequest, UploadReceptorRequest,
+    DockingJobSpec, GridBox, HydroSiteRequest, KiteErrorCode, LigandTargetMode, MdAlignMode,
+    MdAnalyzeRequest, MdBindingEnergyRequest, MdComparisonRequest, MdCrypticPocketRequest,
+    MdEnsembleExportRequest, MdExportKind, MdGeometrySeriesRequest, MdThermodynamicsRequest,
+    MdUploadRequest, MeasureGeometryRequest, MedChemAnalyzeRequest, MolecularSurfaceRequest,
+    MultiProteinBatchSpec, PharmacophoreExtractRequest, PharmacophoreScreenRequest,
+    PocketDiscoveryRequest, PointMutationRequest, PoseComparisonRequest, PoseStrainRequest,
+    PrepConfig, ProjectSaveRequest, ProtonationSensitivityRequest, RGroupMutateRequest,
+    StructuredError, SuperposeRequest, UploadLigandsRequest, UploadReceptorRequest,
 };
+use kite_studio_core::apex::vina_wasm::{run_wasm_vina_docking, WasmVinaSession};
 use kite_studio_core::{CoreError, StudioCore};
 use serde::Deserialize;
 use serde_json::json;
 
 static CORE: OnceLock<StudioCore> = OnceLock::new();
 static LAST_RESULT: OnceLock<Mutex<RpcOutput>> = OnceLock::new();
+static ACTIVE_DOCK: OnceLock<Mutex<Option<WasmVinaSession>>> = OnceLock::new();
+static NEXT_DOCK_JOB_ID: AtomicU64 = AtomicU64::new(1);
+
+fn active_dock() -> &'static Mutex<Option<WasmVinaSession>> {
+    ACTIVE_DOCK.get_or_init(|| Mutex::new(None))
+}
 
 #[derive(Default)]
 struct RpcOutput {
@@ -192,6 +200,12 @@ struct BenchBinaryReq {
     request_id: Option<u64>,
 }
 
+#[derive(Deserialize, Default)]
+struct DockJobIdReq {
+    #[serde(default)]
+    job_id: u64,
+}
+
 fn default_bench_size() -> usize {
     4 * 1024 * 1024
 }
@@ -272,6 +286,62 @@ pub fn dispatch_rpc(
             let r: MultiProteinBatchSpec = parse_req(req_json)?;
             let resp = studio.resolve_campaign(&r).map_err(map_core)?;
             ok_json(&resp)
+        }
+
+        // ── Tab 1: Pure-Rust Browser WASM AutoDock Vina / Vinardo Docking ────
+        "wasm_dock_start" => {
+            let spec: DockingJobSpec = parse_req(req_json)?;
+            let job_id = NEXT_DOCK_JOB_ID.fetch_add(1, Ordering::Relaxed);
+            let session = WasmVinaSession::start(studio, spec, job_id).map_err(map_core)?;
+            let report = session.start_report();
+            let mut slot = active_dock()
+                .lock()
+                .map_err(|_| err_payload(KiteErrorCode::InternalError, "Docking session lock poisoned"))?;
+            *slot = Some(session);
+            ok_json(&report)
+        }
+        "wasm_dock_step" => {
+            let r: DockJobIdReq = parse_req(req_json).unwrap_or_default();
+            let mut slot = active_dock()
+                .lock()
+                .map_err(|_| err_payload(KiteErrorCode::InternalError, "Docking session lock poisoned"))?;
+            let Some(session) = slot.as_mut() else {
+                return Err(err_payload(
+                    KiteErrorCode::InvalidDockingConfig,
+                    format!("No active WASM docking session for job_id {}", r.job_id),
+                ));
+            };
+            let step = session.step_one_run();
+            ok_json(&step)
+        }
+        "wasm_dock_finish" => {
+            let r: DockJobIdReq = parse_req(req_json).unwrap_or_default();
+            let session = {
+                let mut slot = active_dock().lock().map_err(|_| {
+                    err_payload(KiteErrorCode::InternalError, "Docking session lock poisoned")
+                })?;
+                slot.take()
+            };
+            let Some(session) = session else {
+                return Err(err_payload(
+                    KiteErrorCode::InvalidDockingConfig,
+                    format!("No active WASM docking session to finish (job_id {})", r.job_id),
+                ));
+            };
+            let result = session.finish().map_err(map_core)?;
+            ok_json(&result)
+        }
+        "wasm_dock_cancel" => {
+            let mut slot = active_dock()
+                .lock()
+                .map_err(|_| err_payload(KiteErrorCode::InternalError, "Docking session lock poisoned"))?;
+            let cancelled = slot.take().is_some();
+            ok_json(&json!({ "cancelled": cancelled }))
+        }
+        "run_docking" => {
+            let spec: DockingJobSpec = parse_req(req_json)?;
+            let result = run_wasm_vina_docking(studio, spec).map_err(map_core)?;
+            ok_json(&result)
         }
 
         // ── Tab 2: Analyze & 3D (All 12 Rust Scientific Engines) ─────────────
@@ -734,5 +804,53 @@ mod tests {
             dispatch_rpc(&studio, "inspect_project", b"{}", &zip_bytes).expect("inspect");
         let insp_val: Value = serde_json::from_slice(&insp_json).unwrap();
         assert_eq!(insp_val["manifest"]["title"], "Web Test");
+
+        // 5. Chunked pure-Rust WASM AutoDock Vina docking flow (`start -> step -> finish`)
+        let pdb_3htb = std::fs::read_to_string(fixtures_dir().join("3HTB.pdb")).expect("3HTB.pdb");
+        let up_3htb = serde_json::to_vec(&json!({
+            "filename": "3HTB.pdb",
+            "content": pdb_3htb,
+            "id": "3HTB",
+            "format": "pdb"
+        }))
+        .unwrap();
+        dispatch_rpc(&studio, "upload_receptor", &up_3htb, &[]).expect("upload 3HTB");
+        let (box_json, _) =
+            dispatch_rpc(&studio, "auto_grid_box", br#"{"id":"3HTB","padding":4.0}"#, &[])
+                .expect("3HTB box");
+        let box_val: Value = serde_json::from_slice(&box_json).unwrap();
+        let dock_req = serde_json::to_vec(&json!({
+            "complex_id": "3HTB",
+            "grid_box": box_val,
+            "pipeline": "vina",
+            "exhaustiveness": 4,
+            "num_modes": 5,
+            "seed": 42
+        }))
+        .unwrap();
+        let (start_json, _) = dispatch_rpc(&studio, "wasm_dock_start", &dock_req, &[])
+            .expect("wasm_dock_start");
+        let start_val: Value = serde_json::from_slice(&start_json).unwrap();
+        let job_id = start_val["job_id"].as_u64().unwrap();
+        assert_eq!(start_val["total_runs"], 4);
+
+        let mut done = false;
+        while !done {
+            let step_req = serde_json::to_vec(&json!({ "job_id": job_id })).unwrap();
+            let (step_json, _) =
+                dispatch_rpc(&studio, "wasm_dock_step", &step_req, &[]).expect("wasm_dock_step");
+            let step_val: Value = serde_json::from_slice(&step_json).unwrap();
+            done = step_val["done"].as_bool().unwrap_or(true);
+        }
+        let fin_req = serde_json::to_vec(&json!({ "job_id": job_id })).unwrap();
+        let (fin_json, _) =
+            dispatch_rpc(&studio, "wasm_dock_finish", &fin_req, &[]).expect("wasm_dock_finish");
+        let fin_val: Value = serde_json::from_slice(&fin_json).unwrap();
+        assert!(fin_val["poses"].as_array().map(|a| a.len()).unwrap_or(0) >= 1);
+        assert!(
+            fin_val["poses"][0]["affinity_kcal"].as_f64().unwrap_or(0.0) < -5.5,
+            "Expected favorable 3HTB WASM affinity, got {:?}",
+            fin_val["poses"][0]["affinity_kcal"]
+        );
     }
 }

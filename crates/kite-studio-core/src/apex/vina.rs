@@ -355,7 +355,7 @@ pub(crate) fn try_ad4_titlecase_element(elem_upper: &str) -> Option<&'static str
     }
 }
 
-fn vina_receptor_ad4_type(atom: &PreppedAtom) -> Result<&'static str, String> {
+pub(crate) fn vina_receptor_ad4_type(atom: &PreppedAtom) -> Result<&'static str, String> {
     let up = atom.elem.trim().to_ascii_uppercase();
     if atom.is_metal {
         return try_ad4_titlecase_element(&up).ok_or(up);
@@ -1505,15 +1505,14 @@ fn vina_scoring_arg(sf: ScoringFunction) -> &'static str {
     }
 }
 
-pub(crate) fn write_vina_config_txt(
-    path: &Path,
+pub(crate) fn format_vina_config_txt(
     grid_box: &GridBox,
     scoring_arg: &str,
     exhaustiveness: u32,
     num_modes: u32,
     cpu: u32,
     seed: u64,
-) -> Result<String, CoreError> {
+) -> String {
     let mut text = format!(
         "center_x = {:.4}\ncenter_y = {:.4}\ncenter_z = {:.4}\nsize_x = {:.4}\nsize_y = {:.4}\nsize_z = {:.4}\nscoring = {scoring_arg}\nexhaustiveness = {exhaustiveness}\nnum_modes = {num_modes}\ncpu = {cpu}\n",
         grid_box.center[0],
@@ -1527,6 +1526,19 @@ pub(crate) fn write_vina_config_txt(
         let clamped_seed = i32::try_from(seed).unwrap_or(i32::MAX);
         text.push_str(&format!("seed = {clamped_seed}\n"));
     }
+    text
+}
+
+pub(crate) fn write_vina_config_txt(
+    path: &Path,
+    grid_box: &GridBox,
+    scoring_arg: &str,
+    exhaustiveness: u32,
+    num_modes: u32,
+    cpu: u32,
+    seed: u64,
+) -> Result<String, CoreError> {
+    let text = format_vina_config_txt(grid_box, scoring_arg, exhaustiveness, num_modes, cpu, seed);
     fs::write(path, &text)
         .map_err(|source| working_dir_io_error("Write Vina config.txt", path, source))?;
     Ok(text)
@@ -1657,7 +1669,7 @@ where
     Ok(())
 }
 
-fn vina_citations(scoring_arg: &str) -> Vec<ApexCitation> {
+pub(crate) fn vina_citations(scoring_arg: &str) -> Vec<ApexCitation> {
     let mut cites = vec![
         ApexCitation {
             component: "AutoDock Vina 1.2.0".to_string(),

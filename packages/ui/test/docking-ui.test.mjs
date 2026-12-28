@@ -495,7 +495,7 @@ test('Web Edition keeps local prep and analysis with explicit desktop requiremen
     assert.equal(native.querySelector('#superpose-card').getAttribute('hidden'), null);
   }
 
-  // Rust WASM Web App unlocks all Rust modules, MD, Online DB, and .kiteproj while hiding native OS tools
+  // Rust WASM Web App unlocks all Rust modules, browser Vina/Vinardo docking, MD, Online DB, and .kiteproj while hiding native OS tools
   const wasm = createMountedWorkbench({ transportKind: 'wasm-local', initialTab: 'analyze' }).mount;
   assert.equal(wasm.querySelector('#transport-badge').textContent, 'Web App · Rust WASM');
   assert.match(wasm.querySelector('.kite-site-link').getAttribute('href'), /kitestudio\.duzgunlab\.com/);
@@ -507,7 +507,10 @@ test('Web Edition keeps local prep and analysis with explicit desktop requiremen
   assert.ok(wasm.querySelector('#density-studio-card'));
   assert.ok(wasm.querySelector('#web-docking-guide'));
   assert.ok(wasm.querySelector('#btn-web-connect-daemon'));
-  assert.equal(wasm.querySelector('#card-dock-engine').getAttribute('hidden'), '');
+  assert.equal(wasm.querySelector('#card-dock-engine').getAttribute('hidden'), null);
+  assert.equal(wasm.querySelector('#card-dock-results').getAttribute('hidden'), null);
+  assert.equal(wasm.querySelector('#dock-engine-chips').getAttribute('hidden'), '');
+  assert.match(wasm.querySelector('#btn-run-docking').textContent, /AutoDock Vina \(WASM\)/);
   assert.equal(wasm.querySelector('#blender-bridge-card').getAttribute('hidden'), '');
   assert.equal(wasm.querySelector('#btn-app-update').getAttribute('hidden'), '');
   assert.equal(wasm.querySelector('#btn-ai-bridge').getAttribute('hidden'), '');

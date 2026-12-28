@@ -14,6 +14,7 @@ import {
   KiteStudioError,
   MdAlignMode,
   MdExportKind,
+  normalizeDockingSpec,
   normalizeMdAnalyzeRequest,
   normalizeMdBindingEnergyRequest,
   normalizeMdGeometrySeriesRequest,
@@ -144,6 +145,11 @@ export class WasmTransport {
     this._seededFixtures = new Set();
     this._allBuiltinsPromise = null;
     this._rawPdbText = new Map();
+    this._rawReceptorMeta = new Map();
+    this._rawLigandUploads = new Map();
+    this._dockWorker = null;
+    this._activeDockAbort = null;
+    this._dockJobSeq = 0;
     this._activeStreamStop = null;
   }
 
@@ -155,7 +161,7 @@ export class WasmTransport {
         const res = await WebAssembly.instantiate(this._wasmSource, {});
         instance = res.instance || res;
       } else {
-        const resp = await fetch(String(this._wasmSource));
+        const resp = await fetch(String(this._wasmSource), { cache: 'no-cache' });
         if (!resp.ok) {
           throw new KiteStudioError({
             code: KiteErrorCode.InternalError,
@@ -262,12 +268,15 @@ export class WasmTransport {
     const key = String(id || '').toUpperCase();
     if (!BUILTIN_COMPLEX_IDS.includes(key) || this._seededFixtures.has(key)) return;
     const text = await this._fetchBuiltinPdb(key);
-    await this._rpc('upload_receptor', {
+    const meta = {
       filename: `${key}.pdb`,
       content: text,
       id: key,
       format: 'pdb',
-    });
+      preferred_ligand_res: null,
+    };
+    await this._rpc('upload_receptor', meta);
+    this._rawReceptorMeta.set(key, meta);
     this._seededFixtures.add(key);
   }
 
@@ -315,16 +324,18 @@ export class WasmTransport {
   }
 
   async uploadReceptor({ filename, content, id = null, format = null, preferred_ligand_res = null }) {
-    const { data } = await this._rpc('upload_receptor', {
+    const payload = {
       filename,
       content,
       id: id ?? null,
       format: format ?? null,
       preferred_ligand_res: preferred_ligand_res ?? null,
-    });
+    };
+    const { data } = await this._rpc('upload_receptor', payload);
     const resolvedId = String(data?.summary?.id || id || '').toUpperCase();
     if (resolvedId && content) {
       this._rawPdbText.set(resolvedId, content);
+      this._rawReceptorMeta.set(resolvedId, { ...payload, id: resolvedId });
     }
     return data;
   }
@@ -335,6 +346,18 @@ export class WasmTransport {
       content,
       format: format ?? null,
     });
+    if (Array.isArray(data?.added) && content) {
+      data.added.forEach((item, idx) => {
+        if (item?.ligand_id) {
+          this._rawLigandUploads.set(item.ligand_id, {
+            filename: filename || `${item.name || item.ligand_id}.sdf`,
+            content,
+            format: format ?? null,
+            itemIndex: idx,
+          });
+        }
+      });
+    }
     return data;
   }
 
@@ -344,12 +367,15 @@ export class WasmTransport {
   }
 
   async removeLigand(ligandId) {
-    const { data } = await this._rpc('remove_ligand', { ligand_id: String(ligandId || '') });
+    const id = String(ligandId || '');
+    const { data } = await this._rpc('remove_ligand', { ligand_id: id });
+    this._rawLigandUploads.delete(id);
     return Boolean(data?.removed);
   }
 
   async clearLigands() {
     const { data } = await this._rpc('clear_ligands');
+    this._rawLigandUploads.clear();
     return Number(data?.cleared || 0);
   }
 
@@ -1170,28 +1196,289 @@ export class WasmTransport {
     };
   }
 
-  // ── Desktop / Native Process-Only Capabilities (Honest Clear Boundaries) ──
+  // ── Browser-Native Pure-Rust WASM AutoDock Vina / Vinardo Docking ────────
 
   async getDockingCapabilities() {
+    const cores = typeof navigator !== 'undefined' ? Number(navigator.hardwareConcurrency || 1) : 1;
     return {
-      vina_available: false,
-      vina_version: null,
+      vina_available: true,
+      vina_version: 'KITE Pure-Rust Vina WASM (v1.0)',
+      resolved_vina_bin_path: 'browser://kite_wasm.wasm',
+      vina_binary_version: 'KITE Pure-Rust Vina WASM (v1.0)',
+      resolved_kite_bin_path: null,
       kite_available: false,
       kite_version: null,
       gnina_available: false,
-      available_engines: [],
-      cpu_cores: typeof navigator !== 'undefined' ? Number(navigator.hardwareConcurrency || 1) : 1,
+      available_engines: ['vina'],
+      detected_cpu_cores: cores,
+      cpu_cores: cores,
       web_wasm: true,
-      note: 'Client-side Rust WASM Web App: Receptor Prep, GridBox, Tab 2 Analyze & 3D, Tab 3 Studio Render (WebGPU+OIDN), and Tab 4 MD Analysis run natively in your browser. Native multi-core docking requires KITE Studio Desktop or a local kite-cli serve daemon.',
+      managed_engines: [
+        {
+          engine_id: 'vina',
+          display_name: 'Vina / Vinardo (Rust WASM)',
+          state: 'ready',
+          version: 'Pure-Rust Vina WASM v1.0',
+          binary_path: 'browser://kite_wasm.wasm',
+          license: 'Apache-2.0',
+        },
+      ],
+      note: 'Client-side Rust WASM Web App: AutoDock Vina & Vinardo flexible-torsion docking runs 100% locally in a browser Web Worker alongside Receptor Prep, GridBox, Tab 2 Analyze & 3D, Tab 3 Studio Render (WebGPU+OIDN), and Tab 4 MD Analysis.',
     };
   }
 
   async listDockingEngines() {
-    return [];
+    const caps = await this.getDockingCapabilities();
+    return caps.managed_engines;
   }
 
-  async runDockingJob() {
-    throw desktopRequiredError('Multi-core molecular docking');
+  async cancelDockingJob() {
+    if (typeof this._activeDockAbort === 'function') {
+      const abort = this._activeDockAbort;
+      this._activeDockAbort = null;
+      abort();
+      return true;
+    }
+    return false;
+  }
+
+  async runDockingJob(rawSpec = {}, options = {}) {
+    const onProgress = typeof options?.onProgress === 'function' ? options.onProgress : null;
+    const spec = normalizeDockingSpec({
+      ...rawSpec,
+      pipeline: 'vina',
+    });
+    const complexKey = String(spec.complex_id || '').toUpperCase();
+    await this._ensureBuiltinSeeded(complexKey);
+
+    const receptorPayload = this._rawReceptorMeta.get(complexKey) || {
+      filename: `${complexKey}.pdb`,
+      content: await this.getRawPdbText(complexKey),
+      id: complexKey,
+      format: null,
+      preferred_ligand_res: null,
+    };
+    const ligId = spec.ligand_id ? String(spec.ligand_id).trim() : '';
+    const ligandPayload = ligId ? this._rawLigandUploads.get(ligId) || null : null;
+
+    // Cancel any stale in-flight browser docking job cleanly before starting a new one.
+    if (typeof this._activeDockAbort === 'function') {
+      await this.cancelDockingJob();
+    }
+
+    const canUseWorker =
+      typeof Worker === 'function' &&
+      typeof this._wasmSource === 'string' &&
+      typeof globalThis.location?.href === 'string' &&
+      (!ligId || Boolean(ligandPayload?.content)) &&
+      Boolean(receptorPayload?.content);
+
+    if (canUseWorker) {
+      try {
+        return await this._runDockingInWorker({
+          spec,
+          receptorPayload,
+          ligandPayload,
+          onProgress,
+        });
+      } catch (workerErr) {
+        if (workerErr?.code === KiteErrorCode.Cancelled) {
+          throw workerErr;
+        }
+        // If Web Worker creation itself failed (e.g. strict CSP), fall through to chunked in-thread WASM.
+        if (!workerErr?._workerInitFailure) {
+          throw workerErr;
+        }
+      }
+    }
+
+    return await this._runDockingInThread(spec, onProgress);
+  }
+
+  _runDockingInWorker({ spec, receptorPayload, ligandPayload, onProgress }) {
+    const wasmUrl = new URL(String(this._wasmSource), globalThis.location.href).href;
+    let worker = this._dockWorker;
+    if (!worker) {
+      try {
+        worker = new Worker(new URL('./wasmDockWorker.js', import.meta.url), { type: 'module' });
+        this._dockWorker = worker;
+      } catch (err) {
+        err._workerInitFailure = true;
+        throw err;
+      }
+    }
+
+    this._dockJobSeq += 1;
+    const jobSeq = this._dockJobSeq;
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        if (this._activeDockAbort === abortFn) {
+          this._activeDockAbort = null;
+        }
+        if (worker) {
+          worker.onmessage = null;
+          worker.onerror = null;
+        }
+      };
+
+      const abortFn = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        try {
+          worker.terminate();
+        } catch {
+          // Ignore worker termination errors
+        }
+        if (this._dockWorker === worker) {
+          this._dockWorker = null;
+        }
+        reject(
+          new KiteStudioError({
+            code: KiteErrorCode.Cancelled,
+            message: 'Browser WASM docking cancelled.',
+          })
+        );
+      };
+      this._activeDockAbort = abortFn;
+
+      worker.onmessage = (ev) => {
+        const data = ev?.data || {};
+        if (data.jobSeq !== jobSeq || settled) return;
+        if (data.type === 'progress') {
+          try {
+            onProgress?.(data.event);
+          } catch {
+            // Never let UI progress callback break docking resolution
+          }
+          return;
+        }
+        if (data.type === 'result') {
+          settled = true;
+          cleanup();
+          resolve(data.result);
+          return;
+        }
+        if (data.type === 'error') {
+          settled = true;
+          cleanup();
+          reject(
+            new KiteStudioError({
+              code: data.error?.code || KiteErrorCode.InternalError,
+              message: data.error?.message || 'Browser WASM docking failed',
+              field: data.error?.field || null,
+              detail: data.error?.detail || null,
+            })
+          );
+        }
+      };
+
+      worker.onerror = (ev) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        try {
+          worker.terminate();
+        } catch {
+          // Ignore
+        }
+        if (this._dockWorker === worker) {
+          this._dockWorker = null;
+        }
+        const err = new KiteStudioError({
+          code: KiteErrorCode.InternalError,
+          message: ev?.message || 'WASM docking worker crashed unexpectedly',
+        });
+        err._workerInitFailure = true;
+        reject(err);
+      };
+
+      worker.postMessage({
+        type: 'run',
+        jobSeq,
+        wasmUrl,
+        receptorPayload,
+        ligandPayload,
+        spec,
+      });
+    });
+  }
+
+  async _runDockingInThread(spec, onProgress) {
+    let cancelled = false;
+    const abortFn = () => {
+      cancelled = true;
+    };
+    this._activeDockAbort = abortFn;
+    const t0 = performance.now();
+    try {
+      onProgress?.({
+        percent: 5,
+        stage: 'Building 3D affinity grids & torsion tree',
+        elapsed_ms: 0,
+        detail: null,
+      });
+      const { data: startRep } = await this._rpc('wasm_dock_start', spec);
+      const jobId = startRep.job_id;
+      onProgress?.({
+        percent: 10,
+        stage: `3D affinity grid ready (${Number(startRep.grid_spacing || 0.375).toFixed(3)} Å · ${startRep.torsion_count} torsions)`,
+        elapsed_ms: Math.round(performance.now() - t0),
+        detail: `${startRep.scoring} · ${startRep.total_runs} MC+BFGS runs`,
+      });
+
+      let done = false;
+      while (!done) {
+        if (cancelled) {
+          await this._rpc('wasm_dock_cancel', { job_id: jobId }).catch(() => {});
+          throw new KiteStudioError({
+            code: KiteErrorCode.Cancelled,
+            message: 'Browser WASM docking cancelled.',
+          });
+        }
+        await new Promise((r) => setTimeout(r, 0));
+        const { data: step } = await this._rpc('wasm_dock_step', { job_id: jobId });
+        done = Boolean(step.done);
+        onProgress?.({
+          percent: Number(step.percent || 50),
+          stage: step.stage || `Vina WASM search ${step.completed_runs}/${step.total_runs}`,
+          elapsed_ms: Math.round(performance.now() - t0),
+          detail:
+            step.best_kcal != null && Number.isFinite(Number(step.best_kcal))
+              ? `Best so far: ${Number(step.best_kcal).toFixed(2)} kcal/mol`
+              : null,
+        });
+      }
+
+      if (cancelled) {
+        await this._rpc('wasm_dock_cancel', { job_id: jobId }).catch(() => {});
+        throw new KiteStudioError({
+          code: KiteErrorCode.Cancelled,
+          message: 'Browser WASM docking cancelled.',
+        });
+      }
+
+      onProgress?.({
+        percent: 92,
+        stage: 'Polishing top binding modes (exact continuous BFGS)',
+        elapsed_ms: Math.round(performance.now() - t0),
+        detail: null,
+      });
+      const { data: result } = await this._rpc('wasm_dock_finish', { job_id: jobId });
+      onProgress?.({
+        percent: 100,
+        stage: 'Complete',
+        elapsed_ms: Math.round(performance.now() - t0),
+        detail: null,
+      });
+      return result;
+    } finally {
+      if (this._activeDockAbort === abortFn) {
+        this._activeDockAbort = null;
+      }
+    }
   }
 
   async runBatchDocking() {

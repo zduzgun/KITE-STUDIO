@@ -329,7 +329,7 @@ function formatSourceEngineBadge(sourceEngine) {
   if (upper === 'QVINA2' || upper.startsWith('QVINA')) return 'QV';
   if (upper.startsWith('GNINA')) return 'GN';
   if (upper === 'KITE_GA' || upper === 'KITE-GA' || upper.includes('GA')) return 'GA';
-  if (upper === 'VINARDO') return 'VR';
+  if (upper === 'VINARDO' || upper.startsWith('VINARDO')) return 'VR';
   if (upper === 'VINA' || upper.startsWith('VINA')) return 'VN';
   if (upper.includes('ENSEMBLE')) return 'ENS';
   if (upper === 'EXTERNAL-KITE' || upper.startsWith('EXTERNAL')) return 'EXT';
@@ -655,6 +655,7 @@ export function createWorkbenchUI({
   onGridBoxChange,
   onExportPocketFile,
   onRunDocking,
+  onCancelDocking,
   onSelectPose,
   onToggleCrystalOverlay,
   onSelectAnalyzeLigandTarget,
@@ -900,7 +901,7 @@ export function createWorkbenchUI({
   const tuneApplyColorOverrides = new Map();
   let residueLabelConfig = { ...DEFAULT_RESIDUE_LABEL_CONFIG };
   let residueLabelCount = 0;
-  let dockPipeline = 'dock';
+  let dockPipeline = isWasmWeb ? 'vina' : 'dock';
   let dockUserTouchedPipeline = false;
   let dockProfile = 'apex';
   let dockTargetLigandId = null;
@@ -1371,54 +1372,23 @@ export function createWorkbenchUI({
               </details>
             </section>
 
-            ${isWasmWeb ? `
-              <section class="kite-card highlight" id="web-docking-guide">
-                <div class="kite-card-header">
-                  <span class="kite-card-title">Browser WASM · Prep &amp; GridBox Ready</span>
-                  <span class="kite-badge ok">100% Local</span>
-                </div>
-                <p class="kite-hint" style="margin-top:0;">
-                  Receptor preparation, 3D GridBox, <code>box.json</code>/<code>config.txt</code> export, Tab 2 Analyze &amp; 3D (all 12 Rust modules + Online DB), Tab 3 Studio Render (WebGPU + OIDN), and Tab 4 MD Analysis run directly inside this browser with zero file uploads.
-                </p>
-                <p class="kite-hint">
-                  For multi-core <strong>AutoDock Vina 1.2.7</strong>, QuickVina, smina, GNINA, KITE Apex+, or Boltz-2 GPU docking, download KITE Studio Desktop or connect your local <code>kite-cli serve</code> engine below:
-                </p>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-                  <a id="btn-web-download-desktop" class="kite-btn primary sm" data-web-ext-link="1" href="https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.3.18" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v0.3.18 &rarr;</a>
-                  <a id="btn-web-open-portal" class="kite-btn soft sm" data-web-ext-link="1" href="https://kitestudio.duzgunlab.com/#download" target="_blank" rel="noopener" style="text-decoration:none;">Portal &amp; Docs</a>
-                </div>
-                <details class="kite-details" style="margin-top:8px;">
-                  <summary>Connect Local Engine (<code>kite-cli serve</code>)</summary>
-                  <div class="kite-form-stack" style="margin-top:6px;">
-                    <label class="kite-field">
-                      <span>Local Daemon URL</span>
-                      <input id="web-local-daemon-url" class="kite-text-input mono" type="url" value="http://127.0.0.1:4242" placeholder="http://127.0.0.1:4242" />
-                    </label>
-                    <label class="kite-field">
-                      <span>Session Token (optional)</span>
-                      <input id="web-local-daemon-token" class="kite-text-input mono" type="password" placeholder="Optional bearer token" />
-                    </label>
-                    <button id="btn-web-connect-daemon" class="kite-btn soft sm" type="button">Connect Local Engine</button>
-                  </div>
-                </details>
-              </section>
-            ` : isWebEdition ? `
+            ${isWebEdition ? `
               <section class="kite-card highlight" id="web-docking-guide">
                 <h2 class="kite-web-guide-title">Desktop App or Local Companion Required for Docking Execution</h2>
                 <p class="kite-hint">Prepare your files and define or export the search box here. Use KITE Studio Desktop or a connected local companion to run docking, batch screening and engine diagnostics.</p>
               </section>
             ` : ''}
             <div id="card-dock-engine-home" style="display:none;" aria-hidden="true"></div>
-            <section class="kite-card" id="card-dock-engine"${nativeDesktopOnly}>
+            <section class="kite-card" id="card-dock-engine"${desktopOnly}>
               <div class="kite-card-header">
-                <span class="kite-card-title-group"><span class="kite-step-num" aria-hidden="true">3</span><span class="kite-card-title" id="dock-engine-title">Docking Engine</span></span>
+                <span class="kite-card-title-group"><span class="kite-step-num" aria-hidden="true">3</span><span class="kite-card-title" id="dock-engine-title">${isWasmWeb ? 'Browser Docking (Rust WASM)' : 'Docking Engine'}</span></span>
                 <div class="kite-header-actions">
-                  <button id="btn-dock-toggle-all-engines" class="kite-chip xs" type="button" style="display:none;" aria-expanded="false" title="Show or hide uninstalled docking engines">+ More</button>
-                  <span class="kite-badge accent" id="dock-engine-badge">KITE Apex</span>
+                  <button id="btn-dock-toggle-all-engines" class="kite-chip xs"${nativeDesktopOnly} type="button" style="display:none;" aria-expanded="false" title="Show or hide uninstalled docking engines">+ More</button>
+                  <span class="kite-badge ${isWasmWeb ? 'ok' : 'accent'}" id="dock-engine-badge">${isWasmWeb ? 'Vina WASM' : 'KITE Apex'}</span>
                 </div>
               </div>
 
-              <div class="kite-chip-row compact" id="dock-engine-chips" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:6px;">
+              <div class="kite-chip-row compact" id="dock-engine-chips"${nativeDesktopOnly} style="display:${isBrowserWeb ? 'none' : 'grid'};grid-template-columns:1fr 1fr;gap:4px;margin-bottom:6px;">
                 <button class="kite-chip sm kite-chip-engine active" data-dock-pipeline="dock" type="button"><span class="kite-engine-dot unknown" data-engine-dot="kite_apex" aria-hidden="true"></span><span>KITE Apex</span></button>
                 <button class="kite-chip sm kite-chip-engine" data-dock-pipeline="dock_native" type="button"><span class="kite-engine-dot unknown" data-engine-dot="kite_apex" aria-hidden="true"></span><span>KITE Native</span></button>
                 <button class="kite-chip sm kite-chip-engine" data-dock-pipeline="gnina_original" type="button"><span class="kite-engine-dot unknown" data-engine-dot="kite_apex" aria-hidden="true"></span><span>GNINA (KITE)</span></button>
@@ -1465,7 +1435,7 @@ export function createWorkbenchUI({
                 <span class="kite-badge accent mono" id="dock-active-generators">kite3 + qvina2 + gnina + kite_ga</span>
               </div>
 
-              <div id="dock-scorer-section" class="kite-scorer-section">
+              <div id="dock-scorer-section" class="kite-scorer-section"${nativeDesktopOnly}>
                 <div class="kite-section-label">Pose Scorer &amp; Affinity</div>
                 <div class="kite-chip-row compact kite-scorer-row" id="dock-scorer-chips">
                   <button class="kite-chip sm active" data-dock-scorer="base" id="btn-dock-scorer-base" type="button">3-CNN Ensemble</button>
@@ -1476,7 +1446,7 @@ export function createWorkbenchUI({
               </div>
 
               <div id="dock-vina-controls" style="display:none;margin-top:4px;margin-bottom:6px;">
-                <div class="kite-param-grid three">
+                <div class="kite-param-grid ${isWasmWeb ? 'two' : 'three'}">
                   <div class="kite-field">
                     <label for="dock-vina-scoring-select">Vina Scoring</label>
                     <select id="dock-vina-scoring-select" class="kite-select-sm">
@@ -1488,7 +1458,7 @@ export function createWorkbenchUI({
                     <label for="dock-exhaustiveness-input">Exhaustiveness</label>
                     <input id="dock-exhaustiveness-input" type="number" min="1" max="64" value="8" />
                   </div>
-                  <div class="kite-field">
+                  <div class="kite-field"${nativeDesktopOnly}>
                     <label for="dock-threads-select">CPUs / Job</label>
                     <select id="dock-threads-select" class="kite-select-sm" title="CPU threads per Vina job (0 = Auto)">
                       <option value="0" selected>Auto</option>
@@ -1527,11 +1497,17 @@ export function createWorkbenchUI({
                 </div>
               </div>
 
-              <div class="kite-param-grid three" style="margin-bottom:6px;">
+              <div class="kite-param-grid ${isWasmWeb ? 'two' : 'three'}" style="margin-bottom:6px;">
                 <div class="kite-field">
                   <label for="dock-modes-input">Top N Poses</label>
-                  <input id="dock-modes-input" type="number" min="1" max="500" value="10" />
+                  <input id="dock-modes-input" type="number" min="1" max="${isWasmWeb ? '20' : '500'}" value="${isWasmWeb ? '9' : '10'}" />
                 </div>
+                ${isWasmWeb ? `
+                <div class="kite-field">
+                  <label for="dock-wasm-seed-input">RNG Seed</label>
+                  <input id="dock-wasm-seed-input" type="number" min="0" value="42" title="Deterministic RNG seed for reproducible Vina WASM docking (0 = default 42)" />
+                </div>
+                ` : ''}
                 <div class="kite-field" id="dock-cnn-device-field">
                   <label for="dock-device-select">CNN Device</label>
                   <select id="dock-device-select" class="kite-select-sm">
@@ -1577,7 +1553,7 @@ export function createWorkbenchUI({
 
               ${renderAffinityConfigHtml()}
 
-              <details id="dock-advanced-details" class="kite-details">
+              <details id="dock-advanced-details" class="kite-details"${nativeDesktopOnly}>
                 <summary>Advanced Engine, Paths &amp; Diagnostics</summary>
                 <div class="kite-mono-meta" id="dock-cap-info" style="margin-bottom:6px;">Probing docking binaries...</div>
                 <details id="dock-managed-engines-details" class="kite-details" style="margin-bottom:6px;">
@@ -1775,7 +1751,10 @@ export function createWorkbenchUI({
               </details>
 
               <div id="dock-single-run-wrap">
-                <button id="btn-run-docking" class="kite-btn primary lg" type="button">Run KITE Apex Docking</button>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <button id="btn-run-docking" class="kite-btn primary lg" style="flex:1 1 auto;" type="button">${isWasmWeb ? 'Run AutoDock Vina (WASM)' : 'Run KITE Apex Docking'}</button>
+                  <button id="btn-cancel-docking" class="kite-btn lg" type="button" style="display:none;" title="Cancel running docking job">Cancel</button>
+                </div>
                 <div class="kite-dock-progress" id="dock-progress-panel" style="display:none">
                   <div class="kite-dock-progress-head">
                     <span class="kite-dock-progress-stage" id="dock-progress-stage">Starting KITE Apex CLI...</span>
@@ -1917,7 +1896,7 @@ export function createWorkbenchUI({
               </div>
             </section>
 
-            <section class="kite-card"${nativeDesktopOnly}>
+            <section class="kite-card" id="card-dock-results"${desktopOnly}>
               <div class="kite-card-header">
                 <span class="kite-card-title">Docking Results (Ranked)</span>
                 <div class="kite-header-actions">
@@ -1925,7 +1904,7 @@ export function createWorkbenchUI({
                   <span class="kite-badge" id="dock-poses-badge">0 poses</span>
                 </div>
               </div>
-              <div class="kite-summary-meta" id="dock-run-meta" style="margin-top:0;margin-bottom:4px;">Ready · Run KITE Apex CLI to inspect CNN scores &amp; poses.</div>
+              <div class="kite-summary-meta" id="dock-run-meta" style="margin-top:0;margin-bottom:4px;">${isWasmWeb ? 'Ready · Run Pure-Rust Vina / Vinardo docking directly in your browser (Web Worker).' : 'Ready · Run KITE Apex CLI to inspect CNN scores &amp; poses.'}</div>
               <div class="kite-callout warn" id="dock-fallback-banner" style="display:none;margin-bottom:6px;"></div>
               <div class="kite-breakdown-row" id="dock-pool-counts" style="margin-bottom:6px;"></div>
               <div class="kite-redock-bar" id="dock-redock-bar" style="display:none;">
@@ -1979,6 +1958,35 @@ export function createWorkbenchUI({
                 </div>
               </div>
             </section>
+            ${isWasmWeb ? `
+              <section class="kite-card" id="web-docking-guide">
+                <div class="kite-card-header">
+                  <span class="kite-card-title">Desktop Multi-Core &amp; GPU Engines</span>
+                  <span class="kite-badge">Optional</span>
+                </div>
+                <p class="kite-hint" style="margin-top:0;">
+                  Single-ligand <strong>AutoDock Vina / Vinardo</strong> docking runs 100% locally in your browser above. For multi-core Batch Screening, KITE Apex+, GNINA 3-CNN, AutoDock-GPU, or Boltz-2 GPU affinity, use KITE Studio Desktop or connect a local <code>kite-cli serve</code> engine:
+                </p>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+                  <a id="btn-web-download-desktop" class="kite-btn soft sm" data-web-ext-link="1" href="https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.3.18" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v0.3.18 &rarr;</a>
+                  <a id="btn-web-open-portal" class="kite-btn sm" data-web-ext-link="1" href="https://kitestudio.duzgunlab.com/#download" target="_blank" rel="noopener" style="text-decoration:none;">Portal &amp; Docs</a>
+                </div>
+                <details class="kite-details" style="margin-top:8px;">
+                  <summary>Connect Local Engine (<code>kite-cli serve</code>)</summary>
+                  <div class="kite-form-stack" style="margin-top:6px;">
+                    <label class="kite-field">
+                      <span>Local Daemon URL</span>
+                      <input id="web-local-daemon-url" class="kite-text-input mono" type="url" value="http://127.0.0.1:4242" placeholder="http://127.0.0.1:4242" />
+                    </label>
+                    <label class="kite-field">
+                      <span>Session Token (optional)</span>
+                      <input id="web-local-daemon-token" class="kite-text-input mono" type="password" placeholder="Optional bearer token" />
+                    </label>
+                    <button id="btn-web-connect-daemon" class="kite-btn soft sm" type="button">Connect Local Engine</button>
+                  </div>
+                </details>
+              </section>
+            ` : ''}
           </div>
 
           <!-- TAB 2: ANALYZE & 3D (ChimeraX / Mol* workflow) -->
@@ -3725,7 +3733,9 @@ export function createWorkbenchUI({
   const btnBrowseVinaBin = mount.querySelector('#btn-browse-vina-bin');
   const dockModesInput = mount.querySelector('#dock-modes-input');
   const dockAllPosesChk = mount.querySelector('#dock-all-poses-chk');
-  const dockSeedInput = mount.querySelector('#dock-seed-input');
+  const dockSeedInput =
+    (isWasmWeb && mount.querySelector('#dock-wasm-seed-input')) ||
+    mount.querySelector('#dock-seed-input');
   const dockSeedLabel = mount.querySelector('#dock-seed-label');
   const dockSeedHint = mount.querySelector('#dock-seed-hint');
   const dockDeviceSelect = mount.querySelector('#dock-device-select');
@@ -5385,7 +5395,9 @@ export function createWorkbenchUI({
         dockActiveGenerators.textContent = 'gnina v1.3.3 (original parity)';
       } else if (isVina) {
         const sf = dockVinaScoringSelect?.value === 'vinardo' ? 'vinardo' : 'vina';
-        dockActiveGenerators.textContent = `AutoDock Vina (${sf} · exh ${exh})`;
+        dockActiveGenerators.textContent = isWasmWeb
+          ? `Vina WASM (${sf} · exh ${exh} · Web Worker)`
+          : `AutoDock Vina (${sf} · exh ${exh})`;
       } else if (dockPipeline === 'qvina2') {
         dockActiveGenerators.textContent = `QuickVina 2 (MC+BFGS · exh ${exh})`;
       } else if (dockPipeline === 'qvina_w') {
@@ -6353,7 +6365,7 @@ export function createWorkbenchUI({
       btnRunDocking.disabled = true;
       btnRunDocking.dataset.actionMode = 'busy';
       btnRunDocking.classList.remove('is-engine-setup');
-      btnRunDocking.textContent = dockBusyRunLabel(dockPipeline);
+      btnRunDocking.textContent = isWasmWeb ? 'Running Vina WASM...' : dockBusyRunLabel(dockPipeline);
       return;
     }
     const selCount = getSelectedLibraryIds().length;
@@ -6364,10 +6376,15 @@ export function createWorkbenchUI({
       btnRunDocking.textContent = `Screening (${selCount} ligands)...`;
       return;
     }
+    const baseIdle = isWasmWeb
+      ? dockVinaScoringSelect?.value === 'vinardo'
+        ? 'Run Vinardo (WASM)'
+        : 'Run AutoDock Vina (WASM)'
+      : dockIdleRunLabel(dockPipeline);
     const defaultLabel =
-      dockTargetLigandId === TARGET_SELECTED_LIBRARY_BATCH && selCount > 1
-        ? `${dockIdleRunLabel(dockPipeline)} (${selCount} ligands)`
-        : dockIdleRunLabel(dockPipeline);
+      !isWasmWeb && dockTargetLigandId === TARGET_SELECTED_LIBRARY_BATCH && selCount > 1
+        ? `${baseIdle} (${selCount} ligands)`
+        : baseIdle;
     const selectedEngineId = pipelineToEngineId(dockPipeline);
     const selectedEntry = findCatalogEntryById(selectedEngineId);
     const meta = getPrimaryDockButtonMeta(
@@ -6419,7 +6436,7 @@ export function createWorkbenchUI({
         ? 'Bound Crystal Ligand'
         : 'Bound Crystal Ligand (None in receptor)';
       const optionsHtml = [`<option value="">${crystalLabel}</option>`];
-      if (selectedIds.length > 1) {
+      if (!isWasmWeb && selectedIds.length > 1) {
         optionsHtml.push(
           `<option value="${TARGET_SELECTED_LIBRARY_BATCH}" ${
             nextTarget === TARGET_SELECTED_LIBRARY_BATCH ? 'selected' : ''
@@ -8957,8 +8974,14 @@ export function createWorkbenchUI({
   }
 
   // Run Docking (or 1-click Install / Setup when the selected engine is not yet installed)
+  const btnCancelDocking = mount.querySelector('#btn-cancel-docking');
   btnRunDocking.addEventListener('click', () => {
     triggerSingleOrBatchDocking();
+  });
+  btnCancelDocking?.addEventListener('click', () => {
+    btnCancelDocking.disabled = true;
+    btnCancelDocking.textContent = 'Cancelling…';
+    Promise.resolve(onCancelDocking?.()).catch(() => {});
   });
 
   // Representation toggles
@@ -13089,8 +13112,13 @@ export function createWorkbenchUI({
     },
     setDockingBusy(busy) {
       dockingBusy = Boolean(busy);
-      const initialStage = dockInitialStageLabel(dockPipeline);
+      const initialStage = isWasmWeb ? 'Starting Pure-Rust Vina WASM worker...' : dockInitialStageLabel(dockPipeline);
       syncRunDockingButtonLabel();
+      if (btnCancelDocking) {
+        btnCancelDocking.style.display = busy && isWasmWeb && typeof onCancelDocking === 'function' ? '' : 'none';
+        btnCancelDocking.disabled = false;
+        btnCancelDocking.textContent = 'Cancel';
+      }
       const badgeEl = mount.querySelector('#dock-engine-badge');
       if (dockElapsedTimer) {
         clearInterval(dockElapsedTimer);
