@@ -431,7 +431,7 @@ export function bindBugReportModal({
       } catch {
         previewDiagnostics = {
           schema: 1,
-          app_version: '0.3.15',
+          app_version: '0.3.16',
           os: 'Other',
           os_major: 'unknown',
           arch: 'other',
@@ -441,7 +441,7 @@ export function bindBugReportModal({
     } else {
       previewDiagnostics = {
         schema: 1,
-        app_version: '0.3.15',
+        app_version: '0.3.16',
         os: 'Other',
         os_major: 'unknown',
         arch: 'other',

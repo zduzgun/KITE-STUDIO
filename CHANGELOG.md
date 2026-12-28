@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.16] - 2026-12-28
+
+### Guided Usability & Workflow Polish (Tab 1, Tab 2, Tab 3) + Resilient Web App Links
+- **Tab 1 (`Docking`) Guided 3-Step Flow, Compact Auto-Prep, Smart Installed Engines & Next-Step Bar (`packages/ui/src/{workbench.js,styles/theme.css}`):** Numbered the core docking workflow (`1` Receptor & Target Ligand → `2` 3D Grid Box → `3` Docking Engine), auto-collapsed clean receptors into a compact 1-line summary (while always auto-expanding when metals, cofactors, buffers, or warnings require attention), hid uninstalled non-active engines behind a clean `+ More (N)` toggle once engine probing finishes (keeping bundled `Vina 1.2.7` and installed engines immediately visible), and added a contextual Next-Step bar beneath ranked docking poses (`Inspect Contacts & 2D →` and `Studio Render →`).
+- **Tab 2 (`Analyze & 3D`) 4-Group Segmented Navigation & Inline Surface Coloring (`packages/ui/src/{workbench.js,styles/theme.css}`):** Replaced the long 24-card vertical scroll with a sticky 4-group segmented bar (`View · Contacts [live count] · Validate · Explore`) while preserving every DOM ID and shortcut. Added a direct **Surface Coloring** dropdown (`Electrostatic (ESP)`, `Hydrophobic / Hydrophilic (MLP)`, `SASA Exposure`, `AlphaFold pLDDT / B`, `Chain Palette`, `Uniform Color`) inside `3D Representation` that auto-enables the molecular surface when a scientific map is picked and syncs two-way with Tab 3.
+- **Tab 3 (`Studio Render`) Single Fluid Workflow & Inline Layer Coloring (`packages/ui/src/{workbench.js,panels/viewOpticsPanel.js,styles/theme.css}`):** Moved `Scientific Figure Presets` directly to the top beneath the `Scientific | Artistic` mode bar, kept Camera/Framing/Lighting and the 7-layer `Representation & Coloring` tiles continuously visible in one fluid flow, upgraded each layer row into a clean two-line tile exposing inline Material + Coloring dropdowns (including `Electrostatic (ESP)`, `Hydrophobic / Hydrophilic (MLP)`, `SASA Exposure`, and `AlphaFold pLDDT / B` directly on `Molecular Surface` without opening `Tune`), made the deep `Tune` panel on-demand (`Done ×`), made secondary `View/Slice/Fog` and `External Blender` cards 1-click collapsible, and pinned a sticky `Export Publication PNG…` button at the bottom.
+- **Resilient Web App Download Link (`packages/ui/src/workbench.js`):** Linked `Download Desktop v0.3.16 →` in the Browser WASM guide directly to GitHub Releases alongside a secondary `Portal & Docs` button, with an embedded-webview / PWA same-tab fallback when popups are blocked.
+
 ## [0.3.15] - 2026-12-28
 
 ### Client-Side Rust WASM Web App, Mobile/Tablet Safe Studio PBR, Installable PWA & Compact AI Topbar
