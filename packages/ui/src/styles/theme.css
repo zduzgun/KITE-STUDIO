@@ -1149,6 +1149,7 @@ body.kite-resizing-inspector * {
 
 .kite-action-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-bottom: 8px;
@@ -4236,6 +4237,14 @@ body.kite-resizing-inspector * {
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.kite-card-header .kite-badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .kite-tier-row {
