@@ -4564,6 +4564,18 @@ body.kite-resizing-inspector * {
   resize: vertical;
 }
 
+.kite-aff-mode-hint {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.kite-aff-export-section {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--kite-border);
+}
+
 .kite-aff-export-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4621,8 +4633,8 @@ body.kite-resizing-inspector * {
 
 .kite-aff-kpi-strip {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 5px;
 }
 
 .kite-aff-dock-scroll {
@@ -9531,7 +9543,9 @@ body.kite-resizing-inspector * {
 
 #studio-view-optics-card[data-studio-card-collapsed="1"] > :not(.kite-card-header),
 #blender-bridge-card[data-studio-card-collapsed="1"] > .kite-studio-collapsible-body,
-#md-movie-card[data-md-card-collapsed="1"] > .kite-md-collapsible-body {
+#md-movie-card[data-md-card-collapsed="1"] > .kite-md-collapsible-body,
+#aff5-gpu-card[data-aff-card-collapsed="1"] > .kite-aff-collapsible-body,
+#aff5-featurizer-card[data-aff-card-collapsed="1"] > .kite-aff-collapsible-body {
   display: none;
 }
 

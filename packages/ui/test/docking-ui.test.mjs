@@ -7567,6 +7567,96 @@ test('Tab 4 MD Analysis 3-step guided flow, collapsible cutoffs/raw-exports/movi
   ui.dispose();
 });
 
+test('Tab 5 Affinity 3-step guided flow, collapsible GPU/MSA cards, batch-only cap, endpoint drawer, and dock auto-expand work', () => {
+  const mount = new MockElement('div');
+  const ui = createWorkbenchUI({
+    mount,
+    complexes: [{ id: '2HYY', title: 'Human ABL1 Kinase + Imatinib (2HYY)' }],
+    presets: [{ id: 'studio-clay', label: 'Studio Clay' }],
+    initialComplex: '2HYY',
+    initialPreset: 'studio-clay',
+    initialTab: 'affinity',
+    transportKind: 'tauri-ipc',
+  });
+
+  // Tab 5 exposes 1-2-3 guided steps
+  const affSteps = Array.from(mount.querySelectorAll('#panel-affinity .kite-step-num')).map((n) => n.textContent.trim());
+  assert.deepEqual(affSteps, ['1', '2', '3']);
+
+  // Top GPU card & Step 2 Scoring/MSA card start compactly collapsed and expand in 1 click,
+  // while #aff5-engine-installer-slot stays outside the collapsible body
+  const gpuCard = mount.querySelector('#aff5-gpu-card');
+  const gpuToggle = mount.querySelector('#btn-aff5-gpu-toggle');
+  const gpuBody = mount.querySelector('#aff5-gpu-details-body');
+  assert.equal(gpuCard.dataset.affCardCollapsed, '1');
+  assert.ok(gpuCard.querySelector('#aff5-engine-installer-slot'));
+  assert.equal(gpuBody.querySelector('#aff5-engine-installer-slot'), null);
+  gpuToggle.click();
+  assert.equal(gpuCard.dataset.affCardCollapsed, '0');
+  assert.equal(gpuToggle.getAttribute('aria-expanded'), 'true');
+
+  const featCard = mount.querySelector('#aff5-featurizer-card');
+  const featToggle = mount.querySelector('#btn-aff5-featurizer-toggle');
+  const basinBadge = mount.querySelector('#aff5-basin-badge');
+  assert.equal(featCard.dataset.affCardCollapsed, '1');
+  assert.equal(basinBadge.textContent, 'Hybrid · Top-3 · Offline');
+  featToggle.click();
+  assert.equal(featCard.dataset.affCardCollapsed, '0');
+  const topKSel = mount.querySelector('#aff5-top-k-select');
+  topKSel.value = '5';
+  topKSel.dispatchEvent('change');
+  assert.equal(basinBadge.textContent, 'Hybrid · Top-5 · Offline');
+
+  // Stage-B Batch Cap hides on single scope and shows on batch scope
+  const scopeSel = mount.querySelector('#aff5-apex-scope');
+  const topNRow = mount.querySelector('#aff5-top-n-row');
+  assert.equal(topNRow.style.display, 'none');
+  scopeSel.value = 'batch';
+  scopeSel.dispatchEvent('change');
+  assert.notEqual(topNRow.style.display, 'none');
+
+  // Mode hint updates on mode switch & External Docker binary override/flags sit in collapsible details
+  const modeHint = mount.querySelector('#aff5-mode-hint');
+  ui.setTab5WorkflowMode('external_docker');
+  assert.match(modeHint.textContent, /external docking engine/i);
+  const dockerAdv = mount.querySelector('#aff5-docker-advanced-details');
+  assert.ok(dockerAdv && dockerAdv.querySelector('#aff5-docker-bin') && dockerAdv.querySelector('#aff5-docker-extra-args'));
+
+  // Endpoint policy sits in <details> with live summary and auto-opens on mixed-endpoint error
+  const epDetails = mount.querySelector('#aff5-endpoint-policy-details');
+  const epSummary = mount.querySelector('#aff5-endpoint-summary');
+  const epSel = mount.querySelector('#aff5-endpoint-family');
+  assert.ok(epDetails && epSummary && epSel);
+  assert.match(epSummary.textContent, /Auto \(Single Endpoint\)/);
+  epSel.value = 'ki';
+  epSel.dispatchEvent('change');
+  assert.match(epSummary.textContent, /Ki \/ pKi only/);
+  ui.setTab5ValidationReport(null, { failed: true, errorMessage: 'Mixed endpoints detected (Ki + IC50)' });
+  assert.equal(epDetails.open, true);
+
+  // Telemetry dock starts collapsed on empty session and auto-expands when results arrive
+  const dockBody = mount.querySelector('#aff5-dock-body');
+  const dockToggle = mount.querySelector('#btn-aff5-dock-toggle');
+  assert.equal(dockBody.style.display, 'none');
+  assert.equal(dockToggle.textContent, 'Expand');
+  ui.setTab5ValidationReport({
+    matched_count: 2,
+    total_candidates: 2,
+    total_experimental: 2,
+    source_label: 'Demo',
+    primary_method_id: 'hybrid_pk',
+    methods: [],
+    points: [
+      { compound_id: 'A', experimental_pk: 8.1, hybrid_pk: 8.0, hybrid_s_rank: 2.0 },
+      { compound_id: 'B', experimental_pk: 6.2, hybrid_pk: 6.4, hybrid_s_rank: 1.0 },
+    ],
+  });
+  assert.equal(dockBody.style.display, 'flex');
+  assert.equal(dockToggle.textContent, 'Collapse');
+
+  ui.dispose();
+});
+
 test('theme.css keeps guided simplification rules strictly before mobile <= 780px media query', async () => {
   const css = await fs.readFile(new URL('../src/styles/theme.css', import.meta.url), 'utf8');
   const subtabIdx = css.indexOf('.kite-subtab-bar');

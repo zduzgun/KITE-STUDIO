@@ -43,50 +43,55 @@ export function renderTab5InspectorHtml({ isWebEdition = false, desktopOnly = ''
         : ''
     }
 
-    <section class="kite-card" id="aff5-gpu-card">
+    <section class="kite-card" id="aff5-gpu-card" data-aff-card-collapsed="1">
       <div class="kite-card-header">
-        <span class="kite-card-title">Boltz-2 GPU &amp; Weights Engine</span>
-        <span class="kite-badge" id="aff5-tier-badge">Probing...</span>
+        <span class="kite-card-title">Boltz-2 GPU &amp; Weights</span>
+        <div class="kite-header-actions">
+          <span class="kite-badge" id="aff5-tier-badge">Probing...</span>
+          <button id="btn-aff5-gpu-toggle" class="kite-chip xs" type="button" aria-expanded="false" title="Expand GPU telemetry, weight bundle, and Doctor check">Details &#9662;</button>
+        </div>
       </div>
-      <div class="kite-tier-row" id="aff5-head-pills" style="margin-bottom:6px;">
+      <div class="kite-tier-row" id="aff5-head-pills" style="margin-bottom:4px;">
         <span class="kite-badge" id="aff5-heads-pill">Affinity Heads: —</span>
         <span class="kite-badge" id="aff5-diff-pill">kite2 Diffusion: —</span>
       </div>
-      <div class="kite-kv-grid" style="margin-bottom:6px;">
-        <span class="kite-kv-k">GPU Device</span>
-        <span class="kite-kv-v mono" id="aff5-gpu-name">—</span>
-        <span class="kite-kv-k">VRAM / Payload</span>
-        <span class="kite-kv-v mono" id="aff5-vram-text">—</span>
-        <span class="kite-kv-k">Cold Ready</span>
-        <span class="kite-kv-v mono" id="aff5-cold-text">—</span>
-      </div>
-      <div class="kite-vram-bar" title="CUDA VRAM utilization reported by doctor">
-        <div class="kite-vram-fill" id="aff5-vram-fill" style="width:0%"></div>
-      </div>
-      <div class="kite-form-stack" style="margin-top:8px;">
-        <label class="kite-field">
-          <span>Weight Bundle (<code>--weights</code>)</span>
-          <select id="aff5-weights-preset" class="kite-select-sm">
-            <option value="embedded" selected>Embedded Default (Q8_G32 Self-Contained)</option>
-            <option value="custom">External Weight Bundle (.kaff / .kaff2 — BF16-Plane / BF16-Fast)</option>
-          </select>
-        </label>
-        <div id="aff5-weights-path-row" style="display:none;">
-          <div style="display:flex;gap:4px;align-items:center;">
-            <input id="aff5-weights-path" class="kite-text-input mono" style="flex:1;min-width:0;" type="text" placeholder="Path to .kaff / .kaff2 bundle" />
-            <button id="btn-aff5-browse-weights" class="kite-btn sm"${desktopOnly} type="button">Browse</button>
+      <div id="aff5-engine-installer-slot"></div>
+      <div class="kite-aff-collapsible-body" id="aff5-gpu-details-body">
+        <div class="kite-kv-grid" style="margin-top:6px;margin-bottom:6px;">
+          <span class="kite-kv-k">GPU Device</span>
+          <span class="kite-kv-v mono" id="aff5-gpu-name">—</span>
+          <span class="kite-kv-k">VRAM / Payload</span>
+          <span class="kite-kv-v mono" id="aff5-vram-text">—</span>
+          <span class="kite-kv-k">Cold Ready</span>
+          <span class="kite-kv-v mono" id="aff5-cold-text">—</span>
+        </div>
+        <div class="kite-vram-bar" title="CUDA VRAM utilization reported by doctor">
+          <div class="kite-vram-fill" id="aff5-vram-fill" style="width:0%"></div>
+        </div>
+        <div class="kite-form-stack" style="margin-top:8px;">
+          <label class="kite-field">
+            <span>Weight Bundle (<code>--weights</code>)</span>
+            <select id="aff5-weights-preset" class="kite-select-sm">
+              <option value="embedded" selected>Embedded Default (Q8_G32 Self-Contained)</option>
+              <option value="custom">External Weight Bundle (.kaff / .kaff2 — BF16-Plane / BF16-Fast)</option>
+            </select>
+          </label>
+          <div id="aff5-weights-path-row" style="display:none;">
+            <div style="display:flex;gap:4px;align-items:center;">
+              <input id="aff5-weights-path" class="kite-text-input mono" style="flex:1;min-width:0;" type="text" placeholder="Path to .kaff / .kaff2 bundle" />
+              <button id="btn-aff5-browse-weights" class="kite-btn sm"${desktopOnly} type="button">Browse</button>
+            </div>
           </div>
         </div>
+        <div class="kite-action-row" style="margin-top:8px;">
+          <button id="btn-aff5-doctor" class="kite-btn soft sm" type="button">Verify GPU &amp; Weights (Doctor)</button>
+        </div>
       </div>
-      <div class="kite-action-row" style="margin-top:8px;">
-        <button id="btn-aff5-doctor" class="kite-btn soft sm" type="button">Verify GPU &amp; Weights (Doctor)</button>
-      </div>
-      <div id="aff5-engine-installer-slot"></div>
     </section>
 
     <section class="kite-card" id="aff5-mode-card">
       <div class="kite-card-header">
-        <span class="kite-card-title">Affinity Workflow Engine</span>
+        <span class="kite-card-title-group"><span class="kite-step-num" aria-hidden="true">1</span><span class="kite-card-title">Affinity Workflow</span></span>
         <span class="kite-badge accent" id="aff5-run-status-badge">Ready</span>
       </div>
 
@@ -96,6 +101,7 @@ export function renderTab5InspectorHtml({ isWebEdition = false, desktopOnly = ''
         <button type="button" class="kite-pill" data-aff5-mode="kite2_diffusion" id="btn-aff5-mode-kite2">kite2 Diffusion</button>
         <button type="button" class="kite-pill" data-aff5-mode="external_docker" id="btn-aff5-mode-docker">External Docker</button>
       </div>
+      <p class="kite-hint kite-aff-mode-hint" id="aff5-mode-hint">Dock active complex and score binding affinity with Boltz-2 dual-head GPU.</p>
 
       <!-- Mode 1: Apex+ + Affinity -->
       <div id="aff5-pane-apex_plus" class="kite-aff-subpane" style="margin-top:8px;">
@@ -118,7 +124,7 @@ export function renderTab5InspectorHtml({ isWebEdition = false, desktopOnly = ''
               <option value="dock_native">KITE3 Native (Single kite3)</option>
             </select>
           </div>
-          <div class="kite-field" style="grid-column:1 / -1;">
+          <div class="kite-field" id="aff5-top-n-row" style="grid-column:1 / -1;display:none;">
             <label for="aff5-top-n-ligands">Stage-B Batch Cap (<code>top_n_ligands</code>, <code>all</code> or integer)</label>
             <input id="aff5-top-n-ligands" class="kite-text-input mono" type="text" value="all" placeholder="all or 10" />
           </div>
@@ -192,14 +198,19 @@ export function renderTab5InspectorHtml({ isWebEdition = false, desktopOnly = ''
               <input id="aff5-docker-template" class="kite-text-input mono" type="text" placeholder="smina -r {receptor} -l {ligand} --config {box} -o {out}" />
             </label>
           </div>
-          <label class="kite-field">
-            <span>Docker Binary Override (optional)</span>
-            <input id="aff5-docker-bin" class="kite-text-input mono" type="text" placeholder="Auto-discover bundled/PATH binary" />
-          </label>
-          <label class="kite-field">
-            <span>Extra Flags (<code>--docker-arg</code>, space-separated)</span>
-            <input id="aff5-docker-extra-args" class="kite-text-input mono" type="text" placeholder="e.g. --exhaustiveness 16" />
-          </label>
+          <details id="aff5-docker-advanced-details" class="kite-details">
+            <summary><span>Binary Override &amp; Extra Flags</span></summary>
+            <div class="kite-form-stack" style="padding-top:6px;">
+              <label class="kite-field">
+                <span>Docker Binary Override (optional)</span>
+                <input id="aff5-docker-bin" class="kite-text-input mono" type="text" placeholder="Auto-discover bundled/PATH binary" />
+              </label>
+              <label class="kite-field">
+                <span>Extra Flags (<code>--docker-arg</code>, space-separated)</span>
+                <input id="aff5-docker-extra-args" class="kite-text-input mono" type="text" placeholder="e.g. --exhaustiveness 16" />
+              </label>
+            </div>
+          </details>
         </div>
         <button id="btn-aff5-run-docker" class="kite-btn primary" type="button" style="width:100%;margin-top:8px;">
           Run External Docker + Boltz-2 GPU
@@ -222,85 +233,95 @@ export function renderTab5InspectorHtml({ isWebEdition = false, desktopOnly = ''
       </div>
     </section>
 
-    <section class="kite-card" id="aff5-featurizer-card">
+    <section class="kite-card" id="aff5-featurizer-card" data-aff-card-collapsed="1">
       <div class="kite-card-header">
-        <span class="kite-card-title">Featurizer, MSA &amp; 2.0 Å Basin</span>
-        <span class="kite-badge" id="aff5-basin-badge">Hybrid</span>
-      </div>
-      <div class="kite-prep-grid">
-        <div class="kite-field">
-          <label for="aff5-mode-select">Consensus Mode</label>
-          <select id="aff5-mode-select" class="kite-select-sm">
-            <option value="hybrid" selected>Hybrid (2.0 Å Basin)</option>
-            <option value="standard">Standard Fixed-Pose</option>
-          </select>
-        </div>
-        <div class="kite-field">
-          <label for="aff5-top-k-select">Top-K Poses</label>
-          <select id="aff5-top-k-select" class="kite-select-sm">
-            <option value="1">1</option>
-            <option value="3" selected>3</option>
-            <option value="5">5</option>
-            <option value="10">10</option>
-            <option value="all">all</option>
-          </select>
-        </div>
-        <div class="kite-field">
-          <label for="aff5-msa-mode-select">MSA Policy</label>
-          <select id="aff5-msa-mode-select" class="kite-select-sm">
-            <option value="query_only" selected>Query-Only (Offline)</option>
-            <option value="local_a3m">Local .a3m / .a3m.gz</option>
-            <option value="auto_mmseqs2">Auto MMseqs2</option>
-          </select>
-        </div>
-        <div class="kite-field">
-          <label for="aff5-seed-input">Affinity Seed</label>
-          <input id="aff5-seed-input" class="kite-text-input mono" type="number" min="0" value="20261201" />
+        <span class="kite-card-title-group"><span class="kite-step-num" aria-hidden="true">2</span><span class="kite-card-title">Scoring &amp; MSA Options</span></span>
+        <div class="kite-header-actions">
+          <span class="kite-badge" id="aff5-basin-badge">Hybrid · Top-3 · Offline</span>
+          <button id="btn-aff5-featurizer-toggle" class="kite-chip xs" type="button" aria-expanded="false" title="Configure consensus mode, Top-K poses, MSA policy, and seed">Tune &#9662;</button>
         </div>
       </div>
-
-      <div id="aff5-msa-a3m-row" style="display:none;margin-top:6px;">
-        <label class="kite-field">
-          <span>Local <code>[CHAIN:]path.a3m</code> (comma-separated)</span>
-          <div style="display:flex;gap:4px;">
-            <input id="aff5-msa-path" class="kite-text-input mono" style="flex:1;min-width:0;" type="text" placeholder="A:C:\\msa\\target.a3m" />
-            <button id="btn-aff5-browse-msa" class="kite-btn sm"${desktopOnly} type="button">Browse</button>
+      <div class="kite-aff-collapsible-body" id="aff5-featurizer-body">
+        <div class="kite-prep-grid" style="margin-top:4px;">
+          <div class="kite-field">
+            <label for="aff5-mode-select">Consensus Mode</label>
+            <select id="aff5-mode-select" class="kite-select-sm">
+              <option value="hybrid" selected>Hybrid (2.0 Å Basin)</option>
+              <option value="standard">Standard Fixed-Pose</option>
+            </select>
           </div>
-        </label>
-      </div>
+          <div class="kite-field">
+            <label for="aff5-top-k-select">Top-K Poses</label>
+            <select id="aff5-top-k-select" class="kite-select-sm">
+              <option value="1">1</option>
+              <option value="3" selected>3</option>
+              <option value="5">5</option>
+              <option value="10">10</option>
+              <option value="all">all</option>
+            </select>
+          </div>
+          <div class="kite-field">
+            <label for="aff5-msa-mode-select">MSA Policy</label>
+            <select id="aff5-msa-mode-select" class="kite-select-sm">
+              <option value="query_only" selected>Query-Only (Offline)</option>
+              <option value="local_a3m">Local .a3m / .a3m.gz</option>
+              <option value="auto_mmseqs2">Auto MMseqs2</option>
+            </select>
+          </div>
+          <div class="kite-field">
+            <label for="aff5-seed-input">Affinity Seed</label>
+            <input id="aff5-seed-input" class="kite-text-input mono" type="number" min="0" value="20261201" />
+          </div>
+        </div>
 
-      <details class="kite-details" style="margin-top:8px;">
-        <summary><span>Advanced Featurizer &amp; MSA Cache Options</span></summary>
-        <div class="kite-form-stack" style="padding-top:6px;">
+        <div id="aff5-msa-a3m-row" style="display:none;margin-top:6px;">
           <label class="kite-field">
-            <span>MSA Cache Dir (<code>--msa-cache</code>)</span>
+            <span>Local <code>[CHAIN:]path.a3m</code> (comma-separated)</span>
             <div style="display:flex;gap:4px;">
-              <input id="aff5-msa-cache" class="kite-text-input mono" style="flex:1;min-width:0;" type="text" placeholder="Optional cache folder" />
-              <button id="btn-aff5-browse-cache" class="kite-btn sm"${desktopOnly} type="button">Dir</button>
+              <input id="aff5-msa-path" class="kite-text-input mono" style="flex:1;min-width:0;" type="text" placeholder="A:C:\\msa\\target.a3m" />
+              <button id="btn-aff5-browse-msa" class="kite-btn sm"${desktopOnly} type="button">Browse</button>
             </div>
           </label>
-          <label class="kite-field">
-            <span>Max MSA Seqs (<code>--max-msa-seqs</code>, kite-affinity)</span>
-            <input id="aff5-max-msa-seqs" class="kite-text-input mono" type="number" min="1" max="16384" placeholder="Default (e.g. 2048)" />
-          </label>
-          <div class="kite-check-row" style="justify-content:space-between;flex-wrap:wrap;">
-            <label class="kite-check-label">
-              <input id="aff5-ignore-hetatm" type="checkbox" />
-              <span>Ignore HETATM</span>
-            </label>
-            <label class="kite-check-label">
-              <input id="aff5-no-augment" type="checkbox" />
-              <span>No Augment</span>
-            </label>
-          </div>
         </div>
-      </details>
+
+        <details class="kite-details" style="margin-top:8px;">
+          <summary><span>Advanced Featurizer &amp; MSA Cache Options</span></summary>
+          <div class="kite-form-stack" style="padding-top:6px;">
+            <label class="kite-field">
+              <span>MSA Cache Dir (<code>--msa-cache</code>)</span>
+              <div style="display:flex;gap:4px;">
+                <input id="aff5-msa-cache" class="kite-text-input mono" style="flex:1;min-width:0;" type="text" placeholder="Optional cache folder" />
+                <button id="btn-aff5-browse-cache" class="kite-btn sm"${desktopOnly} type="button">Dir</button>
+              </div>
+            </label>
+            <label class="kite-field">
+              <span>Max MSA Seqs (<code>--max-msa-seqs</code>, kite-affinity)</span>
+              <input id="aff5-max-msa-seqs" class="kite-text-input mono" type="number" min="1" max="16384" placeholder="Default (e.g. 2048)" />
+            </label>
+            <div class="kite-check-row" style="justify-content:space-between;flex-wrap:wrap;">
+              <label class="kite-check-label">
+                <input id="aff5-ignore-hetatm" type="checkbox" />
+                <span>Ignore HETATM</span>
+              </label>
+              <label class="kite-check-label">
+                <input id="aff5-no-augment" type="checkbox" />
+                <span>No Augment</span>
+              </label>
+            </div>
+          </div>
+        </details>
+      </div>
     </section>
 
     <section class="kite-card" id="aff5-validation-card">
       <div class="kite-card-header">
-        <span class="kite-card-title">Experimental Validation &amp; Export</span>
+        <span class="kite-card-title-group"><span class="kite-step-num" aria-hidden="true">3</span><span class="kite-card-title">Benchmark &amp; Export</span></span>
         <span class="kite-badge" id="aff5-val-badge">No Data</span>
+      </div>
+      <div class="kite-action-row" style="margin-bottom:6px;">
+        <button id="btn-aff5-load-exp" class="kite-btn soft sm" type="button">Load CSV / SDF Tags</button>
+        <input id="input-aff5-exp-file" type="file" accept=".csv,.tsv,.txt,.sdf" style="display:none" />
+        <button id="btn-aff5-validate" class="kite-btn primary sm" type="button" style="flex:1;">Evaluate Benchmark</button>
       </div>
       <div class="kite-prep-grid" style="margin-bottom:6px;">
         <div class="kite-field">
@@ -323,40 +344,40 @@ export function renderTab5InspectorHtml({ isWebEdition = false, desktopOnly = ''
           <input id="aff5-cutoff-pk" class="kite-text-input mono" type="number" step="0.1" value="7.0" />
         </div>
       </div>
-      <div class="kite-field" style="margin-bottom:6px;">
-        <label for="aff5-endpoint-family">Assay Endpoint Policy</label>
-        <select id="aff5-endpoint-family" class="kite-select-sm" title="Strict single-endpoint mode rejects mixed SDF/CSV endpoints (e.g. pKi + IC50) unless a single family or explicit merge is chosen">
-          ${SUPPORTED_ENDPOINT_POLICY_OPTIONS.map(
-            (opt) =>
-              `<option value="${opt.value}"${opt.selected ? ' selected' : ''}>${opt.label}</option>`
-          ).join('\n          ')}
-        </select>
-      </div>
-      <div class="kite-action-row" style="margin-bottom:6px;">
-        <button id="btn-aff5-load-exp" class="kite-btn soft sm" type="button">Load CSV / SDF Tags</button>
-        <input id="input-aff5-exp-file" type="file" accept=".csv,.tsv,.txt,.sdf" style="display:none" />
-        <button id="btn-aff5-validate" class="kite-btn primary sm" type="button" style="flex:1;">Evaluate Benchmark</button>
-      </div>
       <div class="kite-mono-meta" id="aff5-exp-source-bar" style="display:none;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;padding:3px 6px;border:1px solid #d6dde8;border-radius:4px;background:#f8fafc;">
         <span id="aff5-exp-source-label">Source: Pasted / edited text</span>
         <button id="btn-aff5-clear-exp-file" class="kite-btn sm" type="button" style="padding:1px 6px;font-size:11px;display:none;">Detach File</button>
       </div>
-      <textarea id="aff5-exp-textarea" class="kite-textarea mono" rows="4" placeholder="Paste CSV/TSV or SDF experimental affinities, e.g.&#10;compound_id,pKi&#10;CHEMBL1,9.52&#10;CHEMBL2,8.15"></textarea>
+      <textarea id="aff5-exp-textarea" class="kite-textarea mono" rows="3" placeholder="Paste CSV/TSV or SDF experimental affinities, e.g.&#10;compound_id,pKi&#10;CHEMBL1,9.52&#10;CHEMBL2,8.15"></textarea>
+      <details id="aff5-endpoint-policy-details" class="kite-details" style="margin-top:6px;">
+        <summary><span id="aff5-endpoint-summary">Endpoint Policy: Auto (Single Endpoint)</span></summary>
+        <div class="kite-field" style="padding-top:6px;">
+          <label for="aff5-endpoint-family">Assay Endpoint Policy</label>
+          <select id="aff5-endpoint-family" class="kite-select-sm" title="Strict single-endpoint mode rejects mixed SDF/CSV endpoints (e.g. pKi + IC50) unless a single family or explicit merge is chosen">
+            ${SUPPORTED_ENDPOINT_POLICY_OPTIONS.map(
+              (opt) =>
+                `<option value="${opt.value}"${opt.selected ? ' selected' : ''}>${opt.label}</option>`
+            ).join('\n            ')}
+          </select>
+        </div>
+      </details>
       <div class="kite-mono-meta" id="aff5-val-diagnostics" style="margin-top:6px;display:none;white-space:pre-line;"></div>
-      <div class="kite-aff-export-grid" style="margin-top:8px;">
-        <button id="btn-aff5-export-csv" class="kite-btn sm" type="button" disabled title="Run docking rescore or batch screening to enable Affinity CSV export">Affinity CSV</button>
-        <button id="btn-aff5-export-xlsx" class="kite-btn sm" type="button" disabled title="Run docking rescore or batch screening to enable Excel export">Excel .xlsx</button>
-        <button id="btn-aff5-export-svg" class="kite-btn sm" type="button">Charts .svg</button>
-        <button id="btn-aff5-save-project" class="kite-btn sm" type="button">Save .kiteproj</button>
+      <div class="kite-aff-export-section">
+        <div class="kite-aff-export-grid">
+          <button id="btn-aff5-export-csv" class="kite-btn sm" type="button" disabled title="Run docking rescore or batch screening to enable Affinity CSV export">Affinity CSV</button>
+          <button id="btn-aff5-export-xlsx" class="kite-btn sm" type="button" disabled title="Run docking rescore or batch screening to enable Excel export">Excel .xlsx</button>
+          <button id="btn-aff5-export-svg" class="kite-btn sm" type="button">Charts .svg</button>
+          <button id="btn-aff5-save-project" class="kite-btn sm" type="button">Save .kiteproj</button>
+        </div>
+        <div class="kite-mono-meta" id="aff5-export-hint" style="margin-top:4px;">Run docking rescore or batch screening to enable CSV / Excel export.</div>
       </div>
-      <div class="kite-mono-meta" id="aff5-export-hint" style="margin-top:4px;">Run docking rescore or batch screening to enable CSV / Excel export.</div>
     </section>
   `;
 }
 
 export function renderTab5WorkbenchDockHtml() {
   return `
-    <div class="kite-affinity-dock" id="affinity-workbench-dock" style="display:none">
+    <div class="kite-affinity-dock" id="affinity-workbench-dock" style="display:none;height:106px;">
       <div
         class="kite-md-dock-resizer"
         id="affinity-dock-resizer"
@@ -385,7 +406,7 @@ export function renderTab5WorkbenchDockHtml() {
               <option value="native_score_kcal">Native Docking Score</option>
             </select>
           </label>
-          <button id="btn-aff5-dock-toggle" class="kite-btn sm" type="button">Collapse</button>
+          <button id="btn-aff5-dock-toggle" class="kite-btn sm" type="button" aria-expanded="false">Expand</button>
         </div>
       </div>
 
@@ -401,7 +422,7 @@ export function renderTab5WorkbenchDockHtml() {
         <div class="kite-kpi"><span class="k">EF5% / EF10%</span><span class="v" id="aff5-kpi-ef">—</span></div>
       </div>
 
-      <div class="kite-aff-dock-scroll" id="aff5-dock-body">
+      <div class="kite-aff-dock-scroll" id="aff5-dock-body" style="display:none">
         <div class="kite-aff-charts-grid" id="aff5-charts-grid">
           <div class="kite-aff-chart-host" id="aff5-chart-scatter"></div>
           <div class="kite-aff-chart-host" id="aff5-chart-comparison"></div>
@@ -460,6 +481,8 @@ export function bindTab5AffinityPanel({
   onDownloadArtifact,
   onSelectTelemetryTarget,
 }) {
+  const gpuCard = mount.querySelector('#aff5-gpu-card');
+  const btnGpuToggle = mount.querySelector('#btn-aff5-gpu-toggle');
   const tierBadge = mount.querySelector('#aff5-tier-badge');
   const headsPill = mount.querySelector('#aff5-heads-pill');
   const diffPill = mount.querySelector('#aff5-diff-pill');
@@ -496,6 +519,7 @@ export function bindTab5AffinityPanel({
   });
 
   const runBadge = mount.querySelector('#aff5-run-status-badge');
+  const modeHintEl = mount.querySelector('#aff5-mode-hint');
   const modeButtons = Array.from(mount.querySelectorAll('[data-aff5-mode]'));
   const subpanes = {
     apex_plus: mount.querySelector('#aff5-pane-apex_plus'),
@@ -506,6 +530,7 @@ export function bindTab5AffinityPanel({
 
   const apexScopeEl = mount.querySelector('#aff5-apex-scope');
   const apexProfileEl = mount.querySelector('#aff5-apex-profile');
+  const topNRowEl = mount.querySelector('#aff5-top-n-row');
   const topNLigandsEl = mount.querySelector('#aff5-top-n-ligands');
   const activeGenEl = mount.querySelector('#aff5-active-generators');
   const btnRunApex = mount.querySelector('#btn-aff5-run-apex');
@@ -538,6 +563,8 @@ export function bindTab5AffinityPanel({
   const dockerExtraArgsEl = mount.querySelector('#aff5-docker-extra-args');
   const btnRunDocker = mount.querySelector('#btn-aff5-run-docker');
 
+  const featurizerCard = mount.querySelector('#aff5-featurizer-card');
+  const btnFeaturizerToggle = mount.querySelector('#btn-aff5-featurizer-toggle');
   const basinBadge = mount.querySelector('#aff5-basin-badge');
   const modeSelect = mount.querySelector('#aff5-mode-select');
   const topKSelect = mount.querySelector('#aff5-top-k-select');
@@ -555,6 +582,8 @@ export function bindTab5AffinityPanel({
   const valBadge = mount.querySelector('#aff5-val-badge');
   const expUnitEl = mount.querySelector('#aff5-exp-unit');
   const cutoffPkEl = mount.querySelector('#aff5-cutoff-pk');
+  const endpointDetailsEl = mount.querySelector('#aff5-endpoint-policy-details');
+  const endpointSummaryEl = mount.querySelector('#aff5-endpoint-summary');
   const endpointFamilyEl = mount.querySelector('#aff5-endpoint-family');
   const btnLoadExp = mount.querySelector('#btn-aff5-load-exp');
   const inputExpFile = mount.querySelector('#input-aff5-exp-file');
@@ -608,6 +637,13 @@ export function bindTab5AffinityPanel({
   let lastCapabilities = null;
   let selectedCompoundId = null;
 
+  const TAB5_MODE_HINTS = {
+    apex_plus: 'Dock active complex and score binding affinity with Boltz-2 dual-head GPU.',
+    universal_rescore: 'Drop external .sdf/.pdbqt/.mol2/.pdb poses or rescore the active docking run.',
+    kite2_diffusion: 'Generate Boltz-2 diffusion poses directly inside the active binding pocket.',
+    external_docker: 'Run an external docking engine (Vina/GNINA/Smina) and rescore with Boltz-2.',
+  };
+
   const TAB5_PROFILE_LABELS = {
     apex_plus: 'Apex+',
     apex: 'Apex',
@@ -615,8 +651,52 @@ export function bindTab5AffinityPanel({
     cruise: 'Cruise',
     hop: 'Hop',
   };
-  let dockCollapsed = false;
+  let dockCollapsed = true;
+  let userPinnedDockCollapsed = false;
   let dockHeightPx = 330;
+
+  function setGpuDetailsCollapsed(collapsed) {
+    if (!gpuCard) return;
+    gpuCard.dataset.affCardCollapsed = collapsed ? '1' : '0';
+    if (btnGpuToggle) {
+      btnGpuToggle.textContent = collapsed ? 'Details ▾' : 'Hide';
+      btnGpuToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+  }
+
+  function setFeaturizerCollapsed(collapsed) {
+    if (!featurizerCard) return;
+    featurizerCard.dataset.affCardCollapsed = collapsed ? '1' : '0';
+    if (btnFeaturizerToggle) {
+      btnFeaturizerToggle.textContent = collapsed ? 'Tune ▾' : 'Hide';
+      btnFeaturizerToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+  }
+
+  function syncEndpointSummary() {
+    if (!endpointSummaryEl) return;
+    const val = String(endpointFamilyEl?.value || '');
+    const opt = SUPPORTED_ENDPOINT_POLICY_OPTIONS.find((o) => o.value === val);
+    endpointSummaryEl.textContent = `Endpoint Policy: ${opt ? opt.label : 'Auto (Single Endpoint)'}`;
+  }
+
+  function setDockCollapsed(collapsed, { fromUser = false } = {}) {
+    dockCollapsed = Boolean(collapsed);
+    if (fromUser) userPinnedDockCollapsed = dockCollapsed;
+    if (dockBodyEl) dockBodyEl.style.display = dockCollapsed ? 'none' : 'flex';
+    if (dockEl) dockEl.style.height = dockCollapsed ? '106px' : `${dockHeightPx}px`;
+    if (btnDockToggle) {
+      btnDockToggle.textContent = dockCollapsed ? 'Expand' : 'Collapse';
+      btnDockToggle.setAttribute('aria-expanded', dockCollapsed ? 'false' : 'true');
+    }
+  }
+
+  btnGpuToggle?.addEventListener('click', () => {
+    setGpuDetailsCollapsed(gpuCard?.dataset?.affCardCollapsed !== '1');
+  });
+  btnFeaturizerToggle?.addEventListener('click', () => {
+    setFeaturizerCollapsed(featurizerCard?.dataset?.affCardCollapsed !== '1');
+  });
   let busy = false;
   let activeBusyAction = null;
   let progressStartWallMs = 0;
@@ -740,11 +820,18 @@ export function bindTab5AffinityPanel({
     for (const [k, pane] of Object.entries(subpanes)) {
       if (pane) pane.style.display = k === activeWorkflowMode ? 'block' : 'none';
     }
+    if (modeHintEl) {
+      modeHintEl.textContent = TAB5_MODE_HINTS[activeWorkflowMode] || TAB5_MODE_HINTS.apex_plus;
+    }
   }
 
   function syncUiVis() {
     if (weightsRowEl) {
       weightsRowEl.style.display = weightsPresetEl?.value === 'custom' ? 'block' : 'none';
+      if (weightsPresetEl?.value === 'custom') setGpuDetailsCollapsed(false);
+    }
+    if (topNRowEl) {
+      topNRowEl.style.display = apexScopeEl?.value === 'batch' ? '' : 'none';
     }
     if (msaRowEl) {
       msaRowEl.style.display = msaModeSelect?.value === 'local_a3m' ? 'block' : 'none';
@@ -754,8 +841,14 @@ export function bindTab5AffinityPanel({
         dockerDriverEl?.value === 'custom_template' ? 'block' : 'none';
     }
     if (basinBadge) {
-      basinBadge.textContent = modeSelect?.value === 'standard' ? 'Standard' : 'Hybrid · 2.0 Å';
+      const modeLbl = modeSelect?.value === 'standard' ? 'Standard' : 'Hybrid';
+      const topKLbl = topKSelect?.value === 'all' ? 'All' : `Top-${topKSelect?.value || '3'}`;
+      const msaVal = msaModeSelect?.value || 'query_only';
+      const msaLbl =
+        msaVal === 'local_a3m' ? 'Local .a3m' : msaVal === 'auto_mmseqs2' ? 'MMseqs2' : 'Offline';
+      basinBadge.textContent = `${modeLbl} · ${topKLbl} · ${msaLbl}`;
     }
+    syncEndpointSummary();
     const selProf = apexProfileEl?.value || 'apex_plus';
     if (selProf === 'dock_native') {
       if (activeGenEl) activeGenEl.textContent = 'kite3 (physical)';
@@ -1079,7 +1172,9 @@ export function bindTab5AffinityPanel({
     btn.addEventListener('click', () => setWorkflowMode(btn.dataset.aff5Mode));
   }
   weightsPresetEl?.addEventListener('change', syncUiVis);
+  apexScopeEl?.addEventListener('change', syncUiVis);
   apexProfileEl?.addEventListener('change', syncUiVis);
+  topKSelect?.addEventListener('change', syncUiVis);
   msaModeSelect?.addEventListener('change', syncUiVis);
   dockerDriverEl?.addEventListener('change', syncUiVis);
   modeSelect?.addEventListener('change', syncUiVis);
@@ -1369,6 +1464,7 @@ export function bindTab5AffinityPanel({
     }
     if (endpointFamilyEl && endpointFamilyEl.value) {
       endpointFamilyEl.value = '';
+      syncEndpointSummary();
     }
     updateExpSourceBar();
     onInvalidateBenchmark?.();
@@ -1391,6 +1487,7 @@ export function bindTab5AffinityPanel({
     }
     if (endpointFamilyEl && endpointFamilyEl.value) {
       endpointFamilyEl.value = '';
+      syncEndpointSummary();
     }
     updateExpSourceBar();
     onInvalidateBenchmark?.();
@@ -1417,6 +1514,7 @@ export function bindTab5AffinityPanel({
   cutoffPkEl?.addEventListener('input', handleCutoffEdit);
   cutoffPkEl?.addEventListener('change', handleCutoffEdit);
   endpointFamilyEl?.addEventListener('change', () => {
+    syncEndpointSummary();
     onInvalidateBenchmark?.();
     if (lastValidationReport || valBadge?.classList?.contains('err') || (valDiagEl && valDiagEl.textContent)) {
       invalidateValidationDisplay(expTextarea?.value?.trim() ? 'Pending' : 'No Data');
@@ -1473,6 +1571,7 @@ export function bindTab5AffinityPanel({
     }
     if (endpointFamilyEl) {
       endpointFamilyEl.value = '';
+      syncEndpointSummary();
     }
     updateExpSourceBar();
     onInvalidateBenchmark?.();
@@ -1596,10 +1695,7 @@ export function bindTab5AffinityPanel({
   });
 
   btnDockToggle?.addEventListener('click', () => {
-    dockCollapsed = !dockCollapsed;
-    if (dockBodyEl) dockBodyEl.style.display = dockCollapsed ? 'none' : 'flex';
-    if (dockEl) dockEl.style.height = dockCollapsed ? '106px' : `${dockHeightPx}px`;
-    btnDockToggle.textContent = dockCollapsed ? 'Expand' : 'Collapse';
+    setDockCollapsed(!dockCollapsed, { fromUser: true });
   });
 
   if (dockResizer && dockEl) {
@@ -1616,6 +1712,7 @@ export function bindTab5AffinityPanel({
       globalThis.window?.removeEventListener('pointerup', onUp);
     };
     dockResizer.addEventListener('pointerdown', (ev) => {
+      if (dockCollapsed) setDockCollapsed(false, { fromUser: true });
       dragStartY = ev.clientY;
       dragStartH = dockEl.getBoundingClientRect().height || dockHeightPx;
       dockEl.classList.add('is-resizing');
@@ -1643,6 +1740,7 @@ export function bindTab5AffinityPanel({
   });
 
   syncUiVis();
+  setDockCollapsed(true);
   renderDockTelemetry();
 
   const fmtElapsedSec = (ms) => `${(Math.max(0, Number(ms) || 0) / 1000).toFixed(1)}s`;
@@ -1942,6 +2040,7 @@ export function bindTab5AffinityPanel({
     },
     resetEndpointPolicy() {
       if (endpointFamilyEl) endpointFamilyEl.value = '';
+      syncEndpointSummary();
     },
     getExperimentalSourceState() {
       return getExperimentalSourceState();
@@ -1985,7 +2084,10 @@ export function bindTab5AffinityPanel({
       // KS-45: Explicit mixed-endpoint opt-in consent has complex/session lifetime, independent of retaining pasted data.
       if (resetEndpointPolicy && endpointFamilyEl) {
         endpointFamilyEl.value = '';
+        syncEndpointSummary();
       }
+      userPinnedDockCollapsed = false;
+      setDockCollapsed(true);
       if (clearExperimental) {
         expLoadedFile = null;
         detachedFromFileName = null;
@@ -2018,6 +2120,9 @@ export function bindTab5AffinityPanel({
           dockSourceBadge.textContent = `Run #${result.run_id ?? '—'} · ${result.complex_id || ''}`;
           dockSourceBadge.className = 'kite-badge ok';
         }
+        if (!userPinnedDockCollapsed && rowsFromDocking().length > 0) {
+          setDockCollapsed(false);
+        }
       } else if (activeTelemetrySource === 'docking') {
         activeTelemetrySource = lastBatchReport ? 'batch' : lastUniversalReport ? 'universal' : null;
         if (!activeTelemetrySource && dockSourceBadge) {
@@ -2037,6 +2142,9 @@ export function bindTab5AffinityPanel({
           dockSourceBadge.textContent = `Batch ${report.batch_id} (${report.boltz2_rescored_count || report.completed_ligands}/${report.total_ligands})`;
           dockSourceBadge.className = `kite-badge ${report.boltz2_affinity_enabled ? 'ok' : 'accent'}`;
         }
+        if (!userPinnedDockCollapsed && (report.results?.length || 0) > 0) {
+          setDockCollapsed(false);
+        }
       } else if (activeTelemetrySource === 'batch') {
         activeTelemetrySource = lastDockingResult ? 'docking' : lastUniversalReport ? 'universal' : null;
         if (!activeTelemetrySource && dockSourceBadge) {
@@ -2055,6 +2163,9 @@ export function bindTab5AffinityPanel({
         if (dockSourceBadge) {
           dockSourceBadge.textContent = `Score-Batch (${report.completed_items}/${report.total_items})`;
           dockSourceBadge.className = 'kite-badge ok';
+        }
+        if (!userPinnedDockCollapsed && (report.items?.length || 0) > 0) {
+          setDockCollapsed(false);
         }
       } else if (activeTelemetrySource === 'universal') {
         activeTelemetrySource = lastBatchReport ? 'batch' : lastDockingResult ? 'docking' : null;
@@ -2082,10 +2193,14 @@ export function bindTab5AffinityPanel({
     },
     setValidationReport(report, opts = null) {
       if (!report) {
+        const errMsg = opts?.failed && opts?.errorMessage ? String(opts.errorMessage) : '';
+        if (endpointDetailsEl && /mixed|endpoint/i.test(errMsg)) {
+          endpointDetailsEl.open = true;
+        }
         invalidateValidationDisplay(
           opts?.failed ? 'Error' : 'No Data',
           opts?.failed ? 'err' : '',
-          opts?.failed && opts?.errorMessage ? String(opts.errorMessage) : '',
+          errMsg,
           opts?.failed ? 'err' : ''
         );
         return;
@@ -2094,6 +2209,12 @@ export function bindTab5AffinityPanel({
       const skippedCount = Number(report.skipped_rows_count || 0);
       const censoredCount = Number(report.censored_rows_count || 0);
       const warnings = Array.isArray(report.warnings) ? report.warnings.filter(Boolean) : [];
+      if (endpointDetailsEl && warnings.some((w) => /mixed|endpoint/i.test(String(w)))) {
+        endpointDetailsEl.open = true;
+      }
+      if (!userPinnedDockCollapsed) {
+        setDockCollapsed(false);
+      }
       const hasWarnings = skippedCount > 0 || warnings.length > 0;
       if (valBadge) {
         const skipSuffix = skippedCount > 0 ? ` · ${skippedCount} skipped` : '';
