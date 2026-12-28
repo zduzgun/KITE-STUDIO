@@ -624,6 +624,16 @@ export function bindToolbarFocusVisibility(toolbar, options = {}) {
   return dispose;
 }
 
+const COMPONENT_COLOR_MODE_LABELS = Object.freeze({
+  cpk: 'CPK Elements',
+  chain: 'Chain Palette',
+  uniform: 'Uniform Color',
+  sasa: 'SASA Exposure',
+  electrostatic: 'Electrostatic (ESP)',
+  lipophilicity: 'Hydrophobic / Hydrophilic (MLP)',
+  plddt: 'AlphaFold pLDDT / B',
+});
+
 export function createWorkbenchUI({
   mount,
   complexes,
@@ -2115,6 +2125,17 @@ export function createWorkbenchUI({
                       <input id="surface-probe-input" type="number" min="0.8" max="2.0" step="0.1" value="${sceneAppearanceState.surfaceProbeRadius.toFixed(1)}" />
                     </div>
                   </div>
+                  <div class="kite-field" style="margin-top:6px;">
+                    <label for="surface-colormode-select">Surface Coloring</label>
+                    <select id="surface-colormode-select" class="kite-select-sm" aria-label="Molecular Surface Coloring">
+                      ${SCENE_COMPONENT_META.surface.allowColorModes
+                        .map(
+                          (m) =>
+                            `<option value="${escapeHtml(m)}" ${m === sceneAppearanceState.components.surface.colorMode ? 'selected' : ''}>${escapeHtml(COMPONENT_COLOR_MODE_LABELS[m] || m)}</option>`
+                        )
+                        .join('')}
+                    </select>
+                  </div>
                   <div class="kite-field kite-smooth-row">
                     <label for="surface-smooth-input">Smoothness (<span id="surface-smooth-val">${Number(sceneAppearanceState.surfaceSmoothness ?? 6)}</span>)</label>
                     <input id="surface-smooth-input" class="kite-range" type="range" min="0" max="10" step="1" value="${Number(sceneAppearanceState.surfaceSmoothness ?? 6)}" />
@@ -2546,20 +2567,37 @@ export function createWorkbenchUI({
                 ${SCENE_COMPONENT_IDS.map((cid) => {
                   const meta = SCENE_COMPONENT_META[cid];
                   const c = sceneAppearanceState.components[cid];
+                  const hasMultiColorModes = Array.isArray(meta.allowColorModes) && meta.allowColorModes.length > 1;
                   return `
                     <div class="kite-comp-row" data-comp-row="${cid}">
-                      <label class="kite-comp-vis-wrap" title="Toggle ${escapeHtml(meta.label)}">
-                        <input type="checkbox" data-comp-vis="${cid}" ${c.visible ? 'checked' : ''} />
-                        <span class="kite-comp-name">${escapeHtml(meta.label)}</span>
-                      </label>
-                      <select class="kite-select-sm kite-comp-mat" data-comp-mat="${cid}" aria-label="${escapeHtml(meta.label)} texture">
-                        ${MATERIAL_TEXTURE_LIST.map(
-                          (m) =>
-                            `<option value="${escapeHtml(m.id)}" ${m.id === c.material ? 'selected' : ''}>${escapeHtml(m.label)}</option>`
-                        ).join('')}
-                      </select>
-                      <input type="color" class="kite-color-swatch" data-comp-color="${cid}" value="${escapeHtml(c.color)}" title="${escapeHtml(meta.label)} color" />
-                      <button type="button" class="kite-chip sm ${cid === activeTuneComponent ? 'active' : ''}" data-comp-tune="${cid}">Tune</button>
+                      <div class="kite-comp-row-top">
+                        <label class="kite-comp-vis-wrap" title="Toggle ${escapeHtml(meta.label)}">
+                          <input type="checkbox" data-comp-vis="${cid}" ${c.visible ? 'checked' : ''} />
+                          <span class="kite-comp-name">${escapeHtml(meta.label)}</span>
+                        </label>
+                        <div class="kite-comp-row-right">
+                          <input type="color" class="kite-color-swatch" data-comp-color="${cid}" value="${escapeHtml(c.color)}" title="${escapeHtml(meta.label)} color" />
+                          <button type="button" class="kite-chip sm ${cid === activeTuneComponent ? 'active' : ''}" data-comp-tune="${cid}">Tune</button>
+                        </div>
+                      </div>
+                      <div class="kite-comp-row-controls${hasMultiColorModes ? ' has-color-mode' : ''}">
+                        <select class="kite-select-sm kite-comp-mat" data-comp-mat="${cid}" aria-label="${escapeHtml(meta.label)} texture" title="${escapeHtml(meta.label)} material finish">
+                          ${MATERIAL_TEXTURE_LIST.map(
+                            (m) =>
+                              `<option value="${escapeHtml(m.id)}" ${m.id === c.material ? 'selected' : ''}>${escapeHtml(m.label)}</option>`
+                          ).join('')}
+                        </select>
+                        ${hasMultiColorModes ? `
+                        <select class="kite-select-sm kite-comp-colormode" data-comp-colormode="${cid}" aria-label="${escapeHtml(meta.label)} coloring" title="${escapeHtml(meta.label)} color scheme (e.g. Electrostatic, Hydrophobic/Hydrophilic, SASA, Chain)">
+                          ${meta.allowColorModes
+                            .map(
+                              (m) =>
+                                `<option value="${escapeHtml(m)}" ${m === c.colorMode ? 'selected' : ''}>${escapeHtml(COMPONENT_COLOR_MODE_LABELS[m] || m)}</option>`
+                            )
+                            .join('')}
+                        </select>
+                        ` : ''}
+                      </div>
                     </div>
                   `;
                 }).join('')}
@@ -2676,6 +2714,17 @@ export function createWorkbenchUI({
                       <label for="studio-surface-probe">Probe (&Aring;)</label>
                       <input id="studio-surface-probe" type="number" min="0.8" max="2.0" step="0.1" value="${sceneAppearanceState.surfaceProbeRadius.toFixed(1)}" />
                     </div>
+                  </div>
+                  <div class="kite-field" style="margin-top:6px;">
+                    <label for="surface-colormode-select">Surface Coloring</label>
+                    <select id="surface-colormode-select" class="kite-select-sm" aria-label="Molecular Surface Coloring">
+                      ${SCENE_COMPONENT_META.surface.allowColorModes
+                        .map(
+                          (m) =>
+                            `<option value="${escapeHtml(m)}" ${m === sceneAppearanceState.components.surface.colorMode ? 'selected' : ''}>${escapeHtml(COMPONENT_COLOR_MODE_LABELS[m] || m)}</option>`
+                        )
+                        .join('')}
+                    </select>
                   </div>
                   <div class="kite-field kite-smooth-row">
                     <label for="studio-surface-smooth">Smoothness (<span id="studio-surface-smooth-val">${Number(sceneAppearanceState.surfaceSmoothness ?? 6)}</span>)</label>
@@ -4001,6 +4050,7 @@ export function createWorkbenchUI({
   });
   studioFreestyleCtrl.bind();
   const surfaceModeSelect = mount.querySelector('#surface-mode-select');
+  const surfaceColormodeSelect = mount.querySelector('#surface-colormode-select');
   const surfaceQualitySelect = mount.querySelector('#surface-quality-select');
   const surfaceProbeInput = mount.querySelector('#surface-probe-input');
   const surfaceSmoothInput = mount.querySelector('#surface-smooth-input');
@@ -9078,19 +9128,10 @@ export function createWorkbenchUI({
     compTuneSubpresetChips?.querySelectorAll('[data-mat-subpreset]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.matSubpreset === activeSub.id);
     });
-    const modeLabels = {
-      cpk: 'CPK Elements',
-      chain: 'Chain Palette',
-      uniform: 'Uniform Color',
-      sasa: 'SASA Exposure',
-      electrostatic: 'Electrostatic (ESP)',
-      lipophilicity: 'Lipophilicity (MLP)',
-      plddt: 'AlphaFold pLDDT / B',
-    };
     compTuneColormode.innerHTML = meta.allowColorModes
       .map(
         (m) =>
-          `<option value="${m}" ${m === comp.colorMode ? 'selected' : ''}>${modeLabels[m] || m}</option>`
+          `<option value="${m}" ${m === comp.colorMode ? 'selected' : ''}>${COMPONENT_COLOR_MODE_LABELS[m] || m}</option>`
       )
       .join('');
     compTuneColormode.value = comp.colorMode;
@@ -9311,6 +9352,9 @@ export function createWorkbenchUI({
     if (studioShadowStrengthVal) studioShadowStrengthVal.textContent = `${Math.round(shStrNum * 100)}%`;
     studioIncludeLabels.checked = Boolean(effStudio.includeLabels);
     if (surfaceModeSelect) surfaceModeSelect.value = sceneAppearanceState.surfaceMode || 'ses';
+    if (surfaceColormodeSelect) {
+      surfaceColormodeSelect.value = effStudio.components.surface.colorMode || 'chain';
+    }
     if (surfaceQualitySelect) surfaceQualitySelect.value = sceneAppearanceState.surfaceQuality || 'high';
     if (surfaceProbeInput) {
       surfaceProbeInput.value = Number(sceneAppearanceState.surfaceProbeRadius ?? 1.4).toFixed(1);
@@ -9347,6 +9391,7 @@ export function createWorkbenchUI({
       const comp = effStudio.components[cid];
       const visEl = mount.querySelector(`[data-comp-vis="${cid}"]`);
       const matEl = mount.querySelector(`[data-comp-mat="${cid}"]`);
+      const colModeEl = mount.querySelector(`[data-comp-colormode="${cid}"]`);
       const colEl = mount.querySelector(`[data-comp-color="${cid}"]`);
       if (visEl) visEl.checked = Boolean(comp.visible);
       if (matEl) {
@@ -9364,7 +9409,17 @@ export function createWorkbenchUI({
           }
         }
       }
-      if (colEl) colEl.value = comp.color;
+      if (colModeEl) {
+        colModeEl.value = comp.colorMode;
+      }
+      if (colEl) {
+        colEl.value = comp.color;
+        colEl.style.opacity = comp.colorMode === 'uniform' ? '' : '0.45';
+        colEl.title =
+          comp.colorMode === 'uniform'
+            ? `${SCENE_COMPONENT_META[cid]?.label || cid} custom color`
+            : `${SCENE_COMPONENT_META[cid]?.label || cid} custom color (switch coloring to Uniform Color to apply)`;
+      }
     }
     const compMatCard = mount.querySelector('#component-materials-card');
     if (compMatCard) {
@@ -9575,6 +9630,22 @@ export function createWorkbenchUI({
   syncViewOpticsAll();
 
   surfaceModeSelect?.addEventListener('change', () => updateSurfaceModeFromControl(surfaceModeSelect.value));
+  surfaceColormodeSelect?.addEventListener('change', () => {
+    const nextMode = surfaceColormodeSelect.value;
+    const isScientificMap = ['electrostatic', 'lipophilicity', 'sasa', 'plddt'].includes(nextMode);
+    const wasHidden = !sceneAppearanceState.components.surface.visible;
+    commitLabComponentEdit('surface', (comp) => {
+      comp.colorMode = nextMode;
+      if (isScientificMap) comp.visible = true;
+    });
+    if (isScientificMap && wasHidden) {
+      const surfRepBtn = mount.querySelector('#rep-surface');
+      if (surfRepBtn && !surfRepBtn.classList.contains('active')) {
+        surfRepBtn.classList.add('active');
+        onToggleRep?.('surface', true);
+      }
+    }
+  });
   studioSurfaceMode?.addEventListener('change', () => updateSurfaceModeFromControl(studioSurfaceMode.value));
   surfaceQualitySelect?.addEventListener('change', () => updateSurfaceQualityFromControl(surfaceQualitySelect.value));
   studioSurfaceQuality?.addEventListener('change', () => updateSurfaceQualityFromControl(studioSurfaceQuality.value));
@@ -9850,6 +9921,27 @@ export function createWorkbenchUI({
   mount.querySelectorAll('[data-comp-mat]').forEach((sel) => {
     sel.addEventListener('change', () => {
       setComponentMaterialKeepColor(sel.dataset.compMat, sel.value);
+    });
+  });
+
+  mount.querySelectorAll('[data-comp-colormode]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const cid = sel.dataset.compColormode;
+      const nextMode = sel.value;
+      const autoShowSurface =
+        cid === 'surface' && ['electrostatic', 'lipophilicity', 'sasa', 'plddt'].includes(nextMode);
+      const wasHidden = autoShowSurface && !sceneAppearanceState.components.surface.visible;
+      commitLabComponentEdit(cid, (comp) => {
+        comp.colorMode = nextMode;
+        if (autoShowSurface) comp.visible = true;
+      });
+      if (wasHidden) {
+        const surfRepBtn = mount.querySelector('#rep-surface');
+        if (surfRepBtn && !surfRepBtn.classList.contains('active')) {
+          surfRepBtn.classList.add('active');
+          onToggleRep?.('surface', true);
+        }
+      }
     });
   });
 

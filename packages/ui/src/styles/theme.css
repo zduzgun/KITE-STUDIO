@@ -2030,14 +2030,42 @@ body.kite-resizing-inspector * {
 }
 
 .kite-comp-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 118px 26px auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 7px;
+  border: 1px solid var(--kite-border);
+  border-radius: 7px;
+  background: var(--kite-surface-alt);
+}
+
+.kite-comp-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.kite-comp-row-right {
+  display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 6px;
-  border: 1px solid var(--kite-border);
-  border-radius: 6px;
-  background: var(--kite-surface-alt);
+  flex-shrink: 0;
+}
+
+.kite-comp-row-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+
+.kite-comp-row-controls.has-color-mode {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+}
+
+.kite-comp-row-controls .kite-select-sm {
+  width: 100%;
+  min-width: 0;
 }
 
 .kite-comp-vis-wrap {

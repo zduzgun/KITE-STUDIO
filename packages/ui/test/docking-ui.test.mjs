@@ -7506,6 +7506,25 @@ test('Tab 3 Studio Render uses single fluid flow: presets up top, on-demand Tune
   mount.querySelector('#btn-studio-sticky-export-png').click();
   assert.equal(exported, 1);
 
+  // Inline Surface Coloring dropdown exposes Electrostatic, Hydrophobic/Hydrophilic, SASA, pLDDT directly on layer row & syncs with Tab 2
+  const inlineSurfColor = mount.querySelector('[data-comp-colormode="surface"]');
+  const tab2SurfColor = mount.querySelector('#surface-colormode-select');
+  assert.ok(inlineSurfColor && tab2SurfColor);
+  assert.ok(inlineSurfColor.innerHTML.includes('Electrostatic (ESP)'));
+  assert.ok(inlineSurfColor.innerHTML.includes('Hydrophobic / Hydrophilic (MLP)'));
+  assert.ok(inlineSurfColor.innerHTML.includes('SASA Exposure'));
+
+  inlineSurfColor.value = 'electrostatic';
+  inlineSurfColor.dispatchEvent('change');
+  assert.equal(ui.getSceneAppearance().components.surface.colorMode, 'electrostatic');
+  assert.equal(ui.getSceneAppearance().components.surface.visible, true);
+  assert.equal(tab2SurfColor.value, 'electrostatic');
+
+  tab2SurfColor.value = 'lipophilicity';
+  tab2SurfColor.dispatchEvent('change');
+  assert.equal(ui.getSceneAppearance().components.surface.colorMode, 'lipophilicity');
+  assert.equal(inlineSurfColor.value, 'lipophilicity');
+
   ui.dispose();
 });
 
