@@ -2417,20 +2417,38 @@ export function createWorkbenchUI({
           </div>
 
           <!-- TAB 3: STUDIO RENDER (WebGPU Path Tracer + OIDN) -->
-          <div class="kite-tab-panel" data-panel="studio" id="panel-studio" data-studio-section="look">
+          <div class="kite-tab-panel" data-panel="studio" id="panel-studio">
             ${renderStudioModeSwitcherHtml({ escapeHtml, initialMode: sceneAppearanceState.studioMode })}
-            <div class="kite-subtab-bar" id="studio-section-bar" role="tablist" aria-label="Studio Render Sections">
-              <button type="button" class="kite-subtab-btn active" role="tab" aria-selected="true" data-studio-tab="look">Look</button>
-              <button type="button" class="kite-subtab-btn" role="tab" aria-selected="false" data-studio-tab="scene">Scene</button>
-              <button type="button" class="kite-subtab-btn" role="tab" aria-selected="false" data-studio-tab="layers">Layers</button>
-            </div>
             ${renderStudioModeCardsHtml({ escapeHtml, initialAppearance: sceneAppearanceState })}
-            <div class="kite-studio-quick-bar" id="studio-quick-actions-bar" data-studio-group="look">
-              <button id="btn-studio-quick-sync" class="kite-btn soft sm" type="button" title="Copy exact Mol* camera &amp; pose into Studio Render">Sync Mol*</button>
-              <button id="btn-studio-quick-reveal" class="kite-btn sm" type="button" title="Find an unobstructed pocket view of the ligand">Reveal Pocket</button>
-              <button id="btn-studio-quick-export-png" class="kite-btn primary sm" type="button" title="Export publication-ready PNG (1080p / 4K / 300 DPI)">Export PNG&hellip;</button>
-            </div>
-            <section class="kite-card highlight" id="card-studio-scene-sync" data-studio-group="scene">
+
+            <section class="kite-card" id="studio-style-presets-card">
+              <div class="kite-card-header">
+                <span class="kite-card-title" id="studio-presets-card-title">Scientific Figure Presets</span>
+                <span class="kite-badge accent" id="preset-badge">${escapeHtml(initialPreset)}</span>
+              </div>
+              <div class="kite-preset-list" id="inspector-presets">
+                ${presets
+                  .map(
+                    (p) =>
+                      `<button class="kite-preset-item ${p.id === initialPreset ? 'active' : ''}" data-preset="${escapeHtml(p.id)}" data-preset-orig-label="${escapeHtml(p.label)}">${escapeHtml(p.id === 'active-scene' ? 'Active Scene' : p.label)}</button>`
+                  )
+                  .join('')}
+                ${SCIENTIFIC_PUBLICATION_PRESETS.filter((p) => p.id !== 'active-scene')
+                  .map(
+                    (p) =>
+                      `<button class="kite-preset-item ${p.id === initialPreset ? 'active' : ''}" data-preset="${escapeHtml(p.id)}" data-preset-orig-label="${escapeHtml(p.label)}" title="${escapeHtml(p.summary)}">${escapeHtml(p.label)}</button>`
+                  )
+                  .join('')}
+              </div>
+              <div class="kite-check-row" style="margin-top:8px;">
+                <label class="kite-check-label">
+                  <input id="studio-preset-apply-vis" type="checkbox" />
+                  <span>Override component visibility</span>
+                </label>
+              </div>
+            </section>
+
+            <section class="kite-card highlight" id="card-studio-scene-sync">
               <div class="kite-card-header">
                 <span class="kite-card-title">Active Scene &amp; Camera Sync</span>
                 <span class="kite-badge" id="studio-sync-badge">Default View</span>
@@ -2515,38 +2533,7 @@ export function createWorkbenchUI({
               </div>
             </section>
 
-            ${renderViewOpticsCardHtml({ prefix: 'studio', escapeHtml, initialOptics: sceneAppearanceState.viewOptics })}
-
-            <section class="kite-card" id="blender-bridge-card" data-studio-group="scene"${nativeDesktopOnly}>
-              <div class="kite-card-header">
-                <span class="kite-card-title">External Render with Blender (Cycles / EEVEE)</span>
-                <span class="kite-badge" id="blender-status-badge">Detecting…</span>
-              </div>
-              <div class="kite-cap-info" id="blender-path-info">Probing installed Blender executables...</div>
-              <div class="kite-blender-path-row">
-                <input id="blender-bin-path" class="kite-text-input mono" type="text" placeholder="Auto-detect blender.exe or browse..." aria-label="Blender executable path" />
-                <button id="btn-browse-blender-bin" class="kite-btn sm" type="button">Browse…</button>
-                <button id="btn-detect-blender" class="kite-btn sm" type="button">Detect</button>
-              </div>
-              <div class="kite-cap-info" id="blender-card-desc" style="margin-top:6px;">
-                Export neutral publication geometry, ambient occlusion, shadows &amp; DPI print framing to KITE&#8217;s external Blender Cycles/EEVEE render window.
-              </div>
-              <div class="kite-action-row" style="margin-top:8px;">
-                <button id="btn-open-blender-studio" class="kite-btn primary sm" type="button" title="Stage scene geometry &amp; camera and open KITE Render with Blender window">Render with Blender&#8230; &#8599;</button>
-                <button id="btn-blender-open-viewport" class="kite-btn soft sm" type="button" title="Open synced .blend scene directly in external Blender GUI">Open in Blender GUI</button>
-              </div>
-              <div class="kite-dock-progress" id="blender-progress-box" style="display:none">
-                <div class="kite-dock-progress-head">
-                  <span class="kite-dock-progress-stage" id="blender-progress-stage">Staging .glb for external Blender...</span>
-                  <span class="kite-dock-progress-meta" id="blender-progress-pct">0%</span>
-                </div>
-                <div class="kite-dock-progress-track">
-                  <div class="kite-dock-progress-fill" id="blender-progress-fill" style="width:0%"></div>
-                </div>
-              </div>
-            </section>
-
-            <section class="kite-card" id="component-materials-card" data-studio-group="layers">
+            <section class="kite-card" id="component-materials-card">
               <div class="kite-card-header">
                 <span class="kite-card-title" id="comp-mat-card-title">Representation &amp; Coloring</span>
                 <div style="display:flex;align-items:center;gap:6px;">
@@ -2577,8 +2564,11 @@ export function createWorkbenchUI({
                   `;
                 }).join('')}
               </div>
-              <div class="kite-tune-panel" id="comp-tune-panel">
-                <div class="kite-section-label" id="comp-tune-title">Pocket Residues · Satin Studio</div>
+              <div class="kite-tune-panel" id="comp-tune-panel" data-tune-open="0">
+                <div class="kite-tune-panel-head">
+                  <div class="kite-section-label" id="comp-tune-title" style="margin:0;">Pocket Residues · Satin Studio</div>
+                  <button type="button" class="kite-chip xs" id="btn-comp-tune-close" title="Hide material fine-tuning sliders">Done &times;</button>
+                </div>
                 <div class="kite-tune-subpresets" id="comp-tune-subpresets" style="margin:6px 0 10px 0;padding:8px;border:1px solid #d6dde8;border-radius:8px;background:#f8fafc;">
                   <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">
                     <span class="kite-section-label" id="comp-tune-subpreset-title" style="margin:0;">Real-World Finishes</span>
@@ -2746,34 +2736,43 @@ export function createWorkbenchUI({
               </div>
             </section>
 
-            <section class="kite-card" id="studio-style-presets-card" data-studio-group="look">
+            ${renderViewOpticsCardHtml({ prefix: 'studio', escapeHtml, initialOptics: sceneAppearanceState.viewOptics, collapsible: true })}
+
+            <section class="kite-card" id="blender-bridge-card" data-studio-card-collapsed="1"${nativeDesktopOnly}>
               <div class="kite-card-header">
-                <span class="kite-card-title" id="studio-presets-card-title">Scientific Figure Presets</span>
-                <span class="kite-badge accent" id="preset-badge">${escapeHtml(initialPreset)}</span>
+                <span class="kite-card-title">External Render with Blender (Cycles / EEVEE)</span>
+                <div class="kite-header-actions">
+                  <span class="kite-badge" id="blender-status-badge">Detecting…</span>
+                  <button id="btn-blender-card-toggle" class="kite-chip xs" type="button" aria-expanded="false" title="Expand or collapse external Blender Cycles/EEVEE bridge">Expand &#9662;</button>
+                </div>
               </div>
-              <div class="kite-preset-list" id="inspector-presets">
-                ${presets
-                  .map(
-                    (p) =>
-                      `<button class="kite-preset-item ${p.id === initialPreset ? 'active' : ''}" data-preset="${escapeHtml(p.id)}" data-preset-orig-label="${escapeHtml(p.label)}">${escapeHtml(p.id === 'active-scene' ? 'Active Scene' : p.label)}</button>`
-                  )
-                  .join('')}
-                ${SCIENTIFIC_PUBLICATION_PRESETS.filter((p) => p.id !== 'active-scene')
-                  .map(
-                    (p) =>
-                      `<button class="kite-preset-item ${p.id === initialPreset ? 'active' : ''}" data-preset="${escapeHtml(p.id)}" data-preset-orig-label="${escapeHtml(p.label)}" title="${escapeHtml(p.summary)}">${escapeHtml(p.label)}</button>`
-                  )
-                  .join('')}
+              <div class="kite-studio-collapsible-body" id="blender-card-body">
+              <div class="kite-cap-info" id="blender-path-info">Probing installed Blender executables...</div>
+              <div class="kite-blender-path-row">
+                <input id="blender-bin-path" class="kite-text-input mono" type="text" placeholder="Auto-detect blender.exe or browse..." aria-label="Blender executable path" />
+                <button id="btn-browse-blender-bin" class="kite-btn sm" type="button">Browse…</button>
+                <button id="btn-detect-blender" class="kite-btn sm" type="button">Detect</button>
               </div>
-              <div class="kite-check-row" style="margin-top:8px;">
-                <label class="kite-check-label">
-                  <input id="studio-preset-apply-vis" type="checkbox" />
-                  <span>Override component visibility</span>
-                </label>
+              <div class="kite-cap-info" id="blender-card-desc" style="margin-top:6px;">
+                Export neutral publication geometry, ambient occlusion, shadows &amp; DPI print framing to KITE&#8217;s external Blender Cycles/EEVEE render window.
+              </div>
+              <div class="kite-action-row" style="margin-top:8px;">
+                <button id="btn-open-blender-studio" class="kite-btn primary sm" type="button" title="Stage scene geometry &amp; camera and open KITE Render with Blender window">Render with Blender&#8230; &#8599;</button>
+                <button id="btn-blender-open-viewport" class="kite-btn soft sm" type="button" title="Open synced .blend scene directly in external Blender GUI">Open in Blender GUI</button>
+              </div>
+              <div class="kite-dock-progress" id="blender-progress-box" style="display:none">
+                <div class="kite-dock-progress-head">
+                  <span class="kite-dock-progress-stage" id="blender-progress-stage">Staging .glb for external Blender...</span>
+                  <span class="kite-dock-progress-meta" id="blender-progress-pct">0%</span>
+                </div>
+                <div class="kite-dock-progress-track">
+                  <div class="kite-dock-progress-fill" id="blender-progress-fill" style="width:0%"></div>
+                </div>
+              </div>
               </div>
             </section>
 
-            <details class="kite-studio-diag-drawer" id="studio-diagnostics-drawer" data-studio-group="scene">
+            <details class="kite-studio-diag-drawer" id="studio-diagnostics-drawer">
               <summary class="kite-studio-diag-summary">
                 <span>Diagnostics (Developer)</span>
                 <span class="kite-badge">Pose · IPC · GPU</span>
@@ -2863,6 +2862,9 @@ export function createWorkbenchUI({
             </section>
               </div>
             </details>
+            <div id="studio-sticky-export-bar" class="kite-studio-sticky-export">
+              <button type="button" id="btn-studio-sticky-export-png" class="kite-btn primary sm">Export Publication PNG&hellip;</button>
+            </div>
           </div>
 
           <!-- TAB 4: MD ANALYSIS (Phase 3 - Rust Trajectory Streaming & Analytics) -->
@@ -4699,11 +4701,14 @@ export function createWorkbenchUI({
   const btnDockNextStudio = mount.querySelector('#btn-dock-next-studio');
   const panelAnalyzeEl = mount.querySelector('#panel-analyze');
   const analyzeContactsTabPill = mount.querySelector('#analyze-contacts-tab-pill');
-  const panelStudioEl = mount.querySelector('#panel-studio');
+  const compTunePanelEl = mount.querySelector('#comp-tune-panel');
+  const btnCompTuneClose = mount.querySelector('#btn-comp-tune-close');
+  const studioViewOpticsCard = mount.querySelector('#studio-view-optics-card');
+  const blenderBridgeCard = mount.querySelector('#blender-bridge-card');
+  const btnBlenderCardToggle = mount.querySelector('#btn-blender-card-toggle');
   let showAllDockingEngines = false;
   let userPinnedPrepExpanded = false;
   let activeAnalyzeSection = 'view';
-  let activeStudioSection = 'look';
 
   function assignAnalyzeSectionGroups() {
     const groupMap = [
@@ -4721,49 +4726,31 @@ export function createWorkbenchUI({
       const node = mount.querySelector(sel);
       if (node) node.dataset.analyzeGroup = group;
     }
-    const studioGroupMap = [
-      ['#studio-scientific-mode-card', 'look'],
-      ['#studio-artistic-card', 'look'],
-      ['#studio-view-optics-card', 'scene'],
-    ];
-    for (const [sel, group] of studioGroupMap) {
-      const node = mount.querySelector(sel);
-      if (node) node.dataset.studioGroup = group;
-    }
   }
   assignAnalyzeSectionGroups();
 
-  function setStudioSection(sectionId, { scrollTop = false } = {}) {
-    const allowed = new Set(['look', 'scene', 'layers']);
-    const next = allowed.has(sectionId) ? sectionId : 'look';
-    activeStudioSection = next;
-    if (panelStudioEl) {
-      panelStudioEl.dataset.studioSection = next;
-    }
-    mount.querySelectorAll('[data-studio-tab]').forEach((btn) => {
-      const active = btn.dataset.studioTab === next;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-selected', active ? 'true' : 'false');
-    });
-    if (scrollTop) {
-      const inspector = mount.querySelector('.kite-inspector');
-      if (inspector) inspector.scrollTop = 0;
-    }
-  }
-  mount.querySelectorAll('[data-studio-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      setStudioSection(btn.dataset.studioTab || 'look', { scrollTop: true });
-    });
+  btnCompTuneClose?.addEventListener('click', () => {
+    if (compTunePanelEl) compTunePanelEl.dataset.tuneOpen = '0';
   });
-  mount.querySelector('#btn-studio-mode-scientific')?.addEventListener('click', () => setStudioSection('look'));
-  mount.querySelector('#btn-studio-mode-artistic')?.addEventListener('click', () => setStudioSection('look'));
-  mount.querySelector('#btn-studio-quick-sync')?.addEventListener('click', () => {
-    mount.querySelector('#btn-sync-from-molstar')?.click?.();
+
+  const btnStudioVoptToggle = mount.querySelector('#btn-studio-vopt-toggle');
+  btnStudioVoptToggle?.addEventListener('click', () => {
+    if (!studioViewOpticsCard) return;
+    const nextCollapsed = studioViewOpticsCard.dataset.studioCardCollapsed !== '1';
+    studioViewOpticsCard.dataset.studioCardCollapsed = nextCollapsed ? '1' : '0';
+    btnStudioVoptToggle.textContent = nextCollapsed ? 'Expand ▾' : 'Hide';
+    btnStudioVoptToggle.setAttribute('aria-expanded', nextCollapsed ? 'false' : 'true');
   });
-  mount.querySelector('#btn-studio-quick-reveal')?.addEventListener('click', () => {
-    mount.querySelector('#btn-studio-reveal-pocket')?.click?.();
+
+  btnBlenderCardToggle?.addEventListener('click', () => {
+    if (!blenderBridgeCard) return;
+    const nextCollapsed = blenderBridgeCard.dataset.studioCardCollapsed !== '1';
+    blenderBridgeCard.dataset.studioCardCollapsed = nextCollapsed ? '1' : '0';
+    btnBlenderCardToggle.textContent = nextCollapsed ? 'Expand ▾' : 'Hide';
+    btnBlenderCardToggle.setAttribute('aria-expanded', nextCollapsed ? 'false' : 'true');
   });
-  mount.querySelector('#btn-studio-quick-export-png')?.addEventListener('click', () => {
+
+  mount.querySelector('#btn-studio-sticky-export-png')?.addEventListener('click', () => {
     mount.querySelector('#btn-png')?.click?.();
   });
 
@@ -9888,6 +9875,7 @@ export function createWorkbenchUI({
   mount.querySelectorAll('[data-comp-tune]').forEach((btn) => {
     btn.addEventListener('click', () => {
       activeTuneComponent = btn.dataset.compTune;
+      if (compTunePanelEl) compTunePanelEl.dataset.tuneOpen = '1';
       syncTunePanel();
     });
   });
@@ -12021,12 +12009,6 @@ export function createWorkbenchUI({
     },
     setAnalyzeSection(section) {
       setAnalyzeSection(section);
-    },
-    getStudioSection() {
-      return activeStudioSection;
-    },
-    setStudioSection(section) {
-      setStudioSection(section);
     },
     setComplexOptions(list, selectedId) {
       complexInventoryState = Array.isArray(list) ? [...list] : [];

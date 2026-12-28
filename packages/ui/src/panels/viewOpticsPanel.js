@@ -69,16 +69,22 @@ export const VIEW_OPTICS_PRESETS = Object.freeze([
  * Renders the canonical Chimera-style View, Slice & Depth Fog inspector card HTML.
  * Reused symmetrically in Tab 2 (`prefix: 'analyze'`) and Tab 3 (`prefix: 'studio'`).
  */
-export function renderViewOpticsCardHtml({ prefix, escapeHtml, initialOptics = null }) {
+export function renderViewOpticsCardHtml({ prefix, escapeHtml, initialOptics = null, collapsible = false }) {
   const vo = normalizeViewOptics(initialOptics);
   const p = escapeHtml(prefix);
+  const active = Boolean(vo.slabEnabled || vo.fogEnabled || vo.sliceMode !== 'none');
+  const collapsedAttr = collapsible ? ` data-studio-card-collapsed="${active ? '0' : '1'}"` : '';
+  const toggleHtml = collapsible
+    ? `<button type="button" class="kite-chip xs" id="btn-${p}-vopt-toggle" aria-expanded="${active ? 'true' : 'false'}">${active ? 'Hide' : 'Expand &#9662;'}</button>`
+    : '';
   return `
-    <section class="kite-card" id="${p}-view-optics-card">
+    <section class="kite-card" id="${p}-view-optics-card"${collapsedAttr}>
       <div class="kite-card-header">
         <span class="kite-card-title">View, Slice &amp; Depth Fog</span>
         <div class="kite-header-actions">
-          <span class="kite-badge" id="${p}-vopt-badge">${vo.slabEnabled || vo.fogEnabled || vo.sliceMode !== 'none' ? 'Active' : 'Full'}</span>
+          <span class="kite-badge" id="${p}-vopt-badge">${active ? 'Active' : 'Full'}</span>
           <button type="button" class="kite-chip sm" id="${p}-vopt-sideview-btn" aria-pressed="false">Side View</button>
+          ${toggleHtml}
         </div>
       </div>
 

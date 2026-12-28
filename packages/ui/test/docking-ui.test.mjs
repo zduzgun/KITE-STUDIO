@@ -7438,9 +7438,8 @@ test('Tab 1 3-step badges, compact Auto-Prep, smart installed-engine filter, and
   ui.dispose();
 });
 
-test('Tab 3 Studio Render 3-group navigation (Look / Scene / Layers) and Quick Export strip work', () => {
+test('Tab 3 Studio Render uses single fluid flow: presets up top, on-demand Tune panel, collapsible secondary cards, zero extra tab bars', () => {
   const mount = new MockElement('div');
-  let synced = 0;
   let exported = 0;
   const ui = createWorkbenchUI({
     mount,
@@ -7450,54 +7449,61 @@ test('Tab 3 Studio Render 3-group navigation (Look / Scene / Layers) and Quick E
     initialPreset: 'studio-clay',
     initialTab: 'studio',
     transportKind: 'tauri-ipc',
-    onSyncFromMolstar: () => {
-      synced += 1;
-    },
     onExportPng: () => {
       exported += 1;
     },
   });
 
+  // No nested Look/Scene/Layers tab bar or duplicate quick-sync buttons
+  assert.equal(mount.querySelector('#studio-section-bar'), null);
+  assert.equal(mount.querySelector('#studio-quick-actions-bar'), null);
+
+  // Presets card appears BEFORE Camera/Lighting and Layers in natural workflow order
   const panel = mount.querySelector('#panel-studio');
-  assert.equal(panel.dataset.studioSection, 'look');
-  assert.equal(ui.getStudioSection(), 'look');
+  const childIds = panel.children.map((c) => c.id).filter(Boolean);
+  assert.ok(
+    childIds.indexOf('studio-style-presets-card') < childIds.indexOf('card-studio-scene-sync'),
+    'Scientific/Legacy presets should precede Active Scene & Camera Sync'
+  );
+  assert.ok(
+    childIds.indexOf('card-studio-scene-sync') < childIds.indexOf('component-materials-card'),
+    'Active Scene & Camera Sync should precede Representation & Coloring'
+  );
+  assert.ok(
+    childIds.indexOf('component-materials-card') < childIds.indexOf('studio-view-optics-card'),
+    'Representation & Coloring should precede secondary View/Slice/Fog card'
+  );
+  assert.ok(
+    childIds.indexOf('studio-view-optics-card') < childIds.indexOf('blender-bridge-card'),
+    'View/Slice/Fog should precede External Blender bridge'
+  );
 
-  const expectedGroups = [
-    ['#studio-scientific-mode-card', 'look'],
-    ['#studio-artistic-card', 'look'],
-    ['#studio-quick-actions-bar', 'look'],
-    ['#studio-style-presets-card', 'look'],
-    ['#card-studio-scene-sync', 'scene'],
-    ['#studio-view-optics-card', 'scene'],
-    ['#blender-bridge-card', 'scene'],
-    ['#studio-diagnostics-drawer', 'scene'],
-    ['#component-materials-card', 'layers'],
-  ];
-  for (const [sel, expected] of expectedGroups) {
-    const el = mount.querySelector(sel);
-    assert.ok(el, `Expected ${sel} in #panel-studio`);
-    assert.equal(el.dataset.studioGroup, expected, `Expected ${sel} in studio group ${expected}`);
-  }
+  // Tune panel starts collapsed until user clicks any layer's Tune button, then closes via Done ×
+  const tunePanel = mount.querySelector('#comp-tune-panel');
+  assert.equal(tunePanel.dataset.tuneOpen, '0');
+  mount.querySelector('[data-comp-tune="cartoon"]').click();
+  assert.equal(tunePanel.dataset.tuneOpen, '1');
+  mount.querySelector('#btn-comp-tune-close').click();
+  assert.equal(tunePanel.dataset.tuneOpen, '0');
 
-  for (const sec of ['scene', 'layers', 'look']) {
-    const btn = mount.querySelector(`[data-studio-tab="${sec}"]`);
-    assert.ok(btn);
-    btn.click();
-    assert.equal(panel.dataset.studioSection, sec);
-    assert.equal(ui.getStudioSection(), sec);
-    assert.equal(btn.getAttribute('aria-selected'), 'true');
-  }
+  // External Blender card starts compactly collapsed and expands in 1 click
+  const blenderCard = mount.querySelector('#blender-bridge-card');
+  const blenderToggle = mount.querySelector('#btn-blender-card-toggle');
+  assert.equal(blenderCard.dataset.studioCardCollapsed, '1');
+  blenderToggle.click();
+  assert.equal(blenderCard.dataset.studioCardCollapsed, '0');
+  assert.equal(blenderToggle.getAttribute('aria-expanded'), 'true');
 
-  // Switching Scientific <-> Artistic while on Layers returns cleanly to Look
-  mount.querySelector('[data-studio-tab="layers"]').click();
-  assert.equal(ui.getStudioSection(), 'layers');
-  mount.querySelector('#btn-studio-mode-artistic').click();
-  assert.equal(ui.getStudioSection(), 'look');
+  // View Optics starts collapsed when inactive and expands in 1 click
+  const voptCard = mount.querySelector('#studio-view-optics-card');
+  const voptToggle = mount.querySelector('#btn-studio-vopt-toggle');
+  assert.equal(voptCard.dataset.studioCardCollapsed, '1');
+  voptToggle.click();
+  assert.equal(voptCard.dataset.studioCardCollapsed, '0');
+  assert.equal(voptToggle.getAttribute('aria-expanded'), 'true');
 
-  // Quick Sync & Quick Export PNG buttons delegate cleanly
-  mount.querySelector('#btn-studio-quick-sync').click();
-  assert.equal(synced, 1);
-  mount.querySelector('#btn-studio-quick-export-png').click();
+  // Sticky bottom Export PNG button delegates cleanly to PNG export handler
+  mount.querySelector('#btn-studio-sticky-export-png').click();
   assert.equal(exported, 1);
 
   ui.dispose();

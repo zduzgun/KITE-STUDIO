@@ -9483,26 +9483,42 @@ body.kite-resizing-inspector * {
 #panel-analyze[data-analyze-section="view"] > [data-analyze-group]:not([data-analyze-group="view"]),
 #panel-analyze[data-analyze-section="contacts"] > [data-analyze-group]:not([data-analyze-group="contacts"]),
 #panel-analyze[data-analyze-section="validate"] > [data-analyze-group]:not([data-analyze-group="validate"]),
-#panel-analyze[data-analyze-section="explore"] > [data-analyze-group]:not([data-analyze-group="explore"]),
-#panel-studio[data-studio-section="look"] > [data-studio-group]:not([data-studio-group="look"]),
-#panel-studio[data-studio-section="scene"] > [data-studio-group]:not([data-studio-group="scene"]),
-#panel-studio[data-studio-section="layers"] > [data-studio-group]:not([data-studio-group="layers"]) {
+#panel-analyze[data-analyze-section="explore"] > [data-analyze-group]:not([data-analyze-group="explore"]) {
   display: none !important;
 }
 
-.kite-studio-quick-bar {
+/* Tab 3 Studio Render: fluid single-flow layout (no extra sub-tab bars;
+ * on-demand Tune panel + collapsible Optics/Blender + sticky bottom PNG export) */
+.kite-tune-panel-head {
   display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin: 0 0 8px 0;
-  padding: 6px 8px;
-  border-radius: 9px;
-  border: 1px solid #bfd6f8;
-  background: #f4f8ff;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
 }
 
-.kite-studio-quick-bar .kite-btn {
-  flex: 1 1 88px;
+#comp-tune-panel[data-tune-open="0"] {
+  display: none;
+}
+
+#studio-view-optics-card[data-studio-card-collapsed="1"] > :not(.kite-card-header),
+#blender-bridge-card[data-studio-card-collapsed="1"] > .kite-studio-collapsible-body {
+  display: none;
+}
+
+.kite-studio-sticky-export {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  margin-top: 8px;
+  padding: 8px 0 4px;
+  background: linear-gradient(180deg, rgba(245, 247, 250, 0) 0%, #f5f7fa 28%, #f5f7fa 100%);
+}
+
+.kite-studio-sticky-export .kite-btn {
+  width: 100%;
+  justify-content: center;
+  font-weight: 600;
 }
 
 /* ============================================================================
