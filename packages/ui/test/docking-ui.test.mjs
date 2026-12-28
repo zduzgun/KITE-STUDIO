@@ -7438,6 +7438,71 @@ test('Tab 1 3-step badges, compact Auto-Prep, smart installed-engine filter, and
   ui.dispose();
 });
 
+test('Tab 3 Studio Render 3-group navigation (Look / Scene / Layers) and Quick Export strip work', () => {
+  const mount = new MockElement('div');
+  let synced = 0;
+  let exported = 0;
+  const ui = createWorkbenchUI({
+    mount,
+    complexes: [{ id: '2HYY', title: 'Human ABL1 Kinase + Imatinib (2HYY)' }],
+    presets: [{ id: 'studio-clay', label: 'Studio Clay' }],
+    initialComplex: '2HYY',
+    initialPreset: 'studio-clay',
+    initialTab: 'studio',
+    transportKind: 'tauri-ipc',
+    onSyncFromMolstar: () => {
+      synced += 1;
+    },
+    onExportPng: () => {
+      exported += 1;
+    },
+  });
+
+  const panel = mount.querySelector('#panel-studio');
+  assert.equal(panel.dataset.studioSection, 'look');
+  assert.equal(ui.getStudioSection(), 'look');
+
+  const expectedGroups = [
+    ['#studio-scientific-mode-card', 'look'],
+    ['#studio-artistic-card', 'look'],
+    ['#studio-quick-actions-bar', 'look'],
+    ['#studio-style-presets-card', 'look'],
+    ['#card-studio-scene-sync', 'scene'],
+    ['#studio-view-optics-card', 'scene'],
+    ['#blender-bridge-card', 'scene'],
+    ['#studio-diagnostics-drawer', 'scene'],
+    ['#component-materials-card', 'layers'],
+  ];
+  for (const [sel, expected] of expectedGroups) {
+    const el = mount.querySelector(sel);
+    assert.ok(el, `Expected ${sel} in #panel-studio`);
+    assert.equal(el.dataset.studioGroup, expected, `Expected ${sel} in studio group ${expected}`);
+  }
+
+  for (const sec of ['scene', 'layers', 'look']) {
+    const btn = mount.querySelector(`[data-studio-tab="${sec}"]`);
+    assert.ok(btn);
+    btn.click();
+    assert.equal(panel.dataset.studioSection, sec);
+    assert.equal(ui.getStudioSection(), sec);
+    assert.equal(btn.getAttribute('aria-selected'), 'true');
+  }
+
+  // Switching Scientific <-> Artistic while on Layers returns cleanly to Look
+  mount.querySelector('[data-studio-tab="layers"]').click();
+  assert.equal(ui.getStudioSection(), 'layers');
+  mount.querySelector('#btn-studio-mode-artistic').click();
+  assert.equal(ui.getStudioSection(), 'look');
+
+  // Quick Sync & Quick Export PNG buttons delegate cleanly
+  mount.querySelector('#btn-studio-quick-sync').click();
+  assert.equal(synced, 1);
+  mount.querySelector('#btn-studio-quick-export-png').click();
+  assert.equal(exported, 1);
+
+  ui.dispose();
+});
+
 test('theme.css keeps guided simplification rules strictly before mobile <= 780px media query', async () => {
   const css = await fs.readFile(new URL('../src/styles/theme.css', import.meta.url), 'utf8');
   const subtabIdx = css.indexOf('.kite-subtab-bar');

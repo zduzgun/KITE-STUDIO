@@ -9483,8 +9483,26 @@ body.kite-resizing-inspector * {
 #panel-analyze[data-analyze-section="view"] > [data-analyze-group]:not([data-analyze-group="view"]),
 #panel-analyze[data-analyze-section="contacts"] > [data-analyze-group]:not([data-analyze-group="contacts"]),
 #panel-analyze[data-analyze-section="validate"] > [data-analyze-group]:not([data-analyze-group="validate"]),
-#panel-analyze[data-analyze-section="explore"] > [data-analyze-group]:not([data-analyze-group="explore"]) {
+#panel-analyze[data-analyze-section="explore"] > [data-analyze-group]:not([data-analyze-group="explore"]),
+#panel-studio[data-studio-section="look"] > [data-studio-group]:not([data-studio-group="look"]),
+#panel-studio[data-studio-section="scene"] > [data-studio-group]:not([data-studio-group="scene"]),
+#panel-studio[data-studio-section="layers"] > [data-studio-group]:not([data-studio-group="layers"]) {
   display: none !important;
+}
+
+.kite-studio-quick-bar {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0 0 8px 0;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid #bfd6f8;
+  background: #f4f8ff;
+}
+
+.kite-studio-quick-bar .kite-btn {
+  flex: 1 1 88px;
 }
 
 /* ============================================================================

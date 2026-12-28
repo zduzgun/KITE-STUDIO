@@ -2417,10 +2417,20 @@ export function createWorkbenchUI({
           </div>
 
           <!-- TAB 3: STUDIO RENDER (WebGPU Path Tracer + OIDN) -->
-          <div class="kite-tab-panel" data-panel="studio" id="panel-studio">
+          <div class="kite-tab-panel" data-panel="studio" id="panel-studio" data-studio-section="look">
             ${renderStudioModeSwitcherHtml({ escapeHtml, initialMode: sceneAppearanceState.studioMode })}
+            <div class="kite-subtab-bar" id="studio-section-bar" role="tablist" aria-label="Studio Render Sections">
+              <button type="button" class="kite-subtab-btn active" role="tab" aria-selected="true" data-studio-tab="look">Look</button>
+              <button type="button" class="kite-subtab-btn" role="tab" aria-selected="false" data-studio-tab="scene">Scene</button>
+              <button type="button" class="kite-subtab-btn" role="tab" aria-selected="false" data-studio-tab="layers">Layers</button>
+            </div>
             ${renderStudioModeCardsHtml({ escapeHtml, initialAppearance: sceneAppearanceState })}
-            <section class="kite-card highlight">
+            <div class="kite-studio-quick-bar" id="studio-quick-actions-bar" data-studio-group="look">
+              <button id="btn-studio-quick-sync" class="kite-btn soft sm" type="button" title="Copy exact Mol* camera &amp; pose into Studio Render">Sync Mol*</button>
+              <button id="btn-studio-quick-reveal" class="kite-btn sm" type="button" title="Find an unobstructed pocket view of the ligand">Reveal Pocket</button>
+              <button id="btn-studio-quick-export-png" class="kite-btn primary sm" type="button" title="Export publication-ready PNG (1080p / 4K / 300 DPI)">Export PNG&hellip;</button>
+            </div>
+            <section class="kite-card highlight" id="card-studio-scene-sync" data-studio-group="scene">
               <div class="kite-card-header">
                 <span class="kite-card-title">Active Scene &amp; Camera Sync</span>
                 <span class="kite-badge" id="studio-sync-badge">Default View</span>
@@ -2507,7 +2517,7 @@ export function createWorkbenchUI({
 
             ${renderViewOpticsCardHtml({ prefix: 'studio', escapeHtml, initialOptics: sceneAppearanceState.viewOptics })}
 
-            <section class="kite-card" id="blender-bridge-card"${nativeDesktopOnly}>
+            <section class="kite-card" id="blender-bridge-card" data-studio-group="scene"${nativeDesktopOnly}>
               <div class="kite-card-header">
                 <span class="kite-card-title">External Render with Blender (Cycles / EEVEE)</span>
                 <span class="kite-badge" id="blender-status-badge">Detecting…</span>
@@ -2536,7 +2546,7 @@ export function createWorkbenchUI({
               </div>
             </section>
 
-            <section class="kite-card" id="component-materials-card">
+            <section class="kite-card" id="component-materials-card" data-studio-group="layers">
               <div class="kite-card-header">
                 <span class="kite-card-title" id="comp-mat-card-title">Representation &amp; Coloring</span>
                 <div style="display:flex;align-items:center;gap:6px;">
@@ -2736,7 +2746,7 @@ export function createWorkbenchUI({
               </div>
             </section>
 
-            <section class="kite-card" id="studio-style-presets-card">
+            <section class="kite-card" id="studio-style-presets-card" data-studio-group="look">
               <div class="kite-card-header">
                 <span class="kite-card-title" id="studio-presets-card-title">Scientific Figure Presets</span>
                 <span class="kite-badge accent" id="preset-badge">${escapeHtml(initialPreset)}</span>
@@ -2763,7 +2773,7 @@ export function createWorkbenchUI({
               </div>
             </section>
 
-            <details class="kite-studio-diag-drawer" id="studio-diagnostics-drawer">
+            <details class="kite-studio-diag-drawer" id="studio-diagnostics-drawer" data-studio-group="scene">
               <summary class="kite-studio-diag-summary">
                 <span>Diagnostics (Developer)</span>
                 <span class="kite-badge">Pose · IPC · GPU</span>
@@ -4689,9 +4699,11 @@ export function createWorkbenchUI({
   const btnDockNextStudio = mount.querySelector('#btn-dock-next-studio');
   const panelAnalyzeEl = mount.querySelector('#panel-analyze');
   const analyzeContactsTabPill = mount.querySelector('#analyze-contacts-tab-pill');
+  const panelStudioEl = mount.querySelector('#panel-studio');
   let showAllDockingEngines = false;
   let userPinnedPrepExpanded = false;
   let activeAnalyzeSection = 'view';
+  let activeStudioSection = 'look';
 
   function assignAnalyzeSectionGroups() {
     const groupMap = [
@@ -4709,8 +4721,51 @@ export function createWorkbenchUI({
       const node = mount.querySelector(sel);
       if (node) node.dataset.analyzeGroup = group;
     }
+    const studioGroupMap = [
+      ['#studio-scientific-mode-card', 'look'],
+      ['#studio-artistic-card', 'look'],
+      ['#studio-view-optics-card', 'scene'],
+    ];
+    for (const [sel, group] of studioGroupMap) {
+      const node = mount.querySelector(sel);
+      if (node) node.dataset.studioGroup = group;
+    }
   }
   assignAnalyzeSectionGroups();
+
+  function setStudioSection(sectionId, { scrollTop = false } = {}) {
+    const allowed = new Set(['look', 'scene', 'layers']);
+    const next = allowed.has(sectionId) ? sectionId : 'look';
+    activeStudioSection = next;
+    if (panelStudioEl) {
+      panelStudioEl.dataset.studioSection = next;
+    }
+    mount.querySelectorAll('[data-studio-tab]').forEach((btn) => {
+      const active = btn.dataset.studioTab === next;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    if (scrollTop) {
+      const inspector = mount.querySelector('.kite-inspector');
+      if (inspector) inspector.scrollTop = 0;
+    }
+  }
+  mount.querySelectorAll('[data-studio-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setStudioSection(btn.dataset.studioTab || 'look', { scrollTop: true });
+    });
+  });
+  mount.querySelector('#btn-studio-mode-scientific')?.addEventListener('click', () => setStudioSection('look'));
+  mount.querySelector('#btn-studio-mode-artistic')?.addEventListener('click', () => setStudioSection('look'));
+  mount.querySelector('#btn-studio-quick-sync')?.addEventListener('click', () => {
+    mount.querySelector('#btn-sync-from-molstar')?.click?.();
+  });
+  mount.querySelector('#btn-studio-quick-reveal')?.addEventListener('click', () => {
+    mount.querySelector('#btn-studio-reveal-pocket')?.click?.();
+  });
+  mount.querySelector('#btn-studio-quick-export-png')?.addEventListener('click', () => {
+    mount.querySelector('#btn-png')?.click?.();
+  });
 
   function setAnalyzeSection(sectionId, { scrollTop = false } = {}) {
     const allowed = new Set(['view', 'contacts', 'validate', 'explore']);
@@ -11966,6 +12021,12 @@ export function createWorkbenchUI({
     },
     setAnalyzeSection(section) {
       setAnalyzeSection(section);
+    },
+    getStudioSection() {
+      return activeStudioSection;
+    },
+    setStudioSection(section) {
+      setStudioSection(section);
     },
     setComplexOptions(list, selectedId) {
       complexInventoryState = Array.isArray(list) ? [...list] : [];
