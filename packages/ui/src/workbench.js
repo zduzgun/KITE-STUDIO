@@ -50,6 +50,10 @@ import {
   renderStudioPngModalHtml,
   bindStudioPngModal,
 } from './panels/studioPngExportModal.js';
+import {
+  renderPublicationFigureModalHtml,
+  bindPublicationFigureModal,
+} from './panels/publicationFigureModal.js';
 import { bindCopilotPanel } from './panels/copilotPanel.js';
 import {
   renderImportAssignBarHtml,
@@ -795,6 +799,8 @@ export function createWorkbenchUI({
   onGetStudioPngCapabilities,
   onRenderHighResStudioPng,
   onCancelHighResStudioPng,
+  onFetchPubFigurePreview,
+  onRenderPubFigure,
   onOpenStudioInBrowser,
   onDetectBlender,
   onBrowseBlenderBin,
@@ -1110,6 +1116,10 @@ export function createWorkbenchUI({
               <button id="btn-png" class="kite-topbar-menu-item" role="menuitem" type="button" title="Configure &amp; export true high-resolution Studio PNG (1080p, 4K, 300/600 DPI)">
                 <span class="kite-menu-item-title">PNG Export…</span>
                 <span class="kite-menu-item-sub">1080p, 4K &amp; 300/600 DPI Studio image</span>
+              </button>
+              <button id="btn-pub-figure" class="kite-topbar-menu-item" role="menuitem" type="button" title="Compose multi-panel 3D Studio + 2D Pocket Diagram journal figure (300/600 DPI PNG or TIFF)">
+                <span class="kite-menu-item-title">Publication Figure (A | B)…</span>
+                <span class="kite-menu-item-sub">Multi-panel 3D + 2D journal plate (PNG/TIFF)</span>
               </button>
               <button id="btn-glb" class="kite-topbar-menu-item" role="menuitem" type="button" title="Export molecular scene as .glb">
                 <span class="kite-menu-item-title">Export .glb</span>
@@ -2982,6 +2992,7 @@ export function createWorkbenchUI({
             </details>
             <div id="studio-sticky-export-bar" class="kite-studio-sticky-export">
               <button type="button" id="btn-studio-sticky-export-png" class="kite-btn primary sm">Export Publication PNG&hellip;</button>
+              <button type="button" id="btn-studio-sticky-pub-figure" class="kite-btn soft sm" title="Compose multi-panel 3D Studio + 2D Diagram journal figure (300/600 DPI PNG/TIFF)">Figure A|B&hellip;</button>
             </div>
           </div>
 
@@ -3559,6 +3570,7 @@ export function createWorkbenchUI({
       ${renderBugReportModalHtml({ desktopOnly: nativeDesktopOnly })}
       ${renderUsageSurveyModalHtml({ desktopOnly: nativeDesktopOnly })}
       ${renderStudioPngModalHtml()}
+      ${renderPublicationFigureModalHtml()}
       ${renderOnlineHubModalHtml()}
       <div id="copilot-modal-host"></div>
     </div>
@@ -4376,6 +4388,13 @@ export function createWorkbenchUI({
     onRenderAndSave: onRenderHighResStudioPng,
     onCancelRender: onCancelHighResStudioPng,
   });
+  const pubFigureModal = bindPublicationFigureModal({
+    mount,
+    getCapabilities: onGetStudioPngCapabilities,
+    onFetchPreviewAssets: onFetchPubFigurePreview,
+    onRenderAndSaveFigure: onRenderPubFigure,
+    onCancelRender: onCancelHighResStudioPng,
+  });
   const projectPanel = bindProjectPanel({
     mount,
     transportKind,
@@ -4898,6 +4917,9 @@ export function createWorkbenchUI({
 
   mount.querySelector('#btn-studio-sticky-export-png')?.addEventListener('click', () => {
     mount.querySelector('#btn-png')?.click?.();
+  });
+  mount.querySelector('#btn-studio-sticky-pub-figure')?.addEventListener('click', () => {
+    pubFigureModal.open();
   });
 
   function setAnalyzeSection(sectionId, { scrollTop = false } = {}) {
@@ -11441,6 +11463,9 @@ export function createWorkbenchUI({
       onExportPng?.();
     }
   });
+  mount.querySelector('#btn-pub-figure')?.addEventListener('click', () => {
+    pubFigureModal.open();
+  });
   glbBtn.addEventListener('click', () => onExportGlb?.());
   const onlineHubCtrl = createOnlineHubController({
     root: mount,
@@ -13575,6 +13600,12 @@ export function createWorkbenchUI({
     },
     closeStudioPngModal() {
       studioPngModal.close();
+    },
+    openPublicationFigureModal() {
+      pubFigureModal.open();
+    },
+    closePublicationFigureModal() {
+      pubFigureModal.close();
     },
     setTab5Busy(busy, label = '', opts = {}) {
       tab5AffinityPanel.setBusy(busy, label, opts);

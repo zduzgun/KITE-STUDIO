@@ -8204,3 +8204,82 @@ test('Tab 1 Quick Fetch 3D (Drug Name / CID / SMILES) fetches, auto-selects Targ
 
   ui.dispose();
 });
+
+test('Multi-Panel Publication Figure Composer opens from Topbar Export & Tab 3, updates print spec, and invokes render callback', async () => {
+  const previewCalls = [];
+  const renderCalls = [];
+
+  const { mount, ui } = createMountedWorkbench({
+    onGetStudioPngCapabilities: () => ({ maxTextureDimension2D: 4096, viewportWidth: 1064, viewportHeight: 868 }),
+    onFetchPubFigurePreview: async () => {
+      previewCalls.push(1);
+      return {
+        defaultTitle: '2HYY — Imatinib Binding Mode',
+        defaultSubtitle: '2HYY · Imatinib · -11.40 kcal/mol',
+        studioPngDataUrl: null,
+        diagram2dSvg: null,
+        summaryData: {
+          metrics: [{ key: 'Complex', value: '2HYY' }],
+          tableRows: [{ kind: 'H-Bond', pair: 'A:MET318 (N–N3)', value: '2.94 Å' }],
+        },
+        footerText: 'Generated with KITE Studio',
+      };
+    },
+    onRenderPubFigure: async (opts, hooks) => {
+      renderCalls.push(opts);
+      hooks?.onProgress?.({ stage: 'Encoding PNG (600 DPI)…', percent: 94 });
+      return {
+        saved: true,
+        cancelled: false,
+        filename: 'kite_figure_2HYY_three_panel_4252x3100_600dpi.png',
+        width: opts.plan.width,
+        height: opts.plan.height,
+        dpi: opts.plan.dpi,
+        byteLength: 245760,
+      };
+    },
+  });
+
+  const modal = mount.querySelector('#pubfig-modal');
+  assert.ok(modal);
+  assert.equal(modal.style.display, 'none');
+
+  // Open from Topbar Export dropdown item
+  mount.querySelector('#btn-pub-figure').click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(modal.style.display, 'flex');
+  assert.equal(previewCalls.length, 1);
+  assert.equal(mount.querySelector('#pubfig-title').value, '2HYY — Imatinib Binding Mode');
+
+  // Switch preset to 600 DPI Nature Double Column & layout to A | B + C Table
+  const presetSel = mount.querySelector('#pubfig-preset');
+  presetSel.value = 'nature_2col_600';
+  presetSel.dispatchEvent('change');
+  mount.querySelector('[data-pubfig-layout="three_panel"]').click();
+  const labelSel = mount.querySelector('#pubfig-label-style');
+  labelSel.value = 'lower';
+  labelSel.dispatchEvent('change');
+
+  const specNote = mount.querySelector('#pubfig-spec-note').textContent;
+  assert.match(specNote, /4252 × \d+ px/);
+  assert.match(specNote, /600 DPI/);
+
+  // Export
+  mount.querySelector('#btn-pubfig-export').click();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(renderCalls.length, 1);
+  assert.equal(renderCalls[0].presetId, 'nature_2col_600');
+  assert.equal(renderCalls[0].layout, 'three_panel');
+  assert.equal(renderCalls[0].labelStyle, 'lower');
+  assert.equal(renderCalls[0].plan.dpi, 600);
+  assert.ok(renderCalls[0].plan.panelC, 'three_panel must include Panel C summary table');
+  assert.match(mount.querySelector('#pubfig-status').textContent, /Saved kite_figure_2HYY/);
+
+  // Close and re-open from Tab 3 sticky shortcut button
+  mount.querySelector('#btn-pubfig-close').click();
+  assert.equal(modal.style.display, 'none');
+  mount.querySelector('#btn-studio-sticky-pub-figure').click();
+  assert.equal(modal.style.display, 'flex');
+
+  ui.dispose();
+});

@@ -89,9 +89,14 @@ import {
   serializeMdStoryboard,
 } from '@kite-studio/studio-pathtracer';
 import {
+  buildPublicationSummaryData,
   computeRmsfHeatmapColors,
   createWorkbenchUI,
+  drawPublicationFigureToCanvas,
+  encodeComposedFigureCanvas,
+  normalizeSvgMarkupForRaster,
   renderInteractionDiagram2dSvg,
+  resolvePublicationFigureLayout,
   svgMarkupToPngBytes,
 } from '@kite-studio/ui';
 import { MolstarViewer } from '@kite-studio/viewer-molstar';
@@ -974,6 +979,8 @@ async function bootstrap() {
     onGetStudioPngCapabilities: () => getStudioPngExportCapabilities(),
     onRenderHighResStudioPng: (opts, hooks) => renderHighResStudioPng(opts, hooks),
     onCancelHighResStudioPng: () => cancelHighResStudioPng(),
+    onFetchPubFigurePreview: () => collectPublicationFigurePreview(),
+    onRenderPubFigure: (opts, hooks) => renderAndSavePublicationFigure(opts, hooks),
     onOpenStudioInBrowser: () => openStudioInBrowser(),
     onDetectBlender: (pathVal) => refreshBlenderCapabilities(pathVal || null),
     onBrowseBlenderBin: () => browseBlenderBinary(),
@@ -6666,6 +6673,227 @@ async function bootstrap() {
         bytesWritten: Number(saveRes?.bytes_written ?? 0),
         byteLength: rendered.bytes.byteLength,
         ...(opts.returnBytes ? { bytes: rendered.bytes } : {}),
+      };
+    } finally {
+      if (highResPngAbortController === abortCtrl) {
+        highResPngAbortController = null;
+      }
+    }
+  }
+
+  function buildActivePublicationMetadata() {
+    const complexMeta =
+      complexInventory.find((c) => String(c.id).toUpperCase() === String(activeComplex).toUpperCase()) ||
+      COMPLEX_CONFIGS[activeComplex] ||
+      null;
+    const complexTitle = complexMeta?.title || activeComplex || 'Structure';
+    const ligItem = activeBatchLigandId
+      ? ligandLibrary.find((l) => l.ligand_id === activeBatchLigandId)
+      : null;
+    const ligandLabel =
+      ligItem?.name ||
+      activeDiagram2dReport?.ligand_name ||
+      activeDiagram2dReport?.ligand_res_name ||
+      complexMeta?.ligand_res ||
+      'Bound Ligand';
+    const subtitleParts = [activeComplex || 'Structure', ligandLabel];
+    if (activePose && Number.isFinite(Number(activePose.affinity_kcal))) {
+      subtitleParts.push(`${Number(activePose.affinity_kcal).toFixed(2)} kcal/mol`);
+    }
+    if (Array.isArray(activeInteractions) && activeInteractions.length > 0) {
+      subtitleParts.push(`${activeInteractions.length} contacts`);
+    }
+    const summaryData = buildPublicationSummaryData({
+      complexId: activeComplex || '',
+      complexTitle,
+      ligandLabel,
+      pose: activePose,
+      dockingResult: activeDockingResult,
+      interactions: activeInteractions,
+      measurements: activeMeasurements,
+    });
+    return {
+      defaultTitle: `${activeComplex || 'KITE'} — ${ligandLabel} Binding Mode`,
+      defaultSubtitle: subtitleParts.join(' · '),
+      summaryData,
+      footerText: 'Generated with KITE Studio',
+    };
+  }
+
+  async function collectPublicationFigurePreview() {
+    await ensureStudioReady();
+    if (!activeDiagram2dReport && activeComplex) {
+      const targetCoords =
+        activeAnalyzeLigandTarget === 'crystal' ? null : (activePose?.coords_centered ?? null);
+      const targetLigId = activeAnalyzeLigandTarget === 'crystal' ? null : activeBatchLigandId;
+      await refreshDiagram2d(targetCoords, targetLigId).catch(() => null);
+    }
+    syncResidueLabels();
+    const studioPngDataUrl = engine.exportPngDataUrl?.() || null;
+    const diagram2dSvg = ui.getDiagram2dSvg?.('kd2-pub-preview', { isExport: true }) || null;
+    return {
+      studioPngDataUrl,
+      diagram2dSvg,
+      ...buildActivePublicationMetadata(),
+    };
+  }
+
+  async function loadImageForFigure(src) {
+    if (!src || typeof Image === 'undefined') return null;
+    return await new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error('Failed to decode figure panel image'));
+      im.src = src;
+    });
+  }
+
+  async function loadSvgImageForFigure(svgMarkup) {
+    if (!svgMarkup || typeof Image === 'undefined') return null;
+    const { svg } = normalizeSvgMarkupForRaster(svgMarkup);
+    try {
+      return await loadImageForFigure(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
+    } catch (err) {
+      if (typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+        throw err;
+      }
+      const blobUrl = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+      try {
+        return await loadImageForFigure(blobUrl);
+      } finally {
+        URL.revokeObjectURL(blobUrl);
+      }
+    }
+  }
+
+  async function renderAndSavePublicationFigure(opts = {}, { onProgress = null } = {}) {
+    if (highResPngAbortController) {
+      highResPngAbortController.abort();
+    }
+    const abortCtrl = new AbortController();
+    highResPngAbortController = abortCtrl;
+    try {
+      ui.clearError();
+      onProgress?.({ stage: 'Preparing Studio scene & 2D diagram…', percent: 5 });
+      await ensureStudioReady();
+      if (!activeDiagram2dReport && activeComplex) {
+        const targetCoords =
+          activeAnalyzeLigandTarget === 'crystal' ? null : (activePose?.coords_centered ?? null);
+        const targetLigId = activeAnalyzeLigandTarget === 'crystal' ? null : activeBatchLigandId;
+        await refreshDiagram2d(targetCoords, targetLigId).catch(() => null);
+      }
+      syncResidueLabels();
+
+      const meta = buildActivePublicationMetadata();
+      const caps = getStudioPngExportCapabilities();
+      const plan =
+        opts.plan ||
+        resolvePublicationFigureLayout({
+          presetId: opts.presetId || 'nature_2col_300',
+          layout: opts.layout || 'side_by_side',
+          dpi: opts.dpi || 300,
+          labelStyle: opts.labelStyle || 'upper',
+          includeTitle: opts.includeTitle !== false,
+          includeSummary: opts.layout === 'three_panel',
+          includeBorders: opts.includeBorders !== false,
+          includeFooter: Boolean(opts.includeFooter),
+          summaryRowCount: Math.max(
+            4,
+            meta.summaryData?.metrics?.length || 0,
+            meta.summaryData?.tableRows?.length || 0
+          ),
+          maxTextureDimension2D: caps.maxTextureDimension2D || 4096,
+        });
+
+      let img3d = null;
+      if (opts.highRes3d !== false && typeof engine.renderHighResPng === 'function') {
+        const rendered3d = await engine.renderHighResPng({
+          presetId: 'custom',
+          width: plan.render3dWidth,
+          height: plan.render3dHeight,
+          dpi: plan.dpi,
+          background: 'white',
+          signal: abortCtrl.signal,
+          onProgress: (p) => {
+            const pct = 8 + Math.round((Number(p?.percent || 0) / 100) * 68);
+            onProgress?.({ stage: p?.stage || 'Rendering Panel A (3D Studio)…', percent: Math.min(76, pct) });
+          },
+        });
+        const blob3d = new Blob([rendered3d.bytes], { type: 'image/png' });
+        const url3d = URL.createObjectURL(blob3d);
+        try {
+          img3d = await loadImageForFigure(url3d);
+        } finally {
+          URL.revokeObjectURL(url3d);
+        }
+      } else {
+        onProgress?.({ stage: 'Capturing live 3D Studio frame…', percent: 45 });
+        const url3d = engine.exportPngDataUrl?.() || null;
+        if (url3d) img3d = await loadImageForFigure(url3d);
+      }
+
+      if (abortCtrl.signal.aborted) {
+        throw new Error('Publication figure export cancelled');
+      }
+
+      onProgress?.({ stage: 'Rasterizing Panel B (2D Pocket Diagram)…', percent: 80 });
+      const svg2d = ui.getDiagram2dSvg?.('kd2-pub-export', { isExport: true }) || null;
+      const img2d = svg2d ? await loadSvgImageForFigure(svg2d).catch(() => null) : null;
+
+      onProgress?.({ stage: `Compositing ${plan.width}×${plan.height} @ ${plan.dpi} DPI…`, percent: 88 });
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = plan.width;
+      outCanvas.height = plan.height;
+      const ctx = outCanvas.getContext('2d');
+      if (!ctx) throw new Error('Unable to initialize 2D composition canvas');
+
+      drawPublicationFigureToCanvas(ctx, plan, {
+        image3d: img3d,
+        image2d: img2d,
+        title: opts.title ?? meta.defaultTitle,
+        subtitle: opts.subtitle ?? meta.defaultSubtitle,
+        panelATitle: opts.panelATitle || '3D Binding Mode',
+        panelBTitle: opts.panelBTitle || '2D Pocket Interactions',
+        summaryData: meta.summaryData,
+        footerText: meta.footerText,
+      });
+
+      const fmt = String(opts.format || 'png').toLowerCase() === 'tiff' ? 'tiff' : 'png';
+      onProgress?.({ stage: `Encoding ${fmt.toUpperCase()} (${plan.dpi} DPI)…`, percent: 94 });
+      const encoded = await encodeComposedFigureCanvas(outCanvas, { format: fmt, dpi: plan.dpi });
+
+      const filename = `kite_figure_${engine.complexKey || activeComplex || 'complex'}_${plan.layout}_${encoded.width}x${encoded.height}_${encoded.dpi}dpi.${encoded.ext}`;
+      if (opts.skipDownload) {
+        return {
+          saved: false,
+          cancelled: false,
+          filename,
+          width: encoded.width,
+          height: encoded.height,
+          dpi: encoded.dpi,
+          byteLength: encoded.bytes.byteLength,
+          ...(opts.returnBytes ? { bytes: encoded.bytes } : {}),
+        };
+      }
+
+      onProgress?.({ stage: 'Awaiting save location…', percent: 98 });
+      const saveRes = await downloadBinaryFile(filename, encoded.mime, encoded.bytes, {
+        filterName: encoded.ext === 'tiff' ? 'TIFF Image' : 'PNG Image',
+        extensions: [encoded.ext],
+      });
+      const trulySaved = Boolean(
+        saveRes?.saved === true && !saveRes?.cancelled && Number(saveRes?.bytes_written ?? 0) > 0
+      );
+      return {
+        saved: trulySaved,
+        cancelled: Boolean(saveRes?.cancelled),
+        path: saveRes?.path || null,
+        filename,
+        width: encoded.width,
+        height: encoded.height,
+        dpi: encoded.dpi,
+        bytesWritten: Number(saveRes?.bytes_written ?? 0),
+        byteLength: encoded.bytes.byteLength,
       };
     } finally {
       if (highResPngAbortController === abortCtrl) {
