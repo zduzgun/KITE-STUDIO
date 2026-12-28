@@ -3,7 +3,7 @@ resolver = "2"
 
 [package]
 name = "kite-studio-desktop"
-version = "0.3.14"
+version = "0.3.15"
 description = "KITE Studio Desktop Shell (Tauri v2 + WebGPU)"
 license = "Apache-2.0"
 edition = "2021"

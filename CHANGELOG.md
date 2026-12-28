@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.15] - 2026-12-28
+
+### Client-Side Rust WASM Web App, Mobile/Tablet Safe Studio PBR, Installable PWA & Compact AI Topbar
+- **100% Client-Side Rust WASM Web Application (`crates/kite-wasm`, `packages/bridge/src/transports/wasmTransport.js`, `scripts/build_web_app.mjs`, `https://app.kitestudio.duzgunlab.com`):** Compiled the pure-Rust scientific core (`kite-proto`, `kite-md`, `kite-studio-core`) to `wasm32-unknown-unknown` with zero new dependencies (`SafeInstant`, `safe_epoch_ms`, `safe_temp_dir`), exposing 40+ RPC commands directly in the browser with CORS Online DB fetches (RCSB PDB, AlphaFold DB, PubChem, ChEMBL, PDBe maps), in-memory MD playback, `.kiteproj` open/save, and WebGPU + Intel OIDN rendering.
+- **Mobile & Tablet Safe Studio Render & Canvas Swap Guard (`packages/studio-pathtracer/src/studioEngine.js`, `apps/shell-tauri/src/main.js`, `packages/ui/src/workbench.js`):** Added automatic `detectMobileStudioProfile()` classification so phones and tablets bypass heavy desktop WebGPU Path Tracing, Intel OIDN UNet, multi-pass `GTAOPass`/`EffectComposer` FBOs, and the 3rd WebGL fog context to prevent iOS Safari Jetsam OOM and Android mobile GPU watchdog crashes—rendering sharp direct WebGL2 Studio PBR (`1.5x` pixel ratio, `512px`/`1024px` soft shadows, AA with automatic minimal-context retry; `?studioBackend=webgpu` opt-in override). Added HTML-spec-compliant `<canvas>` node replacement (`_replaceCanvasForBackendSwitch`) whenever WebGPU fails mid-init before WebGL2 fallback.
+- **Installable iPad & Android Tablet PWA & Automatic Mobile Viewer Mode (`apps/shell-tauri/{index.html,public/manifest.webmanifest,public/sw.js,public/icons/*}`, `packages/ui/src/{workbench.js,styles/theme.css}`):** Added standalone PWA manifest, 180/192/512 px golden-ratio icons, lightweight browser-only service worker, `viewport-fit=cover` safe-area padding, and automatic `<= 780px` phone viewer mode (single-row topbar, full-bleed portrait & landscape 3D canvas fixing CSS cascade collapse, native bottom navigation bar `Dock | 3D | Render | MD`, and slide-up `Controls ▴` bottom sheet).
+- **Compact Topbar & Selector Polish (`packages/ui/src/{workbench.js,panels/copilotPanel.js,styles/theme.css}`):** Fixed left-edge text clipping on long complex names inside `#complex-select` (`display: inline-block; text-align: left; text-overflow: ellipsis`) and consolidated desktop `✦ AI Assistant` + `AI Bridge` buttons into a single compact `✦ AI ▾` dropdown with a live status dot so `1280px` laptop/desktop displays remain cleanly on one row.
+
 ## [0.3.14] - 2026-12-27
 
 ### Mutation Lab Scientific Guard, Coordinate Validation & Compact Responsive Topbar

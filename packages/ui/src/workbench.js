@@ -1109,6 +1109,11 @@ export function createWorkbenchUI({
 
       <div class="kite-workspace" id="kite-workspace">
         <aside class="kite-inspector" id="kite-inspector">
+          <div class="kite-mobile-sheet-header" id="mobile-sheet-header">
+            <span class="kite-mobile-sheet-grab" aria-hidden="true"></span>
+            <span class="kite-mobile-sheet-title" id="mobile-sheet-title">3D &amp; Interaction Controls</span>
+            <button id="btn-mobile-sheet-close" class="kite-btn sm" type="button" aria-label="Close controls sheet">Done &times;</button>
+          </div>
           <!-- TAB 1: DOCKING (PyRx workflow) -->
           <div class="kite-tab-panel" data-panel="docking" id="panel-docking">
             <div class="kite-dock-mode-bar" id="dock-workflow-mode-bar" role="tablist" aria-label="Docking Workflow Mode">
@@ -1335,7 +1340,7 @@ export function createWorkbenchUI({
                   For multi-core <strong>AutoDock Vina 1.2.7</strong>, QuickVina, smina, GNINA, KITE Apex+, or Boltz-2 GPU docking, download KITE Studio Desktop or connect your local <code>kite-cli serve</code> engine below:
                 </p>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-                  <a class="kite-btn primary sm" href="https://kitestudio.duzgunlab.com/#download" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v0.3.14 &rarr;</a>
+                  <a class="kite-btn primary sm" href="https://kitestudio.duzgunlab.com/#download" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v0.3.15 &rarr;</a>
                 </div>
                 <details class="kite-details" style="margin-top:8px;">
                   <summary>Connect Local Engine (<code>kite-cli serve</code>)</summary>
@@ -3377,6 +3382,14 @@ export function createWorkbenchUI({
           <div id="copilot-dock-host" class="kite-copilot-dock-host"></div>
         </main>
       </div>
+      <div class="kite-mobile-sheet-backdrop" id="mobile-sheet-backdrop" hidden></div>
+      <nav class="kite-mobile-bottom-bar" id="kite-mobile-bottom-bar" aria-label="Mobile Viewer Navigation">
+        <button class="kite-mobile-nav-btn" type="button" data-mobile-tab="docking" aria-pressed="false">Dock</button>
+        <button class="kite-mobile-nav-btn" type="button" data-mobile-tab="analyze" aria-pressed="false">3D</button>
+        <button class="kite-mobile-nav-btn" type="button" data-mobile-tab="studio" aria-pressed="false">Render</button>
+        <button class="kite-mobile-nav-btn" type="button" data-mobile-tab="md" aria-pressed="false">MD</button>
+        <button id="btn-mobile-controls-sheet" class="kite-mobile-nav-btn kite-mobile-controls-btn" type="button" aria-expanded="false" aria-controls="kite-inspector">Controls &#9652;</button>
+      </nav>
       ${renderProjectModalHtml({ desktopOnly })}
       ${renderAppUpdateModalHtml({ desktopOnly: nativeDesktopOnly })}
       ${renderBugReportModalHtml({ desktopOnly: nativeDesktopOnly })}
@@ -3452,9 +3465,11 @@ export function createWorkbenchUI({
   let usageSurveyModal = null;
   let activityListenerCleanup = null;
   let topbarMenusCleanup = null;
+  let mobileUiCleanup = null;
   const disposeWorkbench = () => {
     disposeToolbarFocusVisibility();
     topbarMenusCleanup?.();
+    mobileUiCleanup?.();
     appUpdateModal?.dispose?.();
     bugReportModal?.dispose?.();
     usageSurveyModal?.dispose?.();
@@ -4223,6 +4238,74 @@ export function createWorkbenchUI({
       };
     }
   }
+  {
+    const shellEl = mount.querySelector('.kite-shell');
+    const sheetBtn = mount.querySelector('#btn-mobile-controls-sheet');
+    const sheetCloseBtn = mount.querySelector('#btn-mobile-sheet-close');
+    const sheetBackdrop = mount.querySelector('#mobile-sheet-backdrop');
+    const sheetTitleEl = mount.querySelector('#mobile-sheet-title');
+    const mobileTabBtns = Array.from(mount.querySelectorAll?.('[data-mobile-tab]') || []);
+    const MOBILE_TAB_TITLES = {
+      docking: 'Docking & Grid Controls',
+      analyze: '3D & Interaction Controls',
+      studio: 'Studio Render Controls',
+      md: 'MD Trajectory Controls',
+      affinity: 'Boltz-2 Affinity Controls',
+    };
+    const setMobileSheetOpen = (open) => {
+      const next = Boolean(open);
+      shellEl?.classList?.toggle?.('kite-mobile-sheet-open', next);
+      if (sheetBtn) {
+        sheetBtn.setAttribute('aria-expanded', String(next));
+        sheetBtn.classList?.toggle?.('active', next);
+        sheetBtn.textContent = next ? 'Controls ▾' : 'Controls ▴';
+      }
+      if (sheetBackdrop) sheetBackdrop.hidden = !next;
+      if (sheetTitleEl) {
+        sheetTitleEl.textContent = MOBILE_TAB_TITLES[activeTab] || 'Controls';
+      }
+    };
+    sheetBtn?.addEventListener?.('click', () => {
+      const isOpen = Boolean(shellEl?.classList?.contains?.('kite-mobile-sheet-open'));
+      setMobileSheetOpen(!isOpen);
+    });
+    sheetCloseBtn?.addEventListener?.('click', () => setMobileSheetOpen(false));
+    sheetBackdrop?.addEventListener?.('click', () => setMobileSheetOpen(false));
+    for (const mBtn of mobileTabBtns) {
+      mBtn.addEventListener?.('click', () => {
+        const nextTab = mBtn.dataset?.mobileTab;
+        if (!nextTab) return;
+        applyTabVisuals(nextTab);
+        onTabChange?.(nextTab);
+        // Full-screen 3D immediately on 3D/Render; show controls sheet for Docking/MD workflows.
+        setMobileSheetOpen(nextTab === 'docking' || nextTab === 'md');
+      });
+    }
+    const onOrientationResize = () => {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => onLayoutResize?.());
+      } else {
+        onLayoutResize?.();
+      }
+    };
+    const onMobileEsc = (ev) => {
+      if (ev?.key === 'Escape') setMobileSheetOpen(false);
+    };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('orientationchange', onOrientationResize);
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('keydown', onMobileEsc);
+    }
+    mobileUiCleanup = () => {
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('orientationchange', onOrientationResize);
+      }
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('keydown', onMobileEsc);
+      }
+    };
+  }
   bugReportModal = bindBugReportModal({
     mount,
     transportKind,
@@ -4270,7 +4353,7 @@ export function createWorkbenchUI({
   const btnCopyDockMethods = mount.querySelector('#btn-copy-dock-methods');
   btnCopyDockMethods?.addEventListener('click', async () => {
     if (!lastDockingResult) return;
-    const appVer = appUpdateModal?.getState?.()?.currentVersion || '0.3.14';
+    const appVer = appUpdateModal?.getState?.()?.currentVersion || '0.3.15';
     const rawSeed = String(dockSeedInput?.value || '').trim();
     const text = buildDockingMethodsParagraph({
       appVersion: appVer,
@@ -4340,6 +4423,22 @@ export function createWorkbenchUI({
       btn.classList.toggle('active', isActive);
       btn.setAttribute('aria-selected', String(isActive));
     });
+    mount.querySelectorAll?.('[data-mobile-tab]')?.forEach?.((btn) => {
+      const isActive = btn.dataset?.mobileTab === tab;
+      btn.classList?.toggle?.('active', isActive);
+      btn.setAttribute?.('aria-pressed', String(isActive));
+    });
+    const mobileSheetTitle = mount.querySelector?.('#mobile-sheet-title');
+    if (mobileSheetTitle) {
+      const labels = {
+        docking: 'Docking & Grid Controls',
+        analyze: '3D & Interaction Controls',
+        studio: 'Studio Render Controls',
+        md: 'MD Trajectory Controls',
+        affinity: 'Boltz-2 Affinity Controls',
+      };
+      mobileSheetTitle.textContent = labels[tab] || 'Controls';
+    }
     mount.querySelectorAll('.kite-tab-panel').forEach((panel) => {
       panel.classList.toggle('active', panel.dataset.panel === tab);
     });

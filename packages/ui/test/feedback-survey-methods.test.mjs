@@ -667,3 +667,23 @@ test('compact responsive topbar groups Project & Export into menus and wraps cle
   assert.match(cssSrc, /\.kite-badge-desktop-quiet\s*\{\s*display:\s*none\s*!important;/);
   assert.match(cssSrc, /\.kite-select\s*\{[^}]*display:\s*inline-block;[^}]*text-align:\s*left;/s);
 });
+
+test('mobile viewer mode defines bottom bar, controls sheet, and places <=780px rules after base inspector/viewport layout', () => {
+  const uiRoot = path.resolve(import.meta.dirname, '..');
+  const wbSrc = fs.readFileSync(path.join(uiRoot, 'src/workbench.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(uiRoot, 'src/styles/theme.css'), 'utf8');
+
+  assert.match(wbSrc, /id="kite-mobile-bottom-bar"/);
+  assert.match(wbSrc, /id="btn-mobile-controls-sheet"/);
+  assert.match(wbSrc, /id="btn-mobile-sheet-close"/);
+  assert.match(wbSrc, /kite-mobile-sheet-open/);
+
+  const baseInspectorPos = cssSrc.indexOf('.kite-inspector {');
+  const baseViewportPos = cssSrc.indexOf('.kite-viewport-wrap {');
+  const mobileMediaPos = cssSrc.lastIndexOf('@media (max-width: 780px)');
+  assert.ok(baseInspectorPos > 0 && baseViewportPos > 0, 'Base layout rules must exist');
+  assert.ok(
+    mobileMediaPos > baseInspectorPos && mobileMediaPos > baseViewportPos,
+    'Mobile <= 780px viewer layout MUST appear after base .kite-inspector and .kite-viewport-wrap rules'
+  );
+});

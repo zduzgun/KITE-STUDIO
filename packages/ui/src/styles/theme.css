@@ -454,44 +454,7 @@ body,
   }
 }
 
-@media (max-width: 780px) {
-  .kite-topbar {
-    padding-top: max(6px, env(safe-area-inset-top));
-    padding-left: max(8px, env(safe-area-inset-left));
-    padding-right: max(8px, env(safe-area-inset-right));
-  }
-
-  .kite-tabbar {
-    flex: 1 0 100%;
-    margin-left: 0;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .kite-workspace {
-    flex-direction: column-reverse;
-  }
-
-  .kite-viewport-wrap {
-    flex: 0 0 44dvh;
-    min-height: 240px;
-    width: 100%;
-  }
-
-  .kite-inspector {
-    flex: 1 1 auto;
-    width: 100% !important;
-    min-width: 0 !important;
-    max-width: none !important;
-    border-right: 0;
-    border-top: 1px solid var(--kite-border);
-    padding-bottom: max(12px, env(safe-area-inset-bottom));
-  }
-
-  .kite-inspector-resizer {
-    display: none;
-  }
-}
+/* Mobile <= 780px viewer layout is defined at the end of theme.css so it always wins the cascade. */
 
 .kite-select,
 .kite-btn {
@@ -9378,5 +9341,249 @@ body.kite-resizing-inspector * {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+
+/* ============================================================================
+ * Automatic Mobile Viewer Mode (Phones <= 780px)
+ * Kept strictly at the end of theme.css so it ALWAYS overrides base .kite-inspector
+ * and .kite-viewport-wrap flex rules without crushing 3D canvases in portrait mode.
+ * ============================================================================ */
+.kite-mobile-bottom-bar,
+.kite-mobile-sheet-header,
+.kite-mobile-sheet-backdrop {
+  display: none;
+}
+
+@media (max-width: 780px) {
+  .kite-shell {
+    height: 100dvh;
+    max-height: 100dvh;
+  }
+
+  /* Compact single-row mobile topbar: Logo + Complex Select + Online DB + Export */
+  .kite-topbar {
+    min-height: 44px;
+    height: auto;
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding-top: max(5px, env(safe-area-inset-top));
+    padding-bottom: 5px;
+    padding-left: max(8px, env(safe-area-inset-left));
+    padding-right: max(8px, env(safe-area-inset-right));
+  }
+
+  .kite-brand {
+    gap: 0;
+    flex-shrink: 0;
+  }
+
+  .kite-brand .kite-title,
+  .kite-brand .kite-badge,
+  .kite-brand .kite-update-chip,
+  .kite-brand .kite-site-link,
+  .kite-tabbar,
+  .kite-project-toolbar,
+  #ai-menu-wrap,
+  .kite-bug-topbar-btn {
+    display: none !important;
+  }
+
+  .kite-toolbar-controls {
+    order: 2;
+    flex: 1 1 auto;
+    min-width: 0;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    padding-top: 0;
+    border-top: 0;
+    gap: 5px;
+  }
+
+  .kite-toolbar-controls .kite-select {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+    height: 32px;
+    font-size: 12px;
+  }
+
+  .kite-toolbar-controls .kite-btn {
+    height: 32px;
+    padding: 0 9px;
+    font-size: 11.5px;
+    flex-shrink: 0;
+  }
+
+  .kite-topbar-menu.align-right {
+    left: auto;
+    right: 0;
+  }
+
+  /* Full-bleed 3D workspace in BOTH portrait and landscape */
+  .kite-workspace {
+    flex: 1 1 auto;
+    min-height: 0;
+    flex-direction: column;
+    position: relative;
+  }
+
+  .kite-viewport-wrap {
+    flex: 1 1 auto !important;
+    min-height: 220px !important;
+    width: 100% !important;
+    height: 100% !important;
+  }
+
+  .kite-viewport-pane.active,
+  #pane-studio.active,
+  #pane-molstar.active,
+  #pane-studio #viewport {
+    width: 100%;
+    height: 100%;
+  }
+
+  .kite-viewport-pill {
+    font-size: 10px;
+    max-width: calc(100vw - 115px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .kite-inspector-resizer {
+    display: none !important;
+  }
+
+  /* Collapsible bottom-sheet Controls drawer (hidden by default so 3D fills screen) */
+  .kite-inspector {
+    display: none;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(52px + env(safe-area-inset-bottom));
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    max-height: 64dvh;
+    z-index: 44;
+    border-right: 0;
+    border-top: 1px solid var(--kite-border-strong, #c2cddc);
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -10px 30px rgba(15, 23, 42, 0.22);
+    padding: 0 12px 14px;
+    background: var(--kite-bg);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .kite-shell.kite-mobile-sheet-open .kite-inspector {
+    display: flex;
+  }
+
+  .kite-mobile-sheet-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    background: var(--kite-bg);
+    padding: 10px 0 8px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--kite-border);
+  }
+
+  .kite-mobile-sheet-grab {
+    position: absolute;
+    top: 4px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 34px;
+    height: 3.5px;
+    border-radius: 999px;
+    background: var(--kite-border-strong, #c2cddc);
+  }
+
+  .kite-mobile-sheet-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--kite-text);
+  }
+
+  .kite-mobile-sheet-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.28);
+    z-index: 40;
+  }
+
+  .kite-mobile-sheet-backdrop[hidden] {
+    display: none;
+  }
+
+  /* Native-feel bottom navigation bar */
+  .kite-mobile-bottom-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    flex: 0 0 auto;
+    min-height: calc(52px + env(safe-area-inset-bottom));
+    padding: 6px max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    background: var(--kite-surface);
+    border-top: 1px solid var(--kite-border);
+    z-index: 46;
+  }
+
+  .kite-mobile-nav-btn {
+    flex: 1 1 0;
+    min-height: 38px;
+    padding: 0 6px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--kite-text-muted);
+    font-family: var(--kite-font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .kite-mobile-nav-btn.active {
+    background: var(--kite-accent-soft);
+    border-color: #b7d4fa;
+    color: var(--kite-accent);
+  }
+
+  .kite-mobile-controls-btn {
+    flex: 1.35 1 0;
+    background: var(--kite-bg);
+    border-color: var(--kite-border);
+    color: var(--kite-text);
+  }
+
+  .kite-mobile-controls-btn.active {
+    background: var(--kite-accent);
+    border-color: var(--kite-accent);
+    color: #ffffff;
+  }
+
+  /* Clean scrollable welcome screen on narrow phones */
+  .kite-welcome-overlay {
+    align-items: flex-start;
+    padding: 12px;
+    overflow-y: auto;
+  }
+
+  .kite-welcome-inner {
+    padding: 16px 14px;
+  }
 }
 
