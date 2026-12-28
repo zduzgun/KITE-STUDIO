@@ -1357,10 +1357,10 @@ export function bindTab5AffinityPanel({
   function syncCutoffValidityVisual(parsed) {
     if (!cutoffPkEl) return;
     if (parsed.ok) {
-      cutoffPkEl.removeAttribute('aria-invalid');
+      cutoffPkEl.removeAttribute?.('aria-invalid');
       cutoffPkEl.style.borderColor = '';
     } else {
-      cutoffPkEl.setAttribute('aria-invalid', 'true');
+      cutoffPkEl.setAttribute?.('aria-invalid', 'true');
       cutoffPkEl.style.borderColor = '#dc2626';
     }
   }

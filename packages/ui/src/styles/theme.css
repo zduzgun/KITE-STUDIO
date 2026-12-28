@@ -2420,12 +2420,19 @@ body.kite-resizing-inspector * {
 
 .kite-gen-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
   margin: 4px 0 8px;
   font-size: 11px;
   color: var(--kite-text-muted);
+}
+
+.kite-gen-row .kite-badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .kite-artifacts-bar {

@@ -7861,6 +7861,58 @@ test('Cold-start Welcome -> Tab 5 Affinity (and Tab 3 Studio -> Tab 4 MD -> Tab 
   assert.equal(state.molstarLoads[state.molstarLoads.length - 1], '3HTB', 'Mol* must stay synced with 3HTB on Tab 4 MD');
 });
 
+test('Workbench DOM has zero duplicate IDs (Desktop & Web) and 3-way syncs Surface Coloring across Tab 2, Tab 3 inline, and Tab 3 Tune', () => {
+  for (const transportKind of ['tauri-ipc', 'wasm-local']) {
+    const mount = new MockElement('div');
+    const ui = createWorkbenchUI({
+      mount,
+      complexes: [{ id: '2HYY', title: 'Human ABL1 Kinase + Imatinib (2HYY)' }],
+      presets: [{ id: 'studio-clay', label: 'Studio Clay' }],
+      initialComplex: '2HYY',
+      initialPreset: 'studio-clay',
+      initialTab: 'analyze',
+      transportKind,
+    });
+
+    const idCounts = new Map();
+    const walk = (n) => {
+      if (!n) return;
+      if (n.id) idCounts.set(n.id, (idCounts.get(n.id) || 0) + 1);
+      for (const ch of n.children || []) walk(ch);
+    };
+    walk(mount);
+    const dups = [...idCounts.entries()].filter(([, c]) => c > 1);
+    assert.deepEqual(dups, [], `Duplicate DOM IDs found in ${transportKind}: ${JSON.stringify(dups)}`);
+
+    const tab2Surf = mount.querySelector('#surface-colormode-select');
+    const inlineSurf = mount.querySelector('[data-comp-colormode="surface"]');
+    const tuneSurf = mount.querySelector('#studio-surface-colormode');
+    assert.ok(tab2Surf && inlineSurf && tuneSurf, 'All 3 Surface Coloring dropdowns must exist');
+
+    // Change via Tab 3 Tune -> must sync to Tab 2 & Tab 3 inline AND auto-enable surface
+    tuneSurf.value = 'sasa';
+    tuneSurf.dispatchEvent('change');
+    assert.equal(ui.getSceneAppearance().components.surface.colorMode, 'sasa');
+    assert.equal(ui.getSceneAppearance().components.surface.visible, true);
+    assert.equal(tab2Surf.value, 'sasa');
+    assert.equal(inlineSurf.value, 'sasa');
+
+    // Change via Tab 2 -> must sync to Tab 3 inline & Tab 3 Tune
+    tab2Surf.value = 'electrostatic';
+    tab2Surf.dispatchEvent('change');
+    assert.equal(inlineSurf.value, 'electrostatic');
+    assert.equal(tuneSurf.value, 'electrostatic');
+
+    // Change via Tab 3 inline -> must sync to Tab 2 & Tab 3 Tune
+    inlineSurf.value = 'lipophilicity';
+    inlineSurf.dispatchEvent('change');
+    assert.equal(tab2Surf.value, 'lipophilicity');
+    assert.equal(tuneSurf.value, 'lipophilicity');
+
+    ui.dispose();
+  }
+});
+
 test('theme.css keeps guided simplification rules strictly before mobile <= 780px media query', async () => {
   const css = await fs.readFile(new URL('../src/styles/theme.css', import.meta.url), 'utf8');
   const subtabIdx = css.indexOf('.kite-subtab-bar');

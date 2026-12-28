@@ -2716,8 +2716,8 @@ export function createWorkbenchUI({
                     </div>
                   </div>
                   <div class="kite-field" style="margin-top:6px;">
-                    <label for="surface-colormode-select">Surface Coloring</label>
-                    <select id="surface-colormode-select" class="kite-select-sm" aria-label="Molecular Surface Coloring">
+                    <label for="studio-surface-colormode">Surface Coloring</label>
+                    <select id="studio-surface-colormode" class="kite-select-sm" aria-label="Studio Molecular Surface Coloring">
                       ${SCENE_COMPONENT_META.surface.allowColorModes
                         .map(
                           (m) =>
@@ -4122,6 +4122,7 @@ export function createWorkbenchUI({
   const studioCartoonReadout = mount.querySelector('#studio-cartoon-readout');
   const compTuneSurfaceGeom = mount.querySelector('#comp-tune-surface-geom');
   const studioSurfaceMode = mount.querySelector('#studio-surface-mode');
+  const studioSurfaceColormode = mount.querySelector('#studio-surface-colormode');
   const studioSurfaceQuality = mount.querySelector('#studio-surface-quality');
   const studioSurfaceProbe = mount.querySelector('#studio-surface-probe');
   const studioSurfaceSmooth = mount.querySelector('#studio-surface-smooth');
@@ -9227,6 +9228,9 @@ export function createWorkbenchUI({
       compTuneSurfaceGeom.style.display = cid === 'surface' ? 'block' : 'none';
     }
     if (studioSurfaceMode) studioSurfaceMode.value = sceneAppearanceState.surfaceMode || 'ses';
+    if (studioSurfaceColormode) {
+      studioSurfaceColormode.value = sceneAppearanceState.components?.surface?.colorMode || 'chain';
+    }
     if (studioSurfaceQuality) studioSurfaceQuality.value = sceneAppearanceState.surfaceQuality || 'high';
     if (studioSurfaceProbe) {
       studioSurfaceProbe.value = Number(sceneAppearanceState.surfaceProbeRadius ?? 1.4).toFixed(1);
@@ -9365,6 +9369,9 @@ export function createWorkbenchUI({
     if (surfaceModeSelect) surfaceModeSelect.value = sceneAppearanceState.surfaceMode || 'ses';
     if (surfaceColormodeSelect) {
       surfaceColormodeSelect.value = effStudio.components.surface.colorMode || 'chain';
+    }
+    if (studioSurfaceColormode) {
+      studioSurfaceColormode.value = effStudio.components.surface.colorMode || 'chain';
     }
     if (surfaceQualitySelect) surfaceQualitySelect.value = sceneAppearanceState.surfaceQuality || 'high';
     if (surfaceProbeInput) {
@@ -9640,9 +9647,7 @@ export function createWorkbenchUI({
   }
   syncViewOpticsAll();
 
-  surfaceModeSelect?.addEventListener('change', () => updateSurfaceModeFromControl(surfaceModeSelect.value));
-  surfaceColormodeSelect?.addEventListener('change', () => {
-    const nextMode = surfaceColormodeSelect.value;
+  const updateSurfaceColorModeFromControl = (nextMode) => {
     const isScientificMap = ['electrostatic', 'lipophilicity', 'sasa', 'plddt'].includes(nextMode);
     const wasHidden = !sceneAppearanceState.components.surface.visible;
     commitLabComponentEdit('surface', (comp) => {
@@ -9656,7 +9661,10 @@ export function createWorkbenchUI({
         onToggleRep?.('surface', true);
       }
     }
-  });
+  };
+  surfaceModeSelect?.addEventListener('change', () => updateSurfaceModeFromControl(surfaceModeSelect.value));
+  surfaceColormodeSelect?.addEventListener('change', () => updateSurfaceColorModeFromControl(surfaceColormodeSelect.value));
+  studioSurfaceColormode?.addEventListener('change', () => updateSurfaceColorModeFromControl(studioSurfaceColormode.value));
   studioSurfaceMode?.addEventListener('change', () => updateSurfaceModeFromControl(studioSurfaceMode.value));
   surfaceQualitySelect?.addEventListener('change', () => updateSurfaceQualityFromControl(surfaceQualitySelect.value));
   studioSurfaceQuality?.addEventListener('change', () => updateSurfaceQualityFromControl(studioSurfaceQuality.value));
