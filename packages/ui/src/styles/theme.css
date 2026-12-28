@@ -9344,6 +9344,150 @@ body.kite-resizing-inspector * {
 }
 
 /* ============================================================================
+ * Guided Simplification: Tab 1 3-Step Flow, Compact Auto-Prep, Smart Engines,
+ * Contextual Next-Step Bar & Tab 2 4-Group Segmented Navigation
+ * ============================================================================ */
+.kite-card-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kite-step-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--kite-accent-soft, #eaf2ff);
+  border: 1px solid #bfd6f8;
+  color: var(--kite-accent, #0b63ce);
+  font-size: 10.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.kite-prep-compact-line {
+  font-size: 11px;
+  color: var(--kite-muted, #526277);
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+#card-dock-prep[data-prep-collapsed="1"] .kite-prep-card-body {
+  display: none;
+}
+
+#card-dock-prep:not([data-prep-collapsed="1"]) .kite-prep-compact-line {
+  display: none;
+}
+
+#dock-engine-chips [data-engine-hidden="1"] {
+  display: none;
+}
+
+.kite-next-step-bar {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid #bfd6f8;
+  background: #f4f8ff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kite-next-step-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--kite-accent, #0b63ce);
+}
+
+.kite-next-step-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.kite-next-step-actions .kite-btn {
+  flex: 1 1 120px;
+}
+
+.kite-subtab-bar {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 8px;
+  border-radius: 9px;
+  background: #eef2f7;
+  border: 1px solid var(--kite-border, #d6dde8);
+}
+
+.kite-subtab-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--kite-muted, #526277);
+  border-radius: 6px;
+  padding: 5px 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.kite-subtab-btn[hidden] {
+  display: none;
+}
+
+.kite-subtab-btn:hover {
+  color: var(--kite-ink, #16202e);
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.kite-subtab-btn.active {
+  background: #ffffff;
+  color: var(--kite-accent, #0b63ce);
+  border-color: #cbd5e1;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.kite-subtab-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+  line-height: 1.5;
+}
+
+.kite-subtab-btn.active .kite-subtab-pill {
+  background: #dbeafe;
+  color: #0b63ce;
+}
+
+#panel-analyze[data-analyze-section="view"] > [data-analyze-group]:not([data-analyze-group="view"]),
+#panel-analyze[data-analyze-section="contacts"] > [data-analyze-group]:not([data-analyze-group="contacts"]),
+#panel-analyze[data-analyze-section="validate"] > [data-analyze-group]:not([data-analyze-group="validate"]),
+#panel-analyze[data-analyze-section="explore"] > [data-analyze-group]:not([data-analyze-group="explore"]) {
+  display: none !important;
+}
+
+/* ============================================================================
  * Automatic Mobile Viewer Mode (Phones <= 780px)
  * Kept strictly at the end of theme.css so it ALWAYS overrides base .kite-inspector
  * and .kite-viewport-wrap flex rules without crushing 3D canvases in portrait mode.

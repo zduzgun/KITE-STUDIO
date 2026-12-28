@@ -7285,3 +7285,163 @@ test('KS-99: createWorkbenchUI cleans up topbar focus and resize listeners on re
     globalThis.window = prevWin;
   }
 });
+
+test('Tab 2 4-group segmented navigation maps Analyze cards cleanly and syncs Contacts badge', () => {
+  const mount = new MockElement('div');
+  const ui = createWorkbenchUI({
+    mount,
+    complexes: [{ id: '2HYY', title: 'Human ABL1 Kinase + Imatinib (2HYY)' }],
+    presets: [{ id: 'studio-clay', label: 'Studio Clay' }],
+    initialComplex: '2HYY',
+    initialPreset: 'studio-clay',
+    initialTab: 'analyze',
+    transportKind: 'tauri-ipc',
+  });
+
+  const panel = mount.querySelector('#panel-analyze');
+  assert.equal(panel.dataset.analyzeSection, 'view');
+  assert.equal(ui.getAnalyzeSection(), 'view');
+
+  const expectedGroups = [
+    ['#residue-labels-card', 'view'],
+    ['#analyze-view-optics-card', 'view'],
+    ['#diagram-2d-card', 'contacts'],
+    ['#pose-comparison-card', 'contacts'],
+    ['#superpose-card', 'validate'],
+    ['#density-studio-card', 'validate'],
+    ['#medchem-lab-card', 'validate'],
+    ['#pharmacophore-card', 'validate'],
+    ['#pocket-hunter-card', 'explore'],
+    ['#mutation-lab-card', 'explore'],
+    ['#hydrosite-card', 'explore'],
+    ['#trust-shield-card', 'explore'],
+  ];
+  for (const [sel, expected] of expectedGroups) {
+    const el = mount.querySelector(sel);
+    assert.ok(el, `Expected ${sel} in #panel-analyze`);
+    assert.equal(el.dataset.analyzeGroup, expected, `Expected ${sel} in group ${expected}`);
+  }
+
+  for (const sec of ['contacts', 'validate', 'explore', 'view']) {
+    const btn = mount.querySelector(`[data-analyze-tab="${sec}"]`);
+    assert.ok(btn);
+    btn.click();
+    assert.equal(panel.dataset.analyzeSection, sec);
+    assert.equal(ui.getAnalyzeSection(), sec);
+    assert.equal(btn.getAttribute('aria-selected'), 'true');
+  }
+
+  ui.setInteractions([
+    { kind: 'HydrogenBond', residue: 'ASP 81', protein_atom: 'OD1', ligand_atom: 'N1', distance_angstrom: 2.8 },
+    { kind: 'Hydrophobic', residue: 'LEU 42', protein_atom: 'CD1', ligand_atom: 'C5', distance_angstrom: 3.6 },
+  ]);
+  assert.equal(mount.querySelector('#analyze-contacts-tab-pill').textContent, '2');
+
+  ui.dispose();
+});
+
+test('Tab 1 3-step badges, compact Auto-Prep, smart installed-engine filter, and contextual Next-Step bar', () => {
+  const mount = new MockElement('div');
+  const tabsSeen = [];
+  let sentToStudio = 0;
+  const ui = createWorkbenchUI({
+    mount,
+    complexes: [{ id: '2HYY', title: 'Human ABL1 Kinase + Imatinib (2HYY)' }],
+    presets: [{ id: 'studio-clay', label: 'Studio Clay' }],
+    initialComplex: '2HYY',
+    initialPreset: 'studio-clay',
+    initialTab: 'docking',
+    transportKind: 'tauri-ipc',
+    onTabChange: (t) => tabsSeen.push(t),
+    onSendToStudio: () => {
+      sentToStudio += 1;
+    },
+  });
+
+  // 1-2-3 step badges
+  const steps = Array.from(mount.querySelectorAll('#panel-docking .kite-step-num')).map((n) => n.textContent.trim());
+  assert.deepEqual(steps, ['1', '2', '3']);
+
+  // Clean receptor auto-collapses Auto-Prep card with 1-line summary
+  const prepCard = mount.querySelector('#card-dock-prep');
+  ui.setReceptorPrep({
+    protein_atoms: 2140,
+    ligand_atoms: 32,
+    water_count: 0,
+    metal_cofactors: [],
+    warnings: [],
+    het_group_decisions: [],
+    stripped_buffer_atoms: 0,
+  });
+  assert.equal(prepCard.dataset.prepCollapsed, '1');
+  assert.match(mount.querySelector('#prep-compact-summary').textContent, /2,140 protein atoms/);
+
+  // Warning / metal cofactor auto-expands prep card for scientific safety
+  ui.setReceptorPrep({
+    protein_atoms: 2140,
+    ligand_atoms: 32,
+    water_count: 4,
+    metal_cofactors: ['ZN A:301'],
+    warnings: ['Preserved catalytic metal ZN A:301'],
+    het_group_decisions: [],
+    stripped_buffer_atoms: 0,
+  });
+  assert.equal(prepCard.dataset.prepCollapsed, '0');
+
+  // Manual toggle collapses back cleanly
+  const prepToggle = mount.querySelector('#btn-prep-details-toggle');
+  prepToggle.click();
+  assert.equal(prepCard.dataset.prepCollapsed, '1');
+  assert.equal(prepToggle.getAttribute('aria-expanded'), 'false');
+
+  // Smart installed-engine filtering hides uninstalled non-active engines until + More is clicked
+  mount.querySelector('[data-dock-pipeline="vina"]').click();
+  ui.setEngineCatalog([
+    { id: 'vina', name: 'AutoDock Vina', state: 'bundled' },
+    { id: 'kite_apex', name: 'KITE Apex', state: 'available_to_install' },
+    { id: 'qvina2', name: 'QuickVina 2', state: 'available_to_install' },
+    { id: 'qvina_w', name: 'QuickVina-W', state: 'available_to_install' },
+    { id: 'smina', name: 'smina', state: 'available_to_install' },
+    { id: 'gnina_standalone', name: 'GNINA', state: 'available_to_install' },
+    { id: 'autodock_gpu', name: 'AutoDock-GPU', state: 'manual_download_only' },
+  ]);
+  const toggleEnginesBtn = mount.querySelector('#btn-dock-toggle-all-engines');
+  assert.notEqual(toggleEnginesBtn.style.display, 'none');
+  assert.match(toggleEnginesBtn.textContent, /\+ More \(8\)/);
+  assert.equal(mount.querySelector('[data-dock-pipeline="vina"]').dataset.engineHidden, '0');
+  assert.equal(mount.querySelector('[data-dock-pipeline="qvina2"]').dataset.engineHidden, '1');
+
+  toggleEnginesBtn.click();
+  assert.equal(toggleEnginesBtn.textContent, 'Ready Only');
+  assert.equal(mount.querySelector('[data-dock-pipeline="qvina2"]').dataset.engineHidden, '0');
+
+  // Contextual Next-Step bar routes directly from ranked poses into Tab 2 Contacts or Studio Render
+  const nextBar = mount.querySelector('#dock-next-step-bar');
+  assert.match(nextBar.getAttribute('style') || '', /display:\s*none/i);
+  ui.setDockingResult({
+    engine_mode: 'vina',
+    poses: [{ pose_id: 1, rank: 1, affinity_kcal_mol: -9.4, rmsd_lb: 0.0, hbond_count: 3 }],
+  }, 1);
+  assert.equal(nextBar.style.display, 'flex');
+
+  mount.querySelector('#btn-dock-next-contacts').click();
+  assert.equal(ui.getActiveTab(), 'analyze');
+  assert.equal(ui.getAnalyzeSection(), 'contacts');
+  assert.ok(tabsSeen.includes('analyze'));
+
+  mount.querySelector('#btn-dock-next-studio').click();
+  assert.equal(sentToStudio, 1);
+
+  ui.setDockingResult(null);
+  assert.equal(nextBar.style.display, 'none');
+
+  ui.dispose();
+});
+
+test('theme.css keeps guided simplification rules strictly before mobile <= 780px media query', async () => {
+  const css = await fs.readFile(new URL('../src/styles/theme.css', import.meta.url), 'utf8');
+  const subtabIdx = css.indexOf('.kite-subtab-bar');
+  const mobileIdx = css.lastIndexOf('@media (max-width: 780px)');
+  assert.ok(subtabIdx > 0, 'Missing .kite-subtab-bar styles');
+  assert.ok(mobileIdx > subtabIdx, 'Mobile @media (max-width: 780px) must stay at end of theme.css');
+});

@@ -1128,7 +1128,7 @@ export function createWorkbenchUI({
 
             <section class="kite-card" id="card-dock-inputs">
               <div class="kite-card-header">
-                <span class="kite-card-title" id="dock-inputs-title">Receptor &amp; Target Ligand</span>
+                <span class="kite-card-title-group"><span class="kite-step-num" aria-hidden="true">1</span><span class="kite-card-title" id="dock-inputs-title">Receptor &amp; Target Ligand</span></span>
                 <span class="kite-badge" id="ligand-lib-badge">0 ligands</span>
               </div>
               <div class="kite-upload-actions">
@@ -1167,11 +1167,16 @@ export function createWorkbenchUI({
               </div>
             </section>
 
-            <section class="kite-card" id="card-dock-prep">
+            <section class="kite-card" id="card-dock-prep" data-prep-collapsed="0">
               <div class="kite-card-header">
                 <span class="kite-card-title">Receptor &amp; Ligand Prep</span>
-                <span class="kite-badge" id="prep-status-badge">Inspecting...</span>
+                <div class="kite-header-actions">
+                  <span class="kite-badge" id="prep-status-badge">Inspecting...</span>
+                  <button id="btn-prep-details-toggle" class="kite-chip xs" type="button" aria-expanded="true" title="Show or hide receptor preparation details">Hide</button>
+                </div>
               </div>
+              <div id="prep-compact-summary" class="kite-prep-compact-line">Waiting for Rust receptor inspection...</div>
+              <div id="prep-card-body" class="kite-prep-card-body">
               <div class="kite-kv-grid">
                 <span class="kite-kv-k">protein heavy atoms</span>
                 <span class="kite-kv-v" id="prep-protein-atoms">—</span>
@@ -1268,11 +1273,12 @@ export function createWorkbenchUI({
                 </div>
               </details>
               <div id="dock-stereo-confirm-box" class="kite-callout warn" style="display:none;margin-top:6px;"></div>
+              </div>
             </section>
 
             <section class="kite-card" id="card-dock-gridbox">
               <div class="kite-card-header">
-                <span class="kite-card-title">3D Grid Box (&Aring;)</span>
+                <span class="kite-card-title-group"><span class="kite-step-num" aria-hidden="true">2</span><span class="kite-card-title">3D Grid Box (&Aring;)</span></span>
                 <button id="btn-gridbox-toggle" class="kite-btn sm active" type="button">Box: Visible</button>
               </div>
               <div class="kite-action-row">
@@ -1367,8 +1373,11 @@ export function createWorkbenchUI({
             <div id="card-dock-engine-home" style="display:none;" aria-hidden="true"></div>
             <section class="kite-card" id="card-dock-engine"${nativeDesktopOnly}>
               <div class="kite-card-header">
-                <span class="kite-card-title" id="dock-engine-title">Docking Engine</span>
-                <span class="kite-badge accent" id="dock-engine-badge">KITE Apex</span>
+                <span class="kite-card-title-group"><span class="kite-step-num" aria-hidden="true">3</span><span class="kite-card-title" id="dock-engine-title">Docking Engine</span></span>
+                <div class="kite-header-actions">
+                  <button id="btn-dock-toggle-all-engines" class="kite-chip xs" type="button" style="display:none;" aria-expanded="false" title="Show or hide uninstalled docking engines">+ More</button>
+                  <span class="kite-badge accent" id="dock-engine-badge">KITE Apex</span>
+                </div>
               </div>
 
               <div class="kite-chip-row compact" id="dock-engine-chips" style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:6px;">
@@ -1924,11 +1933,18 @@ export function createWorkbenchUI({
               <div class="kite-breakdown-row" id="dock-pose-breakdown"></div>
               ${renderDockingAffinityResultsHtml()}
               <div class="kite-artifacts-bar" id="dock-artifacts-bar"></div>
+              <div id="dock-next-step-bar" class="kite-next-step-bar" style="display:none;">
+                <span class="kite-next-step-label">Next step</span>
+                <div class="kite-next-step-actions">
+                  <button id="btn-dock-next-contacts" class="kite-btn soft sm" type="button">Inspect Contacts &amp; 2D &rarr;</button>
+                  <button id="btn-dock-next-studio" class="kite-btn primary sm" type="button">Studio Render &rarr;</button>
+                </div>
+              </div>
             </section>
           </div>
 
           <!-- TAB 2: ANALYZE & 3D (ChimeraX / Mol* workflow) -->
-          <div class="kite-tab-panel" data-panel="analyze" id="panel-analyze">
+          <div class="kite-tab-panel" data-panel="analyze" id="panel-analyze" data-analyze-section="view">
             ${isWebEdition ? `
               <section class="kite-card">
                 <div class="kite-card-header">
@@ -1938,7 +1954,13 @@ export function createWorkbenchUI({
                 <p class="kite-hint">File contents stay in this browser. The diagram uses browser-calculated contacts.</p>
               </section>
             ` : ''}
-            <section class="kite-card highlight">
+            <div class="kite-subtab-bar" id="analyze-section-bar" role="tablist" aria-label="Analyze Sections">
+              <button type="button" class="kite-subtab-btn active" role="tab" aria-selected="true" data-analyze-tab="view">View</button>
+              <button type="button" class="kite-subtab-btn" role="tab" aria-selected="false" data-analyze-tab="contacts">Contacts <span class="kite-subtab-pill" id="analyze-contacts-tab-pill">0</span></button>
+              <button type="button" class="kite-subtab-btn" role="tab" aria-selected="false" data-analyze-tab="validate"${desktopOnly}>Validate</button>
+              <button type="button" class="kite-subtab-btn" role="tab" aria-selected="false" data-analyze-tab="explore"${isWebEdition ? ' hidden' : ''}>Explore</button>
+            </div>
+            <section class="kite-card highlight" data-analyze-group="view">
               <div class="kite-card-header">
                 <span class="kite-card-title">Publication Handoff</span>
                 <div class="kite-header-actions">
@@ -1961,7 +1983,7 @@ export function createWorkbenchUI({
               </p>
             </section>
 
-            <section class="kite-card">
+            <section class="kite-card" data-analyze-group="view">
               <div class="kite-card-header">
                 <span class="kite-card-title">3D Representation</span>
                 <button id="btn-focus-ligand" class="kite-btn sm" type="button">Focus Ligand</button>
@@ -2118,7 +2140,7 @@ export function createWorkbenchUI({
 
             ${renderResidueSelectionCardHtml({ escapeHtml })}
 
-            <section class="kite-card" id="residue-labels-card">
+            <section class="kite-card" id="residue-labels-card" data-analyze-group="view">
               <div class="kite-card-header">
                 <span class="kite-card-title">Residue Labels</span>
                 <span class="kite-badge" id="res-labels-badge">Off</span>
@@ -2171,7 +2193,7 @@ export function createWorkbenchUI({
 
             ${renderViewOpticsCardHtml({ prefix: 'analyze', escapeHtml, initialOptics: sceneAppearanceState.viewOptics })}
 
-            <section class="kite-card">
+            <section class="kite-card" data-analyze-group="view">
               <div class="kite-card-header">
                 <span class="kite-card-title">Geometry Measurements</span>
                 <span class="kite-badge" id="measurements-count-badge">0</span>
@@ -2206,8 +2228,8 @@ export function createWorkbenchUI({
               </div>
             </section>
 
-            ${isWebEdition ? '<p class="kite-hint">Structural superposition is desktop only.</p>' : ''}
-            <section class="kite-card" id="superpose-card"${desktopOnly}>
+            ${isWebEdition ? '<p class="kite-hint" data-analyze-group="validate">Structural superposition is desktop only.</p>' : ''}
+            <section class="kite-card" id="superpose-card" data-analyze-group="validate"${desktopOnly}>
               <div class="kite-card-header">
                 <span class="kite-card-title">Structural Alignment (Superpose)</span>
                 <span class="kite-badge" id="superpose-badge">Idle</span>
@@ -2301,7 +2323,7 @@ export function createWorkbenchUI({
             ${isWebEdition ? '' : renderHydrositeCardHtml()}
             ${isWebEdition ? '' : renderTrustShieldCardHtml()}
 
-            <section class="kite-card">
+            <section class="kite-card" data-analyze-group="contacts">
               <div class="kite-card-header">
                 <span class="kite-card-title" title="KITE geometric criteria: H-Bond 2.2–3.6 Å (D–H···A ≥ 100° or R–D···A ≥ 85° cone); Salt Bridge ≤ 5.5 Å (Asp/Glu vs Lys/Arg; His treated neutral by default at pH 7.4); Hydrophobic apolar C–C ≤ 4.0 Å; π-Stack ≤ 5.5 Å (offset ≤ 2.0 Å); Halogen C–X···A ≤ 4.0 Å (≥ 135°); Metal ≤ 2.8 Å (Zn/Mg/Fe/Cu/Ca/Mn/Co/Ni/Cd).">Rust Interactions Table</span>
                 <span class="kite-badge ok" id="interactions-count-badge">0 contacts</span>
@@ -2346,7 +2368,7 @@ export function createWorkbenchUI({
               <p class="kite-hint">Click any contact row to focus the interacting residue in Mol*.</p>
             </section>
 
-            <section class="kite-card" id="diagram-2d-card">
+            <section class="kite-card" id="diagram-2d-card" data-analyze-group="contacts">
               <div class="kite-card-header">
                 <span class="kite-card-title">2D Pocket Interaction Diagram</span>
                 <span class="kite-badge" id="diagram-2d-badge">Standby</span>
@@ -4658,17 +4680,133 @@ export function createWorkbenchUI({
     return picked.length > 0 ? picked : null;
   }
 
+  const btnDockToggleAllEngines = mount.querySelector('#btn-dock-toggle-all-engines');
+  const cardDockPrep = mount.querySelector('#card-dock-prep');
+  const btnPrepDetailsToggle = mount.querySelector('#btn-prep-details-toggle');
+  const prepCompactSummaryEl = mount.querySelector('#prep-compact-summary');
+  const dockNextStepBar = mount.querySelector('#dock-next-step-bar');
+  const btnDockNextContacts = mount.querySelector('#btn-dock-next-contacts');
+  const btnDockNextStudio = mount.querySelector('#btn-dock-next-studio');
+  const panelAnalyzeEl = mount.querySelector('#panel-analyze');
+  const analyzeContactsTabPill = mount.querySelector('#analyze-contacts-tab-pill');
+  let showAllDockingEngines = false;
+  let userPinnedPrepExpanded = false;
+  let activeAnalyzeSection = 'view';
+
+  function assignAnalyzeSectionGroups() {
+    const groupMap = [
+      ['#analyze-view-optics-card', 'view'],
+      ['#pose-comparison-card', 'contacts'],
+      ['#density-studio-card', 'validate'],
+      ['#medchem-lab-card', 'validate'],
+      ['#pharmacophore-card', 'validate'],
+      ['#pocket-hunter-card', 'explore'],
+      ['#mutation-lab-card', 'explore'],
+      ['#hydrosite-card', 'explore'],
+      ['#trust-shield-card', 'explore'],
+    ];
+    for (const [sel, group] of groupMap) {
+      const node = mount.querySelector(sel);
+      if (node) node.dataset.analyzeGroup = group;
+    }
+  }
+  assignAnalyzeSectionGroups();
+
+  function setAnalyzeSection(sectionId, { scrollTop = false } = {}) {
+    const allowed = new Set(['view', 'contacts', 'validate', 'explore']);
+    let next = allowed.has(sectionId) ? sectionId : 'view';
+    if (isWebEdition && (next === 'validate' || next === 'explore')) {
+      next = 'view';
+    }
+    activeAnalyzeSection = next;
+    if (panelAnalyzeEl) {
+      panelAnalyzeEl.dataset.analyzeSection = next;
+    }
+    mount.querySelectorAll('[data-analyze-tab]').forEach((btn) => {
+      const active = btn.dataset.analyzeTab === next;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    if (scrollTop) {
+      const inspector = mount.querySelector('.kite-inspector');
+      if (inspector) inspector.scrollTop = 0;
+    }
+  }
+  mount.querySelectorAll('[data-analyze-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setAnalyzeSection(btn.dataset.analyzeTab || 'view', { scrollTop: true });
+    });
+  });
+
+  function setPrepCollapsed(collapsed) {
+    if (!cardDockPrep) return;
+    cardDockPrep.dataset.prepCollapsed = collapsed ? '1' : '0';
+    if (btnPrepDetailsToggle) {
+      btnPrepDetailsToggle.textContent = collapsed ? 'Details ▾' : 'Hide';
+      btnPrepDetailsToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+  }
+  btnPrepDetailsToggle?.addEventListener('click', () => {
+    const nextCollapsed = cardDockPrep?.dataset?.prepCollapsed !== '1';
+    userPinnedPrepExpanded = !nextCollapsed;
+    setPrepCollapsed(nextCollapsed);
+  });
+
+  btnDockToggleAllEngines?.addEventListener('click', () => {
+    showAllDockingEngines = !showAllDockingEngines;
+    renderEngineInstallerUI();
+  });
+
+  btnDockNextContacts?.addEventListener('click', () => {
+    applyTabVisuals('analyze');
+    onTabChange?.('analyze');
+    setAnalyzeSection('contacts', { scrollTop: true });
+  });
+  btnDockNextStudio?.addEventListener('click', () => {
+    const sendBtn = mount.querySelector('#btn-send-to-studio');
+    if (sendBtn && typeof sendBtn.click === 'function') {
+      sendBtn.click();
+    } else {
+      applyTabVisuals('studio');
+      onTabChange?.('studio');
+    }
+  });
+
   function findCatalogEntryById(engineId) {
     return engineCatalog.find((e) => e.id === engineId) || null;
   }
 
   function renderEngineInstallerUI() {
-    mount.querySelectorAll('[data-engine-dot]').forEach((dot) => {
-      const id = dot.dataset.engineDot;
-      const entry = findCatalogEntryById(id);
-      const chipPipeline = dot.closest?.('[data-dock-pipeline]')?.dataset?.dockPipeline || null;
-      dot.className = `kite-engine-dot ${getEngineStatusDotClass(entry, { pipeline: chipPipeline })}`;
+    let installedChipCount = 0;
+    let missingChipCount = 0;
+    const chipMeta = [];
+    mount.querySelectorAll('#dock-engine-chips [data-dock-pipeline]').forEach((chip) => {
+      const dot = chip.querySelector('[data-engine-dot]');
+      const id = dot?.dataset?.engineDot;
+      const entry = id ? findCatalogEntryById(id) : null;
+      const chipPipeline = chip.dataset.dockPipeline || null;
+      const dotClass = getEngineStatusDotClass(entry, { pipeline: chipPipeline });
+      if (dot) dot.className = `kite-engine-dot ${dotClass}`;
+      const isInstalled = dotClass === 'ready' || dotClass === 'update';
+      const isMissing = dotClass === 'installable' || dotClass === 'missing' || dotClass === 'unsupported';
+      if (isInstalled) installedChipCount += 1;
+      if (isMissing) missingChipCount += 1;
+      chipMeta.push({ chip, chipPipeline, isInstalled, isMissing });
     });
+
+    const canCompactEngines = installedChipCount > 0 && missingChipCount > 0;
+    if (btnDockToggleAllEngines) {
+      btnDockToggleAllEngines.style.display = canCompactEngines ? '' : 'none';
+      btnDockToggleAllEngines.textContent = showAllDockingEngines
+        ? 'Ready Only'
+        : `+ More (${missingChipCount})`;
+      btnDockToggleAllEngines.setAttribute('aria-expanded', showAllDockingEngines ? 'true' : 'false');
+    }
+    for (const item of chipMeta) {
+      const isActiveChip = item.chipPipeline === dockPipeline;
+      const hideChip = canCompactEngines && !showAllDockingEngines && !item.isInstalled && !isActiveChip;
+      item.chip.dataset.engineHidden = hideChip ? '1' : '0';
+    }
 
     const selectedEngineId = pipelineToEngineId(dockPipeline);
     const selectedEntry = findCatalogEntryById(selectedEngineId);
@@ -6014,6 +6152,9 @@ export function createWorkbenchUI({
 
     countBadge.textContent = `${filtered.length} / ${allInteractions.length} contacts`;
     countBadge.className = `kite-badge ${allInteractions.length > 0 ? 'ok' : ''}`;
+    if (analyzeContactsTabPill) {
+      analyzeContactsTabPill.textContent = String(allInteractions.length);
+    }
 
     if (!filtered.length) {
       tbody.innerHTML = `<tr><td colspan="4" class="kite-empty-row">${
@@ -11820,6 +11961,12 @@ export function createWorkbenchUI({
     setActiveTab(tab) {
       applyTabVisuals(tab);
     },
+    getAnalyzeSection() {
+      return activeAnalyzeSection;
+    },
+    setAnalyzeSection(section) {
+      setAnalyzeSection(section);
+    },
     setComplexOptions(list, selectedId) {
       complexInventoryState = Array.isArray(list) ? [...list] : [];
       const placeholder =
@@ -12285,6 +12432,20 @@ export function createWorkbenchUI({
         callout.className = 'kite-callout ok';
       }
 
+      if (prepCompactSummaryEl) {
+        const pAtoms = Number(report.protein_atoms || 0).toLocaleString('en-US');
+        const lAtoms = Number(report.ligand_atoms || 0).toLocaleString('en-US');
+        const hoh = Number(report.water_count || 0);
+        const metalPart = metals.length ? ` · ${metals.join(', ')}` : '';
+        prepCompactSummaryEl.textContent = `${pAtoms} protein atoms · ${lAtoms} lig · ${hoh} HOH${metalPart}`;
+      }
+      const needsPrepAttention = hasMetalOrWarning || strippedBufAtoms > 0 || warnings.length > 0;
+      if (needsPrepAttention) {
+        setPrepCollapsed(false);
+      } else if (!userPinnedPrepExpanded) {
+        setPrepCollapsed(true);
+      }
+
       if (warnings.length > 0) {
         callout.innerHTML = `<ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join('')}</ul>`;
       } else {
@@ -12730,6 +12891,7 @@ export function createWorkbenchUI({
         affinityPanel.renderAffinityRunSummary(null, false);
         tab5AffinityPanel.setDockingResult(null);
         renderDockingArtifactsBar(null);
+        if (dockNextStepBar) dockNextStepBar.style.display = 'none';
         renderDockingTable();
         if (btnCopyDockMethods) btnCopyDockMethods.disabled = true;
         return;
@@ -12791,6 +12953,9 @@ export function createWorkbenchUI({
         }
       }
       renderDockingArtifactsBar(result.artifacts);
+      if (dockNextStepBar) {
+        dockNextStepBar.style.display = currentPoses.length > 0 ? 'flex' : 'none';
+      }
       affinityPanel.renderAffinityRunSummary(result, currentPoses.length > 0);
       tab5AffinityPanel.setDockingResult(result);
       renderDockingTable();
