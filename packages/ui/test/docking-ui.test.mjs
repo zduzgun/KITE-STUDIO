@@ -7657,6 +7657,210 @@ test('Tab 5 Affinity 3-step guided flow, collapsible GPU/MSA cards, batch-only c
   ui.dispose();
 });
 
+test('Cold-start Welcome -> Tab 5 Affinity (and Tab 3 Studio -> Tab 4 MD -> Tab 1) always loads structure into Mol* across all tabs', async (t) => {
+  const state = {
+    molstarInits: 0,
+    molstarLoads: [],
+    studioLoads: [],
+    studioCamSnapshots: [],
+  };
+
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevSetInterval = globalThis.setInterval;
+  const prevClearInterval = globalThis.clearInterval;
+  const activeIntervals = [];
+  const appMount = new MockElement('div', { id: 'app' });
+  const uiRealUrl = new URL('../src/index.js', import.meta.url).href;
+  const sceneRealUrl = new URL('../../scene/src/index.js', import.meta.url).href;
+  const bridgeRealUrl = new URL('../../bridge/src/index.js', import.meta.url).href;
+
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === '@kite-studio/ui/theme.css' || specifier.endsWith('.css')) {
+        return { url: 'kite-coldaff-css:///theme.css', shortCircuit: true };
+      }
+      if (specifier === '@kite-studio/ui') return { url: uiRealUrl, shortCircuit: true };
+      if (specifier === '@kite-studio/scene') return { url: sceneRealUrl, shortCircuit: true };
+      if (specifier === '@kite-studio/viewer-molstar') {
+        return { url: 'kite-coldaff-molstar:///' + encodeURIComponent(context.parentURL), shortCircuit: true };
+      }
+      if (specifier === '@kite-studio/studio-pathtracer') {
+        return { url: 'kite-coldaff-studio:///' + encodeURIComponent(context.parentURL), shortCircuit: true };
+      }
+      if (specifier === '@kite-studio/bridge') {
+        return { url: `kite-coldaff-bridge:///${encodeURIComponent(bridgeRealUrl)}`, shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    },
+    load(url, context, nextLoad) {
+      if (url === 'kite-coldaff-css:///theme.css') {
+        return { format: 'module', shortCircuit: true, source: 'export default "";' };
+      }
+      if (url.startsWith('kite-coldaff-molstar:///')) {
+        return {
+          format: 'module',
+          shortCircuit: true,
+          source: `
+            export class MolstarViewer {
+              async init() { globalThis.__COLD_AFF_STATE__.molstarInits += 1; }
+              setCallbacks() {}
+              async loadPdbText(_pdb, meta) {
+                globalThis.__COLD_AFF_STATE__.molstarLoads.push(meta?.complexId || 'unknown');
+                return { ligandCentroid: [14.8, 16.8, 17.2] };
+              }
+              async applySceneAppearance() {}
+              async setGridBox() {}
+              async applyPoseCoords() {}
+              setSelectedResidues() {}
+              setMeasurements() {}
+              setRepresentations() {}
+              setViewOptics() {}
+              setResidueLabels() {}
+              resize() {}
+              getCameraSnapshot() { return { position: [10, 10, 10], target: [0, 0, 0], up: [0, 1, 0], fovDeg: 45 }; }
+              setCameraSnapshot() {}
+              getStats() { return { fps: 60, loaded: globalThis.__COLD_AFF_STATE__.molstarLoads.length > 0 }; }
+            }
+          `,
+        };
+      }
+      if (url.startsWith('kite-coldaff-studio:///')) {
+        return {
+          format: 'module',
+          shortCircuit: true,
+          source: `
+            ${STUDIO_PATHTRACER_BLENDER_REEXPORTS}
+            export const COMPLEX_CONFIGS = {
+              '2HYY': { title: 'ABL1 Kinase + Imatinib (2HYY)', ligandRes: 'STI' },
+              '3HTB': { title: 'T4 Lysozyme (3HTB)', ligandRes: 'JZ4' },
+            };
+            export const PRESET_DEFINITIONS = [{ id: 'active-scene', label: 'Active Scene' }];
+            export class StudioEngine {
+              async init() {}
+              getState() { return { stage: 'complete', complete: true, samples: { avg: 1 }, targetSamples: 1 }; }
+              getDiagnostics() { return { gpu: null, oidn: null, deviceLostCount: 0 }; }
+              async setComplexFromPdb(id, _payload, opts) {
+                globalThis.__COLD_AFF_STATE__.studioLoads.push(id);
+                globalThis.__COLD_AFF_STATE__.studioCamSnapshots.push(opts?.cameraSnapshot || null);
+              }
+              async setSceneAppearance() {}
+              async setPreset() {}
+              async applyCameraSnapshot(s) { return s; }
+              setOverlayLabels() {}
+              setLabelLayer() {}
+              setResidueLabels() {}
+              resetDocumentTransientState() {}
+              getCameraSnapshot() { return { position: [0, 0, 40], target: [0, 0, 0], up: [0, 1, 0], fovDeg: 40 }; }
+              getLigandCentroid() { return [14.8, 16.8, 17.2]; }
+              resize() {}
+            }
+          `,
+        };
+      }
+      if (url.startsWith('kite-coldaff-bridge:///')) {
+        const realHref = decodeURIComponent(url.slice('kite-coldaff-bridge:///'.length));
+        return {
+          format: 'module',
+          shortCircuit: true,
+          source: `
+            import * as realBridge from ${JSON.stringify(realHref)};
+            export * from ${JSON.stringify(realHref)};
+            export function createKiteBridge(options) {
+              const b = realBridge.createKiteBridge(options);
+              Object.defineProperty(b, 'transportKind', { get: () => 'tauri-ipc', configurable: true });
+              b.getManifest = async () => ({ version: '0.3.17' });
+              b.listComplexes = async () => [
+                { id: '2HYY', title: 'ABL1 Kinase + Imatinib (2HYY)', ligand_res: 'STI' },
+                { id: '3HTB', title: 'T4 Lysozyme (3HTB)', ligand_res: 'JZ4' },
+              ];
+              b.loadComplexPdb = async () => ({
+                pdbText: 'ATOM      1  CA  ALA A   1       1.000   2.000   3.000  1.00 20.00           C\\nEND\\n',
+                parsedComplex: { centroid: [14.8, 16.8, 17.2], metal_atoms: [] },
+              });
+              b.getReceptorPrep = async () => ({
+                receptor_atoms: 100, ligand_atoms: 37, water_atoms: 0, warnings: [],
+                cofactors_retained: [], metals_retained: [], buffers_removed: [],
+              });
+              b.autoGridBox = async () => ({ center: [14.8, 16.8, 17.2], size: [20, 20, 20], padding_angstrom: 4.0 });
+              b.analyzeInteractions = async () => [];
+              b.getComplexSequence = async () => ({ chains: [], selectable_atoms: [] });
+              b.getInteractionDiagram2d = async () => null;
+              b.getDockingCapabilities = async () => ({ engines: [], managed_engines: [] });
+              b.getOfflinePolicyStatus = async () => ({ offline_enforced: true, previous_crash_detected: false });
+              b.isCopilotSupported = () => false;
+              return b;
+            }
+          `,
+        };
+      }
+      return nextLoad(url, context);
+    },
+  });
+
+  globalThis.__COLD_AFF_STATE__ = state;
+  globalThis.window = {
+    location: { search: '', origin: 'http://localhost:5180' },
+    crossOriginIsolated: false,
+    addEventListener() {},
+  };
+  globalThis.document = {
+    getElementById(id) { return id === 'app' ? appMount : null; },
+  };
+  globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+  globalThis.setInterval = (...args) => {
+    const id = prevSetInterval(...args);
+    if (id && typeof id.unref === 'function') id.unref();
+    activeIntervals.push(id);
+    return id;
+  };
+
+  t.after(() => {
+    hooks.deregister();
+    for (const id of activeIntervals) prevClearInterval(id);
+    globalThis.setInterval = prevSetInterval;
+    delete globalThis.__COLD_AFF_STATE__;
+    if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+    if (prevDocument === undefined) delete globalThis.document; else globalThis.document = prevDocument;
+    if (prevRaf === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = prevRaf;
+  });
+
+  const mainUrl = new URL('../../../apps/shell-tauri/src/main.js?coldAffLoadTest=1', import.meta.url).href;
+  await import(mainUrl);
+  const deadline = Date.now() + 5000;
+  while (!globalThis.window.__KITE_STUDIO__ && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  const api = globalThis.window.__KITE_STUDIO__;
+  assert.ok(api, 'window.__KITE_STUDIO__ should initialize at Welcome screen');
+
+  // Verify cold start at Welcome: Mol* has NOT been initialized yet
+  assert.equal(state.molstarInits, 0);
+  assert.deepEqual(state.molstarLoads, []);
+
+  // Switch to Tab 5 (Affinity) while still at Welcome, then open example 2HYY
+  await api.switchTab('affinity');
+  assert.equal(state.molstarInits, 0, 'Welcome on Affinity should not init empty Mol*');
+
+  await api.setComplex('2HYY');
+  assert.equal(state.molstarInits, 1, 'Opening example on Tab 5 Affinity must initialize Mol*');
+  assert.deepEqual(state.molstarLoads, ['2HYY'], 'Opening example on Tab 5 Affinity must load 2HYY into Mol* immediately');
+
+  // Switch across MD -> Docking -> Analyze -> Studio and ensure everything renders cleanly
+  await api.switchTab('md');
+  await api.switchTab('docking');
+  await api.switchTab('analyze');
+  await api.switchTab('studio');
+  assert.deepEqual(state.studioLoads, ['2HYY'], 'Tab 3 Studio must load 2HYY with synced camera');
+  assert.ok(state.studioCamSnapshots[0], 'Tab 3 Studio should receive valid camera snapshot from loaded Mol*');
+
+  // Switching complex while on Tab 3 Studio then visiting Tab 4 MD must reload Mol* with the new complex (3HTB)
+  await api.setComplex('3HTB');
+  await api.switchTab('md');
+  assert.equal(state.molstarLoads[state.molstarLoads.length - 1], '3HTB', 'Mol* must stay synced with 3HTB on Tab 4 MD');
+});
+
 test('theme.css keeps guided simplification rules strictly before mobile <= 780px media query', async () => {
   const css = await fs.readFile(new URL('../src/styles/theme.css', import.meta.url), 'utf8');
   const subtabIdx = css.indexOf('.kite-subtab-bar');

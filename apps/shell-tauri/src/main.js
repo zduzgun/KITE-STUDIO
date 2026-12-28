@@ -222,6 +222,7 @@ async function bootstrap() {
   let complexInventory = [...defaultComplexList];
 
   let molstarInitialized = false;
+  let molstarLoadedComplexId = null;
   let studioInitialized = false;
   let studioInitPromise = null;
   let studioComplexId = null;
@@ -2533,7 +2534,13 @@ async function bootstrap() {
   async function ensureStudioReady(options = {}) {
     if (!activeComplex) return;
     let cameraSnapshot = options?.cameraSnapshot ?? null;
-    if (!cameraSnapshot && !hasSyncedCamera && molstarInitialized && !molstarShowingMd) {
+    if (
+      !cameraSnapshot &&
+      !hasSyncedCamera &&
+      molstarInitialized &&
+      !molstarShowingMd &&
+      molstarLoadedComplexId === activeComplex
+    ) {
       cameraSnapshot = molstar.getCameraSnapshot(activeLigandCentroid);
     }
     await ensureStudioEngine();
@@ -7197,6 +7204,7 @@ async function bootstrap() {
       atomCount: mdSession.solute_atoms,
     });
     molstarShowingMd = true;
+    molstarLoadedComplexId = null;
     await molstar.setGridBox({
       center: activeGridBox.center,
       size: activeGridBox.size,
@@ -7576,6 +7584,7 @@ async function bootstrap() {
           await selectComplex(restoreId);
         } else {
           activeComplex = null;
+          molstarLoadedComplexId = null;
           ui.setWelcomeVisible?.(true);
         }
       } else if (molstarInitialized && molstarShowingMd) {
@@ -9467,9 +9476,19 @@ async function bootstrap() {
       stopMdStoryboardPreview();
     }
     const explicitCameraSnap = normalizeBookmarkCameraSnapshot(options?.cameraSnapshot);
-    const preSwitchWorldCam = molstarInitialized ? molstar.getCameraSnapshot?.([0, 0, 0]) : null;
+    const preSwitchWorldCam =
+      molstarInitialized && (molstarShowingMd || molstarLoadedComplexId === activeComplex)
+        ? molstar.getCameraSnapshot?.([0, 0, 0])
+        : null;
     let preSwitchMolstarSnap = explicitCameraSnap;
-    if (!preSwitchMolstarSnap && tab === 'studio' && activeComplex && molstarInitialized && !molstarShowingMd) {
+    if (
+      !preSwitchMolstarSnap &&
+      tab === 'studio' &&
+      activeComplex &&
+      molstarInitialized &&
+      !molstarShowingMd &&
+      molstarLoadedComplexId === activeComplex
+    ) {
       const voNow = normalizeViewOptics(activeSceneAppearance?.viewOptics);
       const viewDependentSlice =
         voNow.sliceMode === 'view-plane' ||
@@ -9501,16 +9520,16 @@ async function bootstrap() {
         ui.setWelcomeVisible?.(true);
       } else {
         ui.setWelcomeVisible?.(false);
-        if (!molstarInitialized || molstarShowingMd) {
+        if (!molstarInitialized || molstarShowingMd || molstarLoadedComplexId !== activeComplex) {
           molstarShowingMd = false;
           await loadComplexIntoMolstar(activeComplex);
-        } else {
-          await molstar.setGridBox({
-            center: activeGridBox.center,
-            size: activeGridBox.size,
-            visible: tab === 'docking' && activeGridBox.visible,
-          });
+          await molstar.applySceneAppearance?.(activeSceneAppearance);
         }
+        await molstar.setGridBox({
+          center: activeGridBox.center,
+          size: activeGridBox.size,
+          visible: tab === 'docking' && activeGridBox.visible,
+        });
         requestAnimationFrame(() => molstar.resize());
         updateMolstarPill();
       }
@@ -9531,16 +9550,16 @@ async function bootstrap() {
         ui.setWelcomeVisible?.(true);
       } else {
         ui.setWelcomeVisible?.(false);
-        if (!molstarInitialized || molstarShowingMd) {
+        if (!molstarInitialized || molstarShowingMd || molstarLoadedComplexId !== activeComplex) {
           molstarShowingMd = false;
           await loadComplexIntoMolstar(activeComplex);
-        } else {
-          await molstar.setGridBox({
-            center: activeGridBox.center,
-            size: activeGridBox.size,
-            visible: false,
-          });
+          await molstar.applySceneAppearance?.(activeSceneAppearance);
         }
+        await molstar.setGridBox({
+          center: activeGridBox.center,
+          size: activeGridBox.size,
+          visible: false,
+        });
         requestAnimationFrame(() => molstar.resize());
         updateMolstarPill();
       }
@@ -9559,6 +9578,19 @@ async function bootstrap() {
           if (preSwitchWorldCam) {
             molstar.setCameraSnapshot?.(preSwitchWorldCam, [0, 0, 0]);
           }
+        } else if (
+          !mdSession &&
+          activeComplex &&
+          (molstarShowingMd || molstarLoadedComplexId !== activeComplex)
+        ) {
+          molstarShowingMd = false;
+          await loadComplexIntoMolstar(activeComplex);
+          await molstar.applySceneAppearance?.(activeSceneAppearance);
+          await molstar.setGridBox({
+            center: activeGridBox.center,
+            size: activeGridBox.size,
+            visible: false,
+          });
         } else {
           await molstar.setGridBox({
             center: activeGridBox.center,
@@ -9621,7 +9653,7 @@ async function bootstrap() {
         } else if (preSwitchMolstarSnap && prevStudioComplex === activeComplex) {
           const engCentroid = engine.getLigandCentroid?.();
           const syncedSnap =
-            molstarInitialized && Array.isArray(engCentroid)
+            molstarInitialized && molstarLoadedComplexId === activeComplex && Array.isArray(engCentroid)
               ? molstar.getCameraSnapshot(engCentroid)
               : preSwitchMolstarSnap;
           await engine.applyCameraSnapshot(syncedSnap || preSwitchMolstarSnap);
@@ -9662,10 +9694,14 @@ async function bootstrap() {
       molMeta.mdFrameIndex = Math.max(0, Math.round(Number(opts.mdFrameIndex)));
     }
     const molRes = await molstar.loadPdbText(rawPdb || activeLoadedPayload, molMeta);
+    molstarLoadedComplexId = id;
     if (Array.isArray(molRes?.ligandCentroid) && molRes.ligandCentroid.length === 3) {
       activeLigandCentroid = molRes.ligandCentroid;
     }
     molstar.resize();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => molstar.resize());
+    }
   }
 
   function resetDocumentStudioSession({ resetAppearance = false } = {}) {
@@ -9818,7 +9854,12 @@ async function bootstrap() {
         molstar.setSelectedResidues?.([]);
       }
 
-      if (activeTab === 'docking' || activeTab === 'analyze' || molstarInitialized) {
+      const isMolstarTab =
+        activeTab === 'docking' ||
+        activeTab === 'analyze' ||
+        activeTab === 'affinity' ||
+        (activeTab === 'md' && !isWebEdition && !(mdSession && mdTopologyPdb));
+      if (isMolstarTab || molstarInitialized) {
         await loadComplexIntoMolstar(id, { mdFrameIndex: options?.mdFrameIndex });
         await molstar.applySceneAppearance?.(activeSceneAppearance);
         if (options?.preserveMolstarWorldCam) {
