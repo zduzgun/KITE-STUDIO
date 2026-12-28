@@ -2927,7 +2927,7 @@ export function createWorkbenchUI({
             <div${desktopOnly} class="kite-md-controls">
             <section class="kite-card">
               <div class="kite-card-header">
-                <span class="kite-card-title">Trajectory Session Loader</span>
+                <span class="kite-card-title-group"><span class="kite-step-num" aria-hidden="true">1</span><span class="kite-card-title">Trajectory Session Loader</span></span>
                 <span class="kite-badge" id="md-session-badge">Standby</span>
               </div>
               <div class="kite-upload-actions">
@@ -2964,7 +2964,7 @@ export function createWorkbenchUI({
 
             <section class="kite-card">
               <div class="kite-card-header">
-                <span class="kite-card-title">Trajectory Analytics</span>
+                <span class="kite-card-title-group"><span class="kite-step-num" aria-hidden="true">2</span><span class="kite-card-title">Trajectory Analytics</span></span>
                 <span class="kite-badge" id="md-analyze-badge">Idle</span>
               </div>
               <div class="kite-form-grid-2">
@@ -2977,45 +2977,50 @@ export function createWorkbenchUI({
                   </select>
                 </label>
                 <label class="kite-field">
-                  <span>Reference (0-based)</span>
-                  <input id="md-ref-frame" class="kite-text-input mono" type="number" min="0" step="1" value="0" title="0-based reference frame index (0 = Frame 1)" />
-                </label>
-                <label class="kite-field">
                   <span>Stride</span>
                   <input id="md-stride" class="kite-text-input mono" type="number" min="1" step="1" value="1" />
                 </label>
-                <label class="kite-field">
-                  <span>Start (0-based incl.)</span>
-                  <input id="md-start-frame" class="kite-text-input mono" type="number" min="0" step="1" value="0" title="0-based inclusive start frame index" />
-                </label>
-                <label class="kite-field">
-                  <span>End (0-based excl.)</span>
-                  <input id="md-end-frame" class="kite-text-input mono" type="number" min="1" step="1" placeholder="End (all)" title="0-based exclusive end frame index [start, end); leave blank for all remaining frames" />
-                </label>
-                <label class="kite-field">
-                  <span>SASA Max Frames</span>
-                  <input id="md-sasa-samples" class="kite-text-input mono" type="number" min="5" max="500" step="1" value="40" title="Valid integer range: 5–500 frames" />
-                </label>
-                <label class="kite-field">
-                  <span>H-Bond Cutoff (Å)</span>
-                  <input id="md-hbond-cutoff" class="kite-text-input mono" type="number" min="2.0" max="6.0" step="any" value="3.5" title="Valid range: 2.0–6.0 Å" />
-                </label>
-                <label class="kite-field">
-                  <span>Metal Cutoff (Å)</span>
-                  <input id="md-metal-cutoff" class="kite-text-input mono" type="number" min="1.8" max="4.5" step="any" value="2.8" title="Valid range: 1.8–4.5 Å" />
-                </label>
-                <label class="kite-field">
-                  <span>Cluster Cutoff (Å)</span>
-                  <input id="md-cluster-cutoff" class="kite-text-input mono" type="number" min="0.2" max="10.0" step="any" value="1.5" title="Valid range: 0.2–10.0 Å" />
-                </label>
-                <label class="kite-field">
-                  <span>FEL Temp (K)</span>
-                  <input id="md-fel-temp" class="kite-text-input mono" type="number" min="50" max="1000" step="any" value="300" title="Valid range: 50–1000 K (e.g. 298 or 300 K)" />
-                </label>
               </div>
-              <div class="kite-check-row" style="margin-top:8px;">
-                <label class="kite-check"><input id="md-compute-sasa" type="checkbox" checked /> <span>Shrake-Rupley SASA &amp; ΔSASA</span></label>
-              </div>
+              <details id="md-advanced-params-details" class="kite-details" style="margin-top:8px;">
+                <summary>Frame Range &amp; Cutoffs (3.5 &Aring; &middot; 2.8 &Aring; &middot; 300 K)</summary>
+                <div class="kite-form-grid-2" style="margin-top:6px;">
+                  <label class="kite-field">
+                    <span>Reference (0-based)</span>
+                    <input id="md-ref-frame" class="kite-text-input mono" type="number" min="0" step="1" value="0" title="0-based reference frame index (0 = Frame 1)" />
+                  </label>
+                  <label class="kite-field">
+                    <span>SASA Max Frames</span>
+                    <input id="md-sasa-samples" class="kite-text-input mono" type="number" min="5" max="500" step="1" value="40" title="Valid integer range: 5–500 frames" />
+                  </label>
+                  <label class="kite-field">
+                    <span>Start (0-based incl.)</span>
+                    <input id="md-start-frame" class="kite-text-input mono" type="number" min="0" step="1" value="0" title="0-based inclusive start frame index" />
+                  </label>
+                  <label class="kite-field">
+                    <span>End (0-based excl.)</span>
+                    <input id="md-end-frame" class="kite-text-input mono" type="number" min="1" step="1" placeholder="End (all)" title="0-based exclusive end frame index [start, end); leave blank for all remaining frames" />
+                  </label>
+                  <label class="kite-field">
+                    <span>H-Bond Cutoff (Å)</span>
+                    <input id="md-hbond-cutoff" class="kite-text-input mono" type="number" min="2.0" max="6.0" step="any" value="3.5" title="Valid range: 2.0–6.0 Å" />
+                  </label>
+                  <label class="kite-field">
+                    <span>Metal Cutoff (Å)</span>
+                    <input id="md-metal-cutoff" class="kite-text-input mono" type="number" min="1.8" max="4.5" step="any" value="2.8" title="Valid range: 1.8–4.5 Å" />
+                  </label>
+                  <label class="kite-field">
+                    <span>Cluster Cutoff (Å)</span>
+                    <input id="md-cluster-cutoff" class="kite-text-input mono" type="number" min="0.2" max="10.0" step="any" value="1.5" title="Valid range: 0.2–10.0 Å" />
+                  </label>
+                  <label class="kite-field">
+                    <span>FEL Temp (K)</span>
+                    <input id="md-fel-temp" class="kite-text-input mono" type="number" min="50" max="1000" step="any" value="300" title="Valid range: 50–1000 K (e.g. 298 or 300 K)" />
+                  </label>
+                </div>
+                <div class="kite-check-row" style="margin-top:8px;">
+                  <label class="kite-check"><input id="md-compute-sasa" type="checkbox" checked /> <span>Shrake-Rupley SASA &amp; ΔSASA</span></label>
+                </div>
+              </details>
               <div id="md-param-feedback" class="kite-md-param-feedback" role="status" aria-live="polite" style="display:none;"></div>
               <div class="kite-action-row" style="margin-top:10px;">
                 <button id="btn-md-analyze" class="kite-btn primary" type="button" disabled>Run Trajectory Analytics</button>
@@ -3056,27 +3061,32 @@ export function createWorkbenchUI({
 
             <section class="kite-card">
               <div class="kite-card-header">
-                <span class="kite-card-title">Export &amp; Studio Handoff</span>
+                <span class="kite-card-title-group"><span class="kite-step-num" aria-hidden="true">3</span><span class="kite-card-title">Export &amp; Studio Handoff</span></span>
               </div>
-              <div class="kite-md-export-grid">
-                <button id="btn-md-export-ts" class="kite-btn sm" type="button" disabled>Time-Series .csv</button>
-                <button id="btn-md-export-rmsf" class="kite-btn sm" type="button" disabled>RMSF .csv</button>
-                <button id="btn-md-export-hbonds" class="kite-btn sm" type="button" disabled>H-Bonds .csv</button>
-                <button id="btn-md-export-metals" class="kite-btn sm" type="button" disabled>Metals .csv</button>
-                <button id="btn-md-export-sid" class="kite-btn sm" type="button" disabled>SID Timeline .csv</button>
-                <button id="btn-md-export-medoids" class="kite-btn sm" type="button" disabled title="Export top GROMOS conformational cluster medoids as multi-MODEL PDB">Medoids .pdb</button>
-                <button id="btn-md-export-pca" class="kite-btn sm" type="button" disabled>PCA .csv</button>
-                <button id="btn-md-export-dssp" class="kite-btn sm" type="button" disabled>DSSP .csv</button>
-                <button id="btn-md-export-chart-svg" class="kite-btn sm" type="button" disabled>Active Chart .svg</button>
-                <button id="btn-md-export-pub-svg" class="kite-btn sm soft" type="button" disabled title="Composite 6-panel A–F publication vector figure">Pub Figure .svg</button>
-                <button id="btn-md-export-pub-png" class="kite-btn sm soft" type="button" disabled title="Composite 6-panel A–F 300 DPI PNG">Pub Figure .png</button>
+              <div class="kite-action-row">
                 <button id="btn-md-export-pub-html" class="kite-btn sm primary" type="button" disabled title="Self-contained printable HTML publication report">Pub Report .html</button>
+                <button id="btn-md-export-pub-png" class="kite-btn sm soft" type="button" disabled title="Composite 6-panel A–F 300 DPI PNG">Pub Figure .png</button>
+                <button id="btn-md-export-pub-svg" class="kite-btn sm soft" type="button" disabled title="Composite 6-panel A–F publication vector figure">Pub Figure .svg</button>
               </div>
-              <div class="kite-action-row" style="margin-top:8px;">
+              <div class="kite-action-row" style="margin-top:6px;">
                 <button id="btn-md-send-studio" class="kite-btn primary sm" type="button" disabled>Send Frame to Studio Render</button>
                 <button id="btn-md-open-analyze" class="kite-btn sm" type="button" disabled>Inspect Frame in Analyze &amp; 3D</button>
                 <button id="btn-md-send-ensemble" class="kite-btn sm primary" type="button" disabled title="Export top GROMOS cluster medoids as aligned conformations into Tab 1 Multi-Protein Ensemble Docking Matrix">→ Ensemble Docking Matrix</button>
               </div>
+              <details id="md-raw-exports-details" class="kite-details" style="margin-top:8px;">
+                <summary>Raw Data Tables &amp; Coordinates (9 CSV / PDB / SVG)</summary>
+                <div class="kite-md-export-grid" style="margin-top:6px;">
+                  <button id="btn-md-export-ts" class="kite-btn sm" type="button" disabled>Time-Series .csv</button>
+                  <button id="btn-md-export-rmsf" class="kite-btn sm" type="button" disabled>RMSF .csv</button>
+                  <button id="btn-md-export-hbonds" class="kite-btn sm" type="button" disabled>H-Bonds .csv</button>
+                  <button id="btn-md-export-metals" class="kite-btn sm" type="button" disabled>Metals .csv</button>
+                  <button id="btn-md-export-sid" class="kite-btn sm" type="button" disabled>SID Timeline .csv</button>
+                  <button id="btn-md-export-medoids" class="kite-btn sm" type="button" disabled title="Export top GROMOS conformational cluster medoids as multi-MODEL PDB">Medoids .pdb</button>
+                  <button id="btn-md-export-pca" class="kite-btn sm" type="button" disabled>PCA .csv</button>
+                  <button id="btn-md-export-dssp" class="kite-btn sm" type="button" disabled>DSSP .csv</button>
+                  <button id="btn-md-export-chart-svg" class="kite-btn sm" type="button" disabled>Active Chart .svg</button>
+                </div>
+              </details>
             </section>
             ${renderMdMovieCardHtml()}
             </div>
@@ -3326,6 +3336,7 @@ export function createWorkbenchUI({
               </p>
               <div class="kite-welcome-actions">
                 <button id="btn-welcome-open-receptor" class="kite-btn primary" type="button">Open Structure (.pdb / .cif)</button>
+                <button id="btn-welcome-online-db" class="kite-btn soft" type="button" title="Search and download structures from RCSB PDB, AlphaFold DB, PubChem, or ChEMBL">Fetch PDB / AlphaFold</button>
                 <button id="btn-welcome-open-project" class="kite-btn"${desktopOnly} type="button">Open Project (.kiteproj)</button>
                 <button id="btn-welcome-add-ligands" class="kite-btn" type="button">Add Ligands (.sdf / .mol2)</button>
                 ${renderBugReportWelcomeBtnHtml()}
@@ -11151,6 +11162,7 @@ export function createWorkbenchUI({
     onSearchChembl: onSearchChemblActives,
   });
   onlineDbBtn?.addEventListener('click', () => onlineHubCtrl.open());
+  mount.querySelector('#btn-welcome-online-db')?.addEventListener('click', () => onlineHubCtrl.open());
   btnAiBridge?.addEventListener('click', () => onToggleAiBridge?.(!aiBridgeEnabled));
 
   // Local receptor & ligand library upload wiring

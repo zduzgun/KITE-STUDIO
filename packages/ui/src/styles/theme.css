@@ -9530,7 +9530,8 @@ body.kite-resizing-inspector * {
 }
 
 #studio-view-optics-card[data-studio-card-collapsed="1"] > :not(.kite-card-header),
-#blender-bridge-card[data-studio-card-collapsed="1"] > .kite-studio-collapsible-body {
+#blender-bridge-card[data-studio-card-collapsed="1"] > .kite-studio-collapsible-body,
+#md-movie-card[data-md-card-collapsed="1"] > .kite-md-collapsible-body {
   display: none;
 }
 

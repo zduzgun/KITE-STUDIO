@@ -7,11 +7,15 @@
 
 export function renderMdMovieCardHtml() {
   return `
-            <section class="kite-card" id="md-movie-card">
+            <section class="kite-card" id="md-movie-card" data-md-card-collapsed="1">
               <div class="kite-card-header">
                 <span class="kite-card-title">MD Movie &amp; Video Export</span>
-                <span class="kite-badge" id="md-movie-badge">Ready</span>
+                <div class="kite-header-actions">
+                  <span class="kite-badge" id="md-movie-badge">Ready</span>
+                  <button id="btn-md-movie-toggle" class="kite-chip xs" type="button" aria-expanded="false" title="Expand or collapse MD Movie &amp; Video Export controls">Expand &#9662;</button>
+                </div>
               </div>
+              <div class="kite-md-collapsible-body" id="md-movie-card-body">
 
               <div class="kite-seg-row" role="radiogroup" aria-label="Movie Render Engine" style="margin-bottom:8px;">
                 <button id="btn-md-movie-eng-molstar" class="kite-seg-btn active" type="button" data-md-movie-engine="molstar" aria-pressed="true">Mol* Fast (3D)</button>
@@ -111,11 +115,25 @@ export function renderMdMovieCardHtml() {
                 <div id="md-movie-progress-text" class="kite-md-movie-progress-text mono">Preparing encoder...</div>
                 <img id="md-movie-preview-img" class="kite-md-movie-preview" alt="Latest rendered MD frame preview" style="display:none;" />
               </div>
+              </div>
             </section>
   `;
 }
 
 export function attachMdMoviePanel(mount, { onRenderMdMovie, onCancelMdMovie, onOpenScenarioWizard } = {}) {
+  const movieCard = mount.querySelector('#md-movie-card');
+  const btnMovieToggle = mount.querySelector('#btn-md-movie-toggle');
+  const setMovieCollapsed = (collapsed) => {
+    if (!movieCard) return;
+    movieCard.dataset.mdCardCollapsed = collapsed ? '1' : '0';
+    if (btnMovieToggle) {
+      btnMovieToggle.textContent = collapsed ? 'Expand ▾' : 'Hide';
+      btnMovieToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+  };
+  btnMovieToggle?.addEventListener('click', () => {
+    setMovieCollapsed(movieCard?.dataset?.mdCardCollapsed !== '1');
+  });
   const badgeEl = mount.querySelector('#md-movie-badge');
   const engBtns = Array.from(mount.querySelectorAll('[data-md-movie-engine]'));
   const btnWizard = mount.querySelector('#btn-md-open-wizard');

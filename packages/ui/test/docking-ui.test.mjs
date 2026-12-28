@@ -7528,6 +7528,45 @@ test('Tab 3 Studio Render uses single fluid flow: presets up top, on-demand Tune
   ui.dispose();
 });
 
+test('Tab 4 MD Analysis 3-step guided flow, collapsible cutoffs/raw-exports/movie card, and Welcome Fetch PDB shortcut work', () => {
+  const mount = new MockElement('div');
+  const ui = createWorkbenchUI({
+    mount,
+    complexes: [{ id: '2HYY', title: 'Human ABL1 Kinase + Imatinib (2HYY)' }],
+    presets: [{ id: 'studio-clay', label: 'Studio Clay' }],
+    initialComplex: '2HYY',
+    initialPreset: 'studio-clay',
+    initialTab: 'md',
+    transportKind: 'tauri-ipc',
+  });
+
+  // Tab 4 has 1-2-3 guided steps
+  const mdSteps = Array.from(mount.querySelectorAll('#panel-md .kite-step-num')).map((n) => n.textContent.trim());
+  assert.deepEqual(mdSteps, ['1', '2', '3']);
+
+  // Advanced cutoffs and 9 raw CSV/PDB/SVG exports are neatly housed in <details> while keeping all IDs intact
+  const advParams = mount.querySelector('#md-advanced-params-details');
+  assert.ok(advParams && advParams.querySelector('#md-hbond-cutoff') && advParams.querySelector('#md-fel-temp'));
+  const rawExports = mount.querySelector('#md-raw-exports-details');
+  assert.ok(rawExports && rawExports.querySelector('#btn-md-export-ts') && rawExports.querySelector('#btn-md-export-medoids'));
+
+  // MD Movie card starts collapsed and expands in 1 click
+  const movieCard = mount.querySelector('#md-movie-card');
+  const movieToggle = mount.querySelector('#btn-md-movie-toggle');
+  assert.equal(movieCard.dataset.mdCardCollapsed, '1');
+  movieToggle.click();
+  assert.equal(movieCard.dataset.mdCardCollapsed, '0');
+  assert.equal(movieToggle.getAttribute('aria-expanded'), 'true');
+
+  // Welcome screen exposes Fetch PDB / AlphaFold shortcut
+  const welcomeOnlineBtn = mount.querySelector('#btn-welcome-online-db');
+  assert.ok(welcomeOnlineBtn);
+  welcomeOnlineBtn.click();
+  assert.equal(mount.querySelector('#online-hub-backdrop').style.display, 'flex');
+
+  ui.dispose();
+});
+
 test('theme.css keeps guided simplification rules strictly before mobile <= 780px media query', async () => {
   const css = await fs.readFile(new URL('../src/styles/theme.css', import.meta.url), 'utf8');
   const subtabIdx = css.indexOf('.kite-subtab-bar');
