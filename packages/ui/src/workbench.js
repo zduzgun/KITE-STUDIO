@@ -1043,7 +1043,7 @@ export function createWorkbenchUI({
           <span class="kite-title">KITE Studio</span>
           <span class="kite-badge ${badge.cls}${transportKind === 'tauri-ipc' ? ' kite-badge-desktop-quiet' : ''}" id="transport-badge"${isBrowserWeb ? ' title="All files and analyses run locally in your browser via compiled Rust WebAssembly. Zero data leaves your device."' : ''}>${badge.text}</span>
           ${renderAppUpdateTopbarChipHtml({ desktopOnly: nativeDesktopOnly })}
-          ${isWasmWeb ? '<a class="kite-site-link" href="https://kitestudio.duzgunlab.com" target="_blank" rel="noopener">&larr; Desktop &amp; Docs</a>' : isWebEdition ? '<a class="kite-site-link" href="../">&larr; kite.assayhub.app</a>' : ''}
+          ${isWasmWeb ? '<a class="kite-site-link" data-web-ext-link="1" href="https://kitestudio.duzgunlab.com" target="_blank" rel="noopener">&larr; Desktop &amp; Docs</a>' : isWebEdition ? '<a class="kite-site-link" href="../">&larr; kite.assayhub.app</a>' : ''}
         </div>
 
         <nav class="kite-tabbar" role="tablist" aria-label="Workbench Modes">
@@ -1340,7 +1340,8 @@ export function createWorkbenchUI({
                   For multi-core <strong>AutoDock Vina 1.2.7</strong>, QuickVina, smina, GNINA, KITE Apex+, or Boltz-2 GPU docking, download KITE Studio Desktop or connect your local <code>kite-cli serve</code> engine below:
                 </p>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-                  <a class="kite-btn primary sm" href="https://kitestudio.duzgunlab.com/#download" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v0.3.15 &rarr;</a>
+                  <a id="btn-web-download-desktop" class="kite-btn primary sm" data-web-ext-link="1" href="https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.3.15" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v0.3.15 &rarr;</a>
+                  <a id="btn-web-open-portal" class="kite-btn soft sm" data-web-ext-link="1" href="https://kitestudio.duzgunlab.com/#download" target="_blank" rel="noopener" style="text-decoration:none;">Portal &amp; Docs</a>
                 </div>
                 <details class="kite-details" style="margin-top:8px;">
                   <summary>Connect Local Engine (<code>kite-cli serve</code>)</summary>
@@ -3457,6 +3458,28 @@ export function createWorkbenchUI({
       urlInput?.focus?.();
     }
   });
+  if (isWasmWeb) {
+    mount.querySelectorAll('a[data-web-ext-link="1"]').forEach((anchor) => {
+      anchor.addEventListener('click', (ev) => {
+        if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+        const href = anchor.getAttribute('href');
+        if (!href) return;
+        ev.preventDefault();
+        let opened = null;
+        try {
+          opened = window.open(href, '_blank');
+          if (opened) {
+            try { opened.opener = null; } catch {}
+          }
+        } catch {
+          opened = null;
+        }
+        if (!opened) {
+          window.location.assign(href);
+        }
+      });
+    });
+  }
   const btnWelcomeAddLigands = mount.querySelector('#btn-welcome-add-ligands');
   const toolbarControlsEl = mount.querySelector('.kite-toolbar-controls');
   const disposeToolbarFocusVisibility = bindToolbarFocusVisibility(toolbarControlsEl);
