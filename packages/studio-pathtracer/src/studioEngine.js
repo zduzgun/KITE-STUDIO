@@ -1043,10 +1043,10 @@ export function detectMobileStudioProfile(env = globalThis) {
       preferMobileSafeWebGL2: true,
       disableComposer: true,
       disableFogOverlayContext: true,
-      disableShadowMap: true,
-      shadowMapSize: 0,
-      maxPixelRatio: 1,
-      antialias: false,
+      disableShadowMap: false,
+      shadowMapSize: 512,
+      maxPixelRatio: 1.5,
+      antialias: true,
       powerPreference: 'default',
       reason:
         'Mobile Safe Mode (WebGL2 PBR): bypassed desktop WebGPU Path Tracer & OIDN to prevent mobile GPU/memory crashes.',
@@ -1062,7 +1062,7 @@ export function detectMobileStudioProfile(env = globalThis) {
       disableShadowMap: false,
       shadowMapSize: 1024,
       maxPixelRatio: 1.5,
-      antialias: false,
+      antialias: true,
       powerPreference: 'default',
       reason:
         'Tablet Safe Mode (WebGL2 Studio PBR): bypassed desktop WebGPU Path Tracer & OIDN for stable tablet memory; pass ?studioBackend=webgpu to override.',

@@ -36,9 +36,10 @@ test('detectMobileStudioProfile classifies phone, tablet, and desktop profiles a
   assert.equal(iphone.preferMobileSafeWebGL2, true);
   assert.equal(iphone.disableComposer, true);
   assert.equal(iphone.disableFogOverlayContext, true);
-  assert.equal(iphone.disableShadowMap, true);
-  assert.equal(iphone.maxPixelRatio, 1);
-  assert.equal(iphone.antialias, false);
+  assert.equal(iphone.disableShadowMap, false);
+  assert.equal(iphone.shadowMapSize, 512);
+  assert.equal(iphone.maxPixelRatio, 1.5);
+  assert.equal(iphone.antialias, true);
 
   const androidPhone = detectMobileStudioProfile({
     navigator: {
@@ -194,7 +195,7 @@ test('StudioEngine.init uses Mobile Safe WebGL2 PBR on phones without WebGPU/OID
   assert.equal(engine.denoiser, null);
   assert.equal(engine._fogOverlayCanvas, null, 'Phone must skip creating a 3rd WebGL fog overlay context');
   assert.equal(engine._webglComposerMods, null, 'Phone must skip heavy GTAO/Bloom EffectComposer');
-  assert.equal(fakeRenderer.shadowMap.enabled, false, 'Phone must disable shadow maps');
+  assert.equal(fakeRenderer.shadowMap.enabled, true, 'Phone uses lightweight 512px soft shadow map');
   assert.equal(engine.gpuDiagnostics.mobileProfile, 'phone');
   assert.equal(engine.gpuDiagnostics.architecture, 'Mobile Safe WebGL2 PBR');
   assert.equal(receivedCanvas, canvas);
