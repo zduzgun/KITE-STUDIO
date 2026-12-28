@@ -1008,9 +1008,86 @@ function disposeGeometryMap(map) {
   }
 }
 
+/**
+ * Detects phone / tablet browsers so Studio Render avoids desktop WebGPU Path Tracing,
+ * Intel OIDN UNet VRAM spikes, multi-pass GTAO/HalfFloat FBOs, and 3rd WebGL contexts
+ * that trigger iOS Safari WebKit Jetsam OOM or Android mobile GPU watchdog crashes.
+ */
+export function detectMobileStudioProfile(env = globalThis) {
+  const nav = env?.navigator || {};
+  const ua = String(nav.userAgent || '');
+  const maxTouch = Number(nav.maxTouchPoints || 0);
+  const coarsePointer = Boolean(
+    typeof env?.matchMedia === 'function' && env.matchMedia('(pointer: coarse)')?.matches
+  );
+  const innerW = Number(env?.innerWidth || env?.screen?.width || 0);
+  const innerH = Number(env?.innerHeight || env?.screen?.height || 0);
+  const minDim = innerW > 0 && innerH > 0 ? Math.min(innerW, innerH) : 0;
+
+  const isPhoneUa =
+    /iPhone|iPod|Windows Phone|BlackBerry|IEMobile|Opera Mini/i.test(ua) ||
+    (/Android/i.test(ua) && /Mobile/i.test(ua));
+  const isTabletUa =
+    !isPhoneUa &&
+    (/iPad|Tablet|PlayBook|Silk/i.test(ua) ||
+      (/Macintosh/i.test(ua) && maxTouch > 1) ||
+      (/Android/i.test(ua) && !/Mobile/i.test(ua)));
+
+  const isPhone = isPhoneUa || (!isTabletUa && coarsePointer && minDim > 0 && minDim <= 560);
+  const isTablet = !isPhone && isTabletUa;
+
+  if (isPhone) {
+    return {
+      tier: 'phone',
+      isMobile: true,
+      preferMobileSafeWebGL2: true,
+      disableComposer: true,
+      disableFogOverlayContext: true,
+      disableShadowMap: true,
+      shadowMapSize: 0,
+      maxPixelRatio: 1,
+      antialias: false,
+      powerPreference: 'default',
+      reason:
+        'Mobile Safe Mode (WebGL2 PBR): bypassed desktop WebGPU Path Tracer & OIDN to prevent mobile GPU/memory crashes.',
+    };
+  }
+  if (isTablet) {
+    return {
+      tier: 'tablet',
+      isMobile: true,
+      preferMobileSafeWebGL2: true,
+      disableComposer: true,
+      disableFogOverlayContext: true,
+      disableShadowMap: false,
+      shadowMapSize: 1024,
+      maxPixelRatio: 1.5,
+      antialias: false,
+      powerPreference: 'default',
+      reason:
+        'Tablet Safe Mode (WebGL2 Studio PBR): bypassed desktop WebGPU Path Tracer & OIDN for stable tablet memory; pass ?studioBackend=webgpu to override.',
+    };
+  }
+  return {
+    tier: 'desktop',
+    isMobile: false,
+    preferMobileSafeWebGL2: false,
+    disableComposer: false,
+    disableFogOverlayContext: false,
+    disableShadowMap: false,
+    shadowMapSize: 2048,
+    maxPixelRatio: 2,
+    antialias: true,
+    powerPreference: 'high-performance',
+    reason: null,
+  };
+}
+
 export class StudioEngine {
   constructor() {
     this.canvas = null;
+    this._mobileProfile = detectMobileStudioProfile();
+    this._onCanvasReplaced = null;
     this.renderer = null;
     this.renderBackend = 'webgpu';
     this.fallbackReason = null;
@@ -1195,13 +1272,18 @@ export class StudioEngine {
     dynamicLowRes = true,
     adaptiveBudgetTargetMs = 18,
     preferWebGL = false,
+    forceWebGPU = false,
+    mobileProfile = null,
     webglRendererFactory = null,
+    onCanvasReplaced = null,
     onUpdate,
     onError,
     onViewOpticsSync = null,
   }) {
     this.canvas = canvas;
     this._labelLayerEl = labelLayer || null;
+    this._mobileProfile = mobileProfile || detectMobileStudioProfile();
+    this._onCanvasReplaced = typeof onCanvasReplaced === 'function' ? onCanvasReplaced : null;
     this.useOidn = useOidn;
     this.maxSamples = maxSamples;
     this._onUpdate = onUpdate || null;
@@ -1214,7 +1296,10 @@ export class StudioEngine {
       dynamicLowRes,
       adaptiveBudgetTargetMs,
       preferWebGL,
+      forceWebGPU,
+      mobileProfile: this._mobileProfile,
       webglRendererFactory,
+      onCanvasReplaced: this._onCanvasReplaced,
     };
 
     const rect = canvas.getBoundingClientRect?.() || {};
@@ -1231,17 +1316,24 @@ export class StudioEngine {
     }
 
     let fallbackReason = null;
+    let triedWebgpuOnCanvas = false;
     this._rendererEpoch += 1;
     const initEpoch = this._rendererEpoch;
     if (preferWebGL) {
       fallbackReason = 'Forced WebGL2 PBR studio backend via studioBackend=webgl2.';
+    } else if (!forceWebGPU && this._mobileProfile?.preferMobileSafeWebGL2) {
+      fallbackReason = this._mobileProfile.reason || 'Mobile Safe Mode (WebGL2 PBR).';
     } else {
-      fallbackReason = await this._initWebgpuRendererCore({ canvas, w, h, epoch: initEpoch });
+      triedWebgpuOnCanvas = true;
+      fallbackReason = await this._initWebgpuRendererCore({ canvas: this.canvas, w, h, epoch: initEpoch });
     }
 
     if (fallbackReason || !this.renderer) {
+      if (triedWebgpuOnCanvas) {
+        this._replaceCanvasForBackendSwitch(w, h);
+      }
       await this._initWebGL2Fallback({
-        canvas,
+        canvas: this.canvas,
         w,
         h,
         fallbackReason,
@@ -1266,9 +1358,10 @@ export class StudioEngine {
     this.camera = initVo.projection === 'orthographic' ? this._orthoCamera : this._perspCamera;
 
     if (
+      !this._mobileProfile?.disableFogOverlayContext &&
       typeof document !== 'undefined' &&
       typeof document.createElement === 'function' &&
-      canvas?.parentElement
+      this.canvas?.parentElement
     ) {
       const fogCanvas = document.createElement('canvas');
       fogCanvas.className = 'kite-studio-fog-overlay';
@@ -1281,10 +1374,10 @@ export class StudioEngine {
         zIndex: '2',
         opacity: '0',
       });
-      if (this._labelLayerEl && this._labelLayerEl.parentElement === canvas.parentElement) {
-        canvas.parentElement.insertBefore(fogCanvas, this._labelLayerEl);
+      if (this._labelLayerEl && this._labelLayerEl.parentElement === this.canvas.parentElement) {
+        this.canvas.parentElement.insertBefore(fogCanvas, this._labelLayerEl);
       } else {
-        canvas.parentElement.appendChild(fogCanvas);
+        this.canvas.parentElement.appendChild(fogCanvas);
       }
       this._fogOverlayCanvas = fogCanvas;
       this._fogGl = null;
@@ -1342,8 +1435,8 @@ export class StudioEngine {
       }
     };
 
-    this._initTrackballControls(canvas);
-    this._bindCanvasInteractionListeners(canvas);
+    this._initTrackballControls(this.canvas);
+    this._bindCanvasInteractionListeners(this.canvas);
 
     if (this.renderBackend === 'webgpu') {
       this._initWebgpuPathTracerAndDenoiser({
@@ -1822,9 +1915,13 @@ export class StudioEngine {
       const h = Math.max(240, Math.round(this._logicalHeight || this.canvas.height || 640));
 
       let fallbackReason = null;
+      let triedWebgpuOnCanvas = false;
       if (params.preferWebGL) {
         fallbackReason = 'Forced WebGL2 PBR studio backend.';
+      } else if (!params.forceWebGPU && this._mobileProfile?.preferMobileSafeWebGL2) {
+        fallbackReason = this._mobileProfile.reason || 'Mobile Safe Mode (WebGL2 PBR).';
       } else {
+        triedWebgpuOnCanvas = true;
         fallbackReason = await this._initWebgpuRendererCore({
           canvas: this.canvas,
           w,
@@ -1834,6 +1931,13 @@ export class StudioEngine {
       }
 
       if (fallbackReason || !this.renderer) {
+        if (triedWebgpuOnCanvas) {
+          const swapped = this._replaceCanvasForBackendSwitch(w, h);
+          if (swapped) {
+            this._initTrackballControls(this.canvas);
+            this._bindCanvasInteractionListeners(this.canvas);
+          }
+        }
         await this._initWebGL2Fallback({
           canvas: this.canvas,
           w,
@@ -2305,18 +2409,61 @@ export class StudioEngine {
     }
   }
 
+  /**
+   * Per HTML Canvas spec, a <canvas> that already attempted getContext('webgpu') returns null
+   * for getContext('webgl2'). Replacing the DOM node with a clean clone prevents fallback crashes.
+   */
+  _replaceCanvasForBackendSwitch(w, h) {
+    const oldCanvas = this.canvas;
+    if (!oldCanvas || typeof oldCanvas.cloneNode !== 'function' || !oldCanvas.parentElement) {
+      return false;
+    }
+    const freshCanvas = oldCanvas.cloneNode(false);
+    freshCanvas.width = w;
+    freshCanvas.height = h;
+    if (this._fixedSize && freshCanvas.style) {
+      freshCanvas.style.width = `${w}px`;
+      freshCanvas.style.height = `${h}px`;
+    }
+    oldCanvas.parentElement.replaceChild(freshCanvas, oldCanvas);
+    this.canvas = freshCanvas;
+    try {
+      this._onCanvasReplaced?.(freshCanvas);
+    } catch {
+      // Ignore host callback error
+    }
+    return true;
+  }
+
   async _initWebGL2Fallback({ canvas, w, h, fallbackReason, webglRendererFactory = null }) {
     const threeClassic = await import('three');
+    const mp = this._mobileProfile || detectMobileStudioProfile();
+    const createDefaultWebGLRenderer = () => {
+      const primaryOpts = {
+        canvas,
+        antialias: Boolean(mp.antialias),
+        alpha: true,
+        preserveDrawingBuffer: true,
+        powerPreference: mp.powerPreference || 'high-performance',
+      };
+      try {
+        return new threeClassic.WebGLRenderer(primaryOpts);
+      } catch (firstErr) {
+        // Low-end mobile GPUs can reject antialias or preserveDrawingBuffer allocations; retry minimal context.
+        console.warn('[StudioEngine] Retrying minimal WebGL2 renderer options:', firstErr);
+        return new threeClassic.WebGLRenderer({
+          canvas,
+          antialias: false,
+          alpha: true,
+          preserveDrawingBuffer: false,
+          powerPreference: 'default',
+        });
+      }
+    };
     const renderer =
       typeof webglRendererFactory === 'function'
         ? await webglRendererFactory({ canvas, width: w, height: h })
-        : new threeClassic.WebGLRenderer({
-            canvas,
-            antialias: true,
-            alpha: true,
-            preserveDrawingBuffer: true,
-            powerPreference: 'high-performance',
-          });
+        : createDefaultWebGLRenderer();
 
     let glRenderer = '';
     let glVendor = '';
@@ -2356,10 +2503,11 @@ export class StudioEngine {
     this._isSoftwareWebGL2 = isSoftwareGl;
     this._isLegacyWebGL2 = isLegacyGl;
     this._webglHasHalfFloatFbo = hasHalfFloatFbo;
-    const pixelRatio = this._fixedSize || isSoftwareGl ? 1 : Math.min(globalThis.devicePixelRatio || 1, isLegacyGl ? 1.25 : 2);
+    const maxPr = isLegacyGl ? Math.min(1.25, mp.maxPixelRatio || 1.25) : (mp.maxPixelRatio || 2);
+    const pixelRatio = this._fixedSize || isSoftwareGl ? 1 : Math.min(globalThis.devicePixelRatio || 1, maxPr);
 
     if (renderer.shadowMap) {
-      renderer.shadowMap.enabled = !isSoftwareGl;
+      renderer.shadowMap.enabled = !isSoftwareGl && !mp.disableShadowMap;
       if (renderer.shadowMap.enabled) {
         renderer.shadowMap.type = THREE.PCFShadowMap;
       }
@@ -2401,6 +2549,7 @@ export class StudioEngine {
     this._webglComposerMods = null;
     if (
       !isSoftwareGl &&
+      !mp.disableComposer &&
       typeof renderer.getContext === 'function' &&
       renderer.getContext() &&
       typeof renderer.getPixelRatio === 'function'
@@ -2441,16 +2590,26 @@ export class StudioEngine {
     this.oidnComplete = false;
     this.oidnError = null;
     const wglFeatures = ['webgl2-pbr', 'webgl2-sss', 'webgl2-velvet-fur', 'webgl2-thinfilm-glass'];
+    if (mp.isMobile) {
+      wglFeatures.push(`mobile-safe-${mp.tier}`);
+    }
     if (this._webglComposerMods) {
       wglFeatures.push('webgl2-gtao');
       if (hasHalfFloatFbo) wglFeatures.push('webgl2-bloom');
     }
     this.gpuDiagnostics = {
       backend: 'webgl2',
+      mobileProfile: mp.tier,
       fallbackReason: this.fallbackReason,
-      adapterName: `${glRenderer || 'WebGL2'} (WebGL2 Fallback)`,
+      adapterName: `${glRenderer || 'WebGL2'} (${mp.isMobile ? 'Mobile Safe WebGL2' : 'WebGL2 Fallback'})`,
       vendor: glVendor || 'WebGL2',
-      architecture: isSoftwareGl ? 'WebGL2 Software PBR' : 'WebGL2 Studio PBR',
+      architecture: isSoftwareGl
+        ? 'WebGL2 Software PBR'
+        : mp.tier === 'phone'
+          ? 'Mobile Safe WebGL2 PBR'
+          : mp.tier === 'tablet'
+            ? 'Tablet Safe WebGL2 PBR'
+            : 'WebGL2 Studio PBR',
       device: glRenderer || 'webgl2',
       description: this.fallbackReason,
       hasShaderF16: false,
@@ -4534,10 +4693,11 @@ export class StudioEngine {
         light.target.position.copy(aimPoint);
         this.scene.add(light.target);
         light.target.updateMatrixWorld(true);
-        if (i === 0 && shadowsOn && !isOff) {
+        if (i === 0 && shadowsOn && !isOff && !this._mobileProfile?.disableShadowMap) {
           const sizeScale = Number.isFinite(Number(lc.sizeScale)) ? Number(lc.sizeScale) : 1.0;
+          const shadowMapSize = this._mobileProfile?.shadowMapSize || 2048;
           light.castShadow = true;
-          light.shadow.mapSize.set(2048, 2048);
+          light.shadow.mapSize.set(shadowMapSize, shadowMapSize);
           light.shadow.camera.left = -shadowHalf;
           light.shadow.camera.right = shadowHalf;
           light.shadow.camera.top = shadowHalf;

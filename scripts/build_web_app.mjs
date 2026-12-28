@@ -59,6 +59,13 @@ const headersContent = `/wasm/*.wasm
 
 /index.html
   Cache-Control: public, max-age=0, must-revalidate
+
+/sw.js
+  Cache-Control: public, max-age=0, must-revalidate
+
+/manifest.webmanifest
+  Content-Type: application/manifest+json
+  Cache-Control: public, max-age=0, must-revalidate
 `;
 fs.writeFileSync(path.join(outDir, '_headers'), headersContent, 'utf8');
 

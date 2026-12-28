@@ -13549,11 +13549,19 @@ export function createWorkbenchUI({
       mount.querySelector('#diag-devlost').textContent = String(diag?.deviceLostCount ?? 0);
 
       const oidnBadge = mount.querySelector('#oidn-badge');
+      const mobileTier = diag?.gpu?.mobileProfile || 'desktop';
       if (isWebGL2) {
-        oidnBadge.textContent = 'WebGL2 Studio';
+        oidnBadge.textContent =
+          mobileTier === 'phone'
+            ? 'Mobile Safe PBR'
+            : mobileTier === 'tablet'
+              ? 'Tablet Safe PBR'
+              : 'WebGL2 Studio';
         oidnBadge.className = 'kite-badge ok';
         oidnBadge.title =
-          'Running universal Three.js WebGL2 Studio engine (Backlit SSS, Velvet Fur, Thin-Film Glass, GTAO)';
+          mobileTier !== 'desktop'
+            ? 'Mobile/Tablet Safe Mode (direct WebGL2 Studio PBR, low-VRAM profile to prevent mobile browser crashes)'
+            : 'Running universal Three.js WebGL2 Studio engine (Backlit SSS, Velvet Fur, Thin-Film Glass, GTAO)';
       } else {
         oidnBadge.title = '';
         if (diag?.oidn?.error) {

@@ -117,9 +117,10 @@ const STORED_STUDIO_BACKEND_PREF = (() => {
     return 'auto';
   }
 })();
+const FORCE_WEBGPU = params.get('studioBackend') === 'webgpu';
 const FORCE_WEBGL2 =
   params.get('studioBackend') === 'webgl2' ||
-  (params.get('studioBackend') !== 'webgpu' && STORED_STUDIO_BACKEND_PREF === 'webgl2');
+  (!FORCE_WEBGPU && STORED_STUDIO_BACKEND_PREF === 'webgl2');
 const HAS_HANDOFF_PARAM = params.get('handoff') === '1';
 const PARAM_TAB = params.get('tab');
 const VIEW_MODE = params.get('view') || '';
@@ -145,8 +146,12 @@ async function bootstrap() {
   const isWasmWeb = bridge.transportKind === 'wasm-local';
   const isWebEdition = isStaticWeb;
   const isBrowserOnly = isStaticWeb || isWasmWeb;
-  if (isWasmWeb) document.title = 'KITE Studio Web App · Rust WASM';
-  else if (isStaticWeb) document.title = 'KITE Studio Web Edition · AssayHub';
+  if (isWasmWeb) {
+    document.title = 'KITE Studio Web App · Rust WASM';
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && globalThis.isSecureContext) {
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+    }
+  } else if (isStaticWeb) document.title = 'KITE Studio Web Edition · AssayHub';
   const engine = new StudioEngine();
   const molstar = new MolstarViewer();
 
@@ -2471,6 +2476,10 @@ async function bootstrap() {
         dynamicLowRes: !HIDE_HUD && !isWeek1SelfTest,
         adaptiveBudgetTargetMs: HIDE_HUD || isWeek1SelfTest ? 40 : 18,
         preferWebGL: FORCE_WEBGL2,
+        forceWebGPU: FORCE_WEBGPU,
+        onCanvasReplaced: (nextCanvas) => {
+          ui.canvas = nextCanvas;
+        },
         onUpdate: (state) => {
           ui.updateEngineState(state);
           if (state?.surfaceMetrics && state.surfaceMetrics !== latestSurfaceMetrics) {
