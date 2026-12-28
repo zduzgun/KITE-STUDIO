@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.17] - 2026-12-28
+
+### Full-App Guided Usability Completion (Tab 4 MD, Tab 5 Affinity & Welcome Screen)
+- **Tab 4 (`MD Analysis`) Guided 3-Step Flow & Collapsible Secondary Panels (`packages/ui/src/{workbench.js,panels/mdMoviePanel.js,styles/theme.css}`):** Added `1 → 2 → 3` step badges (`Trajectory Session Loader` → `Trajectory Analytics` → `Export & Studio Handoff`), kept only `Align Mode` and `Stride` visible above `Run Trajectory Analytics` while tucking the 8 expert frame-range and cutoff parameters into `<details id="md-advanced-params-details">`, prioritized the 3 publication outputs (`Pub Report .html`, `Pub Figure .png`, `Pub Figure .svg`) and 3 cross-tab handoffs above `<details id="md-raw-exports-details">` (9 raw CSV/PDB/SVG exports), and made `MD Movie & Video Export` compactly collapsible by default (`#btn-md-movie-toggle`).
+- **Tab 5 (`Affinity`) Guided 3-Step Flow, Compact Status/MSA Cards & Auto-Expanding 9-KPI Dock (`packages/ui/src/{panels/tab5AffinityPanel.js,styles/theme.css}`):** Added `1 → 2 → 3` step badges (`Affinity Workflow` → `Scoring & MSA Options` → `Benchmark & Export`), made the top GPU/Weights card (`#btn-aff5-gpu-toggle`) and Scoring & MSA card (`#btn-aff5-featurizer-toggle`, live `Hybrid · Top-3 · Offline` badge) compactly collapsible while keeping the 1-click engine installer slot always visible, hid `Stage-B Batch Cap (top_n_ligands)` until `Batch Ligand Library` scope is chosen, tucked External Docker overrides and `Assay Endpoint Policy` into `<details>` drawers (auto-opening on mixed-endpoint warnings), auto-collapsed the bottom telemetry dock on empty sessions so the 3D viewport remains unobstructed until results arrive, and fixed `.kite-aff-kpi-strip` from 8 to 9 columns so `EF5% / EF10%` stays cleanly on one row.
+- **Welcome Screen Quick Fetch (`packages/ui/src/workbench.js`):** Added a 1-click **`Fetch PDB / AlphaFold`** (`#btn-welcome-online-db`) shortcut on the Welcome screen opening the Online DB Hub directly.
+
 ## [0.3.16] - 2026-12-28
 
 ### Guided Usability & Workflow Polish (Tab 1, Tab 2, Tab 3) + Resilient Web App Links
