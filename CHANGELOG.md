@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.18] - 2026-12-28
+
+### Comprehensive QA Audit Fixes (3-Way Surface Coloring Sync & Zero-Overflow Layout Polish)
+- **3-Way Molecular Surface Coloring Sync & Duplicate DOM ID Fix (`packages/ui/src/workbench.js`, `packages/ui/test/docking-ui.test.mjs`):** Renamed Tab 3 `Tune → Surface Geometry` coloring dropdown from duplicate `#surface-colormode-select` to `#studio-surface-colormode` and wired full 3-way synchronization across Tab 2 (`#surface-colormode-select`), Tab 3 inline layer tile (`[data-comp-colormode="surface"]`), and Tab 3 `Tune` (`#studio-surface-colormode`), backed by an automated Desktop + Web zero-duplicate-ID regression test.
+- **Zero-Overflow Card Headers & Action Rows (`packages/ui/src/styles/theme.css`):** Added `flex-wrap: wrap` to `.kite-action-row` and `.kite-gen-row`, plus `max-width: 100%; overflow: hidden; text-overflow: ellipsis` clamping on `.kite-header-actions`, `.kite-card-header .kite-badge`, and `.kite-gen-row .kite-badge` — eliminating horizontal card overflows on Tab 1 (`#dock-engine-badge`, `#gridbox-padding`), Tab 4 Step 3 export/handoff buttons, and Tab 5 (`#aff5-active-generators`) verified live in Chrome across `1440×900`, `1024×768`, and `390×844` mobile viewports.
+- **Tab 5 Active Cutoff Defensive DOM Hardening (`packages/ui/src/panels/tab5AffinityPanel.js`):** Guarded `aria-invalid` attribute toggling with optional chaining (`removeAttribute?.` / `setAttribute?.`).
+
 ## [0.3.17] - 2026-12-28
 
 ### Full-App Guided Usability Completion (Tab 4 MD, Tab 5 Affinity & Welcome Screen)
