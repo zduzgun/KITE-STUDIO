@@ -878,7 +878,7 @@ export class KiteBridge {
     }
     return Promise.resolve({
       schema: 1,
-      app_version: '0.3.23',
+      app_version: '0.3.24',
       os: 'Other',
       os_major: 'unknown',
       arch: 'other',

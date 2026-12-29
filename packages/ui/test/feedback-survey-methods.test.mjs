@@ -418,7 +418,7 @@ test('Copy Methods & Citation builds accurate paragraph without fabricating miss
 
 test('Publication Methods & Citations Writer generates inline refs, full verified bibliography, BibTeX, and RIS across all modules', () => {
   const fullSnap = {
-    appVersion: '0.3.23',
+    appVersion: '0.3.24',
     complexId: '3SRE',
     fetchedPdbIds: ['3SRE'],
     fetchedAlphafoldIds: ['AF-P00519-F1'],
@@ -486,7 +486,7 @@ test('Publication Methods & Citations Writer generates inline refs, full verifie
 
   // 4) Solo KITE2 custom run must cite KITE Studio + Boltz-2 without erroneously citing AutoDock-GPU or GROMACS
   const soloKite2Rep = buildPublicationMethodsReport({
-    appVersion: '0.3.23',
+    appVersion: '0.3.24',
     complexId: '2HYY',
     dockingResult: {
       pipeline: 'dock',
