@@ -160,6 +160,7 @@ import {
   renderOnlineHubModalHtml,
   createOnlineHubController,
   parseQuickLigandQueries,
+  parseQuickFetchQueries,
   MAX_QUICK_LIGAND_BATCH,
 } from './panels/onlineHubModal.js';
 import {
@@ -1179,22 +1180,23 @@ export function createWorkbenchUI({
               <div id="dropzone-files" class="kite-dropzone" tabindex="0">Drop .pdb / .cif receptor or .sdf / .mol2 ligands here</div>
               <div class="kite-quick-lig-box" id="dock-quick-ligand-box">
                 <div class="kite-quick-lig-head">
-                  <label class="kite-quick-lig-label" for="dock-quick-ligand-input">Quick Fetch 3D (Drug Name, CID, or SMILES)</label>
+                  <label class="kite-quick-lig-label" for="dock-quick-ligand-input">Quick Fetch 3D (PDB ID, AlphaFold, Drug, CID, or SMILES)</label>
                 </div>
                 <div class="kite-quick-lig-row">
                   <input
                     id="dock-quick-ligand-input"
                     class="kite-text-input"
                     type="text"
-                    placeholder="Dasatinib, 5291, or CC(=O)Oc1ccccc1C(=O)O"
+                    placeholder="3sre, P00519, Dasatinib, 5291, or SMILES"
                     autocomplete="off"
                     spellcheck="false"
-                    aria-label="Fetch 3D ligand by drug name, PubChem CID, or SMILES"
+                    aria-label="Fetch 3D receptor (PDB or AlphaFold ID) or ligand (drug name, PubChem CID, or SMILES)"
                   />
-                  <button id="btn-dock-quick-ligand-fetch" class="kite-btn primary sm" type="button" title="Download 3D .sdf conformer from PubChem and add to Docking Library (separate multiple queries with ;)">Fetch 3D</button>
+                  <button id="btn-dock-quick-ligand-fetch" class="kite-btn primary sm" type="button" title="Fetch 3D receptor from RCSB PDB / AlphaFold DB or 3D ligand from PubChem (separate multiple queries with ;)">Fetch 3D</button>
                 </div>
-                <div class="kite-quick-lig-presets" aria-label="Quick PubChem 3D examples">
+                <div class="kite-quick-lig-presets" aria-label="Quick PDB and PubChem 3D examples">
                   <span class="kite-quick-lig-hint">Try:</span>
+                  <button type="button" class="kite-chip xs" data-quick-lig="1M17" title="Fetch EGFR 1M17 receptor from RCSB PDB">1M17</button>
                   <button type="button" class="kite-chip xs" data-quick-lig="Dasatinib" title="Fetch Dasatinib 3D SDF from PubChem">Dasatinib</button>
                   <button type="button" class="kite-chip xs" data-quick-lig="Imatinib" title="Fetch Imatinib 3D SDF from PubChem">Imatinib</button>
                   <button type="button" class="kite-chip xs" data-quick-lig="Osimertinib" title="Fetch Osimertinib 3D SDF from PubChem">Osimertinib</button>
@@ -11627,19 +11629,26 @@ export function createWorkbenchUI({
     if (rawOverride !== null && dockQuickLigandInput) {
       dockQuickLigandInput.value = rawText;
     }
-    const { entries, truncatedCount } = parseQuickLigandQueries(rawText, {
+    const { entries, truncatedCount } = parseQuickFetchQueries(rawText, {
       maxEntries: MAX_QUICK_LIGAND_BATCH,
     });
     if (entries.length === 0) {
-      setQuickLigandStatus('Enter a drug name (e.g. Dasatinib), PubChem CID, or SMILES.', 'warn');
+      setQuickLigandStatus('Enter a PDB ID (e.g. 3sre), AlphaFold ID (P00519), drug name, CID, or SMILES.', 'warn');
       return;
     }
-    if (typeof onFetchOnlineLigand !== 'function') {
+    const hasStructEntries = entries.some((e) => e.target_kind === 'structure');
+    const hasLigEntries = entries.some((e) => e.target_kind === 'ligand');
+    if (hasStructEntries && typeof onFetchOnlineStructure !== 'function') {
+      setQuickLigandStatus('Online RCSB PDB / AlphaFold fetch is unavailable in this environment.', 'error');
+      return;
+    }
+    if (hasLigEntries && typeof onFetchOnlineLigand !== 'function') {
       setQuickLigandStatus('Online PubChem fetch is unavailable in this environment.', 'error');
       return;
     }
 
     setQuickLigandControlsBusy(true);
+    const loadedStructures = [];
     const addedIds = [];
     let count3d = 0;
     let count2d = 0;
@@ -11649,6 +11658,35 @@ export function createWorkbenchUI({
     try {
       for (let idx = 0; idx < entries.length; idx += 1) {
         const entry = entries[idx];
+        if (entry.target_kind === 'structure') {
+          const dbName = entry.source === 'alphafold' ? 'AlphaFold DB' : 'RCSB PDB';
+          setQuickLigandStatus(
+            entries.length === 1
+              ? `Fetching receptor "${entry.query}" from ${dbName}…`
+              : `Fetching ${idx + 1}/${entries.length}: receptor "${entry.query}" from ${dbName}…`,
+            'info'
+          );
+          try {
+            const rep = await onFetchOnlineStructure({
+              source: entry.source,
+              query: entry.query,
+            });
+            totalMs += Number(rep?.compute_ms || 0);
+            loadedStructures.push({
+              id: rep?.resolved_id || entry.query,
+              dbName,
+              isAlphaFold: Boolean(rep?.is_alphafold || entry.source === 'alphafold'),
+            });
+          } catch (err) {
+            failed += 1;
+            lastErr = err?.message || String(err);
+          }
+          continue;
+        }
+
+        const ligReq = entry.label
+          ? { query: entry.query, query_kind: entry.query_kind, label: entry.label }
+          : { query: entry.query, query_kind: entry.query_kind };
         const disp = entry.label || entry.query;
         setQuickLigandStatus(
           entries.length === 1
@@ -11657,7 +11695,7 @@ export function createWorkbenchUI({
           'info'
         );
         try {
-          const rep = await onFetchOnlineLigand(entry);
+          const rep = await onFetchOnlineLigand(ligReq);
           totalMs += Number(rep?.compute_ms || 0);
           const ids = Array.isArray(rep?.ligand_ids) ? rep.ligand_ids.filter(Boolean) : [];
           for (const lid of ids) addedIds.push(lid);
@@ -11669,49 +11707,77 @@ export function createWorkbenchUI({
         }
       }
 
-      if (addedIds.length > 0) {
-        // In Single Docking mode, auto-select the freshly fetched ligand so Run Docking uses it immediately.
-        if (dockWorkflowMode === 'single') {
-          if (addedIds.length === 1) {
-            dockTargetLigandId = addedIds[0];
-            syncDockLigandSelector();
-            notifyDockingSettingsChanged('target ligand fetched from PubChem');
-          } else if (getSelectedLibraryIds().length > 1) {
-            dockTargetLigandId = TARGET_SELECTED_LIBRARY_BATCH;
-            syncDockLigandSelector();
-            notifyDockingSettingsChanged('batch ligands fetched from PubChem');
-          }
+      if (addedIds.length > 0 && dockWorkflowMode === 'single') {
+        if (addedIds.length === 1) {
+          dockTargetLigandId = addedIds[0];
+          syncDockLigandSelector();
+          notifyDockingSettingsChanged('target ligand fetched from PubChem');
+        } else if (getSelectedLibraryIds().length > 1) {
+          dockTargetLigandId = TARGET_SELECTED_LIBRARY_BATCH;
+          syncDockLigandSelector();
+          notifyDockingSettingsChanged('batch ligands fetched from PubChem');
         }
+      }
+
+      const truncNote = truncatedCount > 0 ? ` · ${truncatedCount} extra skipped (max ${MAX_QUICK_LIGAND_BATCH})` : '';
+      if (loadedStructures.length > 0 || addedIds.length > 0) {
         if (failed === 0 && dockQuickLigandInput) {
           dockQuickLigandInput.value = '';
         }
-        const firstLabel = entries[0]?.label || entries[0]?.query || 'ligand';
-        const truncNote = truncatedCount > 0 ? ` · ${truncatedCount} extra skipped (max ${MAX_QUICK_LIGAND_BATCH})` : '';
-        if (entries.length === 1 && failed === 0) {
-          if (count2d > 0 && count3d === 0) {
+
+        if (loadedStructures.length > 0 && addedIds.length === 0) {
+          const idsTxt = loadedStructures.map((s) => s.id).join(', ');
+          if (loadedStructures.length === 1 && failed === 0) {
+            const s0 = loadedStructures[0];
+            const afHint = s0.isAlphaFold ? ' · colored by pLDDT' : '';
             setQuickLigandStatus(
-              `⚠ Added ${firstLabel} as 2D fallback (flat Z=0 coords) in ${totalMs} ms — convert to 3D before docking.${truncNote}`,
-              'warn'
-            );
-          } else {
-            const targetHint = dockWorkflowMode === 'single' ? ' · selected as Target Ligand' : ' · added to Batch Library';
-            setQuickLigandStatus(
-              `✓ Added ${firstLabel} (3D SDF) in ${totalMs} ms${targetHint}.${truncNote}`,
+              `✓ Loaded receptor ${s0.id} (${s0.dbName}) in ${totalMs} ms${afHint}.${truncNote}`,
               'ok'
             );
+          } else {
+            const failNote = failed > 0 ? ` · ${failed} failed` : '';
+            setQuickLigandStatus(
+              `${failed > 0 ? '⚠' : '✓'} Loaded ${loadedStructures.length} receptor(s): ${idsTxt}${failNote}.${truncNote}`,
+              failed > 0 ? 'warn' : 'ok'
+            );
           }
-        } else {
-          const detailParts = [];
-          if (count3d > 0) detailParts.push(`${count3d} 3D`);
-          if (count2d > 0) detailParts.push(`${count2d} 2D fallback`);
-          if (failed > 0) detailParts.push(`${failed} failed`);
+        } else if (loadedStructures.length > 0 && addedIds.length > 0) {
+          const idsTxt = loadedStructures.map((s) => s.id).join(', ');
+          const targetHint = dockWorkflowMode === 'single' && addedIds.length === 1 ? ' · selected as Target Ligand' : '';
+          const failNote = failed > 0 ? ` · ${failed} failed` : '';
           setQuickLigandStatus(
-            `${count2d > 0 || failed > 0 ? '⚠' : '✓'} Added ${addedIds.length}/${entries.length} ligands (${detailParts.join(', ')})${truncNote}.`,
+            `${count2d > 0 || failed > 0 ? '⚠' : '✓'} Loaded receptor ${idsTxt} + added ${addedIds.length} ligand(s)${targetHint}${failNote}.${truncNote}`,
             count2d > 0 || failed > 0 ? 'warn' : 'ok'
           );
+        } else {
+          const firstLig = entries.find((e) => e.target_kind === 'ligand');
+          const firstLabel = firstLig?.label || firstLig?.query || 'ligand';
+          if (entries.length === 1 && failed === 0) {
+            if (count2d > 0 && count3d === 0) {
+              setQuickLigandStatus(
+                `⚠ Added ${firstLabel} as 2D fallback (flat Z=0 coords) in ${totalMs} ms — convert to 3D before docking.${truncNote}`,
+                'warn'
+              );
+            } else {
+              const targetHint = dockWorkflowMode === 'single' ? ' · selected as Target Ligand' : ' · added to Batch Library';
+              setQuickLigandStatus(
+                `✓ Added ${firstLabel} (3D SDF) in ${totalMs} ms${targetHint}.${truncNote}`,
+                'ok'
+              );
+            }
+          } else {
+            const detailParts = [];
+            if (count3d > 0) detailParts.push(`${count3d} 3D`);
+            if (count2d > 0) detailParts.push(`${count2d} 2D fallback`);
+            if (failed > 0) detailParts.push(`${failed} failed`);
+            setQuickLigandStatus(
+              `${count2d > 0 || failed > 0 ? '⚠' : '✓'} Added ${addedIds.length}/${entries.length} ligands (${detailParts.join(', ')})${truncNote}.`,
+              count2d > 0 || failed > 0 ? 'warn' : 'ok'
+            );
+          }
         }
       } else {
-        setQuickLigandStatus(lastErr || 'PubChem ligand fetch failed.', 'error');
+        setQuickLigandStatus(lastErr || 'Online 3D fetch failed.', 'error');
       }
     } finally {
       setQuickLigandControlsBusy(false);

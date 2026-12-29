@@ -8,6 +8,8 @@ import {
   computeSideViewMapping,
   createWorkbenchUI,
   parseQuickLigandQueries,
+  parseQuickFetchQueries,
+  classifyQuickFetchStructure,
   renderAffinityMethodComparisonSvg,
   renderAffinityScatterSvg,
   renderDualHeadBasinSvg,
@@ -8521,5 +8523,79 @@ test('Tab 5 Affinity Publication Studio modal composes 300/600 DPI benchmark/ROC
 
   mount.querySelector('#btn-affpub-close').click();
   assert.equal(modal.style.display, 'none');
+  ui.dispose();
+});
+
+test('Tab 1 Quick Fetch 3D auto-detects RCSB PDB IDs (e.g. 3sre), AlphaFold/UniProt IDs, and mixed receptor + ligand queries', async () => {
+  assert.deepEqual(classifyQuickFetchStructure('3sre'), { source: 'pdb', query: '3SRE' });
+  assert.deepEqual(classifyQuickFetchStructure('pdb:2hyy'), { source: 'pdb', query: '2HYY' });
+  assert.deepEqual(classifyQuickFetchStructure('pdb_00003sre'), { source: 'pdb', query: '3SRE' });
+  assert.deepEqual(classifyQuickFetchStructure('P00519'), { source: 'alphafold', query: 'P00519' });
+  assert.deepEqual(classifyQuickFetchStructure('AF-P00918-F1'), { source: 'alphafold', query: 'P00918' });
+  assert.equal(classifyQuickFetchStructure('5291'), null, '4-digit PubChem CID must never route to PDB');
+  assert.equal(classifyQuickFetchStructure('C1CCC1'), null, 'Cyclic SMILES must never route to AlphaFold');
+  assert.equal(classifyQuickFetchStructure('pubchem:3sre'), null, 'Explicit pubchem: prefix forces ligand');
+
+  const mixed = parseQuickFetchQueries('3sre; P00519; Dasatinib; 5291; pubchem:3sre');
+  assert.deepEqual(mixed.entries, [
+    { target_kind: 'structure', source: 'pdb', query: '3SRE' },
+    { target_kind: 'structure', source: 'alphafold', query: 'P00519' },
+    { target_kind: 'ligand', query: 'Dasatinib', query_kind: 'auto' },
+    { target_kind: 'ligand', query: '5291', query_kind: 'auto' },
+    { target_kind: 'ligand', query: '3sre', query_kind: 'auto' },
+  ]);
+
+  const structCalls = [];
+  const ligCalls = [];
+  let uiRef = null;
+  const { mount, ui } = createMountedWorkbench({
+    onFetchOnlineStructure: async (req) => {
+      structCalls.push(req);
+      return {
+        source: req.source,
+        resolved_id: req.source === 'alphafold' ? `AF_${req.query}` : req.query,
+        title: `${req.query} structure`,
+        is_alphafold: req.source === 'alphafold',
+        compute_ms: 95,
+      };
+    },
+    onFetchOnlineLigand: async (req) => {
+      ligCalls.push(req);
+      const id = `lig_${ligCalls.length}`;
+      uiRef.setLigandLibrary([{ ligand_id: id, name: req.query, format: 'sdf' }]);
+      return { query: req.query, is_3d_conformer: true, added_count: 1, ligand_ids: [id], compute_ms: 80 };
+    },
+  });
+  uiRef = ui;
+
+  const input = mount.querySelector('#dock-quick-ligand-input');
+  const btn = mount.querySelector('#btn-dock-quick-ligand-fetch');
+  const status = mount.querySelector('#dock-quick-ligand-status');
+
+  // 1) Bare PDB ID `3sre` -> routes cleanly to RCSB PDB (NOT PubChem!)
+  input.value = '3sre';
+  btn.dispatchEvent('click');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(structCalls, [{ source: 'pdb', query: '3SRE' }]);
+  assert.equal(ligCalls.length, 0);
+  assert.match(status.textContent, /Loaded receptor 3SRE \(RCSB PDB\)/);
+  assert.equal(input.value, '');
+
+  // 2) Mixed `3sre; Dasatinib` -> loads BOTH receptor and ligand in one click
+  input.value = '3sre; Dasatinib';
+  btn.dispatchEvent('click');
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(structCalls.length, 2);
+  assert.equal(ligCalls.length, 1);
+  assert.equal(ligCalls[0].query, 'Dasatinib');
+  assert.match(status.textContent, /Loaded receptor 3SRE \+ added 1 ligand/);
+
+  // 3) AlphaFold UniProt ID `P00519`
+  input.value = 'P00519';
+  btn.dispatchEvent('click');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(structCalls[2], { source: 'alphafold', query: 'P00519' });
+  assert.match(status.textContent, /AlphaFold DB/);
+
   ui.dispose();
 });

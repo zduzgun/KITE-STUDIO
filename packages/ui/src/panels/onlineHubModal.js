@@ -36,6 +36,59 @@ export function looksLikeSmilesToken(token) {
 }
 
 /**
+ * Classifies whether a single Quick Fetch token is a protein receptor identifier
+ * (RCSB PDB 4-char ID or UniProt / AlphaFold DB accession). Never misclassifies
+ * numeric PubChem CIDs (e.g. `5291`) or organic ring SMILES (e.g. `C1CCC1`).
+ */
+export function classifyQuickFetchStructure(token) {
+  const raw = String(token || '').trim();
+  if (!raw) return null;
+
+  // Explicit ligand prefixes always route to PubChem/ligand
+  if (/^(?:pubchem|cid|smiles)\s*:/i.test(raw)) return null;
+
+  // Explicit RCSB PDB prefix (`pdb:3sre`, `rcsb:2HYY`, `pdb 3sre`, `pdb_00003sre`)
+  const expPdb =
+    raw.match(/^(?:pdb|rcsb)\s*[:\s]\s*([1-9][A-Za-z0-9]{3})$/i) ||
+    raw.match(/^pdb_0000([1-9][A-Za-z0-9]{3})$/i);
+  if (expPdb && /[A-Za-z]/.test(expPdb[1])) {
+    return { source: 'pdb', query: expPdb[1].toUpperCase() };
+  }
+
+  // Explicit AlphaFold / UniProt prefix (`af:P00519`, `AF-P00519-F1`, `alphafold:P00519`, `uniprot:Q9Y233`)
+  const expAf =
+    raw.match(/^(?:af|alphafold|uniprot)\s*[:\s]\s*([A-Za-z0-9_-]{6,24})$/i) ||
+    raw.match(/^AF-([A-Za-z0-9]{6,10})(?:-F\d+.*)?$/i);
+  if (expAf) {
+    const cleaned = expAf[1]
+      .replace(/^AF-/i, '')
+      .replace(/-F\d+.*$/i, '')
+      .toUpperCase();
+    if (/^[A-Z0-9]{6,10}$/.test(cleaned)) {
+      return { source: 'alphafold', query: cleaned };
+    }
+  }
+
+  // Bare 4-character RCSB PDB ID (`3sre`, `2HYY`, `1M17`) — must contain at least one letter so CIDs like `5291` stay ligands
+  if (/^[1-9][A-Za-z0-9]{3}$/.test(raw) && /[A-Za-z]/.test(raw)) {
+    return { source: 'pdb', query: raw.toUpperCase() };
+  }
+
+  // Bare 6- or 10-character UniProt accession (`P00519`, `Q9Y233`, `O15530`, `A0A024RBG1`)
+  const uniprotRe =
+    /^(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9][A-Z][A-Z0-9]{2}[0-9](?:[A-Z][A-Z0-9]{2}[0-9])?)$/i;
+  if (
+    uniprotRe.test(raw) &&
+    !looksLikeSmilesToken(raw) &&
+    !/^[CNOSPFBI][1-9][CNOSPFBI]{2,3}[1-9]$/i.test(raw)
+  ) {
+    return { source: 'alphafold', query: raw.toUpperCase() };
+  }
+
+  return null;
+}
+
+/**
  * Parses one or more quick ligand queries (separated by `;` or newlines — never commas,
  * preserving IUPAC names like `2,4-dichlorophenol`). Also supports Daylight `.smi`
  * `<SMILES><space/tab><Label>` lines when the first token is unambiguously SMILES.
@@ -69,6 +122,75 @@ export function parseQuickLigandQueries(rawText, { maxEntries = MAX_QUICK_LIGAND
       continue;
     }
     entries.push(label ? { query, query_kind, label } : { query, query_kind });
+  }
+  return { entries, truncatedCount };
+}
+
+/**
+ * Unified Quick Fetch 3D parser for Tab 1 Step 1 supporting RCSB PDB IDs (`3sre`),
+ * AlphaFold / UniProt IDs (`P00519`, `AF-P00918-F1`), Drug Names (`Dasatinib`),
+ * PubChem CIDs (`5291`), and SMILES — even mixed in one semicolon/newline query (`3sre; Imatinib`).
+ */
+export function parseQuickFetchQueries(rawText, { maxEntries = MAX_QUICK_LIGAND_BATCH } = {}) {
+  const parts = String(rawText || '')
+    .split(/[;\r\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const entries = [];
+  const seen = new Set();
+  let truncatedCount = 0;
+
+  for (const part of parts) {
+    const structureHit = classifyQuickFetchStructure(part);
+    if (structureHit) {
+      const dedupKey = `structure:${structureHit.source}:${structureHit.query.toLowerCase()}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+      if (entries.length >= maxEntries) {
+        truncatedCount += 1;
+        continue;
+      }
+      entries.push({
+        target_kind: 'structure',
+        source: structureHit.source,
+        query: structureHit.query,
+      });
+      continue;
+    }
+
+    // Handle explicit ligand override prefixes (`pubchem:X`, `cid:5291`, `smiles:CCO`)
+    let cleanedPart = part;
+    let forcedKind = null;
+    const prefixMatch = part.match(/^(pubchem|cid|smiles)\s*:\s*(.+)$/i);
+    if (prefixMatch) {
+      cleanedPart = prefixMatch[2].trim();
+      forcedKind = prefixMatch[1].toLowerCase() === 'smiles' ? 'smiles' : 'auto';
+    }
+    if (!cleanedPart) continue;
+
+    const wsMatch = cleanedPart.match(/^(\S+)\s+(.+)$/);
+    let query = cleanedPart;
+    let query_kind = forcedKind || 'auto';
+    let label = null;
+    if (!forcedKind && wsMatch && looksLikeSmilesToken(wsMatch[1])) {
+      query = wsMatch[1].trim();
+      query_kind = 'smiles';
+      label = wsMatch[2].trim();
+    } else if (!forcedKind && looksLikeSmilesToken(cleanedPart)) {
+      query_kind = 'smiles';
+    }
+    const dedupKey = `ligand:${query_kind}:${query.toLowerCase()}`;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    if (entries.length >= maxEntries) {
+      truncatedCount += 1;
+      continue;
+    }
+    entries.push(
+      label
+        ? { target_kind: 'ligand', query, query_kind, label }
+        : { target_kind: 'ligand', query, query_kind }
+    );
   }
   return { entries, truncatedCount };
 }
