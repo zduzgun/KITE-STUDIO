@@ -40,7 +40,7 @@ pub struct UploadReceptorRequest {
 }
 
 /// Response returned after parsing and registering a user-uploaded receptor.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UploadedReceptorResponse {
     pub summary: ComplexSummary,
     pub format: ReceptorFormat,

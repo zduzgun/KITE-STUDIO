@@ -152,6 +152,7 @@ pub struct MolGraph {
     pub in_ring3: Vec<bool>,
     pub is_aromatic: Vec<bool>,
     pub is_aromatic_bond: BTreeSet<(usize, usize)>,
+    pub aromatic_cycles: Vec<Vec<usize>>,
     pub pyrrole_n: Vec<bool>,
     pub formal_charge: Vec<i8>,
     pub aromatic_rings: usize,
@@ -847,6 +848,7 @@ pub fn build_chem_graph_with_inputs(
         in_ring3,
         is_aromatic,
         is_aromatic_bond,
+        aromatic_cycles,
         pyrrole_n,
         formal_charge,
         aromatic_rings: aromatic_ring_sets.len(),
@@ -867,11 +869,27 @@ fn is_explicit_kekule_aromatic(
     if k != 5 && k != 6 {
         return false;
     }
+    // Reject cycles with internal chords (non-minimal rings).
+    for a in 0..k {
+        for b in (a + 2)..k {
+            if a == 0 && b == k - 1 {
+                continue;
+            }
+            if adj[cycle[a]].iter().any(|&(w, _)| w == cycle[b]) {
+                return false;
+            }
+        }
+    }
     let mut ring_double_bonds = 0usize;
+    let mut pi_electrons = 0usize;
+    let mut has_exo_carbonyl = false;
+    let mut has_ring_n = false;
+
     for idx in 0..k {
         let u = cycle[idx];
         let v = cycle[(idx + 1) % k];
-        if !matches!(elems[u].as_str(), "C" | "N" | "O" | "S") {
+        let elem = elems[u].as_str();
+        if !matches!(elem, "C" | "N" | "O" | "S") {
             return false;
         }
         if adj[u].len() >= 4 {
@@ -880,11 +898,68 @@ fn is_explicit_kekule_aromatic(
         if get_bond_order(adj, u, v) >= 2 {
             ring_double_bonds += 1;
         }
+        let has_endo_dbl = adj[u]
+            .iter()
+            .any(|&(w, o)| o >= 2 && cycle.contains(&w));
+        let has_fused_dbl = adj[u].iter().any(|&(w, o)| {
+            o >= 2
+                && !cycle.contains(&w)
+                && adj[w].len() >= 2
+                && matches!(elems[w].as_str(), "C" | "N")
+        });
+        let has_exo_oxo = adj[u].iter().any(|&(w, o)| {
+            o >= 2
+                && !cycle.contains(&w)
+                && adj[w].len() == 1
+                && matches!(elems[w].as_str(), "O" | "S")
+        });
+
+        match elem {
+            "C" => {
+                if has_endo_dbl || has_fused_dbl {
+                    pi_electrons += 1;
+                } else if has_exo_oxo {
+                    if k == 5 {
+                        return false;
+                    }
+                    has_exo_carbonyl = true;
+                } else {
+                    return false;
+                }
+            }
+            "N" => {
+                has_ring_n = true;
+                if has_endo_dbl || has_fused_dbl {
+                    pi_electrons += 1;
+                } else {
+                    pi_electrons += 2;
+                }
+            }
+            "O" | "S" => {
+                if adj[u].len() != 2 || adj[u].iter().any(|&(_, o)| o >= 2) {
+                    return false;
+                }
+                pi_electrons += 2;
+            }
+            _ => return false,
+        }
     }
-    let min_dbl = if k == 6 { 3 } else { 2 };
-    if ring_double_bonds < min_dbl {
+
+    if pi_electrons != 6 {
         return false;
     }
+    if k == 6 {
+        if has_exo_carbonyl {
+            if !has_ring_n || ring_double_bonds < 1 {
+                return false;
+            }
+        } else if ring_double_bonds < 2 {
+            return false;
+        }
+    } else if ring_double_bonds < 1 {
+        return false;
+    }
+
     // Check planarity (within 0.14 A) via Newell normal
     let mut center = [0.0; 3];
     for &u in cycle {
@@ -1150,6 +1225,29 @@ fn topological_distance_le(adj: &[Vec<(usize, u8)>], src: usize, dst: usize, max
     false
 }
 
+/// Returns true if edge `(u, v)` belongs to any cycle of arbitrary length in `adj`.
+fn edge_in_any_cycle(adj: &[Vec<(usize, u8)>], u: usize, v: usize) -> bool {
+    let mut vis = vec![false; adj.len()];
+    let mut q = VecDeque::new();
+    vis[u] = true;
+    q.push_back(u);
+    while let Some(curr) = q.pop_front() {
+        if curr == v {
+            return true;
+        }
+        for &(nb, _) in &adj[curr] {
+            if (curr == u && nb == v) || (curr == v && nb == u) {
+                continue;
+            }
+            if !vis[nb] {
+                vis[nb] = true;
+                q.push_back(nb);
+            }
+        }
+    }
+    false
+}
+
 /// Unified chemical preparation on a [`MolGraph`]:
 /// 1. Functional-group perception (carbonyl, sulfonyl, phosphoryl, nitro, carboxylate, amidine/guanidine, amines).
 /// 2. Published rule-based pH ionization (`PhysiologicalPh74`, `AcidicPh55`, `BasicPh85`, `CrystalAsIs`).
@@ -1355,10 +1453,13 @@ pub fn prepare_ligand_chemistry_from_graph(
             }
         }
 
-        // Rule D: Amidines (pKa ~ 11.5) & Guanidines (pKa ~ 12.5) -> protonated +1 across pH 5.5..8.5
+        // Rule D: Acyclic Amidines (pKa ~ 11.5) & Guanidines (pKa ~ 12.5) -> protonated +1 across pH 5.5..8.5.
+        // Exclude ring-fused amidines/benzimidazoles/pyrimidinones (pKa <= 6.5), cyanoguanidines (-N-C#N, e.g. cimetidine),
+        // and suppress biguanide pKa2 double protonation within <= 2 bonds (e.g. metformin -> +1).
         let mut amidine_n_set: BTreeSet<usize> = BTreeSet::new();
+        let mut protonated_amidine_cs: Vec<usize> = Vec::new();
         for i in 0..n {
-            if g.elems[i] != "C" || g.is_aromatic[i] {
+            if g.elems[i] != "C" || g.is_aromatic[i] || g.in_ring[i] {
                 continue;
             }
             let n_nbrs: Vec<(usize, u8)> = g.adj[i]
@@ -1366,9 +1467,30 @@ pub fn prepare_ligand_chemistry_from_graph(
                 .copied()
                 .filter(|&(j, _)| g.elems[j] == "N" && !g.is_aromatic[j] && !is_nitro_n[j])
                 .collect();
-            let dbl_n = n_nbrs.iter().find(|&&(_, o)| o >= 2).map(|&(j, _)| j);
-            if n_nbrs.len() >= 2 {
+            let dbl_n = n_nbrs.iter().find(|&&(_, o)| o == 2).map(|&(j, _)| j);
+            if n_nbrs.len() >= 2 && !n_nbrs.iter().any(|&(_, o)| o >= 3) {
+                let has_cyanoguanidine = n_nbrs.iter().any(|&(nj, _)| {
+                    g.adj[nj].iter().any(|&(k, _)| {
+                        k != i
+                            && g.elems[k] == "C"
+                            && g.adj[k]
+                                .iter()
+                                .any(|&(m, ord)| ord == 3 && g.elems[m] == "N")
+                    })
+                });
+                let near_existing_amidine = protonated_amidine_cs
+                    .iter()
+                    .any(|&prev_c| topological_distance_le(&g.adj, prev_c, i, 2));
+                if has_cyanoguanidine || near_existing_amidine {
+                    for &(nj, _) in &n_nbrs {
+                        amidine_n_set.insert(nj);
+                    }
+                    continue;
+                }
                 if let Some(imine_n) = dbl_n {
+                    if edge_in_any_cycle(&g.adj, i, imine_n) {
+                        continue;
+                    }
                     formal_charge[imine_n] = 1;
                     total_h[imine_n] = total_h[imine_n].saturating_add(1);
                     let spread = 1.0 / (n_nbrs.len() as f64);
@@ -1376,6 +1498,7 @@ pub fn prepare_ligand_chemistry_from_graph(
                         resonance_formal[nj] = spread;
                         amidine_n_set.insert(nj);
                     }
+                    protonated_amidine_cs.push(i);
                     ionization_events.push(format!("amidine_guanidine_protonated_c{i}"));
                 }
             }
@@ -1415,6 +1538,22 @@ pub fn prepare_ligand_chemistry_from_graph(
             });
             if conjugated_or_ewg {
                 continue;
+            }
+            // Secondary/tertiary amine flanked on >=2 sides by alpha-carbonyl carbons (e.g. Lisinopril
+            // -CH(COOH)-NH-CH(CONR2)-, pKa ~ 6.7) is predominantly neutral at pH >= 7.4.
+            if ph >= 7.0 && deg >= 2 {
+                let alpha_carbonyl_sides = g.adj[i]
+                    .iter()
+                    .filter(|&&(j, _)| {
+                        g.elems[j] == "C"
+                            && g.adj[j]
+                                .iter()
+                                .any(|&(k, _)| k != i && is_carbonyl_c[k])
+                    })
+                    .count();
+                if alpha_carbonyl_sides >= 2 {
+                    continue;
+                }
             }
             // Prefer protonating N-alkyl / primary / secondary over benzylic N when picking 1 of a diamine
             let is_benzylic = g.adj[i].iter().any(|&(j, _)| {
@@ -1481,6 +1620,20 @@ pub fn prepare_ligand_chemistry_from_graph(
     }
 
     // 3. Polar H counts, H-bond donor/acceptor, hydrophobic, and unified AutoDock4 (AD4) typing
+    // AutoDock4/Meeko convention: carbons belong to AD4 type 'A' iff they lie in a true
+    // non-carbonyl aromatic ring (excluding pyridone/uracil/xanthine/quinolone lactam rings).
+    let mut is_ad4_aromatic_c = vec![false; n];
+    for cyc in &g.aromatic_cycles {
+        let has_ring_carbonyl = cyc.iter().any(|&u| is_carbonyl_c[u]);
+        if !has_ring_carbonyl {
+            for &u in cyc {
+                if g.elems[u] == "C" {
+                    is_ad4_aromatic_c[u] = true;
+                }
+            }
+        }
+    }
+
     let mut polar_h_count = vec![0usize; n];
     let mut is_donor = vec![false; n];
     let mut is_acceptor = vec![false; n];
@@ -1509,12 +1662,20 @@ pub fn prepare_ligand_chemistry_from_graph(
             }
             "N" => {
                 let adj_carbonyl = g.adj[i].iter().any(|&(nb, _)| is_carbonyl_c[nb]);
-                let adj_sulfonyl = g.adj[i].iter().any(|&(nb, _)| is_sulfonyl_s[nb]);
+                let all_single_bonds = g.adj[i].iter().all(|&(_, o)| o == 1);
+                // Conjugated aryl-amines (anilines, aminopyrimidines), enamines, and amidine -NH2
+                // delocalize their lone pair into the pi-system -> AD4 'N' (non-acceptor) per Meeko 0.9.
+                // Sulfonamide N (-SO2-NR2) remains pyramidal -> AD4 'NA'.
+                let adj_conjugated_c = !g.is_aromatic[i]
+                    && all_single_bonds
+                    && g.adj[i].iter().any(|&(nb, _)| {
+                        g.elems[nb] == "C" && (g.is_aromatic[nb] || g.hybrid[nb] == 2)
+                    });
                 let no_lone_pair = formal_charge[i] > 0
                     || resonance_formal[i] > 0.1
                     || deg >= 4
                     || adj_carbonyl
-                    || adj_sulfonyl
+                    || adj_conjugated_c
                     || is_nitro_n[i]
                     || g.pyrrole_n[i]
                     || (g.is_aromatic[i] && deg >= 3);
@@ -1527,7 +1688,8 @@ pub fn prepare_ligand_chemistry_from_graph(
             }
             "S" => {
                 donor = pol_h > 0;
-                acceptor = deg <= 2 && !is_sulfonyl_s[i];
+                // Aromatic ring S (thiophene/thiazole) delocalizes its lone pair -> AD4 'S', not 'SA'.
+                acceptor = deg <= 2 && !is_sulfonyl_s[i] && !g.is_aromatic[i];
             }
             "F" => {
                 acceptor = true;
@@ -1543,7 +1705,7 @@ pub fn prepare_ligand_chemistry_from_graph(
 
         let ad = match elem {
             "C" => {
-                if g.is_aromatic[i] {
+                if is_ad4_aromatic_c[i] {
                     "A"
                 } else {
                     "C"
@@ -1558,7 +1720,7 @@ pub fn prepare_ligand_chemistry_from_graph(
                 }
             }
             "S" => {
-                if deg <= 2 && !is_sulfonyl_s[i] {
+                if deg <= 2 && !is_sulfonyl_s[i] && !g.is_aromatic[i] {
                     "SA"
                 } else {
                     "S"

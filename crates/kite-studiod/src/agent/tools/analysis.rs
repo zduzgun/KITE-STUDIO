@@ -748,12 +748,18 @@ pub(crate) async fn tool_inspect_prep(
                         "charge_model": audit.charge_model,
                         "heavy_atoms": audit.heavy_atoms,
                         "explicit_h_atoms": audit.explicit_h_atoms,
+                        "polar_h_count": audit.polar_h_count,
+                        "net_formal_charge": audit.net_formal_charge,
+                        "net_partial_charge": audit.net_partial_charge,
                         "connected_components": audit.connected_components,
                         "aromatic_rings": audit.aromatic_rings,
                         "chiral_center_count": audit.chiral_center_count,
                         "detected_functional_groups": audit.detected_functional_groups,
+                        "ionization_events": audit.ionization_events,
+                        "ad4_type_counts": audit.ad4_type_counts,
                         "unsupported_ad4_elements": audit.unsupported_ad4_elements,
                         "warnings": audit_warnings,
+                        "atom_inspector": audit.atom_inspector,
                     }),
                 );
             }

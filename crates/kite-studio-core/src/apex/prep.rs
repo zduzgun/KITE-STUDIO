@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use kite_proto::{
     ChemicalPrepAudit, CofactorRetention, FlexibleSideChainMode, GridBox, MetalRetention,
-    PrepAuditWarning, PrepConfig, PrepHetGroupDecision, ProtonationMode, ReceptorPrepReport,
-    WaterRetention,
+    PrepAtomInspectionRow, PrepAuditWarning, PrepConfig, PrepHetGroupDecision, ProtonationMode,
+    ReceptorPrepReport, WaterRetention,
 };
 
 /// Canonical preparation protocol version stamped into `ReceptorPrepReport` and `.kiteproj` provenance.
@@ -1611,6 +1611,66 @@ pub fn audit_ligand_chemistry(
         });
     }
 
+    let net_formal_charge: i32 = chem.formal_charge.iter().map(|&c| i32::from(c)).sum();
+    let total_polar_h: usize = chem.polar_h_count.iter().sum();
+    let mut net_partial_sum = 0.0_f64;
+    let mut ad4_type_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut atom_inspector: Vec<PrepAtomInspectionRow> = Vec::with_capacity(m);
+
+    for i in 0..m {
+        let orig_idx = mg.heavy_indices[i];
+        let ad = chem.ad4_type[i].to_string();
+        *ad4_type_counts.entry(ad.clone()).or_insert(0) += 1;
+        let pol_h = chem.polar_h_count[i];
+        let q_h = chem.polar_h_charge[i];
+        let q_heavy = chem.heavy_charge[i];
+        net_partial_sum += q_heavy + (pol_h as f64) * q_h;
+
+        let mut role_tags = Vec::new();
+        if chem.formal_charge[i] != 0 {
+            role_tags.push(format!("Ionized({:+})", chem.formal_charge[i]));
+        }
+        if chem.is_donor[i] {
+            role_tags.push("HBD".to_string());
+        }
+        if chem.is_acceptor[i] {
+            role_tags.push("HBA".to_string());
+        }
+        if mg.is_aromatic[i] {
+            role_tags.push("Arom".to_string());
+        }
+        if chem.is_hydrophobic[i] {
+            role_tags.push("Hydrophobic".to_string());
+        }
+        let atom_name = atoms
+            .get(orig_idx)
+            .map(|a| {
+                let t = a.id.atom_name.trim();
+                if t.is_empty() {
+                    format!("{}{}", mg.elems[i], orig_idx + 1)
+                } else {
+                    t.to_string()
+                }
+            })
+            .unwrap_or_else(|| format!("{}{}", mg.elems[i], orig_idx + 1));
+
+        atom_inspector.push(PrepAtomInspectionRow {
+            atom_index: orig_idx,
+            atom_name,
+            elem: mg.elems[i].clone(),
+            ad4_type: ad,
+            formal_charge: chem.formal_charge[i],
+            partial_charge: (q_heavy * 10_000.0).round() / 10_000.0,
+            polar_h_count: pol_h,
+            polar_h_charge: (q_h * 10_000.0).round() / 10_000.0,
+            is_aromatic: mg.is_aromatic[i],
+            role_tags,
+        });
+    }
+    if total_polar_h > 0 {
+        *ad4_type_counts.entry("HD".to_string()).or_insert(0) += total_polar_h;
+    }
+
     ChemicalPrepAudit {
         prep_protocol_version: PREP_PROTOCOL_VERSION.to_string(),
         protonation_engine,
@@ -1623,6 +1683,12 @@ pub fn audit_ligand_chemistry(
         chiral_center_count: chiral_atoms.len(),
         unsupported_ad4_elements,
         warnings,
+        net_formal_charge,
+        net_partial_charge: (net_partial_sum * 10_000.0).round() / 10_000.0,
+        polar_h_count: total_polar_h,
+        ionization_events: chem.ionization_events,
+        ad4_type_counts,
+        atom_inspector,
     }
 }
 

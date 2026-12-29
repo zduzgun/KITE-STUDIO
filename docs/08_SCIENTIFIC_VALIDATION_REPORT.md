@@ -18,6 +18,7 @@
 | **4A** | **MD Trajectory Engine** (`kite-md`) | **MDTraj `1.11.2`** & **NumPy SVD** | `3 × 1001` GROMACS `.gro + .xtc` trajectories (`CA1`, `CA2`) | XTC decode `MAE 0.000006 Å`; Backbone RMSD `r = 1.000000`; Heavy-atom mass-weighted Rg `MAE 0.00001–0.00005 Å` vs heavy-atom ref (`~0.008–0.010 Å` below all-atom `gmx gyrate`); RMSF/PCA/DCCM `r = 1.000000`; **DSSP `Q3 = 99.20%` (`Q8 = 99.14%`)** | `0.91 s` (all 3) | `md_scientific_parity.rs` |
 | **4B** | **3D Structural Alignment** (`superpose`) | **Biopython `1.89`** (`Bio.PDB.Superimposer`) | `12` crystal pairs (`24` runs, `36.2%–100%` seqID) | **`Max |ΔRMSD| = 0.0000009 Å`**; `Max ||RᵀR − I||_F = 1.46 × 10⁻¹⁵`; `Max |det(R) − 1| = 1.33 × 10⁻¹⁵`; exact Zhang–Skolnick TM-score | `0.22 s` | `superpose_scientific_parity.rs` |
 | **5** | **Discovery Modules (Beta)** (`pockets`, `trust_shield`, `mutation`, `hydrosite`) | **RDKit `2026.09.3`**, **PoseBusters (`N=100` held-out)**, **Platinum (`N=402` held-out)**, **Blind X-Ray HOH + Random Null** | `30` in-sample calibration + `100` held-out PB100 + `402` Platinum mutations | **Pocket Hunter** held-out PB100 Top-1 **`60/100` (`60%`, 95% CI `50–69%`, `p = 0.027`)**, Top-3 **`74%`** *(in-sample `25/30 = 83.3%`)*; **Trust Shield**: clash **`100/100`**, twist **`61/100`**, MMFF-inspired heuristic (`ρ = 0.84` vs RotB, not force-field energy); **Mutation Lab**: triage/ranking only (Platinum `n=402` `ρ = 0.14`, `resistance_strong` median `+1.52 kcal/mol` on `n=22`); **HydroSite**: held-out (`62` structures, `130` waters) `≤ 1.5 Å` **`73.3%` vs `51.2%` random null** *(in-sample `12` structures: `62.5%` vs `63.4%` null, `Δ = +0.673`)* | `7.5 s` (all 30) | `discovery_scientific_parity.rs` |
+| **6** | **Unified Chemical Graph, pH 7.4 Ionization, Gasteiger–Marsili PEOE & AD4/PDBQT Typing** (`chem_graph.rs`, `prep.rs`, `vina.rs`, `prep-v2-chemgraph`) | **Official Meeko `0.9.0`** & **RDKit `2026.09.3`** | `150` diverse FDA drugs & medicinal-chemistry chemotypes (`2,445` heavy atoms, all AD4 elements) | **Track A1 (SDF+H):** AD4 **`2,445/2,445 (100.00%)`**, Polar HD **`100.00%`**, Gasteiger **`r = 0.9839` (`MAE = 0.0155 e`)**; **Track A2 (3D-only+H):** AD4 **`99.96%`** (`1` explained phenothiazine S); **Track B1 (pH 7.4, no H):** AD4 **`100.00%`**, NetFC **`150/150`**, Gasteiger **`r = 0.9853` (`MAE = 0.0152 e`)**; **Track B2 (3D-only PDB, pH 7.4, no H):** AD4 **`99.71%`** (`3` symmetric 5-ring tautomer swaps + `1` S), NetFC **`150/150`** | `0.07 s` | `meeko_pdbqt_parity.rs` + `prep_pdbqt_integrity.rs` |
 
 ---
 
@@ -207,6 +208,34 @@ Connected KITE's RDKit-verified `medchem::build_mol_graph` into interaction perc
 
 ---
 
+## Stage 6 — Unified Chemical Graph (`prep-v2-chemgraph`) & AD4/PDBQT Parity vs Official Meeko 0.9.0
+
+- **Date:** 2026-12-29 (`crates/kite-studio-core/src/chem_graph.rs`, `crates/kite-studio-core/src/apex/prep.rs`, `crates/kite-studio-core/src/apex/vina.rs`, `crates/kite-studio-core/tests/meeko_pdbqt_parity.rs`, `crates/kite-studio-core/tests/prep_pdbqt_integrity.rs`)
+- **Architecture Consolidation (Gate G1):** Collapsed three previously independent chemical perception paths (`medchem.rs`, `apex/prep.rs`, `apex/vina.rs`) into one canonical pure-Rust module (`chem_graph.rs`, shared identically by Desktop and Browser WASM Vina) and deleted legacy heuristic perception code while preserving `60/60` Stage 1 RDKit MedChem parity (`cLogP MAE 0.0000`, `TPSA MAE 0.0000`).
+- **Benchmark Dataset:** `N = 150` chemically diverse FDA-approved drugs and medicinal-chemistry chemotypes (`2,445` heavy atoms; offline generator `scripts/generate_meeko_parity_gold.py`, pinned gold fixture `fixtures/validation/meeko_ad4_pdbqt_gold.json`) spanning all standard AutoDock4 atom types (`A`, `C`, `N`, `NA`, `OA`, `S`, `SA`, `P`, `F`, `Cl`, `Br`, `I`, `B`, `HD`), generated with RDKit `2026.09.3` ETKDGv3/MMFF94s and prepared with official **Meeko `0.9.0`** (`MoleculePreparation(rigid_macrocycles=True)`).
+
+### Root AD4 Typing & pH 7.4 Ionization Fixes Calibrated Against Meeko `0.9.0`
+
+1. **Hückel 6-π Fused-Ring Aromaticity & AD4 `'A'` Boundary:** Upgraded explicit Kekulé aromaticity to recognize fused 5–6 / 6–6 bicycles (`quinazoline`, `quinoline`, `indole`, `benzimidazole`, `purine`) while excluding carbonyl-containing lactam/pyridone/uracil/xanthine/quinolone rings from AD4 `'A'` (matching Meeko `'C'` without breaking RDKit Stage 1 aromatic ring counts).
+2. **Aryl-Amine / Enamine vs Sulfonamide Nitrogen Typing (`N` vs `NA`):** Delocalized aryl-amines (`anilines`, `aminopyrimidines`, `enamines`, `amidine -NH2`) and resonance-positive amidiniums/guanidiniums are typed AD4 `'N'` (non-acceptor); pyramidal sulfonamide nitrogens (`-SO2-NH2`, `-SO2-NR2`) remain AD4 `'NA'`; aromatic imine `=N-` (`pyridine`, `pyrimidine`, `quinazoline`) stays `'NA'` even in 3D-only PDB mode (`!g.is_aromatic[i]` guard).
+3. **Aromatic Ring Sulfur (`S` vs `SA`):** Thiophene/thiazole/thiadiazole sulfurs (`is_aromatic == true`) are typed AD4 `'S'` (delocalized lone pair), while aliphatic thiols/thioethers stay `'SA'`.
+4. **Physiological pH 7.4 Ionization Rules & Gasteiger–Marsili (1980) PEOE:** Carboxylate/sulfonate/phosphate deprotonation, diamine `pKa2` suppression (`≤ 3` bonds; prevents double-charging piperazines such as Imatinib & Indinavir), α,α'-dicarbonyl-flanked amine guard (Lisinopril), acyclic amidine/guanidine protonation with cyanoguanidine (Cimetidine), biguanide `pKa2` (Metformin), and cyclic-amidine (Olanzapine/Risperidone/Benzimidazole) guards, exact tetrahedral `109.47°` `-NH3⁺` 3-H cone geometry, and 6-iteration Gasteiger–Marsili PEOE charges conserving net formal charge across united-atom heavy + polar `HD` lines.
+
+### Verified Stage 6 Parity Results (`N = 150` Ligands, `2,445` Heavy Atoms)
+
+| Evaluation Track | Input Information | AD4 Atom Type Match vs Meeko `0.9.0` | Polar `HD` Count Match | Net Formal Charge Exact | Gasteiger PEOE vs RDKit/Meeko |
+| --- | --- | --- | --- | --- | --- |
+| **Track A1** (`CrystalAsIs`) | Explicit SDF bonds + explicit H | **`2,445 / 2,445` (`100.00%`)** | **`2,445 / 2,445` (`100.00%`)** | `150 / 150` | **`r = 0.9839`**, **`MAE = 0.0155 e`** |
+| **Track A2** (`CrystalAsIs`) | 3D heavy coords ONLY + explicit H | **`2,444 / 2,445` (`99.96%`)** | **`2,445 / 2,445` (`100.00%`)** | `150 / 150` | — |
+| **Track B1** (`PhysiologicalPh74`) | Explicit SDF bonds, **NO** explicit H | **`2,445 / 2,445` (`100.00%`)** | **`2,445 / 2,445` (`100.00%`)** | **`150 / 150` (`100.00%`)** | **`r = 0.9853`**, **`MAE = 0.0152 e`** |
+| **Track B2** (`PhysiologicalPh74`) | 3D heavy coords ONLY, **NO** bonds/H *(PDB)* | **`2,438 / 2,445` (`99.71%`)** | **`2,439 / 2,445` (`99.75%`)** | **`150 / 150` (`100.00%`)** | — |
+
+> **Explained Residual Differences (0 Unexplained):** Across all `2,445` heavy atoms, Track A1 & B1 have **0 mismatches**. Track A2 has `1` explained mismatch (`Chlorpromazine#13`, nearly planar 8-π phenothiazine ring S inferred aromatic from 3D coordinates alone). Track B2 (zero bond orders, zero hydrogens) has `7` explained mismatches: `3` chemically equivalent symmetric 5-ring `[nH]`/`=n-` tautomer swaps (`Cimetidine` imidazole, `Pyrazole`, `Losartan` tetrazole — indistinguishable without input H/bond orders) plus `Chlorpromazine#13`. For `TORSDOF`, KITE's heavy-atom torsion tree excludes terminal polar `-OH`/`-NH2` rotor branches (`MAE = 0.80` vs Meeko's terminal-HD rotor counting; documented intentionally).
+>
+> **Paired AutoDock Vina `v1.2.7` Smoke Ablation (`fixtures/bench_smoke/`):** Moving from `prep-v1-heuristic` (`baseline_v0.3.24.json`) to `prep-v2-chemgraph` (`ablation_v0.4.0_chemgraph.json`) slashed `4DFR` Methotrexate Top-1 RMSD from **`6.943 Å` → `1.272 Å`** (seed 42; 3-seed Top-5 `1.053–1.272 Å`), improved `2HYY` (`0.391 → 0.371 Å`, 3-seed mean `0.357 Å`) and `1HSG` (`0.503 → 0.379 Å`, 3-seed mean `0.407 Å`), and confirmed a clean `1M17` scoring funnel (`1.601 Å` at `-6.959 kcal/mol` on seed 44 vs `8.565 Å` at `-6.554 kcal/mol` sampling local minimum on seed 42).
+
+---
+
 ## Reproducibility: Permanent Offline CI & Gold Benchmark Commands
 
 All offline parity suites run automatically in GitHub Actions CI (Linux & Windows) with zero external downloads:
@@ -221,6 +250,8 @@ cargo test -p kite-studio-core --test medchem_rdkit_parity
 cargo test -p kite-studio-core --test sasa_interactions_parity
 cargo test -p kite-studio-core --test superpose_scientific_parity
 cargo test -p kite-studio-core --test discovery_scientific_parity
+cargo test -p kite-studio-core --test meeko_pdbqt_parity
+cargo test -p kite-studio-core --test prep_pdbqt_integrity
 cargo test -p kite-md --test md_scientific_parity
 
 # 3. Full external 30-complex & 3x1001-frame gold benchmarks (requires cached PDBs/maps/MD)

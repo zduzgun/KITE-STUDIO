@@ -679,6 +679,10 @@ fn fixture_15_real_crystal_complexes_attach_prep_provenance_and_chemical_audit()
     assert!(audit_4dfr.heavy_atoms >= 30);
     assert_eq!(audit_4dfr.protonation_engine, "rule_based_ph74_chemgraph");
     assert_eq!(audit_4dfr.charge_model, "gasteiger_marsili_peoe_6iter");
+    assert_eq!(audit_4dfr.net_formal_charge, -2);
+    assert!((audit_4dfr.net_partial_charge - (-2.0)).abs() < 0.02);
+    assert_eq!(audit_4dfr.atom_inspector.len(), audit_4dfr.heavy_atoms);
+    assert!(audit_4dfr.ad4_type_counts.get("OA").copied().unwrap_or(0) >= 5);
     assert!(
         has_warning(audit_4dfr, "ph_ionization_applied"),
         "4DFR Methotrexate dicarboxylate must apply pH 7.4 ionization: {:?}",

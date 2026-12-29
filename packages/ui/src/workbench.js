@@ -13463,6 +13463,67 @@ export function createWorkbenchUI({
             warnCount > 0
               ? 'background:#fef3c7;color:#92400e;border:1px solid #fcd34d;'
               : 'background:#dcfce7;color:#15803d;border:1px solid #86efac;';
+          const netFc = Number.isFinite(Number(audit.net_formal_charge))
+            ? Number(audit.net_formal_charge)
+            : 0;
+          const netQ = Number.isFinite(Number(audit.net_partial_charge))
+            ? Number(audit.net_partial_charge)
+            : 0;
+          const polarH = Number(audit.polar_h_count || 0);
+          const ad4Counts =
+            audit.ad4_type_counts && typeof audit.ad4_type_counts === 'object'
+              ? Object.entries(audit.ad4_type_counts)
+              : [];
+          const atomRows = Array.isArray(audit.atom_inspector) ? audit.atom_inspector : [];
+          const fcStr = netFc > 0 ? `+${netFc}` : String(netFc);
+          const fcPillStyle =
+            netFc > 0
+              ? 'background:#dbeafe;color:#1d4ed8;border:1px solid #93c5fd;'
+              : netFc < 0
+                ? 'background:#fce7f3;color:#be185d;border:1px solid #f9a8d4;'
+                : 'background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;';
+          const chargeModelLabel =
+            audit.charge_model === 'gasteiger_marsili_peoe_6iter'
+              ? 'Gasteiger-Marsili PEOE'
+              : audit.charge_model === 'zero_charges'
+                ? 'Zero Charges'
+                : String(audit.charge_model || 'Partial Charges');
+          const renderInspectorRows = (filterMode = 'all') => {
+            const filtered = atomRows.filter((row) => {
+              if (filterMode === 'charged') {
+                return Number(row.formal_charge || 0) !== 0 || Math.abs(Number(row.partial_charge || 0)) >= 0.2;
+              }
+              if (filterMode === 'polar') {
+                return Number(row.polar_h_count || 0) > 0 || Number(row.formal_charge || 0) !== 0 || ['N', 'NA', 'OA', 'SA'].includes(String(row.ad4_type || ''));
+              }
+              return true;
+            });
+            if (filtered.length === 0) {
+              return '<tr><td colspan="6" style="padding:6px;text-align:center;color:#64748b;">No matching atoms for this filter.</td></tr>';
+            }
+            return filtered
+              .map((row) => {
+                const fc = Number(row.formal_charge || 0);
+                const q = Number(row.partial_charge || 0);
+                const hd = Number(row.polar_h_count || 0);
+                const qh = Number(row.polar_h_charge || 0);
+                const fcTxt = fc > 0 ? `+${fc}` : fc < 0 ? String(fc) : '0';
+                const fcClr = fc > 0 ? '#1d4ed8' : fc < 0 ? '#be185d' : '#64748b';
+                const qTxt = `${q >= 0 ? '+' : ''}${q.toFixed(3)}`;
+                const hdTxt = hd > 0 ? `${hd} (${qh >= 0 ? '+' : ''}${qh.toFixed(2)})` : '—';
+                const roles = Array.isArray(row.role_tags) && row.role_tags.length > 0 ? row.role_tags.join(', ') : '—';
+                return `<tr class="kite-prep-atom-row" data-atom-index="${Number(row.atom_index || 0)}" style="border-top:1px solid #e2e8f0;">
+                  <td style="padding:3px 4px;font-family:ui-monospace,Consolas,monospace;font-weight:600;color:#0f172a;">${escapeHtml(row.atom_name || row.elem || '')}</td>
+                  <td style="padding:3px 4px;font-family:ui-monospace,Consolas,monospace;"><span style="padding:0 4px;border-radius:3px;background:#eef2ff;color:#3730a3;font-weight:700;">${escapeHtml(row.ad4_type || '')}</span></td>
+                  <td style="padding:3px 4px;text-align:right;font-family:ui-monospace,Consolas,monospace;font-weight:700;color:${fcClr};">${fcTxt}</td>
+                  <td style="padding:3px 4px;text-align:right;font-family:ui-monospace,Consolas,monospace;color:#334155;">${qTxt}</td>
+                  <td style="padding:3px 4px;text-align:right;font-family:ui-monospace,Consolas,monospace;color:#475569;">${hdTxt}</td>
+                  <td style="padding:3px 4px;color:#475569;">${escapeHtml(roles)}</td>
+                </tr>`;
+              })
+              .join('');
+          };
+
           prepChemicalAuditEl.style.display = 'block';
           prepChemicalAuditEl.dataset.auditWarnings = String(warnCount);
           prepChemicalAuditEl.innerHTML = `
@@ -13472,8 +13533,14 @@ export function createWorkbenchUI({
                 ${warnCount > 0 ? `${warnCount} warning${warnCount > 1 ? 's' : ''}` : 'No warnings'} · ${escapeHtml(protoTag)}
               </span>
             </div>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:4px;">
+              <span id="prep-audit-net-charge-pill" style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;${fcPillStyle}">Net ${fcStr} (q=${netQ >= 0 ? '+' : ''}${netQ.toFixed(2)}e)</span>
+              <span style="font-size:9.5px;padding:1px 6px;border-radius:4px;background:#f8fafc;border:1px solid #cbd5e1;color:#334155;">${polarH} polar HD</span>
+              <span style="font-size:9.5px;padding:1px 6px;border-radius:4px;background:#f8fafc;border:1px solid #cbd5e1;color:#475569;">${escapeHtml(chargeModelLabel)}</span>
+            </div>
             <div style="font-size:10px;color:#475569;margin-bottom:4px;line-height:1.35;">
               ${Number(audit.heavy_atoms || 0)} heavy · ${Number(audit.explicit_h_atoms || 0)} explicit H · ${Number(audit.aromatic_rings || 0)} arom. ring${Number(audit.aromatic_rings || 0) === 1 ? '' : 's'} · ${Number(audit.connected_components || 1)} fragment${Number(audit.connected_components || 1) === 1 ? '' : 's'}${Number(audit.chiral_center_count || 0) > 0 ? ` · ${Number(audit.chiral_center_count)} stereo center${Number(audit.chiral_center_count) === 1 ? '' : 's'}` : ''}
+              ${ad4Counts.length ? `<div style="margin-top:3px;font-family:ui-monospace,Consolas,monospace;font-size:9.5px;color:#475569;">AD4: ${ad4Counts.map(([k, v]) => `${escapeHtml(k)}×${Number(v)}`).join(' · ')}</div>` : ''}
               ${groups.length ? `<div style="margin-top:3px;display:flex;gap:3px;flex-wrap:wrap;">${groups.map((g) => `<span style="padding:0 5px;border-radius:4px;background:#f1f5f9;border:1px solid #cbd5e1;color:#334155;font-size:9.5px;">${escapeHtml(g)}</span>`).join('')}</div>` : ''}
             </div>
             ${
@@ -13492,7 +13559,54 @@ export function createWorkbenchUI({
                       .join('')}
                   </div>`
                 : '<div style="font-size:10px;color:#15803d;">No chemical preparation anomalies flagged.</div>'
+            }
+            ${
+              atomRows.length > 0
+                ? `<details id="prep-atom-inspector-drawer" style="margin-top:6px;border:1px solid #dbe4f0;border-radius:6px;background:#ffffff;">
+                    <summary style="cursor:pointer;padding:4px 7px;font-size:10px;font-weight:700;color:#1e3a8a;user-select:none;">
+                      Chemical Prep Inspector — ${atomRows.length} Atoms, AD4 Types &amp; Charges
+                    </summary>
+                    <div style="padding:5px 6px 6px;border-top:1px solid #e2e8f0;">
+                      <div style="display:flex;gap:4px;margin-bottom:5px;flex-wrap:wrap;">
+                        <button type="button" class="kite-btn xs primary" data-prep-atom-filter="all">All (${atomRows.length})</button>
+                        <button type="button" class="kite-btn xs" data-prep-atom-filter="polar">Polar / H-Bond</button>
+                        <button type="button" class="kite-btn xs" data-prep-atom-filter="charged">Ionized / |q|≥0.2</button>
+                      </div>
+                      <div style="max-height:180px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:5px;">
+                        <table style="width:100%;border-collapse:collapse;font-size:9.5px;">
+                          <thead>
+                            <tr style="background:#f8fafc;color:#475569;text-align:left;">
+                              <th style="padding:3px 4px;">Atom</th>
+                              <th style="padding:3px 4px;">AD4</th>
+                              <th style="padding:3px 4px;text-align:right;">FC</th>
+                              <th style="padding:3px 4px;text-align:right;">q (e)</th>
+                              <th style="padding:3px 4px;text-align:right;">HD (qH)</th>
+                              <th style="padding:3px 4px;">Roles</th>
+                            </tr>
+                          </thead>
+                          <tbody id="prep-atom-inspector-tbody">${renderInspectorRows('all')}</tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </details>`
+                : ''
             }`;
+
+          const inspectorTbody = prepChemicalAuditEl.querySelector('#prep-atom-inspector-tbody');
+          if (inspectorTbody && atomRows.length > 0) {
+            const filterBtns = Array.from(
+              prepChemicalAuditEl.querySelectorAll('[data-prep-atom-filter]')
+            );
+            for (const btn of filterBtns) {
+              btn.addEventListener('click', () => {
+                const mode = btn.getAttribute('data-prep-atom-filter') || 'all';
+                for (const b of filterBtns) {
+                  b.classList.toggle('primary', b === btn);
+                }
+                inspectorTbody.innerHTML = renderInspectorRows(mode);
+              });
+            }
+          }
         } else {
           prepChemicalAuditEl.style.display = 'none';
           prepChemicalAuditEl.innerHTML = '';

@@ -735,8 +735,25 @@ pub struct PrepAuditWarning {
     pub atom_indices: Vec<usize>,
 }
 
+/// Per-heavy-atom chemical preparation summary for the Tab 1 Chemical Prep Inspector.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PrepAtomInspectionRow {
+    pub atom_index: usize,
+    pub atom_name: String,
+    pub elem: String,
+    pub ad4_type: String,
+    pub formal_charge: i8,
+    pub partial_charge: f64,
+    pub polar_h_count: usize,
+    pub polar_h_charge: f64,
+    #[serde(default)]
+    pub is_aromatic: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub role_tags: Vec<String>,
+}
+
 /// Compact pre-docking ligand chemical audit summary + preparation provenance.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ChemicalPrepAudit {
     pub prep_protocol_version: String,
     pub protonation_engine: String,
@@ -752,10 +769,22 @@ pub struct ChemicalPrepAudit {
     pub unsupported_ad4_elements: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<PrepAuditWarning>,
+    #[serde(default)]
+    pub net_formal_charge: i32,
+    #[serde(default)]
+    pub net_partial_charge: f64,
+    #[serde(default)]
+    pub polar_h_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ionization_events: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ad4_type_counts: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub atom_inspector: Vec<PrepAtomInspectionRow>,
 }
 
 /// Receptor preparation diagnostic report for a molecular complex.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReceptorPrepReport {
     pub complex_id: String,
     pub protein_atoms: usize,

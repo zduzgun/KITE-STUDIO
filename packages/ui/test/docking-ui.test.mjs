@@ -8817,11 +8817,20 @@ test('Tab 1 Ligand Chemical Audit box renders non-blocking pre-docking warnings 
       charge_model: 'gasteiger_marsili_peoe_6iter',
       heavy_atoms: 33,
       explicit_h_atoms: 0,
+      polar_h_count: 5,
+      net_formal_charge: -2,
+      net_partial_charge: -2.0,
       connected_components: 1,
       aromatic_rings: 3,
       chiral_center_count: 1,
       detected_functional_groups: ['Carboxylate / Carboxylic Acid', 'Amide'],
+      ad4_type_counts: { A: 14, C: 6, N: 4, NA: 4, OA: 5, HD: 5 },
       unsupported_ad4_elements: [],
+      atom_inspector: [
+        { atom_index: 0, atom_name: 'C1', elem: 'C', ad4_type: 'C', formal_charge: 0, partial_charge: 0.042, polar_h_count: 0, polar_h_charge: 0.0, is_aromatic: false, role_tags: ['Hydrophobic'] },
+        { atom_index: 18, atom_name: 'OE1', elem: 'O', ad4_type: 'OA', formal_charge: -1, partial_charge: -0.612, polar_h_count: 0, polar_h_charge: 0.0, is_aromatic: false, role_tags: ['Ionized(-1)', 'HBA'] },
+        { atom_index: 21, atom_name: 'N', elem: 'N', ad4_type: 'N', formal_charge: 0, partial_charge: -0.281, polar_h_count: 1, polar_h_charge: 0.245, is_aromatic: false, role_tags: ['HBD'] },
+      ],
       warnings: [
         {
           code: 'missing_explicit_h',
@@ -8850,9 +8859,24 @@ test('Tab 1 Ligand Chemical Audit box renders non-blocking pre-docking warnings 
   assert.equal(auditBox.style.display, 'block');
   assert.equal(auditBox.dataset.auditWarnings, '1');
   assert.match(auditBox.innerHTML, /prep-v2-chemgraph/);
+  assert.match(auditBox.innerHTML, /Net -2 \(q=-2\.00e\)/);
+  assert.match(auditBox.innerHTML, /5 polar HD/);
+  assert.match(auditBox.innerHTML, /Gasteiger-Marsili PEOE/);
   assert.match(auditBox.innerHTML, /Carboxylate \/ Carboxylic Acid/);
   assert.match(auditBox.innerHTML, /ph_ionization_applied/);
   assert.match(auditBox.innerHTML, /chiral_centers_detected/);
+
+  const drawer = auditBox.querySelector('#prep-atom-inspector-drawer');
+  const tbody = auditBox.querySelector('#prep-atom-inspector-tbody');
+  assert.ok(drawer, 'Chemical Prep Inspector collapsible drawer must render');
+  assert.ok(tbody, 'Chemical Prep Inspector table body must render');
+  assert.match(tbody.innerHTML, /OE1/);
+  assert.match(tbody.innerHTML, /Ionized\(-1\)/);
+  const chargedBtn = auditBox.querySelector('[data-prep-atom-filter="charged"]');
+  assert.ok(chargedBtn);
+  chargedBtn.click();
+  assert.doesNotMatch(tbody.innerHTML, />C1</);
+  assert.match(tbody.innerHTML, /OE1/);
 
   // Empty ligand (apo receptor) hides the chemical audit box cleanly
   ui.setReceptorPrep({

@@ -19,7 +19,7 @@
     "top5_success_count": 4,
     "top5_success_rate": 0.8,
     "median_top1_rmsd_angstrom": 0.453,
-    "total_runtime_ms": 32809
+    "total_runtime_ms": 31874
   },
   "complexes": [
     {
@@ -33,15 +33,15 @@
         "ph_ionization_applied"
       ],
       "status": "ok",
-      "top1_rmsd_angstrom": 0.353,
-      "top1_rmsd_raw_angstrom": 0.353,
-      "top5_best_rmsd_angstrom": 0.353,
-      "top1_score_kcal": -13.828,
+      "top1_rmsd_angstrom": 0.371,
+      "top1_rmsd_raw_angstrom": 0.371,
+      "top5_best_rmsd_angstrom": 0.371,
+      "top1_score_kcal": -13.792,
       "poses_generated": 1,
       "symmetry_corrected": true,
       "top1_success_le_2a": true,
       "top5_success_le_2a": true,
-      "runtime_ms": 5381
+      "runtime_ms": 4911
     },
     {
       "complex_id": "3HTB",
@@ -61,7 +61,7 @@
       "symmetry_corrected": true,
       "top1_success_le_2a": true,
       "top5_success_le_2a": true,
-      "runtime_ms": 482
+      "runtime_ms": 459
     },
     {
       "complex_id": "4DFR",
@@ -75,15 +75,15 @@
         "chiral_centers_detected"
       ],
       "status": "ok",
-      "top1_rmsd_angstrom": 2.575,
-      "top1_rmsd_raw_angstrom": 2.768,
-      "top5_best_rmsd_angstrom": 2.575,
-      "top1_score_kcal": -9.401,
-      "poses_generated": 8,
+      "top1_rmsd_angstrom": 1.272,
+      "top1_rmsd_raw_angstrom": 1.272,
+      "top5_best_rmsd_angstrom": 1.272,
+      "top1_score_kcal": -9.542,
+      "poses_generated": 9,
       "symmetry_corrected": true,
-      "top1_success_le_2a": false,
-      "top5_success_le_2a": false,
-      "runtime_ms": 6018
+      "top1_success_le_2a": true,
+      "top5_success_le_2a": true,
+      "runtime_ms": 6258
     },
     {
       "complex_id": "1M17",
@@ -95,15 +95,15 @@
         "missing_explicit_h"
       ],
       "status": "ok",
-      "top1_rmsd_angstrom": 1.486,
-      "top1_rmsd_raw_angstrom": 1.486,
-      "top5_best_rmsd_angstrom": 1.486,
-      "top1_score_kcal": -6.892,
+      "top1_rmsd_angstrom": 8.565,
+      "top1_rmsd_raw_angstrom": 8.565,
+      "top5_best_rmsd_angstrom": 2.402,
+      "top1_score_kcal": -6.554,
       "poses_generated": 9,
       "symmetry_corrected": true,
-      "top1_success_le_2a": true,
-      "top5_success_le_2a": true,
-      "runtime_ms": 3584
+      "top1_success_le_2a": false,
+      "top5_success_le_2a": false,
+      "runtime_ms": 3794
     },
     {
       "complex_id": "1HSG",
@@ -125,7 +125,7 @@
       "symmetry_corrected": true,
       "top1_success_le_2a": true,
       "top5_success_le_2a": true,
-      "runtime_ms": 17344
+      "runtime_ms": 16452
     }
   ]
 }
