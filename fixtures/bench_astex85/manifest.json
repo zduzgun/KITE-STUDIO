@@ -1,0 +1,433 @@
+{
+  "schema": "kite-bench-manifest-v1",
+  "suite": "astex85",
+  "citation": "Hartshorn et al. (2007) J. Med. Chem. 50(4), 726-741. doi:10.1021/jm061277y",
+  "count": 85,
+  "complexes": [
+    {
+      "complex_id": "1G9V",
+      "ligand_ccd": "RQ3",
+      "astex_key": "1G9V_RQ3"
+    },
+    {
+      "complex_id": "1GKC",
+      "ligand_ccd": "NFH",
+      "astex_key": "1GKC_NFH"
+    },
+    {
+      "complex_id": "1GM8",
+      "ligand_ccd": "SOX",
+      "astex_key": "1GM8_SOX"
+    },
+    {
+      "complex_id": "1GPK",
+      "ligand_ccd": "HUP",
+      "astex_key": "1GPK_HUP"
+    },
+    {
+      "complex_id": "1HNN",
+      "ligand_ccd": "SKF",
+      "astex_key": "1HNN_SKF"
+    },
+    {
+      "complex_id": "1HP0",
+      "ligand_ccd": "AD3",
+      "astex_key": "1HP0_AD3"
+    },
+    {
+      "complex_id": "1HQ2",
+      "ligand_ccd": "PH2",
+      "astex_key": "1HQ2_PH2"
+    },
+    {
+      "complex_id": "1HVY",
+      "ligand_ccd": "D16",
+      "astex_key": "1HVY_D16"
+    },
+    {
+      "complex_id": "1HWI",
+      "ligand_ccd": "115",
+      "astex_key": "1HWI_115"
+    },
+    {
+      "complex_id": "1HWW",
+      "ligand_ccd": "SWA",
+      "astex_key": "1HWW_SWA"
+    },
+    {
+      "complex_id": "1IA1",
+      "ligand_ccd": "TQ3",
+      "astex_key": "1IA1_TQ3"
+    },
+    {
+      "complex_id": "1IG3",
+      "ligand_ccd": "VIB",
+      "astex_key": "1IG3_VIB"
+    },
+    {
+      "complex_id": "1J3J",
+      "ligand_ccd": "CP6",
+      "astex_key": "1J3J_CP6"
+    },
+    {
+      "complex_id": "1JD0",
+      "ligand_ccd": "AZM",
+      "astex_key": "1JD0_AZM"
+    },
+    {
+      "complex_id": "1JJE",
+      "ligand_ccd": "BYS",
+      "astex_key": "1JJE_BYS"
+    },
+    {
+      "complex_id": "1JLA",
+      "ligand_ccd": "TNK",
+      "astex_key": "1JLA_TNK"
+    },
+    {
+      "complex_id": "1K3U",
+      "ligand_ccd": "IAD",
+      "astex_key": "1K3U_IAD"
+    },
+    {
+      "complex_id": "1KE5",
+      "ligand_ccd": "LS1",
+      "astex_key": "1KE5_LS1"
+    },
+    {
+      "complex_id": "1KZK",
+      "ligand_ccd": "JE2",
+      "astex_key": "1KZK_JE2"
+    },
+    {
+      "complex_id": "1L2S",
+      "ligand_ccd": "STC",
+      "astex_key": "1L2S_STC"
+    },
+    {
+      "complex_id": "1L7F",
+      "ligand_ccd": "BCZ",
+      "astex_key": "1L7F_BCZ"
+    },
+    {
+      "complex_id": "1LPZ",
+      "ligand_ccd": "CMB",
+      "astex_key": "1LPZ_CMB"
+    },
+    {
+      "complex_id": "1LRH",
+      "ligand_ccd": "NLA",
+      "astex_key": "1LRH_NLA"
+    },
+    {
+      "complex_id": "1M2Z",
+      "ligand_ccd": "DEX",
+      "astex_key": "1M2Z_DEX"
+    },
+    {
+      "complex_id": "1MEH",
+      "ligand_ccd": "MOA",
+      "astex_key": "1MEH_MOA"
+    },
+    {
+      "complex_id": "1MMV",
+      "ligand_ccd": "3AR",
+      "astex_key": "1MMV_3AR"
+    },
+    {
+      "complex_id": "1MZC",
+      "ligand_ccd": "BNE",
+      "astex_key": "1MZC_BNE"
+    },
+    {
+      "complex_id": "1N1M",
+      "ligand_ccd": "A3M",
+      "astex_key": "1N1M_A3M"
+    },
+    {
+      "complex_id": "1N2J",
+      "ligand_ccd": "PAF",
+      "astex_key": "1N2J_PAF"
+    },
+    {
+      "complex_id": "1N2V",
+      "ligand_ccd": "BDI",
+      "astex_key": "1N2V_BDI"
+    },
+    {
+      "complex_id": "1N46",
+      "ligand_ccd": "PFA",
+      "astex_key": "1N46_PFA"
+    },
+    {
+      "complex_id": "1NAV",
+      "ligand_ccd": "IH5",
+      "astex_key": "1NAV_IH5"
+    },
+    {
+      "complex_id": "1OF1",
+      "ligand_ccd": "SCT",
+      "astex_key": "1OF1_SCT"
+    },
+    {
+      "complex_id": "1OF6",
+      "ligand_ccd": "DTY",
+      "astex_key": "1OF6_DTY"
+    },
+    {
+      "complex_id": "1OPK",
+      "ligand_ccd": "P16",
+      "astex_key": "1OPK_P16"
+    },
+    {
+      "complex_id": "1OQ5",
+      "ligand_ccd": "CEL",
+      "astex_key": "1OQ5_CEL"
+    },
+    {
+      "complex_id": "1OWE",
+      "ligand_ccd": "675",
+      "astex_key": "1OWE_675"
+    },
+    {
+      "complex_id": "1OYT",
+      "ligand_ccd": "FSN",
+      "astex_key": "1OYT_FSN"
+    },
+    {
+      "complex_id": "1P2Y",
+      "ligand_ccd": "NCT",
+      "astex_key": "1P2Y_NCT"
+    },
+    {
+      "complex_id": "1P62",
+      "ligand_ccd": "GEO",
+      "astex_key": "1P62_GEO"
+    },
+    {
+      "complex_id": "1PMN",
+      "ligand_ccd": "984",
+      "astex_key": "1PMN_984"
+    },
+    {
+      "complex_id": "1Q1G",
+      "ligand_ccd": "MTI",
+      "astex_key": "1Q1G_MTI"
+    },
+    {
+      "complex_id": "1Q41",
+      "ligand_ccd": "IXM",
+      "astex_key": "1Q41_IXM"
+    },
+    {
+      "complex_id": "1Q4G",
+      "ligand_ccd": "BFL",
+      "astex_key": "1Q4G_BFL"
+    },
+    {
+      "complex_id": "1R1H",
+      "ligand_ccd": "BIR",
+      "astex_key": "1R1H_BIR"
+    },
+    {
+      "complex_id": "1R55",
+      "ligand_ccd": "097",
+      "astex_key": "1R55_097"
+    },
+    {
+      "complex_id": "1R58",
+      "ligand_ccd": "AO5",
+      "astex_key": "1R58_AO5"
+    },
+    {
+      "complex_id": "1R9O",
+      "ligand_ccd": "FLP",
+      "astex_key": "1R9O_FLP"
+    },
+    {
+      "complex_id": "1S19",
+      "ligand_ccd": "MC9",
+      "astex_key": "1S19_MC9"
+    },
+    {
+      "complex_id": "1S3V",
+      "ligand_ccd": "TQD",
+      "astex_key": "1S3V_TQD"
+    },
+    {
+      "complex_id": "1SG0",
+      "ligand_ccd": "STL",
+      "astex_key": "1SG0_STL"
+    },
+    {
+      "complex_id": "1SJ0",
+      "ligand_ccd": "E4D",
+      "astex_key": "1SJ0_E4D"
+    },
+    {
+      "complex_id": "1SQ5",
+      "ligand_ccd": "PAU",
+      "astex_key": "1SQ5_PAU"
+    },
+    {
+      "complex_id": "1SQN",
+      "ligand_ccd": "NDR",
+      "astex_key": "1SQN_NDR"
+    },
+    {
+      "complex_id": "1T40",
+      "ligand_ccd": "ID5",
+      "astex_key": "1T40_ID5"
+    },
+    {
+      "complex_id": "1T46",
+      "ligand_ccd": "STI",
+      "astex_key": "1T46_STI"
+    },
+    {
+      "complex_id": "1T9B",
+      "ligand_ccd": "1CS",
+      "astex_key": "1T9B_1CS"
+    },
+    {
+      "complex_id": "1TOW",
+      "ligand_ccd": "CRZ",
+      "astex_key": "1TOW_CRZ"
+    },
+    {
+      "complex_id": "1TT1",
+      "ligand_ccd": "KAI",
+      "astex_key": "1TT1_KAI"
+    },
+    {
+      "complex_id": "1TZ8",
+      "ligand_ccd": "DES",
+      "astex_key": "1TZ8_DES"
+    },
+    {
+      "complex_id": "1U1C",
+      "ligand_ccd": "BAU",
+      "astex_key": "1U1C_BAU"
+    },
+    {
+      "complex_id": "1U4D",
+      "ligand_ccd": "DBQ",
+      "astex_key": "1U4D_DBQ"
+    },
+    {
+      "complex_id": "1UML",
+      "ligand_ccd": "FR4",
+      "astex_key": "1UML_FR4"
+    },
+    {
+      "complex_id": "1UNL",
+      "ligand_ccd": "RRC",
+      "astex_key": "1UNL_RRC"
+    },
+    {
+      "complex_id": "1UOU",
+      "ligand_ccd": "CMU",
+      "astex_key": "1UOU_CMU"
+    },
+    {
+      "complex_id": "1V0P",
+      "ligand_ccd": "PVB",
+      "astex_key": "1V0P_PVB"
+    },
+    {
+      "complex_id": "1V48",
+      "ligand_ccd": "HA1",
+      "astex_key": "1V48_HA1"
+    },
+    {
+      "complex_id": "1V4S",
+      "ligand_ccd": "MRK",
+      "astex_key": "1V4S_MRK"
+    },
+    {
+      "complex_id": "1VCJ",
+      "ligand_ccd": "IBA",
+      "astex_key": "1VCJ_IBA"
+    },
+    {
+      "complex_id": "1W1P",
+      "ligand_ccd": "GIO",
+      "astex_key": "1W1P_GIO"
+    },
+    {
+      "complex_id": "1W2G",
+      "ligand_ccd": "THM",
+      "astex_key": "1W2G_THM"
+    },
+    {
+      "complex_id": "1X8X",
+      "ligand_ccd": "TYR",
+      "astex_key": "1X8X_TYR"
+    },
+    {
+      "complex_id": "1XM6",
+      "ligand_ccd": "5RM",
+      "astex_key": "1XM6_5RM"
+    },
+    {
+      "complex_id": "1XOQ",
+      "ligand_ccd": "ROF",
+      "astex_key": "1XOQ_ROF"
+    },
+    {
+      "complex_id": "1XOZ",
+      "ligand_ccd": "CIA",
+      "astex_key": "1XOZ_CIA"
+    },
+    {
+      "complex_id": "1Y6B",
+      "ligand_ccd": "AAX",
+      "astex_key": "1Y6B_AAX"
+    },
+    {
+      "complex_id": "1YGC",
+      "ligand_ccd": "905",
+      "astex_key": "1YGC_905"
+    },
+    {
+      "complex_id": "1YQY",
+      "ligand_ccd": "915",
+      "astex_key": "1YQY_915"
+    },
+    {
+      "complex_id": "1YV3",
+      "ligand_ccd": "BIT",
+      "astex_key": "1YV3_BIT"
+    },
+    {
+      "complex_id": "1YVF",
+      "ligand_ccd": "PH7",
+      "astex_key": "1YVF_PH7"
+    },
+    {
+      "complex_id": "1YWR",
+      "ligand_ccd": "LI9",
+      "astex_key": "1YWR_LI9"
+    },
+    {
+      "complex_id": "1Z95",
+      "ligand_ccd": "198",
+      "astex_key": "1Z95_198"
+    },
+    {
+      "complex_id": "2BM2",
+      "ligand_ccd": "PM2",
+      "astex_key": "2BM2_PM2"
+    },
+    {
+      "complex_id": "2BR1",
+      "ligand_ccd": "PFP",
+      "astex_key": "2BR1_PFP"
+    },
+    {
+      "complex_id": "2BSM",
+      "ligand_ccd": "BSM",
+      "astex_key": "2BSM_BSM"
+    }
+  ]
+}

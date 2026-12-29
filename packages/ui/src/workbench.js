@@ -1998,10 +1998,11 @@ export function createWorkbenchUI({
                       <th class="num" title="Engine-specific native docking score (kcal/mol for Vina/QVina/GNINA; dimensionless ChemPLP for KITE-GA)">Native</th>
                       <th class="num" id="dock-rmsd-th" title="RMSD lower-bound relative to top-ranked Pose #1 (Å)">RMSD</th>
                       <th class="num" title="Hydrogen bonds detected for this pose">H-B</th>
+                      <th title="PoseBusters-inspired physical &amp; chemical pose validity (7 checks: bond lengths, angles, ring flatness, internal/protein/metal clashes, chirality)">Trust</th>
                     </tr>
                   </thead>
                   <tbody id="dock-poses-tbody">
-                    <tr><td colspan="7" class="kite-empty-row">Run docking to generate ranked binding poses.</td></tr>
+                    <tr><td colspan="8" class="kite-empty-row">Run docking to generate ranked binding poses.</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -3481,7 +3482,7 @@ export function createWorkbenchUI({
                   <span class="kite-welcome-badge">Active Development · Apache-2.0 · Zero-GPL</span>
                   <div class="kite-welcome-links">
                     <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/issues" title="Share feedback, ideas, or bug reports on GitHub Issues">Feedback &amp; Issues</button>
-                    <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/blob/main/docs/08_SCIENTIFIC_VALIDATION_REPORT.md" title="Read the full 5-stage scientific validation &amp; held-out parity report">Full Validation Report</button>
+                    <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/blob/main/docs/08_SCIENTIFIC_VALIDATION_REPORT.md" title="Read the full 7-stage scientific validation, Meeko 0.9.0 &amp; Astex85 parity report">Full Validation Report</button>
                     <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/blob/main/CONTRIBUTING.md" title="Contribution guidelines, CLA, and DCO sign-off">Contribute</button>
                   </div>
                 </div>
@@ -3489,7 +3490,7 @@ export function createWorkbenchUI({
                   <strong>Thank you for using KITE Studio.</strong> This workbench is under active development, and module-level scientific validation benchmarks are summarized below. Ideas, bug reports, and critical feedback are warmly welcomed - every perspective helps strengthen the platform. Community contributors are credited on this welcome screen and, depending on the scope of their contribution, recognized in the <strong>Acknowledgments</strong> or invited as <strong>co-authors</strong> (under standard academic authorship criteria) on future publications.
                 </p>
                 <details class="kite-welcome-validation" id="kite-welcome-validation">
-                  <summary>Module Scientific Validation Summary (5 Stages · In-Sample &amp; Held-Out Parity)</summary>
+                  <summary>Module Scientific Validation Summary (7 Stages · Meeko 0.9.0, Astex85 &amp; Held-Out Parity)</summary>
                   <div class="kite-welcome-val-wrap">
                     <table class="kite-welcome-val-table">
                       <thead>
@@ -3530,6 +3531,16 @@ export function createWorkbenchUI({
                           <td>Held-out PB100 (100) &amp; Platinum (402)</td>
                           <td>Pocket Hunter Top-1 60% / Top-3 74% · HydroSite ≤1.5 Å 73.3% vs 51.2% null · Trust Shield clash 100/100 · Mutation Lab triage/ranking only</td>
                         </tr>
+                        <tr>
+                          <td><strong>Ligand Prep (<code>prep-v2</code>)</strong></td>
+                          <td>Official Meeko 0.9.0 &amp; RDKit (150 drugs, 2,445 heavy atoms)</td>
+                          <td>SDF+H / pH 7.4 AD4 100.00% · 3D-PDB AD4 99.71% · NetFC 150/150 · Gasteiger PEOE r = 0.985 (MAE 0.015 e)</td>
+                        </tr>
+                        <tr>
+                          <td><strong>Vina Redocking &amp; Pose Trust</strong></td>
+                          <td>Astex85 (85 × 3 seeds · Vina 1.2.7, exh 8, pad 4 Å, pH 7.4)</td>
+                          <td>Top-1 ≤2.0 Å 76.5% ± 0.0% (+3.2 pp vs v0.3.24) · Top-5 93.3% · Med RMSD 0.72 Å · PB-Valid 98.8% (84/84 completed; 1 fail-closed V/VO4 kept in denominator)</td>
+                        </tr>
                       </tbody>
                     </table>
                   </div>
@@ -3558,7 +3569,11 @@ export function createWorkbenchUI({
                         </tr>
                         <tr>
                           <td><strong>Built-In Docking (Vina / Vinardo)</strong></td>
-                          <td>AutoDock Vina: Eberhardt <em>et al.</em> (<em>JCIM</em> 2021); Trott &amp; Olson (<em>J. Comput. Chem.</em> 2010); Vinardo: Quiroga &amp; Villarreal (<em>PLoS ONE</em> 2016)</td>
+                          <td>AutoDock Vina: Eberhardt <em>et al.</em> (<em>JCIM</em> 2021); Trott &amp; Olson (<em>J. Comput. Chem.</em> 2010); Vinardo: Quiroga &amp; Villarreal (<em>PLoS ONE</em> 2016); Gasteiger–Marsili PEOE (<em>Tetrahedron</em> 1980)</td>
+                        </tr>
+                        <tr>
+                          <td><strong>Pose Trust Validation (7 Physical Checks)</strong></td>
+                          <td>Buttenschoen <em>et al.</em> (<em>Chem. Sci.</em> 2024, PoseBusters); Hartshorn <em>et al.</em> (<em>J. Med. Chem.</em> 2007, Astex Diverse Set)</td>
                         </tr>
                         <tr>
                           <td><strong>External KITE Apex (KITE3 / KITE-GA / QVina2 / GNINA / Boltz-2)</strong></td>
@@ -6177,6 +6192,28 @@ export function createWorkbenchUI({
         `<span class="kite-breakdown-pill" title="Ligand Efficiency = −ΔG / N_heavy"><span>LE</span>${Number(pose.ligand_efficiency).toFixed(2)}</span>`
       );
     }
+    if (pose.pose_trust && typeof pose.pose_trust === 'object') {
+      const pt = pose.pose_trust;
+      const st = String(pt.status || 'valid').toLowerCase();
+      const passed = Number(pt.passed_checks ?? 0);
+      const total = Number(pt.total_checks ?? 7);
+      const issues = Array.isArray(pt.checks)
+        ? pt.checks.filter((c) => c.severity !== 'pass').map((c) => `${c.name}: ${c.detail}`)
+        : [];
+      const tip = issues.length
+        ? issues.join(' | ')
+        : `All ${total} PoseBusters-inspired physical validity checks passed (min protein vdW ratio ${Number(pt.min_protein_vdw_ratio ?? 1).toFixed(2)})`;
+      const stBg =
+        st === 'invalid'
+          ? 'background:#fee2e2;color:#991b1b;border-color:#fca5a5;'
+          : st === 'caution'
+            ? 'background:#fef3c7;color:#92400e;border-color:#fcd34d;'
+            : 'background:#dcfce7;color:#15803d;border-color:#86efac;';
+      const stLbl = st === 'invalid' ? 'Invalid' : st === 'caution' ? 'Caution' : 'PB-Valid';
+      pills.push(
+        `<span class="kite-breakdown-pill kite-pose-trust-pill" data-trust-status="${escapeHtml(st)}" style="${stBg}" title="${escapeHtml(tip)}"><span>Pose Trust</span>${stLbl} ${passed}/${total}</span>`
+      );
+    }
     if (pose.boltz2_affinity && typeof pose.boltz2_affinity === 'object') {
       const b2 = pose.boltz2_affinity;
       if (b2.est_pk != null && Number.isFinite(Number(b2.est_pk))) {
@@ -6471,7 +6508,7 @@ export function createWorkbenchUI({
 
     if (!currentPoses.length) {
       tbody.innerHTML =
-        '<tr><td colspan="7" class="kite-empty-row">Run docking to generate ranked binding poses.</td></tr>';
+        '<tr><td colspan="8" class="kite-empty-row">Run docking to generate ranked binding poses.</td></tr>';
       renderPoseBreakdown(null);
       syncRedockingDisplay();
       return;
@@ -6513,6 +6550,27 @@ export function createWorkbenchUI({
         const rmsdTitle = hasCry
           ? ` title="Crystal RMSD (sym): ${Number(p.crystal_rmsd_angstrom).toFixed(3)} Å${p.crystal_rmsd_raw_angstrom != null ? ` · raw 1:1: ${Number(p.crystal_rmsd_raw_angstrom).toFixed(3)} Å` : ''}"`
           : '';
+        const pt = p.pose_trust && typeof p.pose_trust === 'object' ? p.pose_trust : null;
+        let trustCell = '<span style="color:#94a3b8;">—</span>';
+        if (pt) {
+          const st = String(pt.status || 'valid').toLowerCase();
+          const passed = Number(pt.passed_checks ?? 0);
+          const total = Number(pt.total_checks ?? 7);
+          const failedList = Array.isArray(pt.checks)
+            ? pt.checks.filter((c) => c.severity !== 'pass').map((c) => `${c.name}: ${c.detail}`)
+            : [];
+          const tip = failedList.length
+            ? failedList.join(' | ')
+            : `PB-Valid (${passed}/${total} checks passed)`;
+          const pillStyle =
+            st === 'invalid'
+              ? 'background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;'
+              : st === 'caution'
+                ? 'background:#fef3c7;color:#92400e;border:1px solid #fcd34d;'
+                : 'background:#dcfce7;color:#15803d;border:1px solid #86efac;';
+          const glyph = st === 'invalid' ? '✕' : st === 'caution' ? '⚠' : '✓';
+          trustCell = `<span class="kite-pose-trust-badge" data-trust-status="${escapeHtml(st)}" style="display:inline-block;padding:0 5px;border-radius:4px;font-size:10px;font-weight:700;white-space:nowrap;${pillStyle}" title="${escapeHtml(tip)}">${glyph} ${passed}/${total}</span>`;
+        }
         return `
           <tr data-pose-id="${p.pose_id}" class="${isActive ? 'active' : ''}">
             <td>#${p.pose_id}</td>
@@ -6522,6 +6580,7 @@ export function createWorkbenchUI({
             <td class="num"${natTitle}>${natScore}</td>
             <td class="${rmsdCls}"${rmsdTitle}>${rmsd}</td>
             <td class="num">${p.hbond_count ?? 0}</td>
+            <td>${trustCell}</td>
           </tr>
         `;
       })
@@ -13537,6 +13596,11 @@ export function createWorkbenchUI({
               <span id="prep-audit-net-charge-pill" style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;${fcPillStyle}">Net ${fcStr} (q=${netQ >= 0 ? '+' : ''}${netQ.toFixed(2)}e)</span>
               <span style="font-size:9.5px;padding:1px 6px;border-radius:4px;background:#f8fafc;border:1px solid #cbd5e1;color:#334155;">${polarH} polar HD</span>
               <span style="font-size:9.5px;padding:1px 6px;border-radius:4px;background:#f8fafc;border:1px solid #cbd5e1;color:#475569;">${escapeHtml(chargeModelLabel)}</span>
+              ${
+                protoTag === 'prep-v2-chemgraph'
+                  ? '<span id="prep-audit-benchmark-pill" title="Protocol-scoped benchmark: AutoDock Vina v1.2.7 + prep-v2-chemgraph on Astex85 (85 complexes × 3 seeds, exh=8, pad=4 Å, pH 7.4): 76.5% Top-1 ≤ 2.0 Å (+3.2 pp vs v0.3.24), 93.3% Top-5, 98.8% PB-Valid (84/84 completed, 1 fail-closed VO4 kept in denominator)." style="font-size:9.5px;font-weight:600;padding:1px 6px;border-radius:4px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;">Astex85 · Vina 1.2.7: 76.5% Top-1 · 98.8% PB-Valid</span>'
+                  : ''
+              }
             </div>
             <div style="font-size:10px;color:#475569;margin-bottom:4px;line-height:1.35;">
               ${Number(audit.heavy_atoms || 0)} heavy · ${Number(audit.explicit_h_atoms || 0)} explicit H · ${Number(audit.aromatic_rings || 0)} arom. ring${Number(audit.aromatic_rings || 0) === 1 ? '' : 's'} · ${Number(audit.connected_components || 1)} fragment${Number(audit.connected_components || 1) === 1 ? '' : 's'}${Number(audit.chiral_center_count || 0) > 0 ? ` · ${Number(audit.chiral_center_count)} stereo center${Number(audit.chiral_center_count) === 1 ? '' : 's'}` : ''}

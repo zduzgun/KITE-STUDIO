@@ -1,8 +1,8 @@
-# KITE Studio v0.3.2 — Comprehensive Scientific Validation & Parity Report
+# KITE Studio — Comprehensive Scientific Validation & Parity Report
 
-- **Date:** 2026-12-17 *(Independent Held-Out Audit & Honesty Addendum: 2026-12-19; v0.3.2 Hardening Release: 2026-12-20)*
-- **Software Version:** KITE Studio `v0.3.2` (Zero-GPL Pure-Rust Scientific Core: `crates/kite-studio-core`, `crates/kite-md`, `crates/kite-proto`; verified release commit lineage starting from `3d3f00c` following 22-round independent desktop beta hardening)
-- **Validation Scope:** 5 quantitative in-sample calibration/parity stages (`N = 30` X-ray complexes + `60` FDA drugs + `3 × 1001` MD trajectories) PLUS independent held-out evaluation on **PoseBusters (`N = 100`)** and **Platinum (`N = 402` binding-site mutations)** (audited 2026-12-19 by Claude Sonnet 5.5). In-sample calibration metrics and held-out generalization metrics are reported separately below.
+- **Date:** 2026-12-17 *(Independent Held-Out Audit & Honesty Addendum: 2026-12-19; v0.3.2 Hardening: 2026-12-20; Stage 6 Meeko `0.9.0` 150-Ligand Parity & Stage 7 Astex85 3-Seed Redocking / Pose Trust Ablation: 2026-12-29)*
+- **Software Version:** KITE Studio `v0.4.0` (`prep-v2-chemgraph` + Pose Trust layer; Zero-GPL Pure-Rust Scientific Core: `crates/kite-studio-core`, `crates/kite-md`, `crates/kite-proto`; verified release lineage from `3d3f00c` through `v0.3.24` → `v0.4.0`)
+- **Validation Scope:** 7 quantitative validation stages covering in-sample calibration/parity (`N = 30` X-ray complexes, `60` FDA drugs, `150` Meeko `0.9.0` ligands, `3 × 1001` MD trajectories) PLUS independent held-out evaluation on **Astex85 (`85 × 3 = 255` runs/arm paired redocking + Pose Trust)**, **PoseBusters (`N = 100`)**, and **Platinum (`N = 402` binding-site mutations)**. In-sample calibration metrics and held-out generalization metrics are reported separately below.
 - **Governance & Licensing:** 100% Apache-2.0 / MIT / BSD / ISC dependency tree (`0` GPL/LGPL/AGPL across Cargo and npm). Every validated subsystem is guarded by permanent offline Rust integration parity suites running on every GitHub Actions CI push (Linux & Windows).
 
 ---
@@ -19,6 +19,7 @@
 | **4B** | **3D Structural Alignment** (`superpose`) | **Biopython `1.89`** (`Bio.PDB.Superimposer`) | `12` crystal pairs (`24` runs, `36.2%–100%` seqID) | **`Max |ΔRMSD| = 0.0000009 Å`**; `Max ||RᵀR − I||_F = 1.46 × 10⁻¹⁵`; `Max |det(R) − 1| = 1.33 × 10⁻¹⁵`; exact Zhang–Skolnick TM-score | `0.22 s` | `superpose_scientific_parity.rs` |
 | **5** | **Discovery Modules (Beta)** (`pockets`, `trust_shield`, `mutation`, `hydrosite`) | **RDKit `2026.09.3`**, **PoseBusters (`N=100` held-out)**, **Platinum (`N=402` held-out)**, **Blind X-Ray HOH + Random Null** | `30` in-sample calibration + `100` held-out PB100 + `402` Platinum mutations | **Pocket Hunter** held-out PB100 Top-1 **`60/100` (`60%`, 95% CI `50–69%`, `p = 0.027`)**, Top-3 **`74%`** *(in-sample `25/30 = 83.3%`)*; **Trust Shield**: clash **`100/100`**, twist **`61/100`**, MMFF-inspired heuristic (`ρ = 0.84` vs RotB, not force-field energy); **Mutation Lab**: triage/ranking only (Platinum `n=402` `ρ = 0.14`, `resistance_strong` median `+1.52 kcal/mol` on `n=22`); **HydroSite**: held-out (`62` structures, `130` waters) `≤ 1.5 Å` **`73.3%` vs `51.2%` random null** *(in-sample `12` structures: `62.5%` vs `63.4%` null, `Δ = +0.673`)* | `7.5 s` (all 30) | `discovery_scientific_parity.rs` |
 | **6** | **Unified Chemical Graph, pH 7.4 Ionization, Gasteiger–Marsili PEOE & AD4/PDBQT Typing** (`chem_graph.rs`, `prep.rs`, `vina.rs`, `prep-v2-chemgraph`) | **Official Meeko `0.9.0`** & **RDKit `2026.09.3`** | `150` diverse FDA drugs & medicinal-chemistry chemotypes (`2,445` heavy atoms, all AD4 elements) | **Track A1 (SDF+H):** AD4 **`2,445/2,445 (100.00%)`**, Polar HD **`100.00%`**, Gasteiger **`r = 0.9839` (`MAE = 0.0155 e`)**; **Track A2 (3D-only+H):** AD4 **`99.96%`** (`1` explained phenothiazine S); **Track B1 (pH 7.4, no H):** AD4 **`100.00%`**, NetFC **`150/150`**, Gasteiger **`r = 0.9853` (`MAE = 0.0152 e`)**; **Track B2 (3D-only PDB, pH 7.4, no H):** AD4 **`99.71%`** (`3` symmetric 5-ring tautomer swaps + `1` S), NetFC **`150/150`** | `0.07 s` | `meeko_pdbqt_parity.rs` + `prep_pdbqt_integrity.rs` |
+| **7** | **PoseBusters-Style Pose Trust (`pose_trust.rs`) & Astex85 3-Seed Redocking Ablation** (`kite-cli bench`, Gate G3) | **Astex Diverse Set** (Hartshorn *et al.* 2007) & **PoseBusters** (Buttenschoen *et al.* 2024) | `85` crystal complexes × `3` seeds (`42, 43, 44`; `255` runs/arm = `510` total Vina `v1.2.7` runs) | **Top-1 ≤ 2.0 Å:** **`76.5% ± 0.00%`** (`65/85`) vs **`73.3% ± 0.57%`** (`v0.3.24`, **`+3.2 pp`** · `8` wins / `73` ties / `3` losses · `4` FAIL→PASS vs `1` PASS→FAIL); **Top-5 ≤ 2.0 Å:** **`93.33% ± 1.08%`**; **Med Top-1 RMSD:** **`0.718 Å`**; **PB-Valid (7 physical checks):** **`98.8%`** (`252/252 = 100.0%` completed, `1` fail-closed `1YV3` Vanadium `VO4` kept in denominator); **PB-Valid & ≤ 2.0 Å:** **`76.5%`** | `6m 40s` (255 runs, 8 workers) | `pose_trust_validation.rs` + CI `kite-cli bench --verify-report` |
 
 ---
 
@@ -236,12 +237,41 @@ Connected KITE's RDKit-verified `medchem::build_mol_graph` into interaction perc
 
 ---
 
+## Stage 7 — PoseBusters-Style Pose Trust & Astex85 (`85/85`, 3-Seed) Paired Redocking Ablation (Gate G3)
+
+- **Date:** 2026-12-29 (`crates/kite-studio-core/src/pose_trust.rs`, `crates/kite-studio-core/tests/pose_trust_validation.rs`, `crates/kite-cli/src/bench.rs`, `fixtures/bench_astex85/`)
+- **PoseBusters-Style Pose Trust Layer (7 Deterministic Checks):** Every docked pose across all engines (built-in Vina/Vinardo single & batch, Browser WASM Vina, Vina-family, AutoDock-GPU, external KITE Apex) is audited in pure Rust for (1) covalent bond lengths (`[0.75, 1.25] ×` covalent sum), (2) valence bond angles (`±25°` / `≥ 50°` non-3-ring), (3) aromatic ring planarity (Newell plane RMSD `≤ 0.25 Å`), (4) intramolecular steric clashes (`BFS ≥ 3` bonds, `≥ 0.70 ×` Bondi vdW sum), (5) protein heavy-atom clashes (`≥ 0.75 ×` Bondi vdW sum, H-bond donor–acceptor pair allowance), (6) cofactor & catalytic metal clashes (with valid metal-coordination donor allowance), and (7) tetrahedral chirality preservation (signed volume inversion check vs input 3D conformer). Offline unit & decoy suite (`pose_trust_validation.rs`) verifies all 5 bundled crystal poses pass (`0` severe clashes, `0` chirality inversions) while stretched-bond, steric-clash, and inverted-enantiomer decoys fail with `status == "invalid"`.
+- **Benchmark Protocol (Zero-Dead-Code Paired Ablation):** All 85 canonical **Astex Diverse Set** crystal structures (Hartshorn *et al.*, *J. Med. Chem.* 2007; manifest `fixtures/bench_astex85/manifest.json`, fetched reproducibly via `scripts/fetch_astex85.mjs`) were docked identically across **3 independent seeds (`42, 43, 44`, `255` runs per arm = `510` total AutoDock Vina `v1.2.7` runs)** with `exhaustiveness = 8`, `padding = 4.0 Å`, `PhysiologicalPh74`, symmetry-corrected heavy-atom RMSD, and canonical CCD ligand selection. The baseline arm (`astex85_v0.3.24_prep_v1_3seed.json`) executed unmodified `v0.3.24` (`prep-v1-heuristic`) from a detached git worktree; the candidate arm (`astex85_v0.4.0_prep_v2_3seed.json`) executed `v0.4.0` (`prep-v2-chemgraph` + Pose Trust).
+
+### Verified Astex85 Paired 3-Seed Ablation Results (`85` Complexes × `3` Seeds = `255` Runs/Arm)
+
+| Metric (Protocol: AutoDock Vina `v1.2.7`, `exh=8`, `pad=4.0 Å`, `pH 7.4`) | `v0.3.24` (`prep-v1-heuristic`) | `v0.4.0` (`prep-v2-chemgraph`) | Paired Delta (`v2 − v1`) |
+| --- | --- | --- | --- |
+| **Completed / Total Runs (Denominator Always `85`)** | `252 / 255` (`84 / 85` complexes; `1` fail-closed `1YV3`) | `252 / 255` (`84 / 85` complexes; `1` fail-closed `1YV3`) | Identical denominator (zero inflation) |
+| **Top-1 RMSD `≤ 2.0 Å` (`mean ± std`, 3 seeds)** | `73.3% ± 0.57%` (`~62.3 / 85`) | **`76.5% ± 0.00%`** (`65 / 85` on all 3 seeds; `77.4%` of 84 Vina-supported) | **`+3.2 pp`** (**Gate G3 PASS**) |
+| **Top-5 RMSD `≤ 2.0 Å` (`mean ± std`, 3 seeds)** | `93.70% ± 1.13%` | **`93.33% ± 1.08%`** | `-0.37 pp` |
+| **Median Top-1 RMSD (Mean Across 3 Seeds)** | `0.776 Å` | **`0.718 Å`** (`0.746` / `0.699` / `0.710 Å`) | **`-0.058 Å`** |
+| **Pose Trust `PB-Valid` (Top-1, 7 Physical Checks)** | *n/a* | **`98.8%`** (`252 / 252 = 100.0%` of completed poses) | New in `v0.4.0` |
+| **Joint `PB-Valid & RMSD ≤ 2.0 Å` (Top-1)** | *n/a* | **`76.5%`** (`65 / 85`) | New in `v0.4.0` |
+| **Paired Complex Outcome (`kite-cli bench --compare`)** | — | **`8` Wins · `73` Ties · `3` Losses** (`Mean ΔRMSD = −0.061 Å`) | **`4` FAIL→PASS vs `1` PASS→FAIL** |
+
+### Transparent Fail-Closed & Regression Root-Cause Audit
+
+1. **Fail-Closed Complex Retained in Denominator (`1YV3`, `VO4`):** Both `v0.3.24` and `v0.4.0` reject `1YV3` (`1YV3_BIT`) deterministically because its receptor contains an orthovanadate cofactor (`VO4`, vanadium `V`), which is outside AutoDock Vina's standard AD4 force-field element table (`silent fallback typing is disabled`). `1YV3` is intentionally retained in the `85`-complex denominator rather than filtered out.
+2. **4 FAIL → PASS Improvements Driven by `prep-v2-chemgraph` Ionization:** `1N2J` (`PAF`, pantoate carboxylate `-COO⁻`: `5.970 → 1.455 Å`, `−4.515 Å`), `1MEH` (`MOA`, mycophenolic acid `-COO⁻`: `3.689 → 0.946 Å`, `−2.743 Å`), `1L2S` (`STC`, carboxylate + sulfonamide: `2.289 → 0.729 Å`, `−1.560 Å`), and `1R1H` (`BIR`, phosphinate `-PO₂⁻` + carboxylate + `-NH₃⁺`: `2.467 → 1.038 Å`, `−1.429 Å`).
+3. **Full Audit of All 3 Notable Losses (0 Typing Bugs Found):**
+   - **`2BR1` (`PFP`, `1.825 → 7.101 Å` Top-1, `1.55–1.85 Å` Top-5):** Direct inspection of all 29 heavy atoms confirms `29/29 (100%)` exact Meeko/textbook AD4 typing (`18 A`, `4 C`, `2 NA` pyrimidine, `1 N` exocyclic aryl-amine `NAQ` with `1 HD`, `4 OA` including furan `OAT` and ethanolamine `OAC` with `1 HD`). Because `PFP` is a pseudo-symmetric bis-(4-methoxyphenyl)-furo[2,3-d]pyrimidine in the Chk1 hinge, AutoDock Vina's empirical scoring function ranks a flipped orientation `~0.1 kcal/mol` ahead of the crystal-like pose present in Top-5 (`1.553 Å`).
+   - **`1UOU` (`CMU`, Tipiracil, `2.483 → 6.608 Å` Top-1, `0.518–0.536 Å` Top-5):** Already failed Top-1 in `v0.3.24` (`2.48 Å`); `prep-v2` recovers the exact crystal pose at `0.52 Å` in Top-5 while Vina's scoring function favors an inverted `-8.14 kcal/mol` pose. *(Note: cyclic 2-iminopyrrolidine `N10` remains neutral under the cyclic-amidine `pKa` guard; tracked as a future cyclic-amidine refinement.)*
+   - **`1YGC` (`905`, `3.122 → 3.843 Å` mean Top-1, `1.014–1.674 Å` Top-5):** On seeds `43` and `44`, both `v0.3.24` (`3.857`, `3.831 Å`, `-10.98 / -11.00 kcal/mol`) and `v0.4.0` (`3.845`, `3.825 Å`, `-10.76 / -10.96 kcal/mol`) converge to the exact same Vina scoring minimum; on seed `42`, `v0.4.0` also finds that deeper `-10.97 kcal/mol` minimum (`3.858 Å`) while improving Top-5 crystal recovery (`1.014 Å` vs `1.599 Å`).
+
+---
+
 ## Reproducibility: Permanent Offline CI & Gold Benchmark Commands
 
 All offline parity suites run automatically in GitHub Actions CI (Linux & Windows) with zero external downloads:
 
 ```powershell
-# 1. Full Rust workspace clippy + tests (includes all 5 stages' offline parity suites)
+# 1. Full Rust workspace clippy + tests (includes all 7 stages' offline parity suites)
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
@@ -252,9 +282,19 @@ cargo test -p kite-studio-core --test superpose_scientific_parity
 cargo test -p kite-studio-core --test discovery_scientific_parity
 cargo test -p kite-studio-core --test meeko_pdbqt_parity
 cargo test -p kite-studio-core --test prep_pdbqt_integrity
+cargo test -p kite-studio-core --test pose_trust_validation
 cargo test -p kite-md --test md_scientific_parity
 
-# 3. Full external 30-complex & 3x1001-frame gold benchmarks (requires cached PDBs/maps/MD)
+# 3. Verify pinned smoke & Astex85 3-seed benchmark reports (CI-checked)
+cargo run --bin kite-cli -- bench --verify-report fixtures/bench_smoke/baseline_v0.3.24.json
+cargo run --bin kite-cli -- bench --verify-report fixtures/bench_smoke/ablation_v0.4.0_chemgraph.json
+cargo run --bin kite-cli -- bench --verify-report fixtures/bench_astex85/astex85_v0.3.24_prep_v1_3seed.json
+cargo run --bin kite-cli -- bench --verify-report fixtures/bench_astex85/astex85_v0.4.0_prep_v2_3seed.json
+cargo run --bin kite-cli -- bench --compare fixtures/bench_astex85/astex85_v0.3.24_prep_v1_3seed.json fixtures/bench_astex85/astex85_v0.4.0_prep_v2_3seed.json
+
+# 4. Full external 30-complex, 3x1001-frame MD & 85x3-seed Astex85 benchmarks (requires cached PDBs/maps/MD)
+node scripts/fetch_astex85.mjs --out /tmp/kite-astex85-cache
+cargo run --release --bin kite-cli -- bench --suite astex85 --engine vina --seeds 42,43,44 --exhaustiveness 8 --jobs 8 --pdb-dir /tmp/kite-astex85-cache --out fixtures/bench_astex85/astex85_v0.4.0_prep_v2_3seed.json
 cargo test -p kite-studio-core --release --test density_wwpdb_benchmark -- --ignored --nocapture
 cargo test -p kite-studio-core --release --test sasa_interactions_benchmark -- --ignored --nocapture
 cargo test -p kite-studio-core --release --test superpose_gold_benchmark -- --ignored --nocapture

@@ -450,7 +450,14 @@ test('Publication Methods & Citations Writer generates inline refs, full verifie
       active_engines: ['kite2', 'qvina2', 'gnina', 'kite_ga'],
       seed: 42,
       cnn_device: 'cpu',
-      poses: [{ pose_id: 1, cnn_score: 0.91, boltz2_affinity: { est_pk: 8.4 } }],
+      poses: [
+        {
+          pose_id: 1,
+          cnn_score: 0.91,
+          boltz2_affinity: { est_pk: 8.4 },
+          pose_trust: { status: 'valid', passed_checks: 7, total_checks: 7 },
+        },
+      ],
     },
     analysisUsed: { interactions: true, surfaceSasa: true, superpose: true },
     mdSession: { format: 'xtc', frame_count: 500 },

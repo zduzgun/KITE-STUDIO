@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `kite-cli bench` — Deterministic docking redocking benchmark & baseline thermometer (`kite-bench-v1`).
+//! `kite-cli bench` — Deterministic docking redocking benchmark, PoseBusters-inspired Pose Trust
+//! accounting, Astex85 multi-seed runner, and paired A/B ablation comparator (`kite-bench-v1` /
+//! `kite-bench-multiseed-v1`).
 //!
-//! v0.3.24 ships the `smoke` suite (5 curated real crystal complexes covering 5 distinct target/ligand
-//! chemotypes: `2HYY`, `3HTB`, `4DFR`, `1M17`, `1HSG`) to lock an honest, machine-readable baseline
-//! prior to the v0.4.0 unified chemical graph refactor.
+//! Supported suites:
+//! - `--suite smoke`: 5 bundled crystal complexes (`2HYY`, `3HTB`, `4DFR`, `1M17`, `1HSG`)
+//! - `--suite astex85`: 85 canonical Astex Diverse Set complexes (`fixtures/bench_astex85/manifest.json`,
+//!   Hartshorn et al., *J. Med. Chem.* 2007, 50, 726–741)
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::Instant;
 
 use kite_proto::{
     ApexPipeline, DockingJobSpec, ExecutionConfig, PrepConfig, ProtonationMode, ReceptorFormat,
-    ScoringConfig, ScoringFunction, UploadReceptorRequest,
+    RuntimeConfig, ScoringConfig, ScoringFunction, UploadReceptorRequest,
 };
 use kite_studio_core::apex::prep::PREP_PROTOCOL_VERSION;
 use kite_studio_core::sha256::sha256_hex;
@@ -21,15 +27,55 @@ use serde::{Deserialize, Serialize};
 use crate::client::resolve_fixtures_dir;
 
 pub const BENCH_SCHEMA_VERSION: &str = "kite-bench-v1";
+pub const BENCH_MULTISEED_SCHEMA_VERSION: &str = "kite-bench-multiseed-v1";
 
 /// Curated 5-complex smoke suite (all real public-domain RCSB PDB crystal structures).
-pub const SMOKE_SUITE_IDS: &[(&str, &str)] = &[
-    ("2HYY", "ABL1 Kinase x Imatinib (4-ring kinase inhibitor, aliphatic amine + amide)"),
-    ("3HTB", "T4 Lysozyme x JZ4 (compact hydrophobic phenol fragment)"),
-    ("4DFR", "DHFR x Methotrexate (polar dicarboxylate folate antagonist)"),
-    ("1M17", "EGFR Kinase x Erlotinib (quinazoline ATP-competitive TKI)"),
-    ("1HSG", "HIV-1 Protease x Indinavir (peptidomimetic flexible inhibitor)"),
+pub const SMOKE_SUITE_IDS: &[(&str, Option<&str>, &str)] = &[
+    (
+        "2HYY",
+        Some("STI"),
+        "ABL1 Kinase x Imatinib (4-ring kinase inhibitor, aliphatic amine + amide)",
+    ),
+    (
+        "3HTB",
+        Some("JZ4"),
+        "T4 Lysozyme x JZ4 (compact hydrophobic phenol fragment)",
+    ),
+    (
+        "4DFR",
+        Some("MTX"),
+        "DHFR x Methotrexate (polar dicarboxylate folate antagonist)",
+    ),
+    (
+        "1M17",
+        Some("AQ4"),
+        "EGFR Kinase x Erlotinib (quinazoline ATP-competitive TKI)",
+    ),
+    (
+        "1HSG",
+        Some("MK1"),
+        "HIV-1 Protease x Indinavir (peptidomimetic flexible inhibitor)",
+    ),
 ];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SuiteEntry {
+    pub complex_id: String,
+    pub ligand_ccd: Option<String>,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct AstexManifestFile {
+    complexes: Vec<AstexManifestEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct AstexManifestEntry {
+    complex_id: String,
+    ligand_ccd: String,
+    astex_key: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BenchComplexResult {
@@ -48,6 +94,14 @@ pub struct BenchComplexResult {
     pub symmetry_corrected: bool,
     pub top1_success_le_2a: bool,
     pub top5_success_le_2a: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top1_pose_trust_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top1_pose_trust_passed_checks: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top1_pb_valid: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top1_pb_valid_and_le_2a: Option<bool>,
     pub runtime_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -62,6 +116,14 @@ pub struct BenchAggregateSummary {
     pub top1_success_rate: f64,
     pub top5_success_count: usize,
     pub top5_success_rate: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pb_valid_top1_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pb_valid_top1_rate: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pb_valid_and_le_2a_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pb_valid_and_le_2a_rate: Option<f64>,
     pub median_top1_rmsd_angstrom: Option<f64>,
     pub total_runtime_ms: u64,
 }
@@ -83,8 +145,83 @@ pub struct BenchReport {
     pub complexes: Vec<BenchComplexResult>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeedSummaryRow {
+    pub seed: u64,
+    pub total_complexes: usize,
+    pub completed_count: usize,
+    pub failed_count: usize,
+    pub top1_success_count: usize,
+    pub top1_success_rate: f64,
+    pub top5_success_count: usize,
+    pub top5_success_rate: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pb_valid_top1_rate: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pb_valid_and_le_2a_rate: Option<f64>,
+    pub median_top1_rmsd_angstrom: Option<f64>,
+    pub total_runtime_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PerComplexMultiSeedSummary {
+    pub complex_id: String,
+    pub ligand_res_name: Option<String>,
+    pub mean_top1_rmsd_angstrom: Option<f64>,
+    pub min_top1_rmsd_angstrom: Option<f64>,
+    pub max_top1_rmsd_angstrom: Option<f64>,
+    pub top1_pass_seeds: usize,
+    pub top5_pass_seeds: usize,
+    pub pb_valid_seeds: usize,
+    pub pb_valid_and_le_2a_seeds: usize,
+    pub failed_seeds: usize,
+    pub total_seeds: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MultiSeedAggregateSummary {
+    pub total_complexes: usize,
+    pub seed_count: usize,
+    pub total_runs: usize,
+    pub total_completed_runs: usize,
+    pub total_failed_runs: usize,
+    pub mean_top1_success_rate: f64,
+    pub std_top1_success_rate: f64,
+    pub mean_top5_success_rate: f64,
+    pub std_top5_success_rate: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_pb_valid_top1_rate: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mean_pb_valid_and_le_2a_rate: Option<f64>,
+    pub mean_median_top1_rmsd_angstrom: Option<f64>,
+    pub total_runtime_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MultiSeedBenchReport {
+    pub schema: String,
+    pub suite: String,
+    pub engine: String,
+    pub engine_version: String,
+    pub scoring_function: String,
+    pub prep_protocol_version: String,
+    pub protonation_mode: String,
+    pub seeds: Vec<u64>,
+    pub exhaustiveness: u32,
+    pub padding_angstrom: f32,
+    pub protocol_fingerprint_sha256: String,
+    pub aggregate: MultiSeedAggregateSummary,
+    pub per_seed_summaries: Vec<SeedSummaryRow>,
+    pub per_complex_summary: Vec<PerComplexMultiSeedSummary>,
+    pub seed_reports: Vec<BenchReport>,
+}
+
 fn round3(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
+}
+
+fn round4(v: f64) -> f64 {
+    (v * 10_000.0).round() / 10_000.0
 }
 
 fn compute_median(mut vals: Vec<f64>) -> Option<f64> {
@@ -102,6 +239,16 @@ fn compute_median(mut vals: Vec<f64>) -> Option<f64> {
     Some(round3(m))
 }
 
+fn mean_std(vals: &[f64]) -> (f64, f64) {
+    if vals.is_empty() {
+        return (0.0, 0.0);
+    }
+    let n = vals.len() as f64;
+    let m = vals.iter().sum::<f64>() / n;
+    let var = vals.iter().map(|v| (v - m).powi(2)).sum::<f64>() / n;
+    (round4(m), round4(var.sqrt()))
+}
+
 /// Computes aggregate metrics with **all** suite complexes strictly retained in the denominator.
 pub fn summarize_bench_results(complexes: &[BenchComplexResult]) -> BenchAggregateSummary {
     let total_complexes = complexes.len();
@@ -115,6 +262,27 @@ pub fn summarize_bench_results(complexes: &[BenchComplexResult]) -> BenchAggrega
         .iter()
         .filter(|c| c.status == "ok" && c.top5_success_le_2a)
         .count();
+    let has_pb = complexes.iter().any(|c| c.top1_pb_valid.is_some());
+    let pb_valid_top1_count = if has_pb {
+        Some(
+            complexes
+                .iter()
+                .filter(|c| c.status == "ok" && c.top1_pb_valid == Some(true))
+                .count(),
+        )
+    } else {
+        None
+    };
+    let pb_valid_and_le_2a_count = if has_pb {
+        Some(
+            complexes
+                .iter()
+                .filter(|c| c.status == "ok" && c.top1_pb_valid_and_le_2a == Some(true))
+                .count(),
+        )
+    } else {
+        None
+    };
     let top1_rmsds: Vec<f64> = complexes
         .iter()
         .filter(|c| c.status == "ok")
@@ -131,13 +299,171 @@ pub fn summarize_bench_results(complexes: &[BenchComplexResult]) -> BenchAggrega
         top1_success_rate: round3(top1_success_count as f64 / denom),
         top5_success_count,
         top5_success_rate: round3(top5_success_count as f64 / denom),
+        pb_valid_top1_count,
+        pb_valid_top1_rate: pb_valid_top1_count.map(|c| round3(c as f64 / denom)),
+        pb_valid_and_le_2a_count,
+        pb_valid_and_le_2a_rate: pb_valid_and_le_2a_count.map(|c| round3(c as f64 / denom)),
         median_top1_rmsd_angstrom: compute_median(top1_rmsds),
         total_runtime_ms,
     }
 }
 
+pub fn summarize_multiseed_reports(
+    seed_reports: &[BenchReport],
+) -> (
+    MultiSeedAggregateSummary,
+    Vec<SeedSummaryRow>,
+    Vec<PerComplexMultiSeedSummary>,
+) {
+    let seed_count = seed_reports.len();
+    let total_complexes = seed_reports
+        .first()
+        .map(|r| r.aggregate.total_complexes)
+        .unwrap_or(0);
+    let total_runs = seed_reports
+        .iter()
+        .map(|r| r.aggregate.total_complexes)
+        .sum();
+    let total_completed_runs = seed_reports
+        .iter()
+        .map(|r| r.aggregate.completed_count)
+        .sum();
+    let total_failed_runs = seed_reports.iter().map(|r| r.aggregate.failed_count).sum();
+    let total_runtime_ms = seed_reports
+        .iter()
+        .map(|r| r.aggregate.total_runtime_ms)
+        .sum();
+
+    let t1_rates: Vec<f64> = seed_reports
+        .iter()
+        .map(|r| r.aggregate.top1_success_rate)
+        .collect();
+    let t5_rates: Vec<f64> = seed_reports
+        .iter()
+        .map(|r| r.aggregate.top5_success_rate)
+        .collect();
+    let (mean_top1, std_top1) = mean_std(&t1_rates);
+    let (mean_top5, std_top5) = mean_std(&t5_rates);
+
+    let pb_rates: Vec<f64> = seed_reports
+        .iter()
+        .filter_map(|r| r.aggregate.pb_valid_top1_rate)
+        .collect();
+    let pb2_rates: Vec<f64> = seed_reports
+        .iter()
+        .filter_map(|r| r.aggregate.pb_valid_and_le_2a_rate)
+        .collect();
+    let meds: Vec<f64> = seed_reports
+        .iter()
+        .filter_map(|r| r.aggregate.median_top1_rmsd_angstrom)
+        .collect();
+
+    let per_seed_summaries: Vec<SeedSummaryRow> = seed_reports
+        .iter()
+        .map(|r| SeedSummaryRow {
+            seed: r.seed,
+            total_complexes: r.aggregate.total_complexes,
+            completed_count: r.aggregate.completed_count,
+            failed_count: r.aggregate.failed_count,
+            top1_success_count: r.aggregate.top1_success_count,
+            top1_success_rate: r.aggregate.top1_success_rate,
+            top5_success_count: r.aggregate.top5_success_count,
+            top5_success_rate: r.aggregate.top5_success_rate,
+            pb_valid_top1_rate: r.aggregate.pb_valid_top1_rate,
+            pb_valid_and_le_2a_rate: r.aggregate.pb_valid_and_le_2a_rate,
+            median_top1_rmsd_angstrom: r.aggregate.median_top1_rmsd_angstrom,
+            total_runtime_ms: r.aggregate.total_runtime_ms,
+        })
+        .collect();
+
+    let mut by_id: BTreeMap<String, Vec<&BenchComplexResult>> = BTreeMap::new();
+    let mut order: Vec<String> = Vec::new();
+    if let Some(first) = seed_reports.first() {
+        for c in &first.complexes {
+            order.push(c.complex_id.clone());
+        }
+    }
+    for rep in seed_reports {
+        for c in &rep.complexes {
+            by_id.entry(c.complex_id.clone()).or_default().push(c);
+        }
+    }
+
+    let mut per_complex_summary = Vec::with_capacity(order.len());
+    for cid in order {
+        let rows = by_id.get(&cid).cloned().unwrap_or_default();
+        let rmsds: Vec<f64> = rows
+            .iter()
+            .filter(|r| r.status == "ok")
+            .filter_map(|r| r.top1_rmsd_angstrom)
+            .collect();
+        let mean_r = if rmsds.is_empty() {
+            None
+        } else {
+            Some(round3(rmsds.iter().sum::<f64>() / rmsds.len() as f64))
+        };
+        let min_r = rmsds.iter().copied().reduce(f64::min).map(round3);
+        let max_r = rmsds.iter().copied().reduce(f64::max).map(round3);
+        let lig = rows.iter().find_map(|r| r.ligand_res_name.clone());
+        per_complex_summary.push(PerComplexMultiSeedSummary {
+            complex_id: cid,
+            ligand_res_name: lig,
+            mean_top1_rmsd_angstrom: mean_r,
+            min_top1_rmsd_angstrom: min_r,
+            max_top1_rmsd_angstrom: max_r,
+            top1_pass_seeds: rows
+                .iter()
+                .filter(|r| r.status == "ok" && r.top1_success_le_2a)
+                .count(),
+            top5_pass_seeds: rows
+                .iter()
+                .filter(|r| r.status == "ok" && r.top5_success_le_2a)
+                .count(),
+            pb_valid_seeds: rows
+                .iter()
+                .filter(|r| r.status == "ok" && r.top1_pb_valid == Some(true))
+                .count(),
+            pb_valid_and_le_2a_seeds: rows
+                .iter()
+                .filter(|r| r.status == "ok" && r.top1_pb_valid_and_le_2a == Some(true))
+                .count(),
+            failed_seeds: rows.iter().filter(|r| r.status != "ok").count(),
+            total_seeds: rows.len(),
+        });
+    }
+
+    let agg = MultiSeedAggregateSummary {
+        total_complexes,
+        seed_count,
+        total_runs,
+        total_completed_runs,
+        total_failed_runs,
+        mean_top1_success_rate: mean_top1,
+        std_top1_success_rate: std_top1,
+        mean_top5_success_rate: mean_top5,
+        std_top5_success_rate: std_top5,
+        mean_pb_valid_top1_rate: if pb_rates.is_empty() {
+            None
+        } else {
+            Some(mean_std(&pb_rates).0)
+        },
+        mean_pb_valid_and_le_2a_rate: if pb2_rates.is_empty() {
+            None
+        } else {
+            Some(mean_std(&pb2_rates).0)
+        },
+        mean_median_top1_rmsd_angstrom: if meds.is_empty() {
+            None
+        } else {
+            Some(round3(meds.iter().sum::<f64>() / meds.len() as f64))
+        },
+        total_runtime_ms,
+    };
+
+    (agg, per_seed_summaries, per_complex_summary)
+}
+
 /// Validates a `BenchReport` against strict scientific accounting & schema invariants.
-/// Rejects malformed outputs, dropped failures, NaN/Inf values, or missing provenance fields.
 pub fn validate_bench_report(report: &BenchReport) -> Result<(), String> {
     if report.schema != BENCH_SCHEMA_VERSION {
         return Err(format!(
@@ -230,8 +556,33 @@ pub fn validate_bench_report(report: &BenchReport) -> Result<(), String> {
     Ok(())
 }
 
+pub fn validate_multiseed_report(report: &MultiSeedBenchReport) -> Result<(), String> {
+    if report.schema != BENCH_MULTISEED_SCHEMA_VERSION {
+        return Err(format!(
+            "unsupported multiseed bench schema '{}', expected '{BENCH_MULTISEED_SCHEMA_VERSION}'",
+            report.schema
+        ));
+    }
+    if report.seed_reports.is_empty() || report.seed_reports.len() != report.seeds.len() {
+        return Err("seed_reports length must match seeds length and be non-empty".to_string());
+    }
+    for sr in &report.seed_reports {
+        validate_bench_report(sr)?;
+    }
+    let (expected_agg, _, _) = summarize_multiseed_reports(&report.seed_reports);
+    if report.aggregate.total_complexes != expected_agg.total_complexes
+        || report.aggregate.total_runs != expected_agg.total_runs
+        || report.aggregate.total_completed_runs != expected_agg.total_completed_runs
+        || report.aggregate.total_failed_runs != expected_agg.total_failed_runs
+        || (report.aggregate.mean_top1_success_rate - expected_agg.mean_top1_success_rate).abs()
+            > 1e-4
+    {
+        return Err("multiseed aggregate summary does not match seed_reports".to_string());
+    }
+    Ok(())
+}
+
 fn find_bundled_bin_dir(fixtures_dir: &Path) -> Option<PathBuf> {
-    // Walk up from fixtures_dir (or CWD) looking for apps/shell-tauri/src-tauri/resources/bin
     let mut roots = vec![fixtures_dir.to_path_buf()];
     if let Ok(cwd) = std::env::current_dir() {
         roots.push(cwd);
@@ -254,24 +605,613 @@ fn find_bundled_bin_dir(fixtures_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-fn resolve_smoke_pdb_path(fixtures_dir: &Path, complex_id: &str) -> Option<PathBuf> {
+fn resolve_pdb_path(
+    fixtures_dir: &Path,
+    pdb_dir: Option<&Path>,
+    suite: &str,
+    complex_id: &str,
+) -> Option<PathBuf> {
+    if let Some(dir) = pdb_dir {
+        for name in [
+            format!("{complex_id}.pdb"),
+            format!("{}.pdb", complex_id.to_ascii_lowercase()),
+        ] {
+            let p = dir.join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
     let direct = fixtures_dir.join(format!("{complex_id}.pdb"));
     if direct.is_file() {
         return Some(direct);
     }
-    let nested = fixtures_dir.join("bench_smoke").join(format!("{complex_id}.pdb"));
+    let sub = if suite == "astex85" {
+        "bench_astex85"
+    } else {
+        "bench_smoke"
+    };
+    let nested = fixtures_dir.join(sub).join(format!("{complex_id}.pdb"));
     if nested.is_file() {
         return Some(nested);
     }
     None
 }
 
+fn load_suite_entries(suite: &str, fixtures_dir: &Path) -> Result<Vec<SuiteEntry>, String> {
+    match suite {
+        "smoke" => Ok(SMOKE_SUITE_IDS
+            .iter()
+            .map(|(cid, ccd, desc)| SuiteEntry {
+                complex_id: (*cid).to_string(),
+                ligand_ccd: ccd.map(str::to_string),
+                description: (*desc).to_string(),
+            })
+            .collect()),
+        "astex85" => {
+            let mpath = fixtures_dir.join("bench_astex85").join("manifest.json");
+            let text = fs::read_to_string(&mpath).map_err(|e| {
+                format!(
+                    "failed to read Astex85 manifest at {}: {e}",
+                    mpath.display()
+                )
+            })?;
+            let mf: AstexManifestFile = serde_json::from_str(&text)
+                .map_err(|e| format!("invalid Astex85 manifest JSON: {e}"))?;
+            if mf.complexes.len() != 85 {
+                return Err(format!(
+                    "Astex85 manifest must contain 85 entries, found {}",
+                    mf.complexes.len()
+                ));
+            }
+            Ok(mf
+                .complexes
+                .into_iter()
+                .map(|e| SuiteEntry {
+                    complex_id: e.complex_id.to_ascii_uppercase(),
+                    ligand_ccd: Some(e.ligand_ccd.to_ascii_uppercase()),
+                    description: format!("Astex Diverse Set ({})", e.astex_key),
+                })
+                .collect())
+        }
+        other => Err(format!(
+            "unsupported bench suite '{other}' (supported: smoke | astex85)"
+        )),
+    }
+}
+
+fn make_failed_result(
+    entry: &SuiteEntry,
+    heavy_atoms: usize,
+    rotatable_bonds: usize,
+    audit_codes: Vec<String>,
+    runtime_ms: u64,
+    err: String,
+) -> BenchComplexResult {
+    BenchComplexResult {
+        complex_id: entry.complex_id.clone(),
+        description: entry.description.clone(),
+        ligand_res_name: entry.ligand_ccd.clone(),
+        heavy_atoms,
+        rotatable_bonds,
+        audit_warning_codes: audit_codes,
+        status: "failed".to_string(),
+        top1_rmsd_angstrom: None,
+        top1_rmsd_raw_angstrom: None,
+        top5_best_rmsd_angstrom: None,
+        top1_score_kcal: None,
+        poses_generated: 0,
+        symmetry_corrected: true,
+        top1_success_le_2a: false,
+        top5_success_le_2a: false,
+        top1_pose_trust_status: None,
+        top1_pose_trust_passed_checks: None,
+        top1_pb_valid: None,
+        top1_pb_valid_and_le_2a: None,
+        runtime_ms,
+        error: Some(err),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_single_complex(
+    entry: &SuiteEntry,
+    suite: &str,
+    fixtures_dir: &Path,
+    pdb_dir: Option<&Path>,
+    bundled_bin_dir: Option<&Path>,
+    scoring_fn: ScoringFunction,
+    vina_bin: Option<&str>,
+    seed: u64,
+    exhaustiveness: u32,
+    padding: f32,
+    per_job_cpus: Option<u32>,
+) -> (BenchComplexResult, Option<String>) {
+    let t0 = Instant::now();
+    let cid = entry.complex_id.as_str();
+    let Some(pdb_path) = resolve_pdb_path(fixtures_dir, pdb_dir, suite, cid) else {
+        return (
+            make_failed_result(
+                entry,
+                0,
+                0,
+                Vec::new(),
+                t0.elapsed().as_millis() as u64,
+                format!("fixture PDB not found for {cid}"),
+            ),
+            None,
+        );
+    };
+
+    let mut core = StudioCore::new(fixtures_dir.to_path_buf());
+    if let Some(bin_dir) = bundled_bin_dir {
+        core = core.with_bundled_bin_dir(bin_dir.to_path_buf());
+    }
+
+    // Always register with canonical preferred ligand CCD when present so multi-HETATM structures
+    // (e.g. Astex85 complexes with HEM/NAG/UMP/ADP cofactors) select the exact benchmark ligand.
+    match fs::read_to_string(&pdb_path) {
+        Ok(content) => {
+            if let Err(err) = core.register_receptor_with_preferred_ligand(
+                UploadReceptorRequest {
+                    filename: format!("{cid}.pdb"),
+                    content,
+                    id: Some(cid.to_string()),
+                    format: Some(ReceptorFormat::Pdb),
+                },
+                entry.ligand_ccd.as_deref(),
+            ) {
+                return (
+                    make_failed_result(
+                        entry,
+                        0,
+                        0,
+                        Vec::new(),
+                        t0.elapsed().as_millis() as u64,
+                        format!("failed to register {cid}: {err}"),
+                    ),
+                    None,
+                );
+            }
+        }
+        Err(err) => {
+            return (
+                make_failed_result(
+                    entry,
+                    0,
+                    0,
+                    Vec::new(),
+                    t0.elapsed().as_millis() as u64,
+                    format!("failed to read {}: {err}", pdb_path.display()),
+                ),
+                None,
+            );
+        }
+    }
+
+    let prep_cfg = PrepConfig {
+        protonation_mode: ProtonationMode::PhysiologicalPh74,
+        ..Default::default()
+    };
+    let prep_rep = core.inspect_receptor_prep_with_config(cid, &prep_cfg).ok();
+    let audit_codes: Vec<String> = prep_rep
+        .as_ref()
+        .and_then(|r| r.chemical_audit.as_ref())
+        .map(|a| a.warnings.iter().map(|w| w.code.clone()).collect())
+        .unwrap_or_default();
+    let heavy_atoms = prep_rep.as_ref().map(|r| r.ligand_atoms).unwrap_or(0);
+    let rotatable_bonds = prep_rep
+        .as_ref()
+        .map(|r| r.ligand_rotatable_bonds)
+        .unwrap_or(0);
+    let ligand_res_name = core
+        .list_complexes()
+        .into_iter()
+        .find(|c| c.id == cid)
+        .map(|c| c.ligand_res)
+        .filter(|s| !s.is_empty())
+        .or_else(|| entry.ligand_ccd.clone());
+
+    let grid_box = match core.auto_grid_box(cid, padding) {
+        Ok(gb) => gb,
+        Err(err) => {
+            return (
+                make_failed_result(
+                    entry,
+                    heavy_atoms,
+                    rotatable_bonds,
+                    audit_codes,
+                    t0.elapsed().as_millis() as u64,
+                    format!("auto_grid_box failed: {err}"),
+                ),
+                None,
+            );
+        }
+    };
+
+    let spec = DockingJobSpec {
+        complex_id: cid.to_string(),
+        pipeline: ApexPipeline::AutoDockVina,
+        grid_box,
+        prep: prep_cfg,
+        scoring: ScoringConfig {
+            scoring_function: scoring_fn,
+            ..Default::default()
+        },
+        execution: ExecutionConfig {
+            vina_bin_path: vina_bin.map(str::to_string),
+            timeout_secs: 300,
+            ..Default::default()
+        },
+        runtime: RuntimeConfig {
+            threads: per_job_cpus.unwrap_or(0),
+            ..Default::default()
+        },
+        exhaustiveness,
+        num_modes: 9,
+        seed,
+        ..Default::default()
+    };
+
+    match core.run_docking_job(spec) {
+        Ok(job) => {
+            let eng_ver = if job.binary_version.trim().is_empty() {
+                None
+            } else {
+                Some(job.binary_version.clone())
+            };
+            let top1 = job.poses.first();
+            let top1_rmsd = top1
+                .and_then(|p| p.crystal_rmsd_angstrom)
+                .map(|r| round3(f64::from(r)));
+            let top1_raw = top1
+                .and_then(|p| p.crystal_rmsd_raw_angstrom)
+                .map(|r| round3(f64::from(r)));
+            let top5_best = job
+                .poses
+                .iter()
+                .take(5)
+                .filter_map(|p| p.crystal_rmsd_angstrom)
+                .map(f64::from)
+                .min_by(|a, b| a.total_cmp(b))
+                .map(round3);
+            let top1_score = top1.map(|p| round3(f64::from(p.affinity_kcal)));
+            let pt = top1.and_then(|p| p.pose_trust.as_ref());
+            let pt_status = pt.map(|t| t.status.clone());
+            let pt_passed = pt.map(|t| t.passed_checks);
+            let pb_valid = pt.map(|t| t.status != "invalid");
+
+            if let Some(r1) = top1_rmsd {
+                let r5 = top5_best.unwrap_or(r1);
+                let top1_ok = r1 <= 2.0;
+                let pb_and_le2 = pb_valid.map(|v| v && top1_ok);
+                (
+                    BenchComplexResult {
+                        complex_id: cid.to_string(),
+                        description: entry.description.clone(),
+                        ligand_res_name,
+                        heavy_atoms,
+                        rotatable_bonds,
+                        audit_warning_codes: audit_codes,
+                        status: "ok".to_string(),
+                        top1_rmsd_angstrom: Some(r1),
+                        top1_rmsd_raw_angstrom: top1_raw,
+                        top5_best_rmsd_angstrom: Some(r5),
+                        top1_score_kcal: top1_score,
+                        poses_generated: job.poses.len(),
+                        symmetry_corrected: true,
+                        top1_success_le_2a: top1_ok,
+                        top5_success_le_2a: r5 <= 2.0,
+                        top1_pose_trust_status: pt_status,
+                        top1_pose_trust_passed_checks: pt_passed,
+                        top1_pb_valid: pb_valid,
+                        top1_pb_valid_and_le_2a: pb_and_le2,
+                        runtime_ms: t0.elapsed().as_millis() as u64,
+                        error: None,
+                    },
+                    eng_ver,
+                )
+            } else {
+                (
+                    make_failed_result(
+                        entry,
+                        heavy_atoms,
+                        rotatable_bonds,
+                        audit_codes,
+                        t0.elapsed().as_millis() as u64,
+                        "docking produced no pose with crystal_rmsd_angstrom".to_string(),
+                    ),
+                    eng_ver,
+                )
+            }
+        }
+        Err(err) => (
+            make_failed_result(
+                entry,
+                heavy_atoms,
+                rotatable_bonds,
+                audit_codes,
+                t0.elapsed().as_millis() as u64,
+                err.to_string(),
+            ),
+            None,
+        ),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_suite_for_seed(
+    entries: &[SuiteEntry],
+    suite: &str,
+    engine: &str,
+    scoring_fn: ScoringFunction,
+    fixtures_dir: &Path,
+    pdb_dir: Option<&Path>,
+    bundled_bin_dir: Option<&Path>,
+    vina_bin: Option<&str>,
+    seed: u64,
+    exhaustiveness: u32,
+    padding: f32,
+    jobs: usize,
+) -> Result<BenchReport, String> {
+    let n = entries.len();
+    let workers = jobs.max(1).min(n.max(1));
+    let per_job_cpus = if workers > 1 { Some(2) } else { None };
+    let slots: Mutex<Vec<Option<BenchComplexResult>>> = Mutex::new(vec![None; n]);
+    let eng_ver_slot: Mutex<String> = Mutex::new(String::new());
+    let next_idx = AtomicUsize::new(0);
+    let done_count = AtomicUsize::new(0);
+
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                if idx >= n {
+                    break;
+                }
+                let (res, ver_opt) = run_single_complex(
+                    &entries[idx],
+                    suite,
+                    fixtures_dir,
+                    pdb_dir,
+                    bundled_bin_dir,
+                    scoring_fn,
+                    vina_bin,
+                    seed,
+                    exhaustiveness,
+                    padding,
+                    per_job_cpus,
+                );
+                if let Some(v) = ver_opt {
+                    let mut guard = eng_ver_slot.lock().unwrap();
+                    if guard.is_empty() {
+                        *guard = v;
+                    }
+                }
+                let done = done_count.fetch_add(1, Ordering::Relaxed) + 1;
+                if n >= 20 && (done % 10 == 0 || done == n) {
+                    eprintln!(
+                        "[kite-bench] suite={suite} seed={seed}: {done}/{n} ({} -> {} rmsd={:?})",
+                        res.complex_id, res.status, res.top1_rmsd_angstrom
+                    );
+                }
+                slots.lock().unwrap()[idx] = Some(res);
+            });
+        }
+    });
+
+    let results: Vec<BenchComplexResult> = slots
+        .into_inner()
+        .unwrap()
+        .into_iter()
+        .map(|o| o.expect("all benchmark slots filled"))
+        .collect();
+    let engine_version_seen = eng_ver_slot.into_inner().unwrap();
+
+    let aggregate = summarize_bench_results(&results);
+    let fingerprint_input = format!(
+        "schema={BENCH_SCHEMA_VERSION}|suite={suite}|engine={engine}|prep={PREP_PROTOCOL_VERSION}|protonation=physiological_ph74|seed={seed}|exh={exhaustiveness}|pad={padding:.2}|ids={}",
+        entries
+            .iter()
+            .map(|e| e.complex_id.as_str())
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let report = BenchReport {
+        schema: BENCH_SCHEMA_VERSION.to_string(),
+        suite: suite.to_string(),
+        engine: format!("AutoDock Vina ({engine})"),
+        engine_version: if engine_version_seen.is_empty() {
+            "unknown".to_string()
+        } else {
+            engine_version_seen
+        },
+        scoring_function: engine.to_string(),
+        prep_protocol_version: PREP_PROTOCOL_VERSION.to_string(),
+        protonation_mode: "physiological_ph74".to_string(),
+        seed,
+        exhaustiveness,
+        padding_angstrom: padding,
+        protocol_fingerprint_sha256: sha256_hex(fingerprint_input.as_bytes()),
+        aggregate,
+        complexes: results,
+    };
+    validate_bench_report(&report)?;
+    Ok(report)
+}
+
+struct CompareComplexEntry {
+    mean_top1_rmsd: Option<f64>,
+    pass_top1: bool,
+}
+
+struct LoadedCompareReport {
+    suite: String,
+    prep_protocol_version: String,
+    top1_success_rate: f64,
+    top5_success_rate: f64,
+    per_complex: BTreeMap<String, CompareComplexEntry>,
+}
+
+fn load_any_report_per_complex(path: &Path) -> Result<LoadedCompareReport, String> {
+    let text = fs::read_to_string(path)
+        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let val: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| format!("malformed JSON in {}: {e}", path.display()))?;
+    let schema = val
+        .get("schema")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    if schema == BENCH_MULTISEED_SCHEMA_VERSION {
+        let rep: MultiSeedBenchReport =
+            serde_json::from_value(val).map_err(|e| format!("invalid multiseed report: {e}"))?;
+        validate_multiseed_report(&rep)?;
+        let mut map = BTreeMap::new();
+        for c in &rep.per_complex_summary {
+            let pass_t1 = c.top1_pass_seeds * 2 >= c.total_seeds.max(1);
+            map.insert(
+                c.complex_id.clone(),
+                CompareComplexEntry {
+                    mean_top1_rmsd: c.mean_top1_rmsd_angstrom,
+                    pass_top1: pass_t1,
+                },
+            );
+        }
+        Ok(LoadedCompareReport {
+            suite: rep.suite,
+            prep_protocol_version: rep.prep_protocol_version,
+            top1_success_rate: rep.aggregate.mean_top1_success_rate,
+            top5_success_rate: rep.aggregate.mean_top5_success_rate,
+            per_complex: map,
+        })
+    } else {
+        let rep: BenchReport =
+            serde_json::from_value(val).map_err(|e| format!("invalid bench report: {e}"))?;
+        validate_bench_report(&rep)?;
+        let mut map = BTreeMap::new();
+        for c in &rep.complexes {
+            map.insert(
+                c.complex_id.clone(),
+                CompareComplexEntry {
+                    mean_top1_rmsd: c.top1_rmsd_angstrom,
+                    pass_top1: c.top1_success_le_2a,
+                },
+            );
+        }
+        Ok(LoadedCompareReport {
+            suite: rep.suite,
+            prep_protocol_version: rep.prep_protocol_version,
+            top1_success_rate: rep.aggregate.top1_success_rate,
+            top5_success_rate: rep.aggregate.top5_success_rate,
+            per_complex: map,
+        })
+    }
+}
+
+fn compare_bench_reports(base_path: &Path, cand_path: &Path) -> Result<(), String> {
+    let base = load_any_report_per_complex(base_path)?;
+    let cand = load_any_report_per_complex(cand_path)?;
+    let (suite_a, prep_a, t1_a, t5_a, map_a) = (
+        base.suite,
+        base.prep_protocol_version,
+        base.top1_success_rate,
+        base.top5_success_rate,
+        base.per_complex,
+    );
+    let (suite_b, prep_b, t1_b, t5_b, map_b) = (
+        cand.suite,
+        cand.prep_protocol_version,
+        cand.top1_success_rate,
+        cand.top5_success_rate,
+        cand.per_complex,
+    );
+
+    let mut wins = 0usize;
+    let mut ties = 0usize;
+    let mut losses = 0usize;
+    let mut deltas = Vec::new();
+    let mut regressions = Vec::new();
+    let mut improvements = Vec::new();
+
+    for (cid, entry_a) in &map_a {
+        let Some(entry_b) = map_b.get(cid) else {
+            continue;
+        };
+        let (pa1, pb1) = (&entry_a.pass_top1, &entry_b.pass_top1);
+        if let (Some(ra), Some(rb)) = (entry_a.mean_top1_rmsd, entry_b.mean_top1_rmsd) {
+            let d = round3(rb - ra);
+            deltas.push(d);
+            if (*pb1 && !*pa1) || d < -0.25 {
+                wins += 1;
+                if d <= -0.5 || (*pb1 && !*pa1) {
+                    improvements.push(serde_json::json!({
+                        "complex_id": cid,
+                        "baseline_rmsd": ra,
+                        "candidate_rmsd": rb,
+                        "delta_rmsd": d,
+                        "flipped_to_pass": *pb1 && !*pa1,
+                    }));
+                }
+            } else if (!*pb1 && *pa1) || d > 0.25 {
+                losses += 1;
+                if d >= 0.5 || (!*pb1 && *pa1) {
+                    regressions.push(serde_json::json!({
+                        "complex_id": cid,
+                        "baseline_rmsd": ra,
+                        "candidate_rmsd": rb,
+                        "delta_rmsd": d,
+                        "flipped_to_fail": !*pb1 && *pa1,
+                    }));
+                }
+            } else {
+                ties += 1;
+            }
+        }
+    }
+
+    let mean_delta = if deltas.is_empty() {
+        0.0
+    } else {
+        round3(deltas.iter().sum::<f64>() / deltas.len() as f64)
+    };
+    let med_delta = compute_median(deltas);
+
+    let out = serde_json::json!({
+        "suite_baseline": suite_a,
+        "suite_candidate": suite_b,
+        "prep_baseline": prep_a,
+        "prep_candidate": prep_b,
+        "paired_complexes": map_a.keys().filter(|k| map_b.contains_key(*k)).count(),
+        "top1_success_rate_baseline": t1_a,
+        "top1_success_rate_candidate": t1_b,
+        "top1_success_rate_delta": round4(t1_b - t1_a),
+        "top5_success_rate_baseline": t5_a,
+        "top5_success_rate_candidate": t5_b,
+        "top5_success_rate_delta": round4(t5_b - t5_a),
+        "mean_delta_rmsd_angstrom": mean_delta,
+        "median_delta_rmsd_angstrom": med_delta,
+        "wins": wins,
+        "ties": ties,
+        "losses": losses,
+        "g3_gate_non_inferior": t1_b >= t1_a - 1e-6,
+        "notable_improvements": improvements,
+        "notable_regressions": regressions,
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
 fn print_bench_usage() {
     eprintln!(
         "Usage:\n  \
-         kite-cli bench --suite smoke [--engine vina|vinardo] [--seed 42] [--exhaustiveness 8] \
-         [--padding 4.0] [--fixtures <dir>] [--vina-bin <path>] [--out <report.json>]\n  \
-         kite-cli bench --verify-report <report.json>"
+         kite-cli bench --suite smoke|astex85 [--engine vina|vinardo] [--seed 42 | --seeds 42,43,44] \
+         [--exhaustiveness 8] [--padding 4.0] [--jobs N] [--fixtures <dir>] [--pdb-dir <dir>] \
+         [--vina-bin <path>] [--out <report.json>]\n  \
+         kite-cli bench --verify-report <report.json>\n  \
+         kite-cli bench --compare <baseline.json> <candidate.json>"
     );
 }
 
@@ -283,13 +1223,17 @@ pub fn cmd_bench(args: &[String]) -> Result<(), String> {
 
     let mut suite = "smoke".to_string();
     let mut engine = "vina".to_string();
-    let mut seed: u64 = 42;
+    let mut seeds: Vec<u64> = vec![42];
+    let mut multi_seed_requested = false;
     let mut exhaustiveness: u32 = 8;
     let mut padding: f32 = 4.0;
+    let mut jobs_opt: Option<usize> = None;
     let mut fixtures_opt: Option<PathBuf> = None;
+    let mut pdb_dir_opt: Option<PathBuf> = None;
     let mut vina_bin: Option<String> = None;
     let mut out_path: Option<PathBuf> = None;
     let mut verify_report: Option<PathBuf> = None;
+    let mut compare_pair: Option<(PathBuf, PathBuf)> = None;
 
     let mut i = 0usize;
     while i < args.len() {
@@ -298,7 +1242,7 @@ pub fn cmd_bench(args: &[String]) -> Result<(), String> {
                 i += 1;
                 suite = args
                     .get(i)
-                    .ok_or_else(|| "--suite requires a suite name (e.g. smoke)".to_string())?
+                    .ok_or_else(|| "--suite requires smoke|astex85".to_string())?
                     .to_ascii_lowercase();
             }
             "--engine" => {
@@ -311,27 +1255,56 @@ pub fn cmd_bench(args: &[String]) -> Result<(), String> {
             "--seed" => {
                 i += 1;
                 let raw = args.get(i).ok_or_else(|| "--seed requires integer".to_string())?;
-                seed = raw
+                let s = raw
                     .parse::<u64>()
                     .map_err(|_| format!("invalid --seed '{raw}'"))?;
+                seeds = vec![s];
+                multi_seed_requested = false;
             }
-            "--exhaustiveness" => {
+            "--seeds" => {
                 i += 1;
                 let raw = args
                     .get(i)
-                    .ok_or_else(|| "--exhaustiveness requires integer".to_string())?;
+                    .ok_or_else(|| "--seeds requires comma-separated integers (e.g. 42,43,44)".to_string())?;
+                let mut parsed = Vec::new();
+                for part in raw.split(',') {
+                    let t = part.trim();
+                    if t.is_empty() {
+                        continue;
+                    }
+                    parsed.push(
+                        t.parse::<u64>()
+                            .map_err(|_| format!("invalid seed '{t}' in --seeds"))?,
+                    );
+                }
+                if parsed.is_empty() {
+                    return Err("--seeds must contain at least one seed".to_string());
+                }
+                seeds = parsed;
+                multi_seed_requested = true;
+            }
+            "--exhaustiveness" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| "--exhaustiveness requires integer".to_string())?;
                 exhaustiveness = raw
                     .parse::<u32>()
                     .map_err(|_| format!("invalid --exhaustiveness '{raw}'"))?;
             }
             "--padding" => {
                 i += 1;
-                let raw = args
-                    .get(i)
-                    .ok_or_else(|| "--padding requires float".to_string())?;
+                let raw = args.get(i).ok_or_else(|| "--padding requires float".to_string())?;
                 padding = raw
                     .parse::<f32>()
                     .map_err(|_| format!("invalid --padding '{raw}'"))?;
+            }
+            "--jobs" => {
+                i += 1;
+                let raw = args.get(i).ok_or_else(|| "--jobs requires integer".to_string())?;
+                jobs_opt = Some(
+                    raw.parse::<usize>()
+                        .map_err(|_| format!("invalid --jobs '{raw}'"))?
+                        .max(1),
+                );
             }
             "--fixtures" | "--fixtures-dir" => {
                 i += 1;
@@ -339,6 +1312,13 @@ pub fn cmd_bench(args: &[String]) -> Result<(), String> {
                     .get(i)
                     .ok_or_else(|| "--fixtures requires a directory path".to_string())?;
                 fixtures_opt = Some(PathBuf::from(raw));
+            }
+            "--pdb-dir" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| "--pdb-dir requires a directory path".to_string())?;
+                pdb_dir_opt = Some(PathBuf::from(raw));
             }
             "--vina-bin" => {
                 i += 1;
@@ -361,6 +1341,17 @@ pub fn cmd_bench(args: &[String]) -> Result<(), String> {
                     .ok_or_else(|| "--verify-report requires a JSON report path".to_string())?;
                 verify_report = Some(PathBuf::from(raw));
             }
+            "--compare" => {
+                i += 1;
+                let a = args
+                    .get(i)
+                    .ok_or_else(|| "--compare requires <baseline.json> <candidate.json>".to_string())?;
+                i += 1;
+                let b = args
+                    .get(i)
+                    .ok_or_else(|| "--compare requires <baseline.json> <candidate.json>".to_string())?;
+                compare_pair = Some((PathBuf::from(a), PathBuf::from(b)));
+            }
             other => {
                 return Err(format!("unknown bench flag '{other}'"));
             }
@@ -368,34 +1359,65 @@ pub fn cmd_bench(args: &[String]) -> Result<(), String> {
         i += 1;
     }
 
+    if let Some((a, b)) = compare_pair {
+        return compare_bench_reports(&a, &b);
+    }
+
     if let Some(verify_path) = verify_report {
         let text = fs::read_to_string(&verify_path)
             .map_err(|e| format!("failed to read {}: {e}", verify_path.display()))?;
-        let report: BenchReport = serde_json::from_str(&text)
+        let val: serde_json::Value = serde_json::from_str(&text)
             .map_err(|e| format!("malformed bench JSON in {}: {e}", verify_path.display()))?;
-        validate_bench_report(&report)?;
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
-                "verified": true,
-                "schema": report.schema,
-                "suite": report.suite,
-                "prep_protocol_version": report.prep_protocol_version,
-                "total_complexes": report.aggregate.total_complexes,
-                "completed_count": report.aggregate.completed_count,
-                "failed_count": report.aggregate.failed_count,
-                "top1_success_rate": report.aggregate.top1_success_rate,
-                "top5_success_rate": report.aggregate.top5_success_rate,
-            }))
-            .map_err(|e| e.to_string())?
-        );
+        let schema = val
+            .get("schema")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        if schema == BENCH_MULTISEED_SCHEMA_VERSION {
+            let report: MultiSeedBenchReport = serde_json::from_value(val)
+                .map_err(|e| format!("malformed multiseed bench JSON: {e}"))?;
+            validate_multiseed_report(&report)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "verified": true,
+                    "schema": report.schema,
+                    "suite": report.suite,
+                    "prep_protocol_version": report.prep_protocol_version,
+                    "seeds": report.seeds,
+                    "total_complexes": report.aggregate.total_complexes,
+                    "total_runs": report.aggregate.total_runs,
+                    "total_failed_runs": report.aggregate.total_failed_runs,
+                    "mean_top1_success_rate": report.aggregate.mean_top1_success_rate,
+                    "std_top1_success_rate": report.aggregate.std_top1_success_rate,
+                    "mean_top5_success_rate": report.aggregate.mean_top5_success_rate,
+                    "mean_pb_valid_top1_rate": report.aggregate.mean_pb_valid_top1_rate,
+                    "mean_pb_valid_and_le_2a_rate": report.aggregate.mean_pb_valid_and_le_2a_rate,
+                }))
+                .map_err(|e| e.to_string())?
+            );
+        } else {
+            let report: BenchReport = serde_json::from_value(val)
+                .map_err(|e| format!("malformed bench JSON in {}: {e}", verify_path.display()))?;
+            validate_bench_report(&report)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "verified": true,
+                    "schema": report.schema,
+                    "suite": report.suite,
+                    "prep_protocol_version": report.prep_protocol_version,
+                    "total_complexes": report.aggregate.total_complexes,
+                    "completed_count": report.aggregate.completed_count,
+                    "failed_count": report.aggregate.failed_count,
+                    "top1_success_rate": report.aggregate.top1_success_rate,
+                    "top5_success_rate": report.aggregate.top5_success_rate,
+                    "pb_valid_top1_rate": report.aggregate.pb_valid_top1_rate,
+                    "pb_valid_and_le_2a_rate": report.aggregate.pb_valid_and_le_2a_rate,
+                }))
+                .map_err(|e| e.to_string())?
+            );
+        }
         return Ok(());
-    }
-
-    if suite != "smoke" {
-        return Err(format!(
-            "unsupported bench suite '{suite}' (v0.3.24 ships --suite smoke)"
-        ));
     }
 
     let scoring_fn = match engine.as_str() {
@@ -409,288 +1431,79 @@ pub fn cmd_bench(args: &[String]) -> Result<(), String> {
     };
 
     let fixtures_dir = resolve_fixtures_dir(fixtures_opt.as_deref());
-    let mut core = StudioCore::new(fixtures_dir.clone());
-    if let Some(bin_dir) = find_bundled_bin_dir(&fixtures_dir) {
-        core = core.with_bundled_bin_dir(bin_dir);
-    }
+    let entries = load_suite_entries(&suite, &fixtures_dir)?;
+    let bundled_bin_dir = find_bundled_bin_dir(&fixtures_dir);
+    let default_jobs = if entries.len() >= 20 { 6 } else { 1 };
+    let jobs = jobs_opt.unwrap_or(default_jobs);
 
-    let prep_cfg = PrepConfig {
-        protonation_mode: ProtonationMode::PhysiologicalPh74,
-        ..Default::default()
-    };
-
-    let mut results: Vec<BenchComplexResult> = Vec::with_capacity(SMOKE_SUITE_IDS.len());
-    let mut engine_version_seen = String::new();
-
-    for &(cid, desc) in SMOKE_SUITE_IDS {
-        let t0 = Instant::now();
-        let Some(pdb_path) = resolve_smoke_pdb_path(&fixtures_dir, cid) else {
-            results.push(BenchComplexResult {
-                complex_id: cid.to_string(),
-                description: desc.to_string(),
-                ligand_res_name: None,
-                heavy_atoms: 0,
-                rotatable_bonds: 0,
-                audit_warning_codes: Vec::new(),
-                status: "failed".to_string(),
-                top1_rmsd_angstrom: None,
-                top1_rmsd_raw_angstrom: None,
-                top5_best_rmsd_angstrom: None,
-                top1_score_kcal: None,
-                poses_generated: 0,
-                symmetry_corrected: true,
-                top1_success_le_2a: false,
-                top5_success_le_2a: false,
-                runtime_ms: t0.elapsed().as_millis() as u64,
-                error: Some(format!(
-                    "smoke fixture PDB not found for {cid} under {}",
-                    fixtures_dir.display()
-                )),
-            });
-            continue;
-        };
-
-        // Ensure extra smoke PDBs (e.g. fixtures/bench_smoke/1M17.pdb) are registered in StudioCore
-        if !fixtures_dir.join(format!("{cid}.pdb")).is_file() {
-            match fs::read_to_string(&pdb_path) {
-                Ok(content) => {
-                    if let Err(err) = core.register_receptor(UploadReceptorRequest {
-                        filename: format!("{cid}.pdb"),
-                        content,
-                        id: Some(cid.to_string()),
-                        format: Some(ReceptorFormat::Pdb),
-                    }) {
-                        results.push(BenchComplexResult {
-                            complex_id: cid.to_string(),
-                            description: desc.to_string(),
-                            ligand_res_name: None,
-                            heavy_atoms: 0,
-                            rotatable_bonds: 0,
-                            audit_warning_codes: Vec::new(),
-                            status: "failed".to_string(),
-                            top1_rmsd_angstrom: None,
-                            top1_rmsd_raw_angstrom: None,
-                            top5_best_rmsd_angstrom: None,
-                            top1_score_kcal: None,
-                            poses_generated: 0,
-                            symmetry_corrected: true,
-                            top1_success_le_2a: false,
-                            top5_success_le_2a: false,
-                            runtime_ms: t0.elapsed().as_millis() as u64,
-                            error: Some(format!("failed to register {cid}: {err}")),
-                        });
-                        continue;
-                    }
-                }
-                Err(err) => {
-                    results.push(BenchComplexResult {
-                        complex_id: cid.to_string(),
-                        description: desc.to_string(),
-                        ligand_res_name: None,
-                        heavy_atoms: 0,
-                        rotatable_bonds: 0,
-                        audit_warning_codes: Vec::new(),
-                        status: "failed".to_string(),
-                        top1_rmsd_angstrom: None,
-                        top1_rmsd_raw_angstrom: None,
-                        top5_best_rmsd_angstrom: None,
-                        top1_score_kcal: None,
-                        poses_generated: 0,
-                        symmetry_corrected: true,
-                        top1_success_le_2a: false,
-                        top5_success_le_2a: false,
-                        runtime_ms: t0.elapsed().as_millis() as u64,
-                        error: Some(format!("failed to read {}: {err}", pdb_path.display())),
-                    });
-                    continue;
-                }
-            }
+    let pretty = if multi_seed_requested || seeds.len() > 1 {
+        let mut seed_reports = Vec::with_capacity(seeds.len());
+        for &seed in &seeds {
+            let sr = run_suite_for_seed(
+                &entries,
+                &suite,
+                &engine,
+                scoring_fn,
+                &fixtures_dir,
+                pdb_dir_opt.as_deref(),
+                bundled_bin_dir.as_deref(),
+                vina_bin.as_deref(),
+                seed,
+                exhaustiveness,
+                padding,
+                jobs,
+            )?;
+            seed_reports.push(sr);
         }
-
-        let prep_rep = core.inspect_receptor_prep_with_config(cid, &prep_cfg).ok();
-        let audit_codes: Vec<String> = prep_rep
-            .as_ref()
-            .and_then(|r| r.chemical_audit.as_ref())
-            .map(|a| a.warnings.iter().map(|w| w.code.clone()).collect())
-            .unwrap_or_default();
-        let heavy_atoms = prep_rep.as_ref().map(|r| r.ligand_atoms).unwrap_or(0);
-        let rotatable_bonds = prep_rep
-            .as_ref()
-            .map(|r| r.ligand_rotatable_bonds)
-            .unwrap_or(0);
-        let ligand_res_name = core
-            .list_complexes()
-            .into_iter()
-            .find(|c| c.id == cid)
-            .map(|c| c.ligand_res)
-            .filter(|s| !s.is_empty());
-
-        let grid_box = match core.auto_grid_box(cid, padding) {
-            Ok(gb) => gb,
-            Err(err) => {
-                results.push(BenchComplexResult {
-                    complex_id: cid.to_string(),
-                    description: desc.to_string(),
-                    ligand_res_name,
-                    heavy_atoms,
-                    rotatable_bonds,
-                    audit_warning_codes: audit_codes,
-                    status: "failed".to_string(),
-                    top1_rmsd_angstrom: None,
-                    top1_rmsd_raw_angstrom: None,
-                    top5_best_rmsd_angstrom: None,
-                    top1_score_kcal: None,
-                    poses_generated: 0,
-                    symmetry_corrected: true,
-                    top1_success_le_2a: false,
-                    top5_success_le_2a: false,
-                    runtime_ms: t0.elapsed().as_millis() as u64,
-                    error: Some(format!("auto_grid_box failed: {err}")),
-                });
-                continue;
-            }
-        };
-
-        let spec = DockingJobSpec {
-            complex_id: cid.to_string(),
-            pipeline: ApexPipeline::AutoDockVina,
-            grid_box,
-            prep: prep_cfg.clone(),
-            scoring: ScoringConfig {
-                scoring_function: scoring_fn,
-                ..Default::default()
-            },
-            execution: ExecutionConfig {
-                vina_bin_path: vina_bin.clone(),
-                timeout_secs: 300,
-                ..Default::default()
-            },
+        let (aggregate, per_seed_summaries, per_complex_summary) =
+            summarize_multiseed_reports(&seed_reports);
+        let first = &seed_reports[0];
+        let fp_in = format!(
+            "schema={BENCH_MULTISEED_SCHEMA_VERSION}|suite={suite}|engine={engine}|prep={PREP_PROTOCOL_VERSION}|protonation=physiological_ph74|seeds={}|exh={exhaustiveness}|pad={padding:.2}|n={}",
+            seeds
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+            entries.len()
+        );
+        let multi = MultiSeedBenchReport {
+            schema: BENCH_MULTISEED_SCHEMA_VERSION.to_string(),
+            suite,
+            engine: first.engine.clone(),
+            engine_version: first.engine_version.clone(),
+            scoring_function: engine,
+            prep_protocol_version: PREP_PROTOCOL_VERSION.to_string(),
+            protonation_mode: "physiological_ph74".to_string(),
+            seeds,
             exhaustiveness,
-            num_modes: 9,
-            seed,
-            ..Default::default()
+            padding_angstrom: padding,
+            protocol_fingerprint_sha256: sha256_hex(fp_in.as_bytes()),
+            aggregate,
+            per_seed_summaries,
+            per_complex_summary,
+            seed_reports,
         };
-
-        match core.run_docking_job(spec) {
-            Ok(job) => {
-                if engine_version_seen.is_empty() && !job.binary_version.trim().is_empty() {
-                    engine_version_seen = job.binary_version.clone();
-                }
-                let top1 = job.poses.first();
-                let top1_rmsd = top1
-                    .and_then(|p| p.crystal_rmsd_angstrom)
-                    .map(|r| round3(f64::from(r)));
-                let top1_raw = top1
-                    .and_then(|p| p.crystal_rmsd_raw_angstrom)
-                    .map(|r| round3(f64::from(r)));
-                let top5_best = job
-                    .poses
-                    .iter()
-                    .take(5)
-                    .filter_map(|p| p.crystal_rmsd_angstrom)
-                    .map(f64::from)
-                    .min_by(|a, b| a.total_cmp(b))
-                    .map(round3);
-                let top1_score = top1.map(|p| round3(f64::from(p.affinity_kcal)));
-
-                if let Some(r1) = top1_rmsd {
-                    let r5 = top5_best.unwrap_or(r1);
-                    results.push(BenchComplexResult {
-                        complex_id: cid.to_string(),
-                        description: desc.to_string(),
-                        ligand_res_name,
-                        heavy_atoms,
-                        rotatable_bonds,
-                        audit_warning_codes: audit_codes,
-                        status: "ok".to_string(),
-                        top1_rmsd_angstrom: Some(r1),
-                        top1_rmsd_raw_angstrom: top1_raw,
-                        top5_best_rmsd_angstrom: Some(r5),
-                        top1_score_kcal: top1_score,
-                        poses_generated: job.poses.len(),
-                        symmetry_corrected: true,
-                        top1_success_le_2a: r1 <= 2.0,
-                        top5_success_le_2a: r5 <= 2.0,
-                        runtime_ms: t0.elapsed().as_millis() as u64,
-                        error: None,
-                    });
-                } else {
-                    results.push(BenchComplexResult {
-                        complex_id: cid.to_string(),
-                        description: desc.to_string(),
-                        ligand_res_name,
-                        heavy_atoms,
-                        rotatable_bonds,
-                        audit_warning_codes: audit_codes,
-                        status: "failed".to_string(),
-                        top1_rmsd_angstrom: None,
-                        top1_rmsd_raw_angstrom: None,
-                        top5_best_rmsd_angstrom: None,
-                        top1_score_kcal: top1_score,
-                        poses_generated: job.poses.len(),
-                        symmetry_corrected: true,
-                        top1_success_le_2a: false,
-                        top5_success_le_2a: false,
-                        runtime_ms: t0.elapsed().as_millis() as u64,
-                        error: Some("docking produced no pose with crystal_rmsd_angstrom".to_string()),
-                    });
-                }
-            }
-            Err(err) => {
-                results.push(BenchComplexResult {
-                    complex_id: cid.to_string(),
-                    description: desc.to_string(),
-                    ligand_res_name,
-                    heavy_atoms,
-                    rotatable_bonds,
-                    audit_warning_codes: audit_codes,
-                    status: "failed".to_string(),
-                    top1_rmsd_angstrom: None,
-                    top1_rmsd_raw_angstrom: None,
-                    top5_best_rmsd_angstrom: None,
-                    top1_score_kcal: None,
-                    poses_generated: 0,
-                    symmetry_corrected: true,
-                    top1_success_le_2a: false,
-                    top5_success_le_2a: false,
-                    runtime_ms: t0.elapsed().as_millis() as u64,
-                    error: Some(err.to_string()),
-                });
-            }
-        }
-    }
-
-    let aggregate = summarize_bench_results(&results);
-    let fingerprint_input = format!(
-        "schema={BENCH_SCHEMA_VERSION}|suite={suite}|engine={engine}|prep={PREP_PROTOCOL_VERSION}|protonation=physiological_ph74|seed={seed}|exh={exhaustiveness}|pad={padding:.2}|ids={}",
-        SMOKE_SUITE_IDS
-            .iter()
-            .map(|(id, _)| *id)
-            .collect::<Vec<_>>()
-            .join(",")
-    );
-    let report = BenchReport {
-        schema: BENCH_SCHEMA_VERSION.to_string(),
-        suite,
-        engine: format!("AutoDock Vina ({engine})"),
-        engine_version: if engine_version_seen.is_empty() {
-            "unknown".to_string()
-        } else {
-            engine_version_seen
-        },
-        scoring_function: engine,
-        prep_protocol_version: PREP_PROTOCOL_VERSION.to_string(),
-        protonation_mode: "physiological_ph74".to_string(),
-        seed,
-        exhaustiveness,
-        padding_angstrom: padding,
-        protocol_fingerprint_sha256: sha256_hex(fingerprint_input.as_bytes()),
-        aggregate,
-        complexes: results,
+        validate_multiseed_report(&multi)?;
+        serde_json::to_string_pretty(&multi).map_err(|e| e.to_string())?
+    } else {
+        let report = run_suite_for_seed(
+            &entries,
+            &suite,
+            &engine,
+            scoring_fn,
+            &fixtures_dir,
+            pdb_dir_opt.as_deref(),
+            bundled_bin_dir.as_deref(),
+            vina_bin.as_deref(),
+            seeds[0],
+            exhaustiveness,
+            padding,
+            jobs,
+        )?;
+        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
     };
 
-    validate_bench_report(&report)?;
-    let pretty = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
     if let Some(out) = out_path {
         if let Some(parent) = out.parent() {
             if !parent.as_os_str().is_empty() {
@@ -726,6 +1539,10 @@ mod tests {
             symmetry_corrected: true,
             top1_success_le_2a: r1 <= 2.0,
             top5_success_le_2a: r5 <= 2.0,
+            top1_pose_trust_status: Some("valid".to_string()),
+            top1_pose_trust_passed_checks: Some(7),
+            top1_pb_valid: Some(true),
+            top1_pb_valid_and_le_2a: Some(r1 <= 2.0),
             runtime_ms: 1200,
             error: None,
         }
@@ -748,6 +1565,10 @@ mod tests {
             symmetry_corrected: true,
             top1_success_le_2a: false,
             top5_success_le_2a: false,
+            top1_pose_trust_status: None,
+            top1_pose_trust_passed_checks: None,
+            top1_pb_valid: None,
+            top1_pb_valid_and_le_2a: None,
             runtime_ms: 100,
             error: Some("engine exited with status 1".to_string()),
         }
@@ -770,6 +1591,8 @@ mod tests {
         assert!((agg.top1_success_rate - 0.6).abs() < 1e-6, "3/5 = 0.60, not 3/4");
         assert_eq!(agg.top5_success_count, 4);
         assert!((agg.top5_success_rate - 0.8).abs() < 1e-6, "4/5 = 0.80, not 4/4");
+        assert_eq!(agg.pb_valid_top1_count, Some(4));
+        assert_eq!(agg.pb_valid_and_le_2a_count, Some(3));
         assert_eq!(agg.median_top1_rmsd_angstrom, Some(1.3));
     }
 
@@ -793,19 +1616,27 @@ mod tests {
         };
         assert!(validate_bench_report(&valid).is_ok());
 
-        // Malformed: dropped failure from denominator
         let mut bad_denom = valid.clone();
         bad_denom.aggregate.total_complexes = 1;
         assert!(validate_bench_report(&bad_denom).is_err());
 
-        // Malformed: failed complex with empty error
         let mut bad_err = valid.clone();
         bad_err.complexes[1].error = None;
         assert!(validate_bench_report(&bad_err).is_err());
 
-        // Malformed: top5 worse than top1
         let mut bad_r5 = valid.clone();
         bad_r5.complexes[0].top5_best_rmsd_angstrom = Some(2.5);
         assert!(validate_bench_report(&bad_r5).is_err());
+    }
+
+    #[test]
+    fn astex85_manifest_loads_85_unique_complexes() {
+        let fx = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures");
+        let entries = load_suite_entries("astex85", &fx).expect("load astex85 manifest");
+        assert_eq!(entries.len(), 85);
+        assert!(entries.iter().all(|e| e.ligand_ccd.is_some()));
     }
 }

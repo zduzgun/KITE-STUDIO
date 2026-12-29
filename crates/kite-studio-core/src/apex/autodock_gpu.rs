@@ -916,6 +916,13 @@ where
             } else {
                 (None, None)
             };
+        let pose_trust = Some(crate::pose_trust::evaluate_pose_trust(
+            &target.inputs.receptor_atoms,
+            &target.complex.ligand_atoms,
+            &target.inputs.ligand_bonds,
+            target.explicit_orders.as_deref(),
+            &dp.coords_centered,
+        ));
         let rank = (idx as u32) + 1;
         poses.push(DockingPoseRow {
             pose_id: rank,
@@ -944,6 +951,7 @@ where
             crystal_rmsd_angstrom,
             crystal_rmsd_raw_angstrom,
             is_redock_success: crystal_rmsd_angstrom.map(|r| r < 2.0),
+            pose_trust,
             ..Default::default()
         });
     }

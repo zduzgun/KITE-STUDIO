@@ -143,3 +143,41 @@ test('Multi-Protein M×N dataset builds selectivity heatmap SVG and bolds best t
   assert.ok(heatSvg.includes('-12.60 ★'));
   assert.ok(!heatSvg.includes('NaN'));
 });
+
+test('Pose Trust column appears in single/batch datasets and onlyValidPoses filters invalid poses', () => {
+  const dockingResult = {
+    complex_id: '2HYY',
+    pipeline: 'vina',
+    poses: [
+      {
+        pose_id: 1,
+        affinity_kcal: -13.8,
+        rmsd_lb: 0.0,
+        crystal_rmsd_angstrom: 0.37,
+        hbond_count: 3,
+        pose_trust: { status: 'valid', passed_checks: 7, total_checks: 7 },
+      },
+      {
+        pose_id: 2,
+        affinity_kcal: -12.1,
+        rmsd_lb: 2.1,
+        crystal_rmsd_angstrom: 2.4,
+        hbond_count: 1,
+        pose_trust: { status: 'invalid', passed_checks: 5, total_checks: 7 },
+      },
+    ],
+  };
+  const allDs = buildDockingComparisonDataset({ source: 'single', dockingResult });
+  assert.ok(allDs.columns.some((c) => c.key === 'pose_trust'));
+  assert.equal(allDs.rows.length, 2);
+  assert.equal(allDs.rows[0].cells.pose_trust, 'Valid (7/7)');
+  assert.equal(allDs.rows[1].cells.pose_trust, 'Invalid (5/7)');
+
+  const validOnly = buildDockingComparisonDataset({
+    source: 'single',
+    dockingResult,
+    onlyValidPoses: true,
+  });
+  assert.equal(validOnly.rows.length, 1);
+  assert.equal(validOnly.rows[0].poseId, 1);
+});

@@ -38,10 +38,12 @@ jobs:
       - name: Test (workspace)
         run: cargo test --workspace
 
-      - name: Verify smoke benchmark schema, baseline & chemgraph ablation reports
+      - name: Verify smoke & Astex85 3-seed benchmark reports
         run: |
           cargo run --bin kite-cli -- bench --verify-report fixtures/bench_smoke/baseline_v0.3.24.json
           cargo run --bin kite-cli -- bench --verify-report fixtures/bench_smoke/ablation_v0.4.0_chemgraph.json
+          cargo run --bin kite-cli -- bench --verify-report fixtures/bench_astex85/astex85_v0.3.24_prep_v1_3seed.json
+          cargo run --bin kite-cli -- bench --verify-report fixtures/bench_astex85/astex85_v0.4.0_prep_v2_3seed.json
 
   frontend-and-licenses:
     name: Frontend Tests, Build & Zero-GPL Audit

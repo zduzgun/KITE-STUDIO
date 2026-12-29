@@ -208,6 +208,23 @@ export const REFERENCE_CATALOG = Object.freeze({
     pages: '3219-3228',
     doi: '10.1016/0040-4020(80)80168-2',
   }),
+  posebusters2024: Object.freeze({
+    id: 'posebusters2024',
+    bibtexKey: 'buttenschoen2024posebusters',
+    entryType: 'article',
+    risType: 'JOUR',
+    authorList: ['Buttenschoen, Martin', 'Morris, Garrett M.', 'Deane, Charlotte M.'],
+    authors: 'Buttenschoen, M., Morris, G. M., & Deane, C. M.',
+    shortAuthor: 'Buttenschoen et al.',
+    year: 2024,
+    title:
+      'PoseBusters: AI-based docking methods fail to generate physically valid poses or generalise to novel sequences',
+    journal: 'Chemical Science',
+    volume: '15',
+    issue: '9',
+    pages: '3130-3139',
+    doi: '10.1039/D3SC04185A',
+  }),
   vina2021: Object.freeze({
     id: 'vina2021',
     bibtexKey: 'eberhardt2021vina',
@@ -1193,6 +1210,12 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
     } else if (batchRep && Number(batchRep.total_ligands) > 0) {
       sents.push(
         `Batch virtual screening evaluated a library of ${batchRep.total_ligands} ligands (${batchRep.completed_ligands ?? batchRep.total_ligands} completed).`
+      );
+    }
+
+    if (dockRes?.poses?.some((p) => p?.pose_trust != null)) {
+      sents.push(
+        `Physical and chemical validity of every docked binding pose was audited automatically using KITE Studio's 7-check PoseBusters-inspired Pose Trust filter (covalent bond lengths, angles, aromatic ring planarity, internal and protein/cofactor/metal steric clashes, and tetrahedral chirality retention${cite('posebusters2024')}).`
       );
     }
 

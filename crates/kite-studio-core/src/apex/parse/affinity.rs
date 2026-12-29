@@ -585,6 +585,7 @@ pub(crate) fn reconcile_affinity_onto_result(
                     hybrid_role: role.clone(),
                     source_pose_tag: source_tag,
                     boltz2_affinity: Some(metrics.clone()),
+                    pose_trust: None,
                 });
                 result.hybrid_extra_pose_count += 1;
                 if role.as_deref() == Some("physical_anchor") || slot == 1 {

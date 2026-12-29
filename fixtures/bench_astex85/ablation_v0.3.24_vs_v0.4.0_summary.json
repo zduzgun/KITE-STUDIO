@@ -1,0 +1,100 @@
+{
+  "g3_gate_non_inferior": true,
+  "losses": 3,
+  "mean_delta_rmsd_angstrom": -0.061,
+  "median_delta_rmsd_angstrom": 0.0,
+  "notable_improvements": [
+    {
+      "baseline_rmsd": 8.259,
+      "candidate_rmsd": 6.618,
+      "complex_id": "1G9V",
+      "delta_rmsd": -1.641,
+      "flipped_to_pass": false
+    },
+    {
+      "baseline_rmsd": 2.289,
+      "candidate_rmsd": 0.729,
+      "complex_id": "1L2S",
+      "delta_rmsd": -1.56,
+      "flipped_to_pass": true
+    },
+    {
+      "baseline_rmsd": 3.689,
+      "candidate_rmsd": 0.946,
+      "complex_id": "1MEH",
+      "delta_rmsd": -2.743,
+      "flipped_to_pass": true
+    },
+    {
+      "baseline_rmsd": 5.97,
+      "candidate_rmsd": 1.455,
+      "complex_id": "1N2J",
+      "delta_rmsd": -4.515,
+      "flipped_to_pass": true
+    },
+    {
+      "baseline_rmsd": 2.467,
+      "candidate_rmsd": 1.038,
+      "complex_id": "1R1H",
+      "delta_rmsd": -1.429,
+      "flipped_to_pass": true
+    },
+    {
+      "baseline_rmsd": 6.009,
+      "candidate_rmsd": 5.374,
+      "complex_id": "1SQ5",
+      "delta_rmsd": -0.635,
+      "flipped_to_pass": false
+    },
+    {
+      "baseline_rmsd": 3.666,
+      "candidate_rmsd": 2.717,
+      "complex_id": "1U4D",
+      "delta_rmsd": -0.949,
+      "flipped_to_pass": false
+    },
+    {
+      "baseline_rmsd": 1.47,
+      "candidate_rmsd": 0.393,
+      "complex_id": "1V4S",
+      "delta_rmsd": -1.077,
+      "flipped_to_pass": false
+    }
+  ],
+  "notable_regressions": [
+    {
+      "baseline_rmsd": 2.483,
+      "candidate_rmsd": 6.608,
+      "complex_id": "1UOU",
+      "delta_rmsd": 4.125,
+      "flipped_to_fail": false
+    },
+    {
+      "baseline_rmsd": 3.122,
+      "candidate_rmsd": 3.843,
+      "complex_id": "1YGC",
+      "delta_rmsd": 0.721,
+      "flipped_to_fail": false
+    },
+    {
+      "baseline_rmsd": 1.825,
+      "candidate_rmsd": 7.101,
+      "complex_id": "2BR1",
+      "delta_rmsd": 5.276,
+      "flipped_to_fail": true
+    }
+  ],
+  "paired_complexes": 85,
+  "prep_baseline": "prep-v1-heuristic",
+  "prep_candidate": "prep-v2-chemgraph",
+  "suite_baseline": "astex85",
+  "suite_candidate": "astex85",
+  "ties": 73,
+  "top1_success_rate_baseline": 0.733,
+  "top1_success_rate_candidate": 0.765,
+  "top1_success_rate_delta": 0.032,
+  "top5_success_rate_baseline": 0.937,
+  "top5_success_rate_candidate": 0.9333,
+  "top5_success_rate_delta": -0.0037,
+  "wins": 8
+}

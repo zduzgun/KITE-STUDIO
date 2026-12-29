@@ -1883,6 +1883,13 @@ where
             } else {
                 (None, None)
             };
+        let pose_trust = Some(crate::pose_trust::evaluate_pose_trust(
+            &target.inputs.receptor_atoms,
+            &target.complex.ligand_atoms,
+            &target.inputs.ligand_bonds,
+            target.explicit_orders.as_deref(),
+            &vp.coords_centered,
+        ));
         poses.push(DockingPoseRow {
             pose_id: (idx as u32) + 1,
             affinity_kcal: vp.affinity_kcal,
@@ -1905,6 +1912,7 @@ where
             crystal_rmsd_angstrom,
             crystal_rmsd_raw_angstrom,
             is_redock_success: crystal_rmsd_angstrom.map(|r| r < 2.0),
+            pose_trust,
             ..Default::default()
         });
     }
@@ -2344,6 +2352,19 @@ where
                                     .count();
                                     let le = (((-vp.affinity_kcal) / n_heavy) * 1000.0).round()
                                         / 1000.0;
+                                    let pose_trust = Some(crate::pose_trust::evaluate_pose_trust(
+                                        &snapshot.receptor_atoms,
+                                        &item.lig_complex.ligand_atoms,
+                                        &item.stored.parsed.bonds,
+                                        if item.stored.parsed.bond_orders.len()
+                                            == item.stored.parsed.bonds.len()
+                                        {
+                                            Some(item.stored.parsed.bond_orders.as_slice())
+                                        } else {
+                                            None
+                                        },
+                                        &vp.coords_centered,
+                                    ));
                                     pose_rows.push(DockingPoseRow {
                                         pose_id: (pi as u32) + 1,
                                         affinity_kcal: vp.affinity_kcal,
@@ -2365,6 +2386,7 @@ where
                                         breakdown: Some(ScoreBreakdown::default()),
                                         crystal_rmsd_angstrom: None,
                                         crystal_rmsd_raw_angstrom: None,
+                                        pose_trust,
                                         ..Default::default()
                                     });
                                 }

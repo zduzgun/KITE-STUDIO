@@ -72,6 +72,15 @@ export function computeLigandEfficiency(affinityKcal, heavyAtoms) {
  *   includeFailed?: boolean,
  * }} opts
  */
+function formatPoseTrustCell(pt) {
+  if (!pt || typeof pt !== 'object') return '—';
+  const st = String(pt.status || 'valid').toLowerCase();
+  const label = st === 'invalid' ? 'Invalid' : st === 'caution' ? 'Caution' : 'Valid';
+  const passed = Number(pt.passed_checks ?? 0);
+  const total = Number(pt.total_checks ?? 7);
+  return `${label} (${passed}/${total})`;
+}
+
 export function buildDockingComparisonDataset({
   source = 'single',
   complexId = '',
@@ -81,6 +90,7 @@ export function buildDockingComparisonDataset({
   ligandLibrary = [],
   topN = null,
   includeFailed = false,
+  onlyValidPoses = false,
 } = {}) {
   const libById = new Map();
   for (const item of ligandLibrary || []) {
@@ -156,14 +166,20 @@ export function buildDockingComparisonDataset({
 
   if (source === 'batch') {
     const rawRows = Array.isArray(batchReport?.results) ? batchReport.results : [];
-    const filtered = includeFailed
-      ? rawRows
-      : rawRows.filter((r) => String(r?.status || '').toLowerCase() !== 'failed');
+    const filtered = rawRows.filter((r) => {
+      if (!includeFailed && String(r?.status || '').toLowerCase() === 'failed') return false;
+      if (onlyValidPoses) {
+        const pt = r?.poses?.[0]?.pose_trust;
+        if (pt && String(pt.status || '').toLowerCase() === 'invalid') return false;
+      }
+      return true;
+    });
     const sliced = filtered.slice(0, limit);
 
     const hasCnn = sliced.some((r) => finiteOrNull(r?.best_cnn_score) !== null);
     const hasPk = sliced.some((r) => finiteOrNull(r?.best_cnn_affinity_pk) !== null);
     const hasBoltz = sliced.some((r) => finiteOrNull(r?.boltz2_hybrid_pk) !== null);
+    const hasPoseTrust = sliced.some((r) => r?.poses?.[0]?.pose_trust != null);
     const hasMw = sliced.some((r) => {
       const lib = libById.get(String(r?.ligand_id || ''));
       return finiteOrNull(r?.mw ?? lib?.mw) !== null;
@@ -183,6 +199,7 @@ export function buildDockingComparisonDataset({
       ...(hasPk ? [{ key: 'pk', label: 'CNN pK', align: 'right' }] : []),
       ...(hasBoltz ? [{ key: 'boltz2_pk', label: 'Boltz-2 pK', align: 'right' }] : []),
       ...(hasMw ? [{ key: 'mw', label: 'MW (Da)', align: 'right' }] : []),
+      ...(hasPoseTrust ? [{ key: 'pose_trust', label: 'Pose Trust', align: 'left' }] : []),
       { key: 'engine', label: 'Engine', align: 'left' },
     ];
 
@@ -225,6 +242,7 @@ export function buildDockingComparisonDataset({
           pk: fmtNum(pk, 2),
           boltz2_pk: fmtNum(b2, 2),
           mw: fmtNum(mw, 1),
+          pose_trust: formatPoseTrustCell(r?.poses?.[0]?.pose_trust),
           engine: String(r.best_source_engine || batchReport?.pipeline || 'vina'),
         },
         boldKeys,
@@ -247,11 +265,15 @@ export function buildDockingComparisonDataset({
   }
 
   // Default: Single Docking (Ranked Poses)
-  const poses = Array.isArray(dockingResult?.poses) ? dockingResult.poses : [];
+  const rawPoses = Array.isArray(dockingResult?.poses) ? dockingResult.poses : [];
+  const poses = onlyValidPoses
+    ? rawPoses.filter((p) => !p?.pose_trust || String(p.pose_trust.status || '').toLowerCase() !== 'invalid')
+    : rawPoses;
   const sliced = poses.slice(0, limit);
   const hasCnn = sliced.some((p) => finiteOrNull(p?.cnn_score) !== null);
   const hasPk = sliced.some((p) => finiteOrNull(p?.cnn_affinity_pk) !== null);
   const hasCrystalRmsd = sliced.some((p) => finiteOrNull(p?.crystal_rmsd_angstrom) !== null);
+  const hasPoseTrust = sliced.some((p) => p?.pose_trust != null);
   const hasDistinctNative = sliced.some((p) => {
     const nat = finiteOrNull(p?.native_score);
     const aff = finiteOrNull(p?.affinity_kcal);
@@ -267,6 +289,7 @@ export function buildDockingComparisonDataset({
     ...(hasDistinctNative ? [{ key: 'native', label: 'Native Score', align: 'right' }] : []),
     { key: 'rmsd', label: hasCrystalRmsd ? 'Crystal RMSD (Å)' : 'RMSD l.b. (Å)', align: 'right' },
     { key: 'hbonds', label: 'H-Bonds', align: 'right' },
+    ...(hasPoseTrust ? [{ key: 'pose_trust', label: 'Pose Trust', align: 'left' }] : []),
   ];
 
   let bestAff = Infinity;
@@ -306,6 +329,7 @@ export function buildDockingComparisonDataset({
         native: fmtNum(p?.native_score, 2),
         rmsd: fmtNum(rmsd, 2),
         hbonds: String(p.hbond_count ?? 0),
+        pose_trust: formatPoseTrustCell(p?.pose_trust),
       },
       boldKeys,
     };

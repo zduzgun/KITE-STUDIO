@@ -8890,5 +8890,51 @@ test('Tab 1 Ligand Chemical Audit box renders non-blocking pre-docking warnings 
   });
   assert.equal(auditBox.style.display, 'none');
 
+  // Pose Trust column + breakdown pill render cleanly in Tab 1 pose table
+  ui.setDockingResult({
+    complex_id: '2HYY',
+    pipeline: 'vina',
+    poses: [
+      {
+        pose_id: 1,
+        source_engine: 'vina',
+        affinity_kcal: -13.79,
+        native_score: -13.79,
+        crystal_rmsd_angstrom: 0.37,
+        ligand_efficiency: 0.37,
+        hbond_count: 3,
+        pose_trust: {
+          status: 'valid',
+          passed_checks: 7,
+          total_checks: 7,
+          min_protein_vdw_ratio: 0.89,
+          checks: [{ name: 'protein_clash', passed: true, severity: 'pass', detail: 'No clashes' }],
+        },
+      },
+      {
+        pose_id: 2,
+        source_engine: 'vina',
+        affinity_kcal: -11.4,
+        native_score: -11.4,
+        crystal_rmsd_angstrom: 3.1,
+        ligand_efficiency: 0.31,
+        hbond_count: 1,
+        pose_trust: {
+          status: 'invalid',
+          passed_checks: 5,
+          total_checks: 7,
+          min_protein_vdw_ratio: 0.62,
+          checks: [{ name: 'protein_clash', passed: false, severity: 'fail', detail: '2 severe clashes' }],
+        },
+      },
+    ],
+  });
+  const posesHtml = mount.querySelector('#dock-poses-tbody').innerHTML;
+  assert.match(posesHtml, /data-trust-status="valid"/);
+  assert.match(posesHtml, /7\/7/);
+  assert.match(posesHtml, /data-trust-status="invalid"/);
+  assert.match(posesHtml, /5\/7/);
+  assert.match(mount.querySelector('#dock-pose-breakdown').innerHTML, /PB-Valid 7\/7/);
+
   ui.dispose();
 });

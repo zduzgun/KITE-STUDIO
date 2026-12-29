@@ -272,6 +272,14 @@ pub(crate) fn parse_apex_output_directory(
                 (None, None)
             };
 
+        let pose_trust = Some(crate::pose_trust::evaluate_pose_trust(
+            &inputs.receptor_atoms,
+            &complex.ligand_atoms,
+            &inputs.ligand_bonds,
+            None,
+            &sdf_pose.coords,
+        ));
+
         poses.push(DockingPoseRow {
             pose_id: (idx as u32) + 1,
             affinity_kcal,
@@ -294,6 +302,7 @@ pub(crate) fn parse_apex_output_directory(
             crystal_rmsd_angstrom,
             crystal_rmsd_raw_angstrom,
             is_redock_success: crystal_rmsd_angstrom.map(|r| r < 2.0),
+            pose_trust,
             ..Default::default()
         });
     }

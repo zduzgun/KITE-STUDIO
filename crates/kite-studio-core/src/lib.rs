@@ -8,6 +8,7 @@ pub mod blender;
 pub mod bundle;
 pub mod campaign;
 pub mod chem_graph;
+pub mod pose_trust;
 pub mod compare;
 pub mod density;
 pub mod diagram2d;

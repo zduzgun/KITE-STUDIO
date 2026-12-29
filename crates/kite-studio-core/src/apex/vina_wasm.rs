@@ -2014,6 +2014,14 @@ impl WasmVinaSession {
                     (None, None)
                 };
 
+            let pose_trust = Some(crate::pose_trust::evaluate_pose_trust(
+                &self.target.inputs.receptor_atoms,
+                &self.target.complex.ligand_atoms,
+                &self.target.inputs.ligand_bonds,
+                self.target.explicit_orders.as_deref(),
+                &coords_centered,
+            ));
+
             poses.push(DockingPoseRow {
                 pose_id: (idx as u32) + 1,
                 affinity_kcal,
@@ -2036,6 +2044,7 @@ impl WasmVinaSession {
                 crystal_rmsd_angstrom,
                 crystal_rmsd_raw_angstrom,
                 is_redock_success: crystal_rmsd_angstrom.map(|r| r < 2.0),
+                pose_trust,
                 ..Default::default()
             });
         }

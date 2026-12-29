@@ -18,8 +18,12 @@
     "top1_success_rate": 0.8,
     "top5_success_count": 4,
     "top5_success_rate": 0.8,
+    "pb_valid_top1_count": 5,
+    "pb_valid_top1_rate": 1.0,
+    "pb_valid_and_le_2a_count": 4,
+    "pb_valid_and_le_2a_rate": 0.8,
     "median_top1_rmsd_angstrom": 0.453,
-    "total_runtime_ms": 31874
+    "total_runtime_ms": 35608
   },
   "complexes": [
     {
@@ -41,7 +45,11 @@
       "symmetry_corrected": true,
       "top1_success_le_2a": true,
       "top5_success_le_2a": true,
-      "runtime_ms": 4911
+      "top1_pose_trust_status": "valid",
+      "top1_pose_trust_passed_checks": 7,
+      "top1_pb_valid": true,
+      "top1_pb_valid_and_le_2a": true,
+      "runtime_ms": 5110
     },
     {
       "complex_id": "3HTB",
@@ -61,7 +69,11 @@
       "symmetry_corrected": true,
       "top1_success_le_2a": true,
       "top5_success_le_2a": true,
-      "runtime_ms": 459
+      "top1_pose_trust_status": "valid",
+      "top1_pose_trust_passed_checks": 7,
+      "top1_pb_valid": true,
+      "top1_pb_valid_and_le_2a": true,
+      "runtime_ms": 489
     },
     {
       "complex_id": "4DFR",
@@ -83,7 +95,11 @@
       "symmetry_corrected": true,
       "top1_success_le_2a": true,
       "top5_success_le_2a": true,
-      "runtime_ms": 6258
+      "top1_pose_trust_status": "valid",
+      "top1_pose_trust_passed_checks": 7,
+      "top1_pb_valid": true,
+      "top1_pb_valid_and_le_2a": true,
+      "runtime_ms": 7252
     },
     {
       "complex_id": "1M17",
@@ -103,7 +119,11 @@
       "symmetry_corrected": true,
       "top1_success_le_2a": false,
       "top5_success_le_2a": false,
-      "runtime_ms": 3794
+      "top1_pose_trust_status": "valid",
+      "top1_pose_trust_passed_checks": 7,
+      "top1_pb_valid": true,
+      "top1_pb_valid_and_le_2a": false,
+      "runtime_ms": 4063
     },
     {
       "complex_id": "1HSG",
@@ -125,7 +145,11 @@
       "symmetry_corrected": true,
       "top1_success_le_2a": true,
       "top5_success_le_2a": true,
-      "runtime_ms": 16452
+      "top1_pose_trust_status": "valid",
+      "top1_pose_trust_passed_checks": 7,
+      "top1_pb_valid": true,
+      "top1_pb_valid_and_le_2a": true,
+      "runtime_ms": 18694
     }
   ]
 }

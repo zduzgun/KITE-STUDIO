@@ -942,6 +942,34 @@ impl Default for ScoreBreakdown {
     }
 }
 
+/// Single physical/chemical validity check in a PoseBusters-inspired Pose Trust audit.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PoseTrustCheck {
+    pub name: String,
+    pub passed: bool,
+    /// `"pass"` | `"warn"` | `"fail"`
+    pub severity: String,
+    pub value: f32,
+    pub threshold: f32,
+    pub detail: String,
+}
+
+/// PoseBusters-inspired physical & chemical pose validity report (7 checks).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PoseTrustReport {
+    /// `"valid"` (all pass) | `"caution"` (0 fail, >=1 warn) | `"invalid"` (>=1 fail)
+    pub status: String,
+    pub passed_checks: u8,
+    pub total_checks: u8,
+    pub min_protein_vdw_ratio: f32,
+    pub severe_clash_count: u32,
+    pub max_bond_dev_angstrom: f32,
+    pub max_ring_planarity_angstrom: f32,
+    pub chirality_inverted_count: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<PoseTrustCheck>,
+}
+
 /// Ranked binding mode produced by the KITE Apex CLI.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DockingPoseRow {
@@ -990,6 +1018,8 @@ pub struct DockingPoseRow {
     pub source_pose_tag: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boltz2_affinity: Option<PoseAffinityMetrics>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pose_trust: Option<PoseTrustReport>,
 }
 
 impl Default for DockingPoseRow {
@@ -1021,6 +1051,7 @@ impl Default for DockingPoseRow {
             hybrid_role: None,
             source_pose_tag: None,
             boltz2_affinity: None,
+            pose_trust: None,
         }
     }
 }
