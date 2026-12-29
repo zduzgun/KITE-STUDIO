@@ -2018,6 +2018,14 @@ fn clear_ligands(state: tauri::State<'_, AppState>) -> usize {
 }
 
 #[tauri::command]
+fn reset_workspace(state: tauri::State<'_, AppState>) -> Result<u64, StructuredError> {
+    state
+        .core
+        .reset_project_workspace()
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
 async fn run_universal_score_batch(
     req: UniversalScoreBatchRequest,
     on_progress: Channel<DockingProgressEvent>,
@@ -3316,6 +3324,7 @@ pub fn run() {
             list_ligands,
             remove_ligand,
             clear_ligands,
+            reset_workspace,
             run_batch_docking,
             run_batch_rescore_top,
             cancel_batch_docking,

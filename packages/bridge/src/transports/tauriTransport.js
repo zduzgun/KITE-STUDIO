@@ -757,6 +757,11 @@ export class TauriTransport {
     return this._invoke('clear_ligands');
   }
 
+  async resetWorkspace() {
+    const epoch = await this._invoke('reset_workspace');
+    return typeof epoch === 'object' && epoch !== null ? epoch : { epoch: Number(epoch || 1) };
+  }
+
   async runDockingJob(spec, { onProgress } = {}) {
     const normalized = normalizeDockingSpec(spec);
     validateDockingSpecClient(normalized);

@@ -2996,6 +2996,48 @@ export class MolstarViewer {
   }
 
   /**
+   * Removes the active structure, overlays, GridBox, measurements, labels, and cached coordinates
+   * so the 3D Mol* viewport returns to a clean empty canvas.
+   */
+  async clearScene() {
+    if (this._disposed) return;
+    await this._enqueue(async () => {
+      this._superposePdbText = null;
+      this._loadedComplexId = null;
+      this._ligandRes = '';
+      this._ligandCentroid = [0, 0, 0];
+      this._baseLigandAtoms = [];
+      this._baseLigandBonds = [];
+      this._baseCrystalCoords = null;
+      this._polarReceptorAtoms = [];
+      this._activePoseAtoms = null;
+      this._activePoseBonds = null;
+      this._hasCrystalReference = false;
+      this._receptorFogCoords = new Float32Array(0);
+      if (this._fogOverlayCtx && this._fogOverlayCanvas) {
+        this._fogOverlayCtx.clearRect(
+          0,
+          0,
+          this._fogOverlayCanvas.width,
+          this._fogOverlayCanvas.height
+        );
+      }
+      if (this.hoverBadgeEl) {
+        this.hoverBadgeEl.style.display = 'none';
+      }
+      if (!this.plugin || this._disposed) return;
+      await this._removeStructureSubtree();
+      await this._hideDockedPoseOverlay();
+      this.plugin.canvas3d?.requestDraw(true);
+    });
+    await this.clearDiscoveryOverlays().catch(() => {});
+    await this.setGridBox({ center: [0, 0, 0], size: [20, 20, 20], visible: false }).catch(() => {});
+    this._pendingMeasureAtoms = [];
+    await this.setMeasurements([]).catch(() => {});
+    this.setResidueLabels([], {});
+  }
+
+  /**
    * Loads an MD solute topology PDB into Mol* with a reactive `KiteMdFrameModelTransform`
    * so binary trajectory frames update atomic coordinates without rebuilding the state tree.
    * Safe to invoke headless before `init()` (tracks MD state for testing/state handoff).

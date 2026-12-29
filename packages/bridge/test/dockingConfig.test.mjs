@@ -1782,3 +1782,33 @@ test('KiteProfile.Custom validates solo KITE2 and arbitrary non-empty search com
     (err) => err instanceof KiteStudioError && err.code === KiteErrorCode.InvalidDockingConfig
   );
 });
+
+test('KiteBridge.resetWorkspace clears all uploaded receptors and ligands on StaticFallbackTransport', async () => {
+  const bridge = new KiteBridge();
+  const samplePdb = [
+    'ATOM      1  N   ALA A   1       1.000   1.000   1.000  1.00 10.00           N',
+    'ATOM      2  CA  ALA A   1       2.450   1.000   1.000  1.00 10.00           C',
+    'END',
+  ].join('\n');
+  const sampleSdf = [
+    'mol1',
+    '  KITE',
+    '',
+    '  2  1  0  0  0  0  0  0  0  0999 V2000',
+    '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+    '    1.5000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0',
+    '  1  2  1  0  0  0  0',
+    'M  END',
+    '$$$$',
+  ].join('\n');
+
+  await bridge.uploadReceptor({ filename: 'custom_target.pdb', content: samplePdb });
+  await bridge.uploadLigands({ filename: 'screen.sdf', content: sampleSdf });
+  assert.ok((await bridge.listComplexes()).some((c) => c.id === 'CUSTOM_TARGET'));
+  assert.equal((await bridge.listLigands()).length, 1);
+
+  const reset = await bridge.resetWorkspace();
+  assert.ok(Number(reset.epoch) >= 2);
+  assert.equal((await bridge.listComplexes()).some((c) => c.id === 'CUSTOM_TARGET'), false);
+  assert.equal((await bridge.listLigands()).length, 0);
+});

@@ -567,6 +567,17 @@ export class StaticFallbackTransport {
     return n;
   }
 
+  async resetWorkspace() {
+    this._uploadedReceptors.clear();
+    this._ligands.clear();
+    this._batchReports.clear();
+    this._batchCancels.clear();
+    this._lastBatchCentroid.clear();
+    this._complexDataCache.clear();
+    this._workspaceEpoch = (this._workspaceEpoch || 1) + 1;
+    return { epoch: this._workspaceEpoch };
+  }
+
   async loadComplexPdb(id) {
     const t0 = performance.now();
     const { entry, pdbText } = await this._ensurePdb(id);

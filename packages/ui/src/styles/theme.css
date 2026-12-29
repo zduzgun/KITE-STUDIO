@@ -333,6 +333,28 @@ body,
   background: #eef5ff;
 }
 
+.kite-topbar-menu-item.kite-topbar-menu-danger:hover {
+  background: #fef2f2;
+}
+
+.kite-topbar-menu-item.kite-topbar-menu-danger .kite-menu-item-title {
+  color: #b91c1c;
+}
+
+.kite-clear-scene-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.kite-clear-scene-btn:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
 .kite-menu-item-title {
   font-size: 12px;
   font-weight: 600;
@@ -423,6 +445,9 @@ body,
   .kite-toolbar-controls .kite-btn {
     padding: 0 7px;
     font-size: 11px;
+  }
+  .kite-clear-scene-label {
+    display: none;
   }
 }
 

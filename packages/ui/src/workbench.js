@@ -879,6 +879,7 @@ export function createWorkbenchUI({
   onToggleAiBridge,
   onSaveProject,
   onOpenProject,
+  onClearWorkspace,
   onOpenExternalUrl,
   onClearError,
   onRequestProjectAudit,
@@ -1124,6 +1125,11 @@ export function createWorkbenchUI({
               )
               .join('')}
           </select>
+
+          <button id="btn-topbar-clear-scene" class="kite-btn sm kite-clear-scene-btn" type="button" title="Clear Scene — remove all loaded PDBs, ligands, docking poses, MD sessions &amp; overlays" aria-label="Clear Scene">
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11"/><path d="M5.5 4V2.8A.8.8 0 0 1 6.3 2h3.4a.8.8 0 0 1 .8.8V4"/><path d="M4 4l.7 9.1a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9L12 4"/><path d="M6.8 7v4"/><path d="M9.2 7v4"/></svg>
+            <span class="kite-clear-scene-label">Clear</span>
+          </button>
 
           ${renderProjectTopbarControlsHtml({ desktopOnly })}
           <button id="btn-online-db" class="kite-btn"${desktopOnly} type="button" title="Fetch structures &amp; ligands directly from RCSB PDB, AlphaFold DB, PubChem 3D, or ChEMBL">Online DB</button>
@@ -4477,6 +4483,11 @@ export function createWorkbenchUI({
     onSaveProject,
     onOpenProject,
     onRequestProjectAudit,
+    onClearWorkspace,
+  });
+  const btnTopbarClearScene = mount.querySelector('#btn-topbar-clear-scene');
+  btnTopbarClearScene?.addEventListener('click', () => {
+    onClearWorkspace?.();
   });
   appUpdateModal = bindAppUpdateModal({
     mount,
@@ -14987,6 +14998,73 @@ export function createWorkbenchUI({
     },
     onAgentApprovalResolved(resolved) {
       copilotPanel.onAgentApprovalResolved(resolved);
+    },
+    resetWorkspaceUi() {
+      activeReceptorHasCrystalLigand = false;
+      dockTargetLigandId = null;
+      preparedInputsState = {
+        vina_receptor_pdbqt: null,
+        vina_ligand_pdbqt: null,
+        ga_receptor_pdbqt: null,
+        gnina_reference_sdf: null,
+        ga_reference_sdf: null,
+        pass_cnn_receptor_pdb: true,
+      };
+      applyPreparedBadge('#pi-vina-rec-badge', null, 'Auto');
+      applyPreparedBadge('#pi-vina-lig-badge', null, 'Auto');
+      applyPreparedBadge('#pi-ga-rec-badge', null, 'Auto');
+      applyPreparedBadge('#pi-gnina-ref-badge', null, 'None');
+      applyPreparedBadge('#pi-ga-ref-badge', null, 'None');
+      if (dockQuickLigandInput) dockQuickLigandInput.value = '';
+      if (dockQuickLigandStatus) {
+        dockQuickLigandStatus.style.display = 'none';
+        dockQuickLigandStatus.textContent = '';
+      }
+      const prepProt = mount.querySelector('#prep-protein-atoms');
+      const prepLig = mount.querySelector('#prep-ligand-atoms');
+      const prepWat = mount.querySelector('#prep-water-count');
+      const prepMet = mount.querySelector('#prep-metals');
+      const prepHet = mount.querySelector('#prep-het-decisions');
+      const prepCompact = mount.querySelector('#prep-compact-summary');
+      const prepMeta = mount.querySelector('#prep-summary-meta');
+      const stereoBox = mount.querySelector('#dock-stereo-confirm-box');
+      if (prepProt) prepProt.textContent = '—';
+      if (prepLig) prepLig.textContent = '—';
+      if (prepWat) prepWat.textContent = '—';
+      if (prepMet) prepMet.textContent = 'None';
+      if (prepHet) {
+        prepHet.innerHTML = '';
+        prepHet.style.display = 'none';
+      }
+      if (prepCompact) prepCompact.textContent = 'Standby · Open a .pdb / .cif structure to inspect prep.';
+      if (prepMeta) prepMeta.textContent = 'Waters kept: — · Flex res: none · Rot. bonds: —';
+      if (stereoBox) {
+        stereoBox.style.display = 'none';
+        stereoBox.innerHTML = '';
+      }
+      this.setDockingResult(null);
+      this.setBatchReport(null);
+      this.setMultiProteinReport(null);
+      this.setLigandLibrary([]);
+      this.setInteractions([]);
+      this.setMeasurements([]);
+      this.setDiagram2dReport(null);
+      this.clearSuperposeResult();
+      this.setMdSession(null);
+      this.setProjectAuditSnapshot(null);
+      resetAllAnalysisPanels({ scope: 'complex' });
+      tab5AffinityPanel.resetSessionState({
+        clearStaged: true,
+        clearExperimental: true,
+        resetEndpointPolicy: true,
+      });
+      this.setGridBox({
+        center: [0, 0, 0],
+        size: [20, 20, 20],
+        padding_angstrom: 4.0,
+        visible: true,
+      });
+      this.setWelcomeVisible(true);
     },
     setWelcomeVisible(visible) {
       const show = Boolean(visible);

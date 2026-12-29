@@ -51,6 +51,11 @@ export function renderProjectTopbarControlsHtml({ desktopOnly = '' } = {}) {
                 <span class="kite-menu-item-title">RunManifest</span>
                 <span class="kite-menu-item-sub">Inspect SHA-256 provenance audit</span>
               </button>
+              <div class="kite-topbar-menu-sep" role="separator"></div>
+              <button id="btn-clear-workspace" class="kite-topbar-menu-item kite-topbar-menu-danger" role="menuitem" type="button" title="Clear Scene — remove all loaded PDBs, ligands, docking poses, MD sessions &amp; overlays">
+                <span class="kite-menu-item-title">Clear Scene</span>
+                <span class="kite-menu-item-sub">Remove all PDBs, ligands, poses &amp; reset view</span>
+              </button>
             </div>
           </div>`;
 }
@@ -128,11 +133,13 @@ export function bindProjectPanel({
   onSaveProject,
   onOpenProject,
   onRequestProjectAudit,
+  onClearWorkspace,
 }) {
   const btnOpen = mount.querySelector('#btn-open-project');
   const inputFile = mount.querySelector('#input-project-file');
   const btnSave = mount.querySelector('#btn-save-project');
   const btnAudit = mount.querySelector('#btn-project-audit');
+  const btnClearWorkspace = mount.querySelector('#btn-clear-workspace');
 
   const modal = mount.querySelector('#project-audit-modal');
   const btnClose = mount.querySelector('#btn-close-project-modal');
@@ -166,7 +173,7 @@ export function bindProjectPanel({
 
   function setProjectBusy(nextBusy) {
     busy = Boolean(nextBusy);
-    for (const el of [btnOpen, btnSave, btnModalSave, btnModalOpen]) {
+    for (const el of [btnOpen, btnSave, btnModalSave, btnModalOpen, btnClearWorkspace]) {
       if (el) el.disabled = busy;
     }
   }
@@ -424,6 +431,12 @@ export function bindProjectPanel({
   btnAudit?.addEventListener('click', () => {
     openModal();
     onRequestProjectAudit?.();
+  });
+
+  btnClearWorkspace?.addEventListener('click', () => {
+    if (busy) return;
+    closeModal();
+    onClearWorkspace?.();
   });
 
   btnClose?.addEventListener('click', closeModal);

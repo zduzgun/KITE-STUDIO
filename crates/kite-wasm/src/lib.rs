@@ -255,6 +255,10 @@ pub fn dispatch_rpc(
             let cleared = studio.clear_ligands();
             ok_json(&json!({ "cleared": cleared }))
         }
+        "reset_workspace" => {
+            let epoch = studio.reset_project_workspace().map_err(map_core)?;
+            ok_json(&json!({ "epoch": epoch }))
+        }
 
         // ── Receptor Prep & Interactive 3D GridBox ───────────────────────────
         "get_receptor_prep" => {
@@ -852,5 +856,19 @@ mod tests {
             "Expected favorable 3HTB WASM affinity, got {:?}",
             fin_val["poses"][0]["affinity_kcal"]
         );
+
+        // Reset workspace clears all uploaded receptors, ligands, and docking runs
+        let (reset_json, _) =
+            dispatch_rpc(&studio, "reset_workspace", b"{}", &[]).expect("reset_workspace");
+        let reset_val: Value = serde_json::from_slice(&reset_json).unwrap();
+        assert!(reset_val["epoch"].as_u64().unwrap_or(0) >= 2);
+        let (list_after_json, _) =
+            dispatch_rpc(&studio, "list_complexes", b"{}", &[]).expect("list_complexes");
+        let list_after: Vec<Value> = serde_json::from_slice(&list_after_json).unwrap();
+        assert!(list_after.is_empty());
+        let (ligs_after_json, _) =
+            dispatch_rpc(&studio, "list_ligands", b"{}", &[]).expect("list_ligands");
+        let ligs_after: Vec<Value> = serde_json::from_slice(&ligs_after_json).unwrap();
+        assert!(ligs_after.is_empty());
     }
 }

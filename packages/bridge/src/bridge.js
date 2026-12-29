@@ -118,6 +118,15 @@ export class KiteBridge {
     return this.transport.clearLigands();
   }
 
+  async resetWorkspace() {
+    this._rawPdbCache?.clear?.();
+    if (typeof this.transport.resetWorkspace === 'function') {
+      return this.transport.resetWorkspace();
+    }
+    await this.clearLigands().catch(() => 0);
+    return { epoch: 1 };
+  }
+
   getReceptorPrep(id, prepConfig = null, gridBox = null) {
     return this.transport.getReceptorPrep(id, prepConfig, gridBox);
   }

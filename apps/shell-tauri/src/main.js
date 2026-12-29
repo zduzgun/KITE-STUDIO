@@ -1143,6 +1143,7 @@ async function bootstrap() {
     },
     onSaveProject: (opts) => saveProject(opts),
     onOpenProject: (file) => openProject(file),
+    onClearWorkspace: () => clearWorkspace(),
     onOpenExternalUrl: (url) => bridge.openExternalUrl(url),
     onClearError: () => {
       window.__KITE_ERROR__ = null;
@@ -9856,6 +9857,122 @@ async function bootstrap() {
     }
   }
 
+  async function clearWorkspace() {
+    if (mdMovieRendering) {
+      reportError(new Error('Cannot clear scene while MD video rendering is in progress.'));
+      return false;
+    }
+    try {
+      ui.clearError();
+      ui.setProjectBusy?.(true);
+      await bridge.resetWorkspace();
+
+      selectComplexGuard.invalidate();
+      invalidateWorkContext('project', { clearTab5: true });
+      stopPoseStream();
+      stopMdPlayback();
+      stopMdStoryboardPreview();
+
+      activeComplex = null;
+      activeLoadedPayload = null;
+      activeLigandCentroid = [0, 0, 0];
+      activeReceptorPrep = null;
+      activeMutationCofactorTarget = null;
+      activeGridBox = { center: [0, 0, 0], size: [20, 20, 20], padding_angstrom: 4.0, visible: true };
+      activeDockingResult = null;
+      activePose = null;
+      showCrystalOverlay = true;
+      activeInteractions = [];
+      activeSequenceReport = null;
+      activeMeasurementMode = 'off';
+      pendingMeasureAtoms = [];
+      activeMeasurements = [];
+      activeResidueLabels = [];
+      activeSelectedResidue = null;
+      activeSelectedResidues = [];
+
+      ligandLibrary = [];
+      ligandUploadRevMap.clear();
+      ligandLibrarySeq += 1;
+      receptorUploadSeq += 1;
+      activeBatchReport = null;
+      activeBatchId = null;
+      activeBatchLigandId = null;
+      activeBatchLigandTopology = null;
+      activeBatchRowFailed = null;
+      receptorGridBoxes.clear();
+      activeMultiProteinReport = null;
+      activeMultiProteinMatrixId = null;
+      activeDiagram2dReport = null;
+      activePoseComparisonReport = null;
+      latestSurfaceMetrics = null;
+      latestSurfaceMetricsKey = null;
+      cachedLigandMeshKey = null;
+      cachedLigandMeshChunk = null;
+      ligandStyleManuallyChosen = false;
+      ligandStyleAutoRedock = false;
+
+      mdSession = null;
+      mdActiveViewMode = false;
+      mdSyncedFrameKey = '';
+      mdSyncedComplexId = '';
+      mdPreViewPermanentComplexId = null;
+      ephemeralComplexIds.clear();
+      mdTopologyPdb = null;
+      mdReport = null;
+      mdFrameCache.clear();
+      mdInflightFrames.clear();
+      mdFrameIndex = 0;
+      mdActiveRefFrame = 0;
+      mdActiveAlignMode = MdAlignMode.Backbone;
+      mdFrameStateRev += 1;
+      mdPendingSeekIndex = null;
+      mdGeometryReport = null;
+      md2dOccupancyDiagram = null;
+      mdRmsfHeatmapActive = false;
+      mdRmsfPrevResidueColors = null;
+      mdStoryboard = { version: 1, title: 'MD Scenario', templateId: null, shots: [], totalDurationSec: 0 };
+
+      bridge._rawPdbCache?.clear?.();
+      resetDocumentStudioSession({ resetAppearance: true });
+
+      molstarLoadedComplexId = null;
+      molstarShowingMd = false;
+      if (molstarInitialized && typeof molstar.clearScene === 'function') {
+        await molstar.clearScene().catch(() => {});
+      }
+
+      studioComplexId = null;
+      studioLoadedEntityId = null;
+      studioLoadedPoseKey = null;
+      hasSyncedCamera = false;
+      if (studioInitialized && typeof engine.clearScene === 'function') {
+        await engine.clearScene().catch(() => {});
+      }
+
+      const freshComplexes = await bridge.listComplexes().catch(() => []);
+      complexInventory = Array.isArray(freshComplexes)
+        ? freshComplexes.map((c) => ({
+            ...c,
+            title: COMPLEX_CONFIGS[c.id]?.title || c.title || c.id,
+          }))
+        : [];
+      ui.setComplexOptions(complexInventory, '');
+      ui.setMeasurementMode?.('off');
+      ui.resetWorkspaceUi?.();
+      ui.setMdStoryboard?.(mdStoryboard);
+      ui.setMdStoryboardKeyMoments?.([]);
+      syncAnalyzeLigandTargetGuard();
+      updateMolstarPill();
+      return true;
+    } catch (err) {
+      reportError(err);
+      return false;
+    } finally {
+      ui.setProjectBusy?.(false);
+    }
+  }
+
   async function switchTab(tab, options = {}) {
     if (!['docking', 'analyze', 'studio', 'md', 'affinity'].includes(tab)) {
       throw new Error(`Invalid tab: ${tab}`);
@@ -10903,6 +11020,7 @@ async function bootstrap() {
       stopMdStoryboardPreview: () => stopMdStoryboardPreview(),
       saveProject: (opts = {}) => saveProject(opts),
       openProject: (fileOrNull = null) => openProject(fileOrNull),
+      clearWorkspace: () => clearWorkspace(),
       newProject: (complexId = null) => selectComplex(complexId || activeComplex || '3HTB', { forceNewDocument: true }),
       getDocumentEpoch: () => studioDocumentEpoch,
       getProjectAudit: () => refreshProjectAudit(),

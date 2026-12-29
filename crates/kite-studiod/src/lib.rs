@@ -364,6 +364,7 @@ fn build_router_full(
         .route("/api/ligands", get(handle_list_ligands))
         .route("/api/ligands/remove", post(handle_remove_ligand))
         .route("/api/ligands/clear", post(handle_clear_ligands))
+        .route("/api/workspace/reset", post(handle_reset_workspace))
         .route("/api/prep/{id}", get(handle_receptor_prep))
         .route("/api/prep/inspect", post(handle_receptor_prep_inspect))
         .route("/api/grid-box/auto", post(handle_auto_grid_box))
@@ -1645,6 +1646,13 @@ async fn handle_clear_ligands(State(state): State<DaemonState>) -> Json<ClearLig
     Json(ClearLigandsResponse {
         cleared: state.core.clear_ligands(),
     })
+}
+
+async fn handle_reset_workspace(State(state): State<DaemonState>) -> Response {
+    match state.core.reset_project_workspace() {
+        Ok(epoch) => Json(serde_json::json!({ "epoch": epoch })).into_response(),
+        Err(err) => core_error_response(err),
+    }
 }
 
 async fn handle_receptor_prep(

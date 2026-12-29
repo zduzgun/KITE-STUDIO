@@ -355,6 +355,11 @@ export class WsTransport {
     return Number(res?.cleared ?? res ?? 0);
   }
 
+  async resetWorkspace() {
+    const res = await this._postJson('/api/workspace/reset', {});
+    return typeof res === 'object' && res !== null ? res : { epoch: Number(res || 1) };
+  }
+
   async runDockingJob(spec, { onProgress } = {}) {
     const normalized = normalizeDockingSpec(spec);
     validateDockingSpecClient(normalized);

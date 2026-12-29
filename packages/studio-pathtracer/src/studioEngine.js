@@ -3080,6 +3080,37 @@ export class StudioEngine {
     });
   }
 
+  /**
+   * Unloads the active molecular scene, clears cached geometry bundles, and paints a blank frame.
+   */
+  clearScene() {
+    return this._enqueueSceneOp(async () => {
+      if (this._disposed) return;
+      this._disposeActiveMaterials();
+      if (this._gradientBgTex) {
+        try { this._gradientBgTex.dispose(); } catch {}
+        this._gradientBgTex = null;
+      }
+      for (const b of this.cachedBundles.values()) {
+        this._disposeBundle(b);
+      }
+      this.cachedBundles.clear();
+      this.complexKey = null;
+      this.triangles = 0;
+      this.samples = 0;
+      this.complete = false;
+      this.oidnComplete = false;
+      this.oidnProgress = 0;
+      try {
+        if (this.renderer && this.scene && this.camera) {
+          this.renderer.render(this.scene, this.camera);
+        }
+      } catch {
+        // Ignore clear-frame draw errors when WebGL/WebGPU context is inactive
+      }
+    });
+  }
+
   _computePosePocketSig(atoms) {
     if (!Array.isArray(atoms) || atoms.length === 0) return 'crystal';
     const n = atoms.length;

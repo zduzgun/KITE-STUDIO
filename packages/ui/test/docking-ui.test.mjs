@@ -8681,3 +8681,54 @@ test('Tab 1 Search Components allow independent per-engine toggle, solo KITE2, d
 
   ui.dispose();
 });
+
+test('Clear Scene topbar button and Project menu item fire onClearWorkspace and resetWorkspaceUi clears all state', () => {
+  let clearCalls = 0;
+  const { mount, ui } = createMountedWorkbench({
+    onClearWorkspace: () => {
+      clearCalls += 1;
+      ui.setComplexOptions([{ id: '2HYY', title: '2HYY' }], '');
+      ui.resetWorkspaceUi();
+    },
+  });
+
+  // Populate ligands, docking result, interactions, measurements, and hide Welcome
+  ui.setWelcomeVisible(false);
+  ui.setLigandLibrary([
+    { ligand_id: 'lig_1', name: 'Dasatinib', format: 'sdf', heavy_atoms: 33, rotatable_bonds: 7, mw: 488.0 },
+  ]);
+  ui.setDockingResult({
+    run_id: 7,
+    complex_id: '3SRE',
+    pipeline: 'dock',
+    profile: 'apex',
+    poses: [{ pose_id: 1, affinity_kcal: -9.8, cnn_score: 0.91, cnn_affinity_pk: 8.1, source_engine: 'kite3' }],
+  });
+  ui.setInteractions([
+    { id: 'hb1', kind: 'hbond', distance_angstrom: 2.8, receptor_residue: 'A:MET318', ligand_atom: 'N1' },
+  ]);
+  ui.setMeasurements([
+    { id: 'm1', kind: 'distance', value: 3.12, unit: 'Å', label: 'A:MET318:N — LIG:N1' },
+  ]);
+  assert.equal(ui.isWelcomeVisible(), false);
+  assert.equal(mount.querySelector('#ligand-lib-badge').textContent, '1 ligand');
+
+  // 1) Click Topbar Clear Scene button
+  const btnTopbar = mount.querySelector('#btn-topbar-clear-scene');
+  assert.ok(btnTopbar, 'Topbar should render #btn-topbar-clear-scene');
+  btnTopbar.click();
+  assert.equal(clearCalls, 1);
+  assert.equal(ui.isWelcomeVisible(), true);
+  assert.equal(mount.querySelector('#complex-select').value, '');
+  assert.equal(mount.querySelector('#ligand-lib-badge').textContent, '0 ligands');
+  assert.equal(mount.querySelector('#prep-status-badge').textContent, 'Standby');
+  assert.equal(mount.querySelector('#prep-protein-atoms').textContent, '—');
+
+  // 2) Click Project menu Clear Scene item
+  const btnMenuClear = mount.querySelector('#btn-clear-workspace');
+  assert.ok(btnMenuClear, 'Project dropdown should render #btn-clear-workspace');
+  btnMenuClear.click();
+  assert.equal(clearCalls, 2);
+
+  ui.dispose();
+});

@@ -379,6 +379,16 @@ export class WasmTransport {
     return Number(data?.cleared || 0);
   }
 
+  async resetWorkspace() {
+    const { data } = await this._rpc('reset_workspace');
+    this._rawPdbText.clear();
+    this._rawReceptorMeta.clear();
+    this._rawLigandUploads.clear();
+    this._seededFixtures.clear();
+    this._allBuiltinsPromise = null;
+    return typeof data === 'object' && data !== null ? data : { epoch: Number(data || 1) };
+  }
+
   async getReceptorPrep(id, prepConfig = null, gridBox = null) {
     await this._ensureBuiltinSeeded(id);
     const { data } = await this._rpc('get_receptor_prep', {
