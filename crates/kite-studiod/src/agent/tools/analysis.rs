@@ -9,8 +9,8 @@ use axum::http::StatusCode;
 use kite_proto::{
     AtomSelector, AtomSourceKind, CofactorRetention, GridBox, InteractionRow, KiteErrorCode,
     MeasureGeometryRequest, MetalRetention, MolecularSurfaceRequest, PoseComparisonCandidateInput,
-    PoseComparisonRequest, PrepConfig, ProvenanceActor, SecondaryStructureKind, StructuredError,
-    SuperposeMode, SuperposeRequest, SurfaceCarveMode, SurfaceMode, SurfaceScope,
+    PoseComparisonRequest, PrepConfig, ProtonationMode, ProvenanceActor, SecondaryStructureKind,
+    StructuredError, SuperposeMode, SuperposeRequest, SurfaceCarveMode, SurfaceMode, SurfaceScope,
     UploadLigandsRequest, UploadReceptorRequest, WaterRetention,
 };
 use kite_studio_core::sha256::sha256_hex;
@@ -674,6 +674,21 @@ pub(crate) async fn tool_inspect_prep(
             CofactorRetention::StripAll
         };
     }
+    if let Some(pm) = arg_str(&args, "protonation_mode") {
+        prep.protonation_mode = match pm {
+            "physiological_ph74" => ProtonationMode::PhysiologicalPh74,
+            "acidic_ph55" => ProtonationMode::AcidicPh55,
+            "basic_ph85" => ProtonationMode::BasicPh85,
+            "crystal_as_is" => ProtonationMode::CrystalAsIs,
+            _ => {
+                return Err(bad_req(
+                    "protonation_mode",
+                    format!("Unsupported protonation_mode '{pm}'"),
+                ))
+            }
+        };
+    }
+    let include_audit = args.get("audit").and_then(|v| v.as_bool()).unwrap_or(true);
     let core = Arc::clone(&broker.core);
     let cid = complex_id.clone();
     let report =
@@ -695,8 +710,9 @@ pub(crate) async fn tool_inspect_prep(
     let metals: Vec<String> = report.metal_cofactors.iter().take(12).cloned().collect();
     let cofactors: Vec<String> = report.retained_cofactors.iter().take(12).cloned().collect();
     let warnings: Vec<String> = report.warnings.iter().take(8).cloned().collect();
-    Ok(json!({
+    let mut out = json!({
         "complex_id": report.complex_id,
+        "prep_protocol_version": report.prep_protocol_version,
         "protein_atoms": report.protein_atoms,
         "ligand_atoms": report.ligand_atoms,
         "water_count": report.water_count,
@@ -708,7 +724,42 @@ pub(crate) async fn tool_inspect_prep(
         "flexible_residues": report.flexible_residues,
         "ligand_rotatable_bonds": report.ligand_rotatable_bonds,
         "warnings": warnings,
-    }))
+    });
+    if include_audit {
+        if let Some(audit) = report.chemical_audit {
+            let audit_warnings: Vec<Value> = audit
+                .warnings
+                .iter()
+                .take(8)
+                .map(|w| {
+                    json!({
+                        "code": w.code,
+                        "severity": w.severity,
+                        "message": w.message,
+                    })
+                })
+                .collect();
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert(
+                    "chemical_audit".to_string(),
+                    json!({
+                        "prep_protocol_version": audit.prep_protocol_version,
+                        "protonation_engine": audit.protonation_engine,
+                        "charge_model": audit.charge_model,
+                        "heavy_atoms": audit.heavy_atoms,
+                        "explicit_h_atoms": audit.explicit_h_atoms,
+                        "connected_components": audit.connected_components,
+                        "aromatic_rings": audit.aromatic_rings,
+                        "chiral_center_count": audit.chiral_center_count,
+                        "detected_functional_groups": audit.detected_functional_groups,
+                        "unsupported_ad4_elements": audit.unsupported_ad4_elements,
+                        "warnings": audit_warnings,
+                    }),
+                );
+            }
+        }
+    }
+    Ok(out)
 }
 
 pub(crate) async fn tool_set_box(

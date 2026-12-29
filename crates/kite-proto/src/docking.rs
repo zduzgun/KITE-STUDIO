@@ -725,6 +725,35 @@ pub struct InputPrepAudit {
     pub het_group_decisions: Vec<PrepHetGroupDecision>,
 }
 
+/// Machine-readable pre-docking chemical audit warning (non-blocking).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrepAuditWarning {
+    pub code: String,
+    pub severity: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub atom_indices: Vec<usize>,
+}
+
+/// Compact pre-docking ligand chemical audit summary + preparation provenance.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChemicalPrepAudit {
+    pub prep_protocol_version: String,
+    pub protonation_engine: String,
+    pub charge_model: String,
+    pub heavy_atoms: usize,
+    pub explicit_h_atoms: usize,
+    pub connected_components: usize,
+    pub aromatic_rings: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub detected_functional_groups: Vec<String>,
+    pub chiral_center_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsupported_ad4_elements: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<PrepAuditWarning>,
+}
+
 /// Receptor preparation diagnostic report for a molecular complex.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReceptorPrepReport {
@@ -748,6 +777,10 @@ pub struct ReceptorPrepReport {
     pub stripped_buffer_atoms: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub het_group_decisions: Vec<PrepHetGroupDecision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prep_protocol_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chemical_audit: Option<ChemicalPrepAudit>,
 }
 
 /// Non-covalent protein-ligand interaction category.

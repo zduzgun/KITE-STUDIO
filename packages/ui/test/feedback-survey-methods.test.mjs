@@ -410,6 +410,10 @@ test('Copy Methods & Citation builds accurate paragraph without fabricating miss
   assert.match(txt, /engine default random seed \(not explicitly pinned\)/);
   assert.match(txt, /Quiroga & Villarreal/);
   assert.match(txt, /Boltz-2/);
+  assert.doesNotMatch(txt, /protonation assigned at physiological pH 7\.4/i);
+  assert.match(txt, /heuristic degree-based donor\/acceptor typing/);
+  assert.match(txt, /6-step electronegativity-equalization partial charges/);
+  assert.match(txt, /no automated pKa\/tautomer enumeration/);
 });
 
 test('Publication Methods & Citations Writer generates inline refs, full verified bibliography, BibTeX, and RIS across all modules', () => {
@@ -448,6 +452,9 @@ test('Publication Methods & Citations Writer generates inline refs, full verifie
   assert.match(numRep.methodsText, /3SRE/);
   assert.match(numRep.methodsText, /KITE2 Boltz-2 RePaint AtomDiffusion/);
   assert.match(numRep.methodsText, /300 DPI/);
+  assert.doesNotMatch(numRep.methodsText, /protonation assigned at physiological pH 7\.4/i);
+  assert.match(numRep.methodsText, /heuristic degree-based donor\/acceptor typing/);
+  assert.match(numRep.methodsText, /no automated pKa\/tautomer enumeration/);
   assert.match(numRep.referencesText, /10\.5281\/zenodo\.25691064/);
   assert.match(numRep.referencesText, /10\.1093\/nar\/28\.1\.235/); // RCSB PDB
   assert.match(numRep.referencesText, /10\.1101\/2025\.06\.14\.659707/); // Boltz-2

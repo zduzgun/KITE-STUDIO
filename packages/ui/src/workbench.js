@@ -1282,6 +1282,7 @@ export function createWorkbenchUI({
               </div>
               <div class="kite-callout" id="prep-callout">Waiting for Rust receptor inspection...</div>
               <div id="prep-het-decisions" style="margin-top:6px;display:none;"></div>
+              <div id="prep-chemical-audit" style="margin-top:6px;display:none;"></div>
 
               <details id="prep-advanced-details" class="kite-details" style="margin-top:6px;">
                 <summary>Prep Options (Waters, Metals, Coords, pH, Flex)</summary>
@@ -1314,10 +1315,10 @@ export function createWorkbenchUI({
                     <div class="kite-field">
                       <label for="prep-protonation-mode">Protonation</label>
                       <select id="prep-protonation-mode" class="kite-select-sm">
-                        <option value="physiological_ph74" selected>pH 7.4 (Physiol.)</option>
+                        <option value="physiological_ph74" selected>pH 7.4 (Input / Heuristic)</option>
                         <option value="crystal_as_is">Crystal As-Is</option>
-                        <option value="acidic_ph55">Acidic pH 5.5</option>
-                        <option value="basic_ph85">Basic pH 8.5</option>
+                        <option value="acidic_ph55">Acidic pH 5.5 (Heuristic)</option>
+                        <option value="basic_ph85">Basic pH 8.5 (Heuristic)</option>
                       </select>
                     </div>
                     <div class="kite-field">
@@ -3911,6 +3912,7 @@ export function createWorkbenchUI({
   const prepLigStripHNote = mount.querySelector('#prep-lig-strip-h-note');
   const prepLigAllowLossyStereoH = mount.querySelector('#prep-lig-allow-lossy-stereo-h');
   const prepHetDecisionsEl = mount.querySelector('#prep-het-decisions');
+  const prepChemicalAuditEl = mount.querySelector('#prep-chemical-audit');
   const dockStereoConfirmBox = mount.querySelector('#dock-stereo-confirm-box');
   const batchRowErrorDetail = mount.querySelector('#batch-row-error-detail');
   let workbenchInitialized = false;
@@ -13441,6 +13443,60 @@ export function createWorkbenchUI({
         } else {
           prepHetDecisionsEl.style.display = 'none';
           prepHetDecisionsEl.innerHTML = '';
+        }
+      }
+
+      if (prepChemicalAuditEl) {
+        const audit = report.chemical_audit && typeof report.chemical_audit === 'object'
+          ? report.chemical_audit
+          : null;
+        if (audit && Number(audit.heavy_atoms || 0) > 0) {
+          const auditWarnings = Array.isArray(audit.warnings) ? audit.warnings : [];
+          const warnCount = auditWarnings.filter((w) => w.severity === 'warn').length;
+          const groups = Array.isArray(audit.detected_functional_groups)
+            ? audit.detected_functional_groups
+            : [];
+          const protoTag = String(
+            audit.prep_protocol_version || report.prep_protocol_version || 'prep-v1-heuristic'
+          );
+          const badgeStyle =
+            warnCount > 0
+              ? 'background:#fef3c7;color:#92400e;border:1px solid #fcd34d;'
+              : 'background:#dcfce7;color:#15803d;border:1px solid #86efac;';
+          prepChemicalAuditEl.style.display = 'block';
+          prepChemicalAuditEl.dataset.auditWarnings = String(warnCount);
+          prepChemicalAuditEl.innerHTML = `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;flex-wrap:wrap;">
+              <span style="font-size:10px;font-weight:700;color:#334155;">LIGAND CHEMICAL AUDIT (PRE-RUN)</span>
+              <span style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;${badgeStyle}">
+                ${warnCount > 0 ? `${warnCount} warning${warnCount > 1 ? 's' : ''}` : 'No warnings'} · ${escapeHtml(protoTag)}
+              </span>
+            </div>
+            <div style="font-size:10px;color:#475569;margin-bottom:4px;line-height:1.35;">
+              ${Number(audit.heavy_atoms || 0)} heavy · ${Number(audit.explicit_h_atoms || 0)} explicit H · ${Number(audit.aromatic_rings || 0)} arom. ring${Number(audit.aromatic_rings || 0) === 1 ? '' : 's'} · ${Number(audit.connected_components || 1)} fragment${Number(audit.connected_components || 1) === 1 ? '' : 's'}${Number(audit.chiral_center_count || 0) > 0 ? ` · ${Number(audit.chiral_center_count)} stereo center${Number(audit.chiral_center_count) === 1 ? '' : 's'}` : ''}
+              ${groups.length ? `<div style="margin-top:3px;display:flex;gap:3px;flex-wrap:wrap;">${groups.map((g) => `<span style="padding:0 5px;border-radius:4px;background:#f1f5f9;border:1px solid #cbd5e1;color:#334155;font-size:9.5px;">${escapeHtml(g)}</span>`).join('')}</div>` : ''}
+            </div>
+            ${
+              auditWarnings.length > 0
+                ? `<div style="display:flex;flex-direction:column;gap:3px;max-height:140px;overflow-y:auto;">
+                    ${auditWarnings
+                      .map((w) => {
+                        const isWarn = w.severity === 'warn';
+                        const rowBg = isWarn ? '#fffbeb' : '#f8fafc';
+                        const rowBorder = isWarn ? '#fde68a' : '#e2e8f0';
+                        const tagColor = isWarn ? '#92400e' : '#334155';
+                        return `<div class="kite-chem-audit-row" data-audit-code="${escapeHtml(w.code || '')}" data-audit-severity="${escapeHtml(w.severity || 'info')}" style="padding:4px 6px;border:1px solid ${rowBorder};border-radius:5px;background:${rowBg};font-size:10px;line-height:1.35;color:#1e293b;">
+                          <strong style="color:${tagColor};font-family:ui-monospace,Consolas,monospace;font-size:9.5px;">[${escapeHtml(w.code || 'audit')}]</strong> ${escapeHtml(w.message || '')}
+                        </div>`;
+                      })
+                      .join('')}
+                  </div>`
+                : '<div style="font-size:10px;color:#15803d;">No chemical preparation anomalies flagged.</div>'
+            }`;
+        } else {
+          prepChemicalAuditEl.style.display = 'none';
+          prepChemicalAuditEl.innerHTML = '';
+          delete prepChemicalAuditEl.dataset.auditWarnings;
         }
       }
 

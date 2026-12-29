@@ -38,6 +38,9 @@ jobs:
       - name: Test (workspace)
         run: cargo test --workspace
 
+      - name: Verify smoke benchmark schema & baseline report
+        run: cargo run --bin kite-cli -- bench --verify-report fixtures/bench_smoke/baseline_v0.3.24.json
+
   frontend-and-licenses:
     name: Frontend Tests, Build & Zero-GPL Audit
     runs-on: ubuntu-latest

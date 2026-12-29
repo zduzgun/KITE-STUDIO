@@ -8790,3 +8790,75 @@ test('Methods & Citations Writer modal opens from Export menu and Docking card, 
 
   ui.dispose();
 });
+
+test('Tab 1 Ligand Chemical Audit box renders non-blocking pre-docking warnings and protocol version', () => {
+  const mount = new MockElement('div');
+  const ui = createWorkbenchUI({
+    mount,
+    complexes: [{ id: '4DFR', title: 'DHFR + Methotrexate (4DFR)' }],
+    presets: [{ id: 'studio-clay', label: 'Studio Clay' }],
+    initialComplex: '4DFR',
+    initialPreset: 'studio-clay',
+    initialTab: 'docking',
+    transportKind: 'tauri-ipc',
+  });
+
+  ui.setReceptorPrep({
+    complex_id: '4DFR',
+    protein_atoms: 1268,
+    ligand_atoms: 33,
+    water_count: 14,
+    metal_cofactors: [],
+    warnings: [],
+    prep_protocol_version: 'prep-v1-heuristic',
+    chemical_audit: {
+      prep_protocol_version: 'prep-v1-heuristic',
+      protonation_engine: 'input_preserved_degree_heuristic_no_pka',
+      charge_model: 'electronegativity_equalization_6iter',
+      heavy_atoms: 33,
+      explicit_h_atoms: 0,
+      connected_components: 1,
+      aromatic_rings: 3,
+      chiral_center_count: 1,
+      detected_functional_groups: ['Carboxylate / Carboxylic Acid', 'Amide'],
+      unsupported_ad4_elements: [],
+      warnings: [
+        {
+          code: 'heuristic_ph74_carboxylate',
+          severity: 'warn',
+          message: 'Detected 2 carboxylic acid/carboxylate group(s); prep-v1-heuristic does not auto-deprotonate at pH 7.4.',
+          atom_indices: [18, 25],
+        },
+        {
+          code: 'chiral_centers_detected',
+          severity: 'info',
+          message: 'Detected 1 tetrahedral stereocenter(s).',
+          atom_indices: [14],
+        },
+      ],
+    },
+  });
+
+  const auditBox = mount.querySelector('#prep-chemical-audit');
+  assert.ok(auditBox);
+  assert.equal(auditBox.style.display, 'block');
+  assert.equal(auditBox.dataset.auditWarnings, '1');
+  assert.match(auditBox.innerHTML, /prep-v1-heuristic/);
+  assert.match(auditBox.innerHTML, /Carboxylate \/ Carboxylic Acid/);
+  assert.match(auditBox.innerHTML, /heuristic_ph74_carboxylate/);
+  assert.match(auditBox.innerHTML, /chiral_centers_detected/);
+
+  // Empty ligand (apo receptor) hides the chemical audit box cleanly
+  ui.setReceptorPrep({
+    complex_id: 'APO',
+    protein_atoms: 1200,
+    ligand_atoms: 0,
+    water_count: 0,
+    metal_cofactors: [],
+    warnings: [],
+    chemical_audit: { heavy_atoms: 0, warnings: [] },
+  });
+  assert.equal(auditBox.style.display, 'none');
+
+  ui.dispose();
+});

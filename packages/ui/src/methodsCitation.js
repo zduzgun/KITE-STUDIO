@@ -749,13 +749,24 @@ function formatPrepClauses(prepConfig) {
     prepBits.push(prepConfig.keep_cofactors !== false ? 'cofactors preserved' : 'cofactors removed');
   }
   if (prepConfig.protonation_mode === 'physiological_ph74') {
-    prepBits.push('protonation assigned at physiological pH 7.4');
+    prepBits.push(
+      'input protonation states preserved as supplied with heuristic degree-based donor/acceptor typing and 6-step electronegativity-equalization partial charges (no automated pKa/tautomer enumeration)'
+    );
   } else if (prepConfig.protonation_mode === 'acidic_ph55') {
-    prepBits.push('protonation assigned at pH 5.5');
+    prepBits.push(
+      'heuristic acidic pH 5.5 nitrogen formal-charge adjustment (+0.35 e) with 6-step electronegativity-equalization partial charges (no automated pKa/tautomer enumeration)'
+    );
   } else if (prepConfig.protonation_mode === 'basic_ph85') {
-    prepBits.push('protonation assigned at pH 8.5');
+    prepBits.push(
+      'heuristic basic pH 8.5 terminal-oxygen formal-charge adjustment (-0.45 e) with 6-step electronegativity-equalization partial charges (no automated pKa/tautomer enumeration)'
+    );
   } else if (prepConfig.protonation_mode === 'crystal_as_is') {
-    prepBits.push('crystallographic protonation states preserved as-is');
+    prepBits.push(
+      'crystallographic/input protonation states preserved as-is with 6-step electronegativity-equalization partial charges'
+    );
+  }
+  if (typeof prepConfig.prep_protocol_version === 'string' && prepConfig.prep_protocol_version.trim()) {
+    prepBits.push(`preparation protocol ${prepConfig.prep_protocol_version.trim()}`);
   }
   if (
     prepConfig.flexible_side_chains &&
@@ -1391,41 +1402,7 @@ export function buildDockingMethodsParagraph({
     paramBits.push('engine default random seed (not explicitly pinned)');
   }
 
-  const prepBits = [];
-  if (prepConfig && typeof prepConfig === 'object') {
-    if (typeof prepConfig.water_retention === 'string') {
-      const wMap = {
-        strip_bulk: 'bulk crystallographic waters removed',
-        retain_all: 'all crystallographic waters retained',
-        retain_pocket: 'binding-pocket waters retained',
-        strip_all: 'all waters removed',
-      };
-      prepBits.push(wMap[prepConfig.water_retention] || `water policy: ${prepConfig.water_retention}`);
-    } else if (prepConfig.keep_waters !== undefined) {
-      prepBits.push(prepConfig.keep_waters ? 'crystallographic waters retained' : 'crystallographic waters removed');
-    }
-    if (typeof prepConfig.metal_retention === 'string') {
-      prepBits.push(
-        prepConfig.metal_retention.includes('strip') || prepConfig.metal_retention.includes('remove')
-          ? 'metal ions removed'
-          : 'structural metal ions preserved'
-      );
-    } else if (prepConfig.keep_metals !== undefined) {
-      prepBits.push(prepConfig.keep_metals !== false ? 'structural metal ions preserved' : 'metal ions removed');
-    }
-    if (typeof prepConfig.cofactor_retention === 'string') {
-      prepBits.push(
-        prepConfig.cofactor_retention.includes('strip') || prepConfig.cofactor_retention.includes('remove')
-          ? 'cofactors removed'
-          : 'cofactors preserved'
-      );
-    } else if (prepConfig.keep_cofactors !== undefined) {
-      prepBits.push(prepConfig.keep_cofactors !== false ? 'cofactors preserved' : 'cofactors removed');
-    }
-    if (prepConfig.protonation_mode === 'physiological_ph74') {
-      prepBits.push('protonation assigned at physiological pH 7.4');
-    }
-  }
+  const prepBits = formatPrepClauses(prepConfig);
 
   const hasBoltz2 =
     Boolean(result?.boltz2_affinity_enabled) ||

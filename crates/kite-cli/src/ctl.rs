@@ -476,6 +476,12 @@ fn parse_prep_args(args: &[String]) -> Result<Value, String> {
             "--cofactor" => {
                 map.insert("cofactor_retention".into(), json!(next_val(args, &mut i, "--cofactor")?));
             }
+            "--protonation" => {
+                map.insert("protonation_mode".into(), json!(next_val(args, &mut i, "--protonation")?));
+            }
+            "--audit" => {
+                map.insert("audit".into(), json!(true));
+            }
             other if !other.starts_with('-') && !map.contains_key("complex_id") => {
                 map.insert("complex_id".into(), json!(other));
             }

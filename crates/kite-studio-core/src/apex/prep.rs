@@ -3,9 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use kite_proto::{
-    CofactorRetention, FlexibleSideChainMode, GridBox, MetalRetention, PrepConfig,
-    PrepHetGroupDecision, ProtonationMode, ReceptorPrepReport, WaterRetention,
+    ChemicalPrepAudit, CofactorRetention, FlexibleSideChainMode, GridBox, MetalRetention,
+    PrepAuditWarning, PrepConfig, PrepHetGroupDecision, ProtonationMode, ReceptorPrepReport,
+    WaterRetention,
 };
+
+/// Canonical preparation protocol version stamped into `ReceptorPrepReport` and `.kiteproj` provenance.
+pub const PREP_PROTOCOL_VERSION: &str = "prep-v1-heuristic";
 
 use crate::formats::{aux_metals_to_parsed_atoms, parse_pdb_aux_records_with_instance, ReceptorAuxData};
 use crate::{primary_ligand_instance_of, CoreError, ParsedAtom, ParsedComplex};
@@ -456,7 +460,7 @@ pub(crate) fn build_ligand_torsion_tree(atoms: &[ParsedAtom], bonds: &[(usize, u
     subtrees
 }
 
-fn prepare_ligand_atoms(
+pub fn prepare_ligand_atoms(
     atoms: &[ParsedAtom],
     bonds: &[(usize, usize)],
     explicit_h: &[[f64; 3]],
@@ -1235,6 +1239,8 @@ pub fn prepare_receptor_snapshot(
         ligand_rotatable_bonds: 0,
         stripped_buffer_atoms,
         het_group_decisions,
+        prep_protocol_version: Some(PREP_PROTOCOL_VERSION.to_string()),
+        chemical_audit: None,
     };
 
     Ok(PreppedReceptorSnapshot {
@@ -1243,6 +1249,416 @@ pub fn prepare_receptor_snapshot(
         metals: aux_metals_to_parsed_atoms(aux),
         base_report,
     })
+}
+
+/// Computes a non-blocking, read-only pre-docking chemical audit for a ligand without altering
+/// `prepare_ligand_atoms` or PDBQT serialization chemistry.
+pub fn audit_ligand_chemistry(
+    atoms: &[ParsedAtom],
+    bonds: &[(usize, usize)],
+    explicit_h: &[[f64; 3]],
+    prep: &PrepConfig,
+) -> ChemicalPrepAudit {
+    let n = atoms.len();
+    let protonation_engine = match prep.protonation_mode {
+        ProtonationMode::PhysiologicalPh74 => "input_preserved_degree_heuristic_no_pka",
+        ProtonationMode::AcidicPh55 => "heuristic_acidic_ph55_formal_shift_no_pka",
+        ProtonationMode::BasicPh85 => "heuristic_basic_ph85_formal_shift_no_pka",
+        ProtonationMode::CrystalAsIs => "input_preserved_as_is",
+    }
+    .to_string();
+    let charge_model = if prep.ligand.assign_partial_charges {
+        "electronegativity_equalization_6iter"
+    } else {
+        "zero_charges"
+    }
+    .to_string();
+
+    if n == 0 {
+        return ChemicalPrepAudit {
+            prep_protocol_version: PREP_PROTOCOL_VERSION.to_string(),
+            protonation_engine,
+            charge_model,
+            ..Default::default()
+        };
+    }
+
+    // 1. Connected components on the active heavy-atom bond graph
+    let mut bond_adj = vec![Vec::<usize>::new(); n];
+    for &(u, v) in bonds {
+        if u < n && v < n && u != v {
+            bond_adj[u].push(v);
+            bond_adj[v].push(u);
+        }
+    }
+    let mut visited = vec![false; n];
+    let mut connected_components = 0usize;
+    for start in 0..n {
+        if visited[start] {
+            continue;
+        }
+        connected_components += 1;
+        let mut q = VecDeque::new();
+        visited[start] = true;
+        q.push_back(start);
+        while let Some(u) = q.pop_front() {
+            for &v in &bond_adj[u] {
+                if !visited[v] {
+                    visited[v] = true;
+                    q.push_back(v);
+                }
+            }
+        }
+    }
+
+    // 2. Unsupported AutoDock4 elements
+    let mut unsupported_set: BTreeSet<String> = BTreeSet::new();
+    let mut unsupported_indices: Vec<usize> = Vec::new();
+    for (idx, a) in atoms.iter().enumerate() {
+        let up = a.elem.trim().to_ascii_uppercase();
+        if crate::apex::vina::try_ad4_titlecase_element(&up).is_none() {
+            unsupported_set.insert(if up.is_empty() {
+                "EMPTY".to_string()
+            } else {
+                up
+            });
+            unsupported_indices.push(idx);
+        }
+    }
+    let unsupported_ad4_elements: Vec<String> = unsupported_set.into_iter().collect();
+
+    // 3. RDKit-calibrated MolGraph perception for read-only functional-group & valence auditing
+    let mg = crate::medchem::build_mol_graph(atoms);
+    let m = mg.elems.len();
+
+    let mut groups: BTreeSet<String> = BTreeSet::new();
+    let mut warnings: Vec<PrepAuditWarning> = Vec::new();
+
+    if !unsupported_ad4_elements.is_empty() {
+        warnings.push(PrepAuditWarning {
+            code: "unsupported_ad4_element".to_string(),
+            severity: "warn".to_string(),
+            message: format!(
+                "Unsupported AutoDock4 element(s): {} — Vina/PDBQT export refuses silent Carbon fallback.",
+                unsupported_ad4_elements.join(", ")
+            ),
+            atom_indices: unsupported_indices,
+        });
+    }
+
+    if connected_components > 1 {
+        warnings.push(PrepAuditWarning {
+            code: "disconnected_fragments".to_string(),
+            severity: "warn".to_string(),
+            message: format!(
+                "Ligand contains {connected_components} disconnected covalent fragments (possible retained salt/counterion)."
+            ),
+            atom_indices: Vec::new(),
+        });
+    }
+
+    // Classify carbonyl, sulfonyl, phosphoryl, nitro centers in MolGraph
+    let mut is_carbonyl_c = vec![false; m];
+    let mut is_sulfonyl_s = vec![false; m];
+    let mut is_phosphoryl_p = vec![false; m];
+    let mut is_nitro_n = vec![false; m];
+    for i in 0..m {
+        match mg.elems[i].as_str() {
+            "C" => {
+                is_carbonyl_c[i] = mg.adj[i]
+                    .iter()
+                    .any(|&(j, o)| o >= 2 && matches!(mg.elems[j].as_str(), "O" | "S"));
+            }
+            "S" => {
+                let db_o = mg.adj[i]
+                    .iter()
+                    .filter(|&&(j, o)| o >= 2 && mg.elems[j] == "O")
+                    .count();
+                is_sulfonyl_s[i] = db_o >= 1;
+            }
+            "P" => {
+                let o_nbrs = mg.adj[i]
+                    .iter()
+                    .filter(|&&(j, _)| mg.elems[j] == "O")
+                    .count();
+                is_phosphoryl_p[i] = o_nbrs >= 2;
+            }
+            "N" => {
+                let term_o = mg.adj[i]
+                    .iter()
+                    .filter(|&&(j, _)| mg.elems[j] == "O" && mg.adj[j].len() == 1)
+                    .count();
+                is_nitro_n[i] = term_o >= 2;
+            }
+            _ => {}
+        }
+    }
+
+    let mut carboxylate_atoms: Vec<usize> = Vec::new();
+    let mut basic_amine_atoms: Vec<usize> = Vec::new();
+    let mut amidine_guanidine_atoms: Vec<usize> = Vec::new();
+    let mut quat_n_atoms: Vec<usize> = Vec::new();
+    let mut suspect_valence_atoms: Vec<usize> = Vec::new();
+    let mut polar_heavy_count = 0usize;
+
+    for i in 0..m {
+        let orig_idx = mg.heavy_indices[i];
+        let elem = mg.elems[i].as_str();
+        let deg = mg.adj[i].len();
+        let bo_sum: usize = mg.adj[i].iter().map(|&(_, o)| usize::from(o)).sum();
+
+        if matches!(elem, "N" | "O" | "S") {
+            polar_heavy_count += 1;
+        }
+
+        // Suspect heavy-atom valence check (using both inferred graph and explicit bond degrees)
+        let explicit_deg = bond_adj.get(orig_idx).map(|v| v.len()).unwrap_or(0);
+        let max_val = match elem {
+            "C" => 4,
+            "N" => 4,
+            "O" => 2,
+            "F" | "CL" | "BR" | "I" => 1,
+            "P" => 5,
+            "S" => 6,
+            _ => 8,
+        };
+        if bo_sum > max_val || explicit_deg > max_val {
+            suspect_valence_atoms.push(orig_idx);
+        }
+
+        match elem {
+            "C" => {
+                // Carboxylic acid / carboxylate: C(=O)-O(terminal)
+                let term_o: Vec<(usize, u8)> = mg.adj[i]
+                    .iter()
+                    .copied()
+                    .filter(|&(j, _)| mg.elems[j] == "O" && mg.adj[j].len() == 1)
+                    .collect();
+                if term_o.len() >= 2 {
+                    groups.insert("Carboxylate / Carboxylic Acid".to_string());
+                    carboxylate_atoms.push(orig_idx);
+                }
+                // Amidine / guanidine: non-aromatic C bonded to >=2 N with at least one C=N
+                if !mg.is_aromatic[i] {
+                    let n_nbrs: Vec<(usize, u8)> = mg.adj[i]
+                        .iter()
+                        .copied()
+                        .filter(|&(j, _)| mg.elems[j] == "N" && !mg.is_aromatic[j])
+                        .collect();
+                    let has_double_n = n_nbrs.iter().any(|&(_, o)| o >= 2);
+                    if n_nbrs.len() >= 2 && has_double_n {
+                        groups.insert(if n_nbrs.len() >= 3 {
+                            "Guanidine".to_string()
+                        } else {
+                            "Amidine".to_string()
+                        });
+                        amidine_guanidine_atoms.push(orig_idx);
+                    }
+                }
+            }
+            "N" => {
+                let adj_carbonyl = mg.adj[i].iter().any(|&(j, _)| is_carbonyl_c[j]);
+                let adj_sulfonyl = mg.adj[i].iter().any(|&(j, _)| is_sulfonyl_s[j]);
+                let adj_aromatic_c = mg.adj[i]
+                    .iter()
+                    .any(|&(j, _)| mg.elems[j] == "C" && mg.is_aromatic[j]);
+                let adj_amidine_c = mg.adj[i].iter().any(|&(j, _)| {
+                    mg.elems[j] == "C"
+                        && !mg.is_aromatic[j]
+                        && mg.adj[j]
+                            .iter()
+                            .filter(|&&(k, _)| mg.elems[k] == "N")
+                            .count()
+                            >= 2
+                });
+
+                if deg >= 4 || explicit_deg >= 4 {
+                    groups.insert("Quaternary Ammonium".to_string());
+                    quat_n_atoms.push(orig_idx);
+                } else if is_nitro_n[i] {
+                    groups.insert("Nitro".to_string());
+                } else if adj_sulfonyl {
+                    groups.insert("Sulfonamide".to_string());
+                } else if adj_carbonyl {
+                    groups.insert("Amide".to_string());
+                } else if mg.is_aromatic[i] {
+                    if mg.pyrrole_n[i] {
+                        groups.insert("Aromatic NH (Pyrrole/Indole)".to_string());
+                    } else {
+                        groups.insert("Aromatic Imine N (Pyridine/Imidazole)".to_string());
+                    }
+                } else if !adj_aromatic_c && !adj_amidine_c && mg.hybrid[i] == 3 && deg <= 3 {
+                    groups.insert("Aliphatic Amine".to_string());
+                    basic_amine_atoms.push(orig_idx);
+                }
+            }
+            "P" if is_phosphoryl_p[i] => {
+                groups.insert("Phosphate / Phosphonate".to_string());
+            }
+            "F" | "CL" | "BR" | "I" => {
+                groups.insert(format!("Halogen ({elem})"));
+            }
+            _ => {}
+        }
+    }
+
+    // 4. Tetrahedral stereocenter detection (sp3 carbon with 4 heavy neighbors or 3 heavy + 1 H with distinct neighbor signatures)
+    let mut chiral_atoms: Vec<usize> = Vec::new();
+    let atom_sig = |idx: usize| -> String {
+        let mut nbr_tags: Vec<String> = mg.adj[idx]
+            .iter()
+            .map(|&(k, o)| format!("{}:{}:{}", mg.elems[k], o, mg.adj[k].len()))
+            .collect();
+        nbr_tags.sort();
+        format!(
+            "{}:{}:{}:{}",
+            mg.elems[idx],
+            if mg.is_aromatic[idx] { 1 } else { 0 },
+            mg.implicit_h[idx],
+            nbr_tags.join(",")
+        )
+    };
+    for i in 0..m {
+        if mg.elems[i] != "C" || mg.hybrid[i] != 3 || mg.is_aromatic[i] {
+            continue;
+        }
+        let deg = mg.adj[i].len();
+        if !(3..=4).contains(&deg) {
+            continue;
+        }
+        if deg == 3 && mg.implicit_h[i] != 1 {
+            continue;
+        }
+        let mut sigs: BTreeSet<String> = BTreeSet::new();
+        for &(nb, _) in &mg.adj[i] {
+            sigs.insert(atom_sig(nb));
+        }
+        if sigs.len() == deg {
+            // Confirm non-coplanar 3D geometry (signed tetrahedron volume > 0.08 A^3)
+            let p0 = mg.coords[i];
+            let v1 = [
+                mg.coords[mg.adj[i][0].0][0] - p0[0],
+                mg.coords[mg.adj[i][0].0][1] - p0[1],
+                mg.coords[mg.adj[i][0].0][2] - p0[2],
+            ];
+            let v2 = [
+                mg.coords[mg.adj[i][1].0][0] - p0[0],
+                mg.coords[mg.adj[i][1].0][1] - p0[1],
+                mg.coords[mg.adj[i][1].0][2] - p0[2],
+            ];
+            let v3 = [
+                mg.coords[mg.adj[i][2].0][0] - p0[0],
+                mg.coords[mg.adj[i][2].0][1] - p0[1],
+                mg.coords[mg.adj[i][2].0][2] - p0[2],
+            ];
+            let cross = [
+                v1[1] * v2[2] - v1[2] * v2[1],
+                v1[2] * v2[0] - v1[0] * v2[2],
+                v1[0] * v2[1] - v1[1] * v2[0],
+            ];
+            let det = (cross[0] * v3[0] + cross[1] * v3[1] + cross[2] * v3[2]).abs();
+            if det > 0.08 {
+                chiral_atoms.push(mg.heavy_indices[i]);
+            }
+        }
+    }
+
+    if !suspect_valence_atoms.is_empty() {
+        warnings.push(PrepAuditWarning {
+            code: "suspect_valence".to_string(),
+            severity: "warn".to_string(),
+            message: format!(
+                "{} heavy atom(s) exceed standard covalent valence — inspect input bond orders or geometry.",
+                suspect_valence_atoms.len()
+            ),
+            atom_indices: suspect_valence_atoms,
+        });
+    }
+
+    if explicit_h.is_empty() && polar_heavy_count > 0 {
+        warnings.push(PrepAuditWarning {
+            code: "missing_explicit_h".to_string(),
+            severity: "warn".to_string(),
+            message: format!(
+                "No explicit ligand hydrogens supplied ({polar_heavy_count} polar N/O/S atom(s)); polar HD placement will rely on heuristic valence rules."
+            ),
+            atom_indices: Vec::new(),
+        });
+    }
+
+    if matches!(prep.protonation_mode, ProtonationMode::PhysiologicalPh74) {
+        if !carboxylate_atoms.is_empty() {
+            warnings.push(PrepAuditWarning {
+                code: "heuristic_ph74_carboxylate".to_string(),
+                severity: "warn".to_string(),
+                message: format!(
+                    "Detected {} carboxylic acid/carboxylate group(s); prep-v1-heuristic does not auto-deprotonate at pH 7.4 (verify input protonation/formal charges).",
+                    carboxylate_atoms.len()
+                ),
+                atom_indices: carboxylate_atoms,
+            });
+        }
+        if !basic_amine_atoms.is_empty() {
+            warnings.push(PrepAuditWarning {
+                code: "heuristic_ph74_basic_amine".to_string(),
+                severity: "warn".to_string(),
+                message: format!(
+                    "Detected {} aliphatic amine(s); prep-v1-heuristic does not auto-protonate to -NH3+/-NH2+ at pH 7.4 (supply explicit H for charged states).",
+                    basic_amine_atoms.len()
+                ),
+                atom_indices: basic_amine_atoms,
+            });
+        }
+        if !amidine_guanidine_atoms.is_empty() {
+            warnings.push(PrepAuditWarning {
+                code: "heuristic_ph74_amidine_guanidine".to_string(),
+                severity: "warn".to_string(),
+                message: format!(
+                    "Detected {} strongly basic amidine/guanidine center(s); verify protonated state before docking (no automated pKa enumeration in prep-v1-heuristic).",
+                    amidine_guanidine_atoms.len()
+                ),
+                atom_indices: amidine_guanidine_atoms,
+            });
+        }
+    }
+
+    if !quat_n_atoms.is_empty() {
+        warnings.push(PrepAuditWarning {
+            code: "quaternary_nitrogen".to_string(),
+            severity: "info".to_string(),
+            message: format!(
+                "Detected {} quaternary nitrogen(s) (deg >= 4); typed as non-acceptor AD4 'N' with heuristic +0.80 formal seed.",
+                quat_n_atoms.len()
+            ),
+            atom_indices: quat_n_atoms,
+        });
+    }
+
+    if !chiral_atoms.is_empty() {
+        warnings.push(PrepAuditWarning {
+            code: "chiral_centers_detected".to_string(),
+            severity: "info".to_string(),
+            message: format!(
+                "Detected {} tetrahedral stereocenter(s); input 3D enantiomer coordinates are preserved without stereoisomer enumeration.",
+                chiral_atoms.len()
+            ),
+            atom_indices: chiral_atoms.clone(),
+        });
+    }
+
+    ChemicalPrepAudit {
+        prep_protocol_version: PREP_PROTOCOL_VERSION.to_string(),
+        protonation_engine,
+        charge_model,
+        heavy_atoms: n,
+        explicit_h_atoms: explicit_h.len(),
+        connected_components,
+        aromatic_rings: mg.aromatic_rings,
+        detected_functional_groups: groups.into_iter().collect(),
+        chiral_center_count: chiral_atoms.len(),
+        unsupported_ad4_elements,
+        warnings,
+    }
 }
 
 pub fn prepare_batch_ligand_inputs_from_snapshot(
@@ -1263,10 +1679,13 @@ pub fn prepare_batch_ligand_inputs_from_snapshot(
     };
     let ligand_atoms =
         prepare_ligand_atoms(ligand_atoms_raw, &ligand_bonds, explicit_ligand_h, prep);
+    let chem_audit = audit_ligand_chemistry(ligand_atoms_raw, &ligand_bonds, explicit_ligand_h, prep);
 
     let mut prep_report = snapshot.base_report.clone();
     prep_report.ligand_atoms = ligand_atoms.len();
     prep_report.ligand_rotatable_bonds = ligand_torsions.len();
+    prep_report.prep_protocol_version = Some(PREP_PROTOCOL_VERSION.to_string());
+    prep_report.chemical_audit = Some(chem_audit);
 
     let mut unsupported_lig_elems: BTreeMap<String, usize> = BTreeMap::new();
     for a in ligand_atoms_raw {

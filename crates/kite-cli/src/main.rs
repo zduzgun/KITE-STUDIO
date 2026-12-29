@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Command-line interface for inspecting KITE Studio fixtures, benchmarking `kite-proto`, and running `kite-studiod`.
 
+mod bench;
 mod client;
 mod ctl;
 mod mcp;
@@ -33,6 +34,7 @@ fn print_usage() {
          kite-cli inspect <fixtures_dir>\n  \
          kite-cli diagram-2d <fixtures_dir> <complex_id>\n  \
          kite-cli bench-proto\n  \
+         kite-cli bench --suite smoke [--engine vina|vinardo] [--seed 42] [--exhaustiveness 8] [--out <report.json>]\n  \
          kite-cli serve <fixtures_dir> [port] [--web-dir <dist_dir>] [--enable-ai-bridge] [--allow-root <dir>...]\n  \
          kite-cli daemon-headless [--fixtures <dir>] [--allow-root <dir>...] [--artifact-dir <dir>] [--idle-mins N]\n  \
          kite-cli mcp [--session auto|live|headless] [--allow-root <dir>...] [--fixtures <dir>] [--artifact-dir <dir>]\n  \
@@ -368,6 +370,7 @@ async fn main() -> ExitCode {
             }
             cmd_bench_proto()
         }
+        "bench" => bench::cmd_bench(&args[1..]),
         "serve" => {
             if args.len() < 2 {
                 print_usage();
