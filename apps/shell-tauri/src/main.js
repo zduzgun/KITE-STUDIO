@@ -791,6 +791,7 @@ async function bootstrap() {
     onClearLigands: () => clearLigandLibrary(),
     onRunBatchDocking: () => runBatchDocking(),
     onCancelBatchDocking: () => cancelBatchDocking(),
+    onInspectCampaignCheckpoint: (dir) => bridge.inspectCampaignCheckpoint(dir),
     onSelectBatchLigand: (row) => selectBatchLigand(row),
     onExportBatchCsv: () => exportBatchResults(BatchExportFormat.Csv),
     onExportBatchAffinityCsv: () => exportBatchResults(BatchExportFormat.AffinityCsv),
@@ -4874,8 +4875,10 @@ async function bootstrap() {
       const baseSpec = ui.getDockingSpec();
       const rawGridBox = opts.grid_box || opts.gridBox || baseSpec.grid_box;
       const ligandIds = opts.ligand_ids ?? opts.ligandIds ?? ui.getSelectedLigandIds();
+      const cpCfg = ui.getBatchCheckpointConfig?.() || {};
       const mergedBatch = normalizeBatchDockingSpec({
         ...baseSpec,
+        ...cpCfg,
         ...opts,
         complex_id: opts.complex_id ?? opts.complexId ?? activeComplex,
         ligand_ids: ligandIds,
@@ -5180,8 +5183,10 @@ async function bootstrap() {
         };
       });
       const ligandIds = opts.ligand_ids ?? opts.ligandIds ?? ui.getSelectedLigandIds();
+      const cpCfg = ui.getBatchCheckpointConfig?.() || {};
       const merged = normalizeMultiProteinBatchSpec({
         ...baseSpec,
+        ...cpCfg,
         ...opts,
         targets: resolvedTargets,
         ligand_ids: ligandIds,
@@ -9808,6 +9813,11 @@ async function bootstrap() {
       ui.setMdStoryboardKeyMoments?.([]);
     }
 
+    if (resp.manifest?.hit_triage && typeof resp.manifest.hit_triage === 'object') {
+      ui.setHitTriageSnapshot?.(resp.manifest.hit_triage);
+    } else {
+      ui.setHitTriageSnapshot?.({});
+    }
     if (bookmark?.residue_label_config && typeof bookmark.residue_label_config === 'object') {
       setResidueLabelConfig(bookmark.residue_label_config);
     }
@@ -9922,6 +9932,7 @@ async function bootstrap() {
         bookmark: opts.bookmark !== undefined ? opts.bookmark : collectProjectBookmark(),
         campaign: opts.campaign !== undefined ? opts.campaign : ui.getCampaignSpec?.() ?? null,
         grid_boxes: gridBoxesObj,
+        hit_triage: opts.hit_triage !== undefined ? opts.hit_triage : ui.getHitTriageSnapshot?.() ?? {},
       };
       const res = await bridge.saveProject(req);
       if (!res?.cancelled) {

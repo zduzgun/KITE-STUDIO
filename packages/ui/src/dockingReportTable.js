@@ -8,6 +8,14 @@
  * Pure JS, Zero GPL, deterministic and directly unit-testable in Node.
  */
 
+import {
+  buildBatchTriageKey,
+  buildPoseTriageKey,
+  formatTriageLabel,
+  getTriageEntry,
+  matchesTriageFilter,
+} from './hitTriage.js';
+
 function escapeHtmlStr(s) {
   return String(s ?? '')
     .replace(/&/g, '&amp;')
@@ -91,6 +99,8 @@ export function buildDockingComparisonDataset({
   topN = null,
   includeFailed = false,
   onlyValidPoses = false,
+  triageMap = null,
+  triageFilter = 'all',
 } = {}) {
   const libById = new Map();
   for (const item of ligandLibrary || []) {
@@ -166,11 +176,16 @@ export function buildDockingComparisonDataset({
 
   if (source === 'batch') {
     const rawRows = Array.isArray(batchReport?.results) ? batchReport.results : [];
+    const batchCid = String(batchReport?.complex_id || complexId || '').toUpperCase();
     const filtered = rawRows.filter((r) => {
       if (!includeFailed && String(r?.status || '').toLowerCase() === 'failed') return false;
       if (onlyValidPoses) {
         const pt = r?.poses?.[0]?.pose_trust;
         if (pt && String(pt.status || '').toLowerCase() === 'invalid') return false;
+      }
+      if (triageFilter && triageFilter !== 'all') {
+        const te = getTriageEntry(triageMap, buildBatchTriageKey(batchCid, r?.ligand_id));
+        if (!matchesTriageFilter(te?.status, triageFilter)) return false;
       }
       return true;
     });
@@ -180,13 +195,18 @@ export function buildDockingComparisonDataset({
     const hasPk = sliced.some((r) => finiteOrNull(r?.best_cnn_affinity_pk) !== null);
     const hasBoltz = sliced.some((r) => finiteOrNull(r?.boltz2_hybrid_pk) !== null);
     const hasPoseTrust = sliced.some((r) => r?.poses?.[0]?.pose_trust != null);
+    const hasTriage = sliced.some((r) => getTriageEntry(triageMap, buildBatchTriageKey(batchCid, r?.ligand_id)) != null);
+    const hasTriageNotes = sliced.some((r) => {
+      const te = getTriageEntry(triageMap, buildBatchTriageKey(batchCid, r?.ligand_id));
+      return Boolean(te?.note && String(te.note).trim());
+    });
     const hasMw = sliced.some((r) => {
       const lib = libById.get(String(r?.ligand_id || ''));
-      return finiteOrNull(r?.mw ?? lib?.mw) !== null;
+      return finiteOrNull(r?.mw ?? r?.molecular_weight ?? lib?.mw ?? lib?.molecular_weight) !== null;
     });
     const hasLe = sliced.some((r) => {
       const lib = libById.get(String(r?.ligand_id || ''));
-      const ha = r?.heavy_atoms ?? r?.atom_count ?? lib?.atom_count ?? lib?.heavy_atoms;
+      const ha = r?.heavy_atoms ?? r?.heavy_atom_count ?? r?.atom_count ?? lib?.atom_count ?? lib?.heavy_atoms ?? lib?.heavy_atom_count;
       return computeLigandEfficiency(r?.best_affinity_kcal, ha) !== null;
     });
 
@@ -200,6 +220,8 @@ export function buildDockingComparisonDataset({
       ...(hasBoltz ? [{ key: 'boltz2_pk', label: 'Boltz-2 pK', align: 'right' }] : []),
       ...(hasMw ? [{ key: 'mw', label: 'MW (Da)', align: 'right' }] : []),
       ...(hasPoseTrust ? [{ key: 'pose_trust', label: 'Pose Trust', align: 'left' }] : []),
+      ...(hasTriage ? [{ key: 'triage', label: 'Triage', align: 'left' }] : []),
+      ...(hasTriageNotes ? [{ key: 'notes', label: 'Notes', align: 'left' }] : []),
       { key: 'engine', label: 'Engine', align: 'left' },
     ];
 
@@ -212,12 +234,13 @@ export function buildDockingComparisonDataset({
     const rows = sliced.map((r, idx) => {
       const lib = libById.get(String(r?.ligand_id || ''));
       const aff = finiteOrNull(r?.best_affinity_kcal);
-      const ha = finiteOrNull(r?.heavy_atoms ?? r?.atom_count ?? lib?.atom_count ?? lib?.heavy_atoms);
-      const mw = finiteOrNull(r?.mw ?? lib?.mw);
+      const ha = finiteOrNull(r?.heavy_atoms ?? r?.heavy_atom_count ?? r?.atom_count ?? lib?.atom_count ?? lib?.heavy_atoms ?? lib?.heavy_atom_count);
+      const mw = finiteOrNull(r?.mw ?? r?.molecular_weight ?? lib?.mw ?? lib?.molecular_weight);
       const le = computeLigandEfficiency(aff, ha);
       const cnn = finiteOrNull(r?.best_cnn_score);
       const pk = finiteOrNull(r?.best_cnn_affinity_pk);
       const b2 = finiteOrNull(r?.boltz2_hybrid_pk);
+      const te = getTriageEntry(triageMap, buildBatchTriageKey(batchCid, r?.ligand_id));
       const boldKeys = new Set();
       if (aff !== null && Math.abs(aff - bestAffinity) < 1e-6) {
         boldKeys.add('affinity');
@@ -233,6 +256,7 @@ export function buildDockingComparisonDataset({
         cnnScore: cnn,
         cnnPk: pk,
         boltz2Pk: b2,
+        triageStatus: te?.status || 'unreviewed',
         cells: {
           rank: String(r.rank ?? idx + 1),
           ligand: String(r.ligand_name || r.ligand_id || `Ligand ${idx + 1}`),
@@ -243,6 +267,8 @@ export function buildDockingComparisonDataset({
           boltz2_pk: fmtNum(b2, 2),
           mw: fmtNum(mw, 1),
           pose_trust: formatPoseTrustCell(r?.poses?.[0]?.pose_trust),
+          triage: formatTriageLabel(te?.status),
+          notes: te?.note ? String(te.note) : '—',
           engine: String(r.best_source_engine || batchReport?.pipeline || 'vina'),
         },
         boldKeys,
@@ -266,14 +292,26 @@ export function buildDockingComparisonDataset({
 
   // Default: Single Docking (Ranked Poses)
   const rawPoses = Array.isArray(dockingResult?.poses) ? dockingResult.poses : [];
-  const poses = onlyValidPoses
-    ? rawPoses.filter((p) => !p?.pose_trust || String(p.pose_trust.status || '').toLowerCase() !== 'invalid')
-    : rawPoses;
+  const singleCid = String(dockingResult?.complex_id || complexId || '').toUpperCase();
+  const singleRunId = Number(dockingResult?.run_id || 0);
+  const poses = rawPoses.filter((p, idx) => {
+    if (onlyValidPoses && p?.pose_trust && String(p.pose_trust.status || '').toLowerCase() === 'invalid') {
+      return false;
+    }
+    if (triageFilter && triageFilter !== 'all') {
+      const te = getTriageEntry(triageMap, buildPoseTriageKey(singleCid, singleRunId, p?.pose_id ?? idx + 1));
+      if (!matchesTriageFilter(te?.status, triageFilter)) return false;
+    }
+    return true;
+  });
   const sliced = poses.slice(0, limit);
   const hasCnn = sliced.some((p) => finiteOrNull(p?.cnn_score) !== null);
   const hasPk = sliced.some((p) => finiteOrNull(p?.cnn_affinity_pk) !== null);
   const hasCrystalRmsd = sliced.some((p) => finiteOrNull(p?.crystal_rmsd_angstrom) !== null);
   const hasPoseTrust = sliced.some((p) => p?.pose_trust != null);
+  const hasPoseTriage = sliced.some((p, idx) =>
+    getTriageEntry(triageMap, buildPoseTriageKey(singleCid, singleRunId, p?.pose_id ?? idx + 1)) != null
+  );
   const hasDistinctNative = sliced.some((p) => {
     const nat = finiteOrNull(p?.native_score);
     const aff = finiteOrNull(p?.affinity_kcal);
@@ -290,6 +328,7 @@ export function buildDockingComparisonDataset({
     { key: 'rmsd', label: hasCrystalRmsd ? 'Crystal RMSD (Å)' : 'RMSD l.b. (Å)', align: 'right' },
     { key: 'hbonds', label: 'H-Bonds', align: 'right' },
     ...(hasPoseTrust ? [{ key: 'pose_trust', label: 'Pose Trust', align: 'left' }] : []),
+    ...(hasPoseTriage ? [{ key: 'triage', label: 'Triage', align: 'left' }] : []),
   ];
 
   let bestAff = Infinity;
@@ -303,6 +342,7 @@ export function buildDockingComparisonDataset({
     const rmsd = hasCrystalRmsd
       ? finiteOrNull(p?.crystal_rmsd_angstrom)
       : finiteOrNull(p?.rmsd_lb ?? 0);
+    const te = getTriageEntry(triageMap, buildPoseTriageKey(singleCid, singleRunId, p?.pose_id ?? idx + 1));
     const boldKeys = new Set();
     if (aff !== null && Math.abs(aff - bestAff) < 1e-6) {
       boldKeys.add('affinity');
@@ -320,6 +360,7 @@ export function buildDockingComparisonDataset({
       cnnScore: finiteOrNull(p?.cnn_score),
       cnnPk: finiteOrNull(p?.cnn_affinity_pk),
       hbonds: Number(p.hbond_count ?? 0),
+      triageStatus: te?.status || 'unreviewed',
       cells: {
         pose: `#${p.pose_id ?? idx + 1}`,
         engine: String(p.source_engine || dockingResult?.pipeline || 'vina'),
@@ -330,6 +371,7 @@ export function buildDockingComparisonDataset({
         rmsd: fmtNum(rmsd, 2),
         hbonds: String(p.hbond_count ?? 0),
         pose_trust: formatPoseTrustCell(p?.pose_trust),
+        triage: formatTriageLabel(te?.status),
       },
       boldKeys,
     };

@@ -63,6 +63,24 @@ import {
   bindDockingTableModal,
 } from './panels/dockingTableModal.js';
 import {
+  buildBatchTriageCsv,
+  buildBatchTriageKey,
+  buildPoseTriageKey,
+  deserializeTriageFromProject,
+  filterRowsByTriage,
+  formatTriageLabel,
+  getTriageEntry,
+  normalizeTriageMap,
+  serializeTriageForProject,
+  setTriageDecision,
+  summarizeTriageCounts,
+} from './hitTriage.js';
+import {
+  CURATED_SAMPLE_STUDIES,
+  buildCuratedTriageShowcaseStudy,
+  getSampleStudyById,
+} from './sampleStudies.js';
+import {
   renderMdPubStudioModalHtml,
   bindMdPubStudioModal,
 } from './panels/mdPubStudioModal.js';
@@ -708,6 +726,7 @@ export function createWorkbenchUI({
   onClearLigands,
   onRunBatchDocking,
   onCancelBatchDocking,
+  onInspectCampaignCheckpoint,
   onSelectBatchLigand,
   onExportBatchCsv,
   onExportBatchXlsx,
@@ -1845,6 +1864,21 @@ export function createWorkbenchUI({
                   <div id="batch-progress-fill" class="kite-progress-fill" style="width:0%"></div>
                 </div>
                 <div class="kite-summary-meta" id="batch-status-text">Select ligands above to run batch virtual screening.</div>
+                <details id="batch-checkpoint-details" class="kite-details" style="margin-top:6px;">
+                  <summary style="font-size:11px;font-weight:600;color:#334155;">Crash-Safe Checkpoint &amp; Resume</summary>
+                  <div style="display:flex;flex-direction:column;gap:5px;padding-top:6px;">
+                    <div style="display:flex;gap:4px;align-items:center;">
+                      <input id="batch-checkpoint-dir" class="kite-text-input" type="text" placeholder="Optional checkpoint folder (writes campaign_checkpoint.json)" aria-label="Crash-safe campaign checkpoint folder" style="flex:1;font-size:11px;" />
+                      <button id="btn-batch-checkpoint-browse" class="kite-btn sm"${desktopOnly} type="button" title="Choose campaign checkpoint folder">Browse&hellip;</button>
+                      <button id="btn-batch-checkpoint-inspect" class="kite-btn sm" type="button" title="Inspect existing campaign_checkpoint.json in this folder">Inspect</button>
+                    </div>
+                    <label class="kite-check-label" style="font-size:11px;">
+                      <input id="chk-batch-resume-checkpoint" type="checkbox" checked />
+                      <span>Resume from existing checkpoint (skip completed ligands if protocol matches)</span>
+                    </label>
+                    <div id="batch-checkpoint-summary" class="kite-summary-meta" style="display:none;padding:4px 7px;border:1px solid #bfdbfe;background:#eff6ff;color:#1e3a8a;border-radius:5px;font-size:10.5px;"></div>
+                  </div>
+                </details>
                 <div class="kite-action-row" style="margin-top:6px;">
                   <label class="kite-inline-num-label" for="batch-rescore-top-n">Top N</label>
                   <input id="batch-rescore-top-n" class="kite-num-input" style="width:56px;" type="number" min="1" max="500" value="10" title="Stage B top N screening hits to rescore on Boltz-2 GPU" />
@@ -1855,6 +1889,19 @@ export function createWorkbenchUI({
                   <button id="btn-export-affinity-csv" class="kite-btn sm" type="button" disabled>Affinity CSV</button>
                   <button id="btn-export-xlsx" class="kite-btn sm" type="button" disabled>Excel .xlsx</button>
                   <button id="btn-batch-pub-table" class="kite-btn soft sm" type="button" disabled title="Open Booktabs Publication Table (LaTeX / Word / Markdown) &amp; SAR Chart">Pub Table &amp; SAR&hellip;</button>
+                  <button id="btn-export-triage-csv" class="kite-btn sm" type="button" disabled title="Export currently filtered triaged hits (with Keep/Review/Reject status, notes, and Pose Trust) as CSV">Triage CSV</button>
+                </div>
+                <div id="batch-triage-bar" class="kite-triage-bar" style="display:none;">
+                  <div class="kite-triage-filters" role="group" aria-label="Hit Triage Filter">
+                    <button type="button" class="kite-chip xs active" data-triage-filter="all" id="btn-triage-filter-all">All (0)</button>
+                    <button type="button" class="kite-chip xs" data-triage-filter="keep" id="btn-triage-filter-keep">Keep (0)</button>
+                    <button type="button" class="kite-chip xs" data-triage-filter="review" id="btn-triage-filter-review">Review (0)</button>
+                    <button type="button" class="kite-chip xs" data-triage-filter="reject" id="btn-triage-filter-reject">Reject (0)</button>
+                  </div>
+                  <label class="kite-check-label" style="font-size:10.5px;margin:0;" title="Show only PoseBusters-valid poses (hide invalid steric/geometry clashes)">
+                    <input id="chk-batch-triage-pbvalid" type="checkbox" />
+                    <span>PB-Valid</span>
+                  </label>
                 </div>
                 <div class="kite-table-wrap">
                   <table class="kite-table" id="batch-results-table">
@@ -1865,13 +1912,25 @@ export function createWorkbenchUI({
                         <th class="num">CNN</th>
                         <th class="num">pK</th>
                         <th class="num">kcal/mol</th>
+                        <th>Trust</th>
+                        <th>Triage</th>
                         <th>Src</th>
                       </tr>
                     </thead>
                     <tbody id="batch-results-tbody">
-                      <tr><td colspan="6" class="kite-empty-row">No batch screening results yet.</td></tr>
+                      <tr><td colspan="8" class="kite-empty-row">No batch screening results yet.</td></tr>
                     </tbody>
                   </table>
+                </div>
+                <div id="batch-triage-note-bar" class="kite-triage-note-bar" style="display:none;">
+                  <div class="kite-triage-note-head">
+                    <span id="batch-triage-note-title" style="font-weight:700;color:#1e293b;">Hit Note</span>
+                    <span class="kite-mono-meta" style="font-size:10px;color:#64748b;">Shortcuts: K=Keep · R=Review · X=Reject</span>
+                  </div>
+                  <div style="display:flex;gap:5px;align-items:center;">
+                    <input id="batch-triage-note-input" class="kite-text-input" type="text" maxlength="600" placeholder="Add medicinal-chemistry triage note (saved in .kiteproj &amp; Booktabs)..." style="flex:1;font-size:11px;" />
+                    <button id="btn-batch-triage-note-save" class="kite-btn soft sm" type="button">Save</button>
+                  </div>
                 </div>
                 <div id="batch-row-error-detail" class="kite-batch-row-error" role="alert" aria-live="polite" style="display:none;margin-top:6px;padding:7px 9px;border:1px solid #fecaca;background:#fef2f2;color:#991b1b;border-radius:6px;font-size:11px;line-height:1.45;"></div>
               </div>
@@ -2027,7 +2086,7 @@ export function createWorkbenchUI({
                   Single-ligand <strong>AutoDock Vina / Vinardo</strong> docking runs 100% locally in your browser above. For multi-core Batch Screening, KITE Apex+, GNINA 3-CNN, AutoDock-GPU, or Boltz-2 GPU affinity, use KITE Studio Desktop or connect a local <code>kite-cli serve</code> engine:
                 </p>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-                  <a id="btn-web-download-desktop" class="kite-btn soft sm" data-web-ext-link="1" href="https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.4.0" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v0.4.0 &rarr;</a>
+                  <a id="btn-web-download-desktop" class="kite-btn soft sm" data-web-ext-link="1" href="https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.4.1" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v0.4.1 &rarr;</a>
                   <a id="btn-web-open-portal" class="kite-btn sm" data-web-ext-link="1" href="https://kitestudio.duzgunlab.com/#download" target="_blank" rel="noopener" style="text-decoration:none;">Portal &amp; Docs</a>
                 </div>
                 <details class="kite-details" style="margin-top:8px;">
@@ -3471,11 +3530,18 @@ export function createWorkbenchUI({
                 ${renderBugReportWelcomeBtnHtml()}
               </div>
               ${renderUsageSurveyWelcomeCardHtml()}
-              <div class="kite-welcome-samples">
-                <span>Quick Examples:</span>
-                <button type="button" class="kite-chip sm" data-welcome-sample="2HYY">ABL1 Kinase + Imatinib (2HYY)</button>
-                <button type="button" class="kite-chip sm" data-welcome-sample="3HTB">T4 Lysozyme (3HTB)</button>
-                <button type="button" class="kite-chip sm" data-welcome-sample="4DFR">DHFR + Methotrexate (4DFR)</button>
+              <div class="kite-welcome-samples" id="kite-welcome-study-gallery">
+                <div class="kite-welcome-samples-head">Zero-Install Sample Studies (1-Click · Offline &amp; Browser WASM):</div>
+                <div class="kite-welcome-study-grid">
+                  ${CURATED_SAMPLE_STUDIES.map((st) => {
+                    const sampleAttr = !st.seedShowcaseBatch ? ` data-welcome-sample="${escapeHtml(st.complexId)}"` : '';
+                    return `<button type="button" class="kite-study-card" data-welcome-study="${escapeHtml(st.id)}"${sampleAttr}>
+                      <span class="kite-study-badge">${escapeHtml(st.badge)}</span>
+                      <strong class="kite-study-title">${escapeHtml(st.title)}</strong>
+                      <span class="kite-study-sub">${escapeHtml(st.subtitle)}</span>
+                    </button>`;
+                  }).join('')}
+                </div>
               </div>
               <section class="kite-welcome-community" id="kite-welcome-community" aria-label="Welcome note, scientific validation, and contributors">
                 <div class="kite-welcome-community-head">
@@ -3729,6 +3795,7 @@ export function createWorkbenchUI({
   let bugReportModal = null;
   let usageSurveyModal = null;
   let activityListenerCleanup = null;
+  let triageKeyListenerCleanup = null;
   let topbarMenusCleanup = null;
   let mobileUiCleanup = null;
   const disposeWorkbench = () => {
@@ -3739,6 +3806,7 @@ export function createWorkbenchUI({
     bugReportModal?.dispose?.();
     usageSurveyModal?.dispose?.();
     activityListenerCleanup?.();
+    triageKeyListenerCleanup?.();
     if (mount && typeof mount === 'object' && WORKBENCH_MOUNT_CLEANUPS.get(mount) === disposeWorkbench) {
       WORKBENCH_MOUNT_CLEANUPS.delete(mount);
     }
@@ -4495,6 +4563,7 @@ export function createWorkbenchUI({
       batchReport: currentBatchReport,
       multiReport: currentMultiProteinReport,
       ligandLibrary: ligandLibraryItems,
+      hitTriageMap,
     }),
     onSaveExportFile,
   });
@@ -4690,7 +4759,7 @@ export function createWorkbenchUI({
     mount,
     onSaveExportFile,
     getSessionSnapshot: () => {
-      const appVer = appUpdateModal?.getState?.()?.currentVersion || '0.4.0';
+      const appVer = appUpdateModal?.getState?.()?.currentVersion || '0.4.1';
       const externalSnap =
         typeof getMethodsSessionSnapshot === 'function' ? getMethodsSessionSnapshot() || {} : {};
       const dockCfg = readDockingConfig();
@@ -6229,7 +6298,19 @@ export function createWorkbenchUI({
         pills.push('<span class="kite-breakdown-pill"><span>Basin</span>2.0 Å Anchor</span>');
       }
     }
-    if (pills.length === 0 && pose.breakdown) {
+    const poseCid = String(lastDockingResult?.complex_id || activeReferenceComplexId || '').toUpperCase();
+    const poseRunId = Number(lastDockingResult?.run_id || 0);
+    const poseKey = buildPoseTriageKey(poseCid, poseRunId, pose.pose_id ?? 1);
+    const poseTriage = getTriageEntry(hitTriageMap, poseKey);
+    const poseSt = poseTriage?.status || 'unreviewed';
+    pills.push(
+      `<span class="kite-breakdown-pill kite-pose-triage-inline" data-pose-triage-key="${escapeHtml(poseKey)}"><span>Triage</span>` +
+        `<button type="button" class="kite-triage-mini${poseSt === 'keep' ? ' is-keep' : ''}" data-pose-triage-set="keep" title="Mark pose Keep">&#10003;</button>` +
+        `<button type="button" class="kite-triage-mini${poseSt === 'review' ? ' is-review' : ''}" data-pose-triage-set="review" title="Mark pose Review">?</button>` +
+        `<button type="button" class="kite-triage-mini${poseSt === 'reject' ? ' is-reject' : ''}" data-pose-triage-set="reject" title="Mark pose Reject">&#10005;</button>` +
+        `</span>`
+    );
+    if (pills.length === 1 && pose.breakdown) {
       const b = pose.breakdown;
       const fmt = (v) => (Number.isFinite(Number(v)) ? Number(v).toFixed(2) : '0.00');
       dockPoseBreakdown.innerHTML = `
@@ -6238,10 +6319,26 @@ export function createWorkbenchUI({
         <span class="kite-breakdown-pill"><span>Hyd</span>${fmt(b.hydrophobic_kcal)}</span>
         <span class="kite-breakdown-pill"><span>Elec</span>${fmt(b.electrostatic_kcal)}</span>
         <span class="kite-breakdown-pill"><span>Met</span>${fmt(b.metal_kcal)}</span>
+        ${pills[0]}
       `;
-      return;
+    } else {
+      dockPoseBreakdown.innerHTML = pills.join('');
     }
-    dockPoseBreakdown.innerHTML = pills.join('');
+    dockPoseBreakdown.querySelectorAll('[data-pose-triage-set]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const targetStatus = btn.dataset.poseTriageSet;
+        const nextStatus = poseSt === targetStatus ? 'unreviewed' : targetStatus;
+        hitTriageMap = setTriageDecision(hitTriageMap, {
+          key: poseKey,
+          complexId: poseCid,
+          ligandId: String(lastDockingResult?.ligand_id || 'crystal_ligand'),
+          poseId: Number(pose.pose_id ?? 1),
+          status: nextStatus,
+        });
+        renderPoseBreakdown(pose);
+      });
+    });
   }
 
   function renderDockProgressSteps() {
@@ -6897,19 +6994,216 @@ export function createWorkbenchUI({
     `;
   }
 
+  let hitTriageMap = {};
+  let activeBatchTriageFilter = 'all';
+  let batchTriagePbValidOnly = false;
+  const batchTriageBarEl = mount.querySelector('#batch-triage-bar');
+  const batchTriagePbValidChk = mount.querySelector('#chk-batch-triage-pbvalid');
+  const batchTriageNoteBarEl = mount.querySelector('#batch-triage-note-bar');
+  const batchTriageNoteTitleEl = mount.querySelector('#batch-triage-note-title');
+  const batchTriageNoteInputEl = mount.querySelector('#batch-triage-note-input');
+  const btnBatchTriageNoteSave = mount.querySelector('#btn-batch-triage-note-save');
+  const btnExportTriageCsv = mount.querySelector('#btn-export-triage-csv');
+  const batchCheckpointDirInput = mount.querySelector('#batch-checkpoint-dir');
+  const btnBatchCheckpointBrowse = mount.querySelector('#btn-batch-checkpoint-browse');
+  const btnBatchCheckpointInspect = mount.querySelector('#btn-batch-checkpoint-inspect');
+  const chkBatchResumeCheckpoint = mount.querySelector('#chk-batch-resume-checkpoint');
+  const batchCheckpointSummaryEl = mount.querySelector('#batch-checkpoint-summary');
+
+  function getActiveBatchComplexId() {
+    return String(currentBatchReport?.complex_id || activeReferenceComplexId || complexSelect?.value || '').toUpperCase();
+  }
+
+  function updateBatchTriageNoteBar() {
+    if (!batchTriageNoteBarEl) return;
+    const results = Array.isArray(currentBatchReport?.results) ? currentBatchReport.results : [];
+    const activeRow = results.find((r) => r.ligand_id === selectedBatchLigandId) || null;
+    if (!activeRow) {
+      batchTriageNoteBarEl.style.display = 'none';
+      return;
+    }
+    const cid = getActiveBatchComplexId();
+    const key = buildBatchTriageKey(cid, activeRow.ligand_id);
+    const entry = getTriageEntry(hitTriageMap, key);
+    batchTriageNoteBarEl.style.display = 'flex';
+    if (batchTriageNoteTitleEl) {
+      batchTriageNoteTitleEl.textContent = `${activeRow.ligand_name || activeRow.ligand_id} · ${formatTriageLabel(entry?.status)}`;
+    }
+    if (batchTriageNoteInputEl) {
+      batchTriageNoteInputEl.value = entry?.note || '';
+    }
+  }
+
+  function commitActiveBatchTriageNote() {
+    const results = Array.isArray(currentBatchReport?.results) ? currentBatchReport.results : [];
+    const activeRow = results.find((r) => r.ligand_id === selectedBatchLigandId) || null;
+    if (!activeRow || !batchTriageNoteInputEl) return;
+    const cid = getActiveBatchComplexId();
+    const key = buildBatchTriageKey(cid, activeRow.ligand_id);
+    hitTriageMap = setTriageDecision(hitTriageMap, {
+      key,
+      complexId: cid,
+      ligandId: activeRow.ligand_id,
+      ligandName: activeRow.ligand_name || activeRow.ligand_id,
+      poseId: 1,
+      note: batchTriageNoteInputEl.value || '',
+    });
+    renderBatchResultsTable();
+  }
+
+  btnBatchTriageNoteSave?.addEventListener('click', commitActiveBatchTriageNote);
+  batchTriageNoteInputEl?.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      commitActiveBatchTriageNote();
+    }
+  });
+  mount.querySelectorAll?.('[data-triage-filter]')?.forEach?.((btn) => {
+    btn.addEventListener('click', () => {
+      activeBatchTriageFilter = btn.dataset.triageFilter || 'all';
+      renderBatchResultsTable();
+    });
+  });
+  batchTriagePbValidChk?.addEventListener('change', () => {
+    batchTriagePbValidOnly = Boolean(batchTriagePbValidChk.checked);
+    renderBatchResultsTable();
+  });
+  btnExportTriageCsv?.addEventListener('click', async () => {
+    const results = Array.isArray(currentBatchReport?.results) ? currentBatchReport.results : [];
+    if (!results.length) return;
+    const cid = getActiveBatchComplexId();
+    const filtered = filterRowsByTriage(
+      results,
+      hitTriageMap,
+      (r) => buildBatchTriageKey(cid, r.ligand_id),
+      { triageFilter: activeBatchTriageFilter, onlyValidPoses: batchTriagePbValidOnly }
+    );
+    const csvText = buildBatchTriageCsv(filtered, hitTriageMap, { complexId: cid });
+    const suffix = activeBatchTriageFilter === 'all' ? 'triage_all' : `triage_${activeBatchTriageFilter}`;
+    const filename = `${(cid || 'batch').toLowerCase()}_${suffix}.csv`;
+    if (typeof onSaveExportFile === 'function') {
+      const bytes = new TextEncoder().encode(csvText);
+      await onSaveExportFile({
+        filename,
+        mime: 'text/csv;charset=utf-8',
+        bytes,
+        filterName: 'CSV Table',
+        extensions: ['csv'],
+      }).catch(() => {});
+    } else {
+      triggerTextDownload(filename, 'text/csv;charset=utf-8', csvText);
+    }
+  });
+  btnBatchCheckpointBrowse?.addEventListener('click', async () => {
+    if (typeof onPickCampaignOutputDir !== 'function') return;
+    const picked = await onPickCampaignOutputDir().catch(() => null);
+    if (picked && batchCheckpointDirInput) {
+      batchCheckpointDirInput.value = picked;
+      btnBatchCheckpointInspect?.click?.();
+    }
+  });
+  btnBatchCheckpointInspect?.addEventListener('click', async () => {
+    const dir = String(batchCheckpointDirInput?.value || '').trim();
+    if (!batchCheckpointSummaryEl) return;
+    if (!dir) {
+      batchCheckpointSummaryEl.style.display = 'block';
+      batchCheckpointSummaryEl.textContent = 'Enter or choose a folder to inspect campaign_checkpoint.json.';
+      return;
+    }
+    if (typeof onInspectCampaignCheckpoint !== 'function') {
+      batchCheckpointSummaryEl.style.display = 'block';
+      batchCheckpointSummaryEl.textContent = 'Disk checkpoint inspection is available on Desktop / local daemon.';
+      return;
+    }
+    try {
+      const info = await onInspectCampaignCheckpoint(dir);
+      batchCheckpointSummaryEl.style.display = 'block';
+      if (!info) {
+        batchCheckpointSummaryEl.textContent = 'No existing campaign_checkpoint.json in this folder — a fresh checkpoint will be created on run.';
+      } else {
+        batchCheckpointSummaryEl.textContent = `Found ${info.kind} checkpoint: ${info.completed_items}/${info.total_items} completed (${info.remaining_items} remaining${info.failed_items ? `, ${info.failed_items} failed` : ''}) · seed ${info.seed} · exh ${info.exhaustiveness}${info.warning ? ` — ${info.warning}` : ''}`;
+      }
+    } catch (err) {
+      batchCheckpointSummaryEl.style.display = 'block';
+      batchCheckpointSummaryEl.textContent = `Checkpoint inspect error: ${err?.message || String(err)}`;
+    }
+  });
+
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    const onTriageKeydown = (ev) => {
+      if (activeTab !== 'docking' || dockWorkflowMode !== 'batch' || batchScreeningMode !== 'single') return;
+      if (!selectedBatchLigandId || !currentBatchReport?.results?.length) return;
+      const tag = String(ev.target?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || ev.target?.isContentEditable) return;
+      if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      const k = String(ev.key || '').toLowerCase();
+      const mapStatus = k === 'k' ? 'keep' : k === 'r' ? 'review' : k === 'x' ? 'reject' : null;
+      if (!mapStatus) return;
+      const row = currentBatchReport.results.find((r) => r.ligand_id === selectedBatchLigandId);
+      if (!row) return;
+      const cid = getActiveBatchComplexId();
+      const key = buildBatchTriageKey(cid, row.ligand_id);
+      const prev = getTriageEntry(hitTriageMap, key)?.status || 'unreviewed';
+      hitTriageMap = setTriageDecision(hitTriageMap, {
+        key,
+        complexId: cid,
+        ligandId: row.ligand_id,
+        ligandName: row.ligand_name || row.ligand_id,
+        poseId: 1,
+        status: prev === mapStatus ? 'unreviewed' : mapStatus,
+      });
+      renderBatchResultsTable();
+    };
+    document.addEventListener('keydown', onTriageKeydown);
+    triageKeyListenerCleanup = () => document.removeEventListener('keydown', onTriageKeydown);
+  }
+
   function renderBatchResultsTable() {
     const tbody = mount.querySelector('#batch-results-tbody');
     const results = Array.isArray(currentBatchReport?.results) ? currentBatchReport.results : [];
+    const cid = getActiveBatchComplexId();
     updateBatchActionButtons();
+    if (btnExportTriageCsv) btnExportTriageCsv.disabled = results.length === 0;
+
+    const counts = summarizeTriageCounts(results, hitTriageMap, (r) => buildBatchTriageKey(cid, r.ligand_id));
+    if (batchTriageBarEl) {
+      batchTriageBarEl.style.display = results.length > 0 ? 'flex' : 'none';
+      const setChip = (id, text, mode) => {
+        const el = mount.querySelector(id);
+        if (!el) return;
+        el.textContent = text;
+        el.classList.toggle('active', activeBatchTriageFilter === mode);
+      };
+      setChip('#btn-triage-filter-all', `All (${counts.total})`, 'all');
+      setChip('#btn-triage-filter-keep', `Keep (${counts.keep})`, 'keep');
+      setChip('#btn-triage-filter-review', `Review (${counts.review})`, 'review');
+      setChip('#btn-triage-filter-reject', `Reject (${counts.reject})`, 'reject');
+    }
 
     if (!results.length) {
       tbody.innerHTML =
-        '<tr><td colspan="6" class="kite-empty-row">No batch screening results yet.</td></tr>';
+        '<tr><td colspan="8" class="kite-empty-row">No batch screening results yet.</td></tr>';
       renderBatchRowErrorDetail(null);
+      updateBatchTriageNoteBar();
       return;
     }
 
-    tbody.innerHTML = results
+    const visibleRows = filterRowsByTriage(
+      results,
+      hitTriageMap,
+      (r) => buildBatchTriageKey(cid, r.ligand_id),
+      { triageFilter: activeBatchTriageFilter, onlyValidPoses: batchTriagePbValidOnly }
+    );
+
+    if (!visibleRows.length) {
+      tbody.innerHTML =
+        '<tr><td colspan="8" class="kite-empty-row">No hits match the active Triage / Pose Trust filter.</td></tr>';
+      renderBatchRowErrorDetail(null);
+      updateBatchTriageNoteBar();
+      return;
+    }
+
+    tbody.innerHTML = visibleRows
       .map((row) => {
         const isActive = row.ligand_id === selectedBatchLigandId;
         const hasPoses = isBatchRowPoseAvailable(row);
@@ -6933,18 +7227,45 @@ export function createWorkbenchUI({
           row.boltz2_hybrid_pk != null && Number.isFinite(Number(row.boltz2_hybrid_pk))
             ? ` <span class="kite-src-pill" title="Boltz-2 Hybrid pK">B2 ${Number(row.boltz2_hybrid_pk).toFixed(2)}</span>`
             : '';
+        const pt = row?.poses?.[0]?.pose_trust || null;
+        let trustHtml = '<span style="color:#94a3b8;">—</span>';
+        if (pt && typeof pt === 'object') {
+          const st = String(pt.status || 'valid').toLowerCase();
+          const pCnt = Number(pt.passed_checks ?? 0);
+          const tCnt = Number(pt.total_checks ?? 7);
+          const cls =
+            st === 'invalid'
+              ? 'background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;'
+              : st === 'caution'
+                ? 'background:#fef3c7;color:#92400e;border:1px solid #fcd34d;'
+                : 'background:#dcfce7;color:#15803d;border:1px solid #86efac;';
+          const sym = st === 'invalid' ? '✕' : st === 'caution' ? '⚠' : '✓';
+          trustHtml = `<span style="display:inline-block;padding:0 4px;border-radius:4px;font-size:10px;font-weight:700;${cls}">${sym} ${pCnt}/${tCnt}</span>`;
+        }
+        const tKey = buildBatchTriageKey(cid, row.ligand_id);
+        const tEntry = getTriageEntry(hitTriageMap, tKey);
+        const tSt = tEntry?.status || 'unreviewed';
+        const hasNote = Boolean(tEntry?.note);
+        const triageHtml = `<span class="kite-triage-cell" data-triage-ligand-id="${escapeHtml(row.ligand_id)}">` +
+          `<button type="button" class="kite-triage-mini${tSt === 'keep' ? ' is-keep' : ''}" data-triage-action="keep" title="Keep (K)">&#10003;</button>` +
+          `<button type="button" class="kite-triage-mini${tSt === 'review' ? ' is-review' : ''}" data-triage-action="review" title="Review (R)">?</button>` +
+          `<button type="button" class="kite-triage-mini${tSt === 'reject' ? ' is-reject' : ''}" data-triage-action="reject" title="Reject (X)">&#10005;</button>` +
+          `${hasNote ? `<span class="kite-triage-note-dot" title="${escapeHtml(tEntry.note)}">&#9998;</span>` : ''}` +
+          `</span>`;
         const rowTitleAttr = errDetail?.hasError ? ` title="${escapeHtml(errDetail.message)}"` : '';
         const rowAriaAttr = errDetail?.hasError
           ? ` aria-label="${escapeHtml(`${row.ligand_name || row.ligand_id}: ${errDetail.statusLabel} — ${errDetail.message}`)}"`
           : '';
         const affCellTitle = errDetail?.hasError ? ` title="${escapeHtml(errDetail.message)}"` : '';
         return `
-          <tr data-batch-ligand-id="${escapeHtml(row.ligand_id)}" data-batch-status="${escapeHtml(row.status || (hasPoses ? 'completed' : 'empty'))}" class="${isActive ? 'active' : ''}${errDetail?.hasError ? ' is-failed' : ''}"${rowTitleAttr}${rowAriaAttr}>
+          <tr data-batch-ligand-id="${escapeHtml(row.ligand_id)}" data-batch-status="${escapeHtml(row.status || (hasPoses ? 'completed' : 'empty'))}" data-triage-status="${escapeHtml(tSt)}" class="${isActive ? 'active' : ''}${errDetail?.hasError ? ' is-failed' : ''}"${rowTitleAttr}${rowAriaAttr}>
             <td>#${row.rank}${row.boltz2_affinity_rank != null ? `/${row.boltz2_affinity_rank}` : ''}</td>
             <td title="${escapeHtml(errDetail?.hasError ? `${row.source_file || row.ligand_id} — ${errDetail.message}` : (row.source_file || row.ligand_id))}">${escapeHtml(row.ligand_name || row.ligand_id)}${b2Badge}</td>
             <td class="num">${cnn}</td>
             <td class="num">${pk}</td>
             <td class="num kite-affinity-val"${affCellTitle}>${aff}</td>
+            <td>${trustHtml}</td>
+            <td>${triageHtml}</td>
             <td><span class="kite-src-pill">${escapeHtml(src)}</span></td>
           </tr>
         `;
@@ -6953,6 +7274,29 @@ export function createWorkbenchUI({
 
     const activeRow = results.find((r) => r.ligand_id === selectedBatchLigandId) || null;
     renderBatchRowErrorDetail(activeRow);
+    updateBatchTriageNoteBar();
+
+    tbody.querySelectorAll('[data-triage-action]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const lid = btn.closest?.('[data-triage-ligand-id]')?.dataset?.triageLigandId;
+        const row = results.find((r) => r.ligand_id === lid);
+        if (!row) return;
+        const action = btn.dataset.triageAction;
+        const key = buildBatchTriageKey(cid, row.ligand_id);
+        const prev = getTriageEntry(hitTriageMap, key)?.status || 'unreviewed';
+        hitTriageMap = setTriageDecision(hitTriageMap, {
+          key,
+          complexId: cid,
+          ligandId: row.ligand_id,
+          ligandName: row.ligand_name || row.ligand_id,
+          poseId: 1,
+          status: prev === action ? 'unreviewed' : action,
+        });
+        selectedBatchLigandId = lid;
+        renderBatchResultsTable();
+      });
+    });
 
     tbody.querySelectorAll('tr[data-batch-ligand-id]').forEach((tr) => {
       tr.addEventListener('click', () => {
@@ -12064,10 +12408,43 @@ export function createWorkbenchUI({
   btnWelcomeOpenReceptor?.addEventListener('click', () => inputReceptorFile.click());
   btnWelcomeAddLigands?.addEventListener('click', () => inputLigandFiles.click());
   btnWelcomeOpenProject?.addEventListener('click', () => onOpenProject?.());
-  mount.querySelectorAll('[data-welcome-sample]').forEach((btn) => {
+  mount.querySelectorAll('[data-welcome-study]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const sampleId = btn.dataset.welcomeSample;
-      if (sampleId) onComplexChange?.(sampleId);
+      const study = getSampleStudyById(btn.dataset.welcomeStudy);
+      const sampleId = study?.complexId || btn.dataset.welcomeSample;
+      if (!sampleId) return;
+      Promise.resolve(onComplexChange?.(sampleId)).then(() => {
+        if (!study) return;
+        if (study.seedShowcaseBatch) {
+          const { batchReport, triageMap } = buildCuratedTriageShowcaseStudy();
+          applyTabVisuals('docking');
+          applyDockWorkflowMode('batch');
+          applyBatchScreeningMode('single');
+          hitTriageMap = normalizeTriageMap(triageMap);
+          activeBatchTriageFilter = 'all';
+          batchTriagePbValidOnly = false;
+          if (batchTriagePbValidChk) batchTriagePbValidChk.checked = false;
+          currentBatchReport = batchReport;
+          selectedBatchLigandId = batchReport.results[0]?.ligand_id ?? null;
+          batchProgressFill.style.width = '100%';
+          batchStatusBadge.textContent = '4 showcase hits';
+          batchStatusBadge.className = 'kite-badge ok';
+          batchStatusText.textContent =
+            'Curated Showcase Study (2HYY · ABL1 Kinase) · Keep/Review/Reject, Pose Trust, SAR & .kiteproj ready';
+          renderBatchResultsTable();
+        } else {
+          if (study.targetTab) {
+            applyTabVisuals(study.targetTab);
+            onTabChange?.(study.targetTab);
+          }
+          if (study.openPrepInspector) {
+            setTimeout(() => {
+              const drawer = mount.querySelector('#prep-atom-inspector-drawer');
+              if (drawer) drawer.open = true;
+            }, 350);
+          }
+        }
+      }).catch(() => {});
     });
   });
   mount.querySelectorAll('[data-welcome-external-url]').forEach((btn) => {
@@ -13184,9 +13561,10 @@ export function createWorkbenchUI({
       batchStatusBadge.className = `kite-badge ${
         status === 'cancelled' || hasBoltzWarn ? 'warn' : status === 'failed' ? 'err' : 'ok'
       }`;
+      const resumedCount = Number(report.resumed_ligands ?? 0);
       batchStatusText.textContent = `${report.engine_mode || 'kite-apex'} · ${completed}/${total}${
-        failed > 0 ? ` (${failed} failed)` : ''
-      } · ${report.elapsed_ms ?? 0} ms${
+        resumedCount > 0 ? ` (${resumedCount} resumed)` : ''
+      }${failed > 0 ? ` (${failed} failed)` : ''} · ${report.elapsed_ms ?? 0} ms${
         hasBoltzWarn ? ` · Boltz-2 Stage B skipped: ${report.boltz2_error}` : ''
       }`;
 
@@ -15305,6 +15683,11 @@ export function createWorkbenchUI({
       }
       this.setDockingResult(null);
       this.setBatchReport(null);
+      hitTriageMap = {};
+      activeBatchTriageFilter = 'all';
+      batchTriagePbValidOnly = false;
+      if (batchTriagePbValidChk) batchTriagePbValidChk.checked = false;
+      renderBatchResultsTable();
       this.setMultiProteinReport(null);
       this.setLigandLibrary([]);
       this.setInteractions([]);
@@ -15371,6 +15754,24 @@ export function createWorkbenchUI({
         trTitle,
         caption,
       }));
+    },
+    getHitTriageSnapshot() {
+      return serializeTriageForProject(hitTriageMap);
+    },
+    setHitTriageSnapshot(rawMap) {
+      hitTriageMap = deserializeTriageFromProject(rawMap);
+      renderBatchResultsTable();
+      if (selectedPoseId != null && Array.isArray(lastDockingResult?.poses)) {
+        const curPose = lastDockingResult.poses.find((p) => p.pose_id === selectedPoseId);
+        if (curPose) renderPoseBreakdown(curPose);
+      }
+    },
+    getBatchCheckpointConfig() {
+      const dir = String(batchCheckpointDirInput?.value || '').trim();
+      return {
+        checkpoint_dir: dir || null,
+        resume_from_checkpoint: Boolean(chkBatchResumeCheckpoint?.checked ?? true),
+      };
     },
     dispose() {
       disposeWorkbench();

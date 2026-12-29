@@ -63,6 +63,20 @@ export function renderDockingTableModalHtml() {
                   <option value="20">Top 20</option>
                 </select>
               </div>
+              <div class="kite-field">
+                <label for="docktable-triage-filter">Triage Filter</label>
+                <select id="docktable-triage-filter" class="kite-select-sm">
+                  <option value="all" selected>All Hits</option>
+                  <option value="keep">Keep Only</option>
+                  <option value="keep_review">Keep + Review</option>
+                  <option value="review">Review Only</option>
+                  <option value="reject">Reject Only</option>
+                </select>
+              </div>
+              <label class="kite-check-label" style="align-self:end;margin-bottom:5px;">
+                <input id="docktable-pbvalid-only" type="checkbox" />
+                <span>PB-Valid Only</span>
+              </label>
               <label class="kite-check-label" style="align-self:end;margin-bottom:5px;">
                 <input id="docktable-bold-best" type="checkbox" checked />
                 <span>Bold Best Score</span>
@@ -145,6 +159,8 @@ export function bindDockingTableModal({
   const paneChart = mount.querySelector('#docktable-pane-chart');
   const formatSel = mount.querySelector('#docktable-format');
   const topNSel = mount.querySelector('#docktable-topn');
+  const triageFilterSel = mount.querySelector('#docktable-triage-filter');
+  const pbValidOnlyChk = mount.querySelector('#docktable-pbvalid-only');
   const boldBestChk = mount.querySelector('#docktable-bold-best');
   const captionInp = mount.querySelector('#docktable-caption');
   const htmlPreviewEl = mount.querySelector('#docktable-html-preview');
@@ -217,6 +233,9 @@ export function bindDockingTableModal({
       multiReport: snap.multiReport || null,
       ligandLibrary: snap.ligandLibrary || [],
       topN: topNVal > 0 ? topNVal : null,
+      onlyValidPoses: Boolean(pbValidOnlyChk?.checked),
+      triageMap: snap.hitTriageMap || null,
+      triageFilter: triageFilterSel?.value || 'all',
     });
 
     if (!captionTouched && captionInp) {
@@ -363,7 +382,7 @@ export function bindDockingTableModal({
     });
   }
 
-  [formatSel, topNSel, boldBestChk].filter(Boolean).forEach((el) => {
+  [formatSel, topNSel, triageFilterSel, pbValidOnlyChk, boldBestChk].filter(Boolean).forEach((el) => {
     el.addEventListener('change', () => {
       showStatus('');
       render();

@@ -1251,6 +1251,7 @@ impl StudioCore {
             manifest_sha256: String::new(),
             bookmark: req.bookmark,
             campaign: req.campaign,
+            hit_triage: req.hit_triage,
         };
         manifest.manifest_sha256 = compute_manifest_sha256(&manifest);
 
@@ -1923,6 +1924,7 @@ END
                 bookmark: None,
                 campaign: None,
                 grid_boxes: BTreeMap::new(),
+                hit_triage: BTreeMap::new(),
             })
             .expect("save external ref project");
         (tmp, top_path, xtc_path, md_summary.session_id, archive_bytes)
@@ -2134,6 +2136,7 @@ END
                     bookmark: None,
                     campaign: campaign.clone(),
                     grid_boxes: BTreeMap::new(),
+                    hit_triage: BTreeMap::new(),
                 })
                 .expect("save_project");
             assert_eq!(save_summary.run_manifests.len(), 1);

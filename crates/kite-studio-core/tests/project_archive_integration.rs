@@ -273,6 +273,7 @@ fn kiteproj_full_round_trip_with_run_manifest_batch_and_md_policies() {
             }),
             campaign: None,
             grid_boxes: Default::default(),
+            hit_triage: Default::default(),
         })
         .expect("save_project");
     assert!(save_summary.archive_bytes > 0);

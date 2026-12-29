@@ -434,6 +434,10 @@ fn build_router_full(
         .route("/api/dock/batch/run", post(handle_batch_dock_run))
         .route("/api/dock/batch/rescore", post(handle_batch_dock_rescore))
         .route("/api/dock/batch/cancel", post(handle_batch_dock_cancel))
+        .route(
+            "/api/dock/batch/checkpoint/inspect",
+            post(handle_inspect_campaign_checkpoint),
+        )
         .route("/api/dock/batch/{batch_id}", get(handle_get_batch_report))
         .route(
             "/api/dock/batch/{batch_id}/export/{format}",
@@ -2426,6 +2430,22 @@ async fn handle_batch_dock_cancel(
     Json(BatchCancelResponse {
         cancelled: state.core.cancel_batch_docking(payload.batch_id.as_deref()),
     })
+}
+
+async fn handle_inspect_campaign_checkpoint(
+    State(state): State<DaemonState>,
+    Json(payload): Json<kite_proto::InspectCampaignCheckpointRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || {
+        core.inspect_campaign_checkpoint(&payload.checkpoint_dir)
+    })
+    .await
+    {
+        Ok(Ok(summary)) => Json(summary).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(join_err) => internal_join_error("Checkpoint inspect worker join error", join_err),
+    }
 }
 
 async fn handle_get_batch_report(

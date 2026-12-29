@@ -439,6 +439,16 @@ export class WsTransport {
     return res;
   }
 
+  async inspectCampaignCheckpoint(checkpointDir) {
+    const dir = String(checkpointDir || '').trim();
+    if (!dir) return null;
+    return this._fetchJson('/api/dock/batch/checkpoint/inspect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ checkpoint_dir: dir }),
+    });
+  }
+
   async runBatchDocking(spec, { onProgress } = {}) {
     const normalized = normalizeBatchDockingSpec(spec);
     validateBatchDockingSpecClient(normalized);

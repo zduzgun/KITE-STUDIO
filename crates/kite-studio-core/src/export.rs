@@ -1639,6 +1639,7 @@ mod tests {
             }],
             campaign_sha256: None,
             campaign_snapshot: None,
+            ..Default::default()
         };
 
         let (csv_name, csv_mime, csv_bytes) =

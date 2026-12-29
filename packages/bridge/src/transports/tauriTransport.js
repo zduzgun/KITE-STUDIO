@@ -806,6 +806,12 @@ export class TauriTransport {
     return this._invoke('cancel_batch_docking', { batchId: batchId ?? null });
   }
 
+  async inspectCampaignCheckpoint(checkpointDir) {
+    const dir = String(checkpointDir || '').trim();
+    if (!dir) return null;
+    return this._invoke('inspect_campaign_checkpoint', { req: { checkpoint_dir: dir } });
+  }
+
   async getBatchReport(batchId) {
     return this._invoke('get_batch_report', { batchId });
   }

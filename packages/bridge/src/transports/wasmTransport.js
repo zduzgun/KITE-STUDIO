@@ -1491,6 +1491,10 @@ export class WasmTransport {
     }
   }
 
+  async inspectCampaignCheckpoint() {
+    return null;
+  }
+
   async runBatchDocking() {
     throw desktopRequiredError('Batch virtual screening');
   }

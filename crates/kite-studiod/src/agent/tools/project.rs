@@ -160,6 +160,7 @@ pub(crate) async fn tool_project_save(
         bookmark,
         campaign: None,
         grid_boxes: Default::default(),
+        hit_triage: Default::default(),
     };
 
     let core = Arc::clone(&broker.core);

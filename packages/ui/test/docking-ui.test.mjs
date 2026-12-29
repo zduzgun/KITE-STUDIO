@@ -8938,3 +8938,84 @@ test('Tab 1 Ligand Chemical Audit box renders non-blocking pre-docking warnings 
 
   ui.dispose();
 });
+
+test('v0.4.1 Welcome Sample Studies Gallery, Interactive Hit Triage, and Checkpoint Resume controls', async () => {
+  const mount = new MockElement('div');
+  const selectedComplexes = [];
+  const inspectedDirs = [];
+  const ui = createWorkbenchUI({
+    mount,
+    complexes: [
+      { id: '2HYY', title: 'Human ABL1 Kinase + Imatinib (2HYY)' },
+      { id: '3HTB', title: 'T4 Lysozyme (3HTB)' },
+      { id: '4DFR', title: 'DHFR + Methotrexate (4DFR)' },
+    ],
+    presets: [{ id: 'active-scene', label: '0. Active Scene' }],
+    initialComplex: '2HYY',
+    initialPreset: 'active-scene',
+    initialTab: 'docking',
+    transportKind: 'tauri-ipc',
+    onComplexChange: (cid) => {
+      selectedComplexes.push(cid);
+      return Promise.resolve();
+    },
+    onInspectCampaignCheckpoint: async (dir) => {
+      inspectedDirs.push(dir);
+      return {
+        kind: 'single_batch',
+        completed_items: 2,
+        total_items: 4,
+        remaining_items: 2,
+        failed_items: 0,
+        seed: 42,
+        exhaustiveness: 8,
+      };
+    },
+  });
+
+  // 1. Welcome Sample Studies Gallery renders all 4 curated study cards
+  const studyCards = mount.querySelectorAll('[data-welcome-study]');
+  assert.equal(studyCards.length, 4);
+  const showcaseBtn = mount.querySelector('[data-welcome-study="kinase-triage-showcase"]');
+  assert.ok(showcaseBtn);
+  showcaseBtn.click();
+  await new Promise((r) => setTimeout(r, 15));
+
+  assert.ok(selectedComplexes.includes('2HYY'));
+  assert.equal(ui.getDockWorkflowMode(), 'batch');
+  assert.equal(mount.querySelector('#btn-triage-filter-all').textContent, 'All (4)');
+  assert.equal(mount.querySelector('#btn-triage-filter-keep').textContent, 'Keep (2)');
+  assert.equal(mount.querySelector('#btn-triage-filter-review').textContent, 'Review (1)');
+  assert.equal(mount.querySelector('#btn-triage-filter-reject').textContent, 'Reject (1)');
+  assert.equal(mount.querySelectorAll('#batch-results-tbody tr[data-batch-ligand-id]').length, 4);
+
+  // 2. Filtering to Keep shows strictly the 2 kept hits
+  mount.querySelector('#btn-triage-filter-keep').click();
+  assert.equal(mount.querySelectorAll('#batch-results-tbody tr[data-batch-ligand-id]').length, 2);
+
+  // 3. Updating note on selected hit persists into getHitTriageSnapshot()
+  const noteInput = mount.querySelector('#batch-triage-note-input');
+  noteInput.value = 'Confirmed hinge MET318 + DFG-out H-bonds';
+  mount.querySelector('#btn-batch-triage-note-save').click();
+  const snap = ui.getHitTriageSnapshot();
+  assert.equal(snap['batch:2HYY:DEMO_STI_01'].status, 'keep');
+  assert.equal(snap['batch:2HYY:DEMO_STI_01'].note, 'Confirmed hinge MET318 + DFG-out H-bonds');
+
+  // 4. Crash-Safe Checkpoint & Resume config + inspect callback
+  const cpInput = mount.querySelector('#batch-checkpoint-dir');
+  cpInput.value = '/tmp/kite-v041-campaign';
+  mount.querySelector('#btn-batch-checkpoint-inspect').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(inspectedDirs, ['/tmp/kite-v041-campaign']);
+  assert.match(mount.querySelector('#batch-checkpoint-summary').textContent, /2\/4 completed/);
+  assert.deepEqual(ui.getBatchCheckpointConfig(), {
+    checkpoint_dir: '/tmp/kite-v041-campaign',
+    resume_from_checkpoint: true,
+  });
+
+  // 5. Reset clears hit triage cleanly
+  ui.resetWorkspaceUi();
+  assert.deepEqual(ui.getHitTriageSnapshot(), {});
+
+  ui.dispose();
+});

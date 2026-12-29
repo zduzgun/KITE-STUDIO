@@ -1228,6 +1228,10 @@ export class StaticFallbackTransport {
     });
   }
 
+  async inspectCampaignCheckpoint() {
+    return null;
+  }
+
   async runBatchDocking(spec) {
     const normalized = normalizeBatchDockingSpec(spec);
     validateBatchDockingSpecClient(normalized);

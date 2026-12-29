@@ -1,0 +1,465 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Crash-safe, atomic per-ligand campaign checkpointing & resume (`kite-campaign-checkpoint-v1`).
+//!
+//! Persists completed `BatchLigandResult` records (with docked poses and Pose Trust reports) to
+//! `<checkpoint_dir>/campaign_checkpoint.json` via write-to-temp + atomic `rename`, so sudden power
+//! loss, OOM kills, or manual cancellation never corrupt saved progress and resumed runs execute
+//! strictly the uncompleted ligands after verifying protocol compatibility.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use kite_proto::{
+    ApexPipeline, BatchDockingSpec, BatchItemStatus, BatchLigandResult, CampaignCheckpointSummary,
+    GridBox, KiteProfile, MultiProteinBatchSpec, PrepConfig, ScoringFunction,
+    CAMPAIGN_CHECKPOINT_SCHEMA_VERSION,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::apex::prep::PREP_PROTOCOL_VERSION;
+use crate::registry::StoredLigand;
+use crate::sha256::sha256_hex;
+use crate::{current_epoch_ms, CoreError};
+
+pub const CHECKPOINT_FILENAME: &str = "campaign_checkpoint.json";
+
+static TEMP_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CheckpointLigandRecord {
+    pub ligand_id: String,
+    pub fnv1a_hex: String,
+    pub result: BatchLigandResult,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CampaignCheckpointFile {
+    pub schema_version: String,
+    pub kind: String, // "single_batch" | "multi_protein"
+    pub protocol_fingerprint_sha256: String,
+    #[serde(default)]
+    pub complex_ids: Vec<String>,
+    pub pipeline: ApexPipeline,
+    pub scoring_function: ScoringFunction,
+    pub profile: KiteProfile,
+    pub seed: u64,
+    pub exhaustiveness: u32,
+    #[serde(default)]
+    pub prep_protocol_version: String,
+    pub total_items: usize,
+    pub updated_at_ms: u64,
+    /// Completed or failed items keyed by `ligand_id` (single_batch) or `<complex_id>::<ligand_id>` (multi_protein).
+    #[serde(default)]
+    pub items: BTreeMap<String, CheckpointLigandRecord>,
+}
+
+/// Validates and resolves a user-supplied checkpoint directory path (rejecting NUL bytes and
+/// creating the directory when `create_if_missing` is true).
+pub fn resolve_checkpoint_dir(raw: &str, create_if_missing: bool) -> Result<PathBuf, CoreError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err(CoreError::InvalidDockingConfig {
+            field: "checkpoint_dir".to_string(),
+            reason: "checkpoint_dir must be a non-empty valid directory path".to_string(),
+        });
+    }
+    let dir = PathBuf::from(trimmed);
+    if dir.exists() && !dir.is_dir() {
+        return Err(CoreError::InvalidDockingConfig {
+            field: "checkpoint_dir".to_string(),
+            reason: format!("checkpoint_dir '{}' exists and is not a directory", dir.display()),
+        });
+    }
+    if create_if_missing && !dir.exists() {
+        fs::create_dir_all(&dir).map_err(|source| CoreError::Io {
+            path: dir.display().to_string(),
+            source,
+        })?;
+    }
+    Ok(dir)
+}
+
+fn fmt_box(gb: &GridBox) -> String {
+    format!(
+        "{:.3},{:.3},{:.3}|{:.3},{:.3},{:.3}|{:.2}",
+        gb.center[0],
+        gb.center[1],
+        gb.center[2],
+        gb.size[0],
+        gb.size[1],
+        gb.size[2],
+        gb.padding_angstrom
+    )
+}
+
+fn fmt_prep(prep: &PrepConfig) -> String {
+    format!(
+        "{PREP_PROTOCOL_VERSION}|{:?}|{:?}|{:?}|{:?}|stripH={}|chg={}|tor={}|coord={:?}",
+        prep.water_retention,
+        prep.cofactor_retention,
+        prep.metal_retention,
+        prep.protonation_mode,
+        prep.ligand.strip_explicit_h,
+        prep.ligand.assign_partial_charges,
+        prep.ligand.allow_torsion_sampling,
+        prep.ligand.coordinate_mode
+    )
+}
+
+/// Computes a deterministic SHA-256 protocol fingerprint for a single-receptor batch run so
+/// resuming refuses silently merging results from a different receptor, GridBox, seed, or engine.
+pub fn single_batch_protocol_fingerprint(spec: &BatchDockingSpec) -> String {
+    let payload = format!(
+        "v1|single|complex={}|pipeline={:?}|profile={:?}|search={}{}{}{}{}|scoring={:?}|seed={}|exh={}|modes={}|box={}|prep={}",
+        spec.complex_id.trim().to_ascii_uppercase(),
+        spec.pipeline,
+        spec.profile,
+        u8::from(spec.search.kite3_grid_lbfgs),
+        u8::from(spec.search.qvina_mc_bfgs),
+        u8::from(spec.search.gnina_physics_search),
+        u8::from(spec.search.kite_ga_chemplp),
+        u8::from(spec.search.kite2_diffusion),
+        spec.scoring.scoring_function,
+        spec.seed,
+        spec.exhaustiveness,
+        spec.num_modes,
+        fmt_box(&spec.grid_box),
+        fmt_prep(&spec.prep),
+    );
+    sha256_hex(payload.as_bytes())
+}
+
+/// Computes a deterministic SHA-256 protocol fingerprint for a multi-protein campaign.
+pub fn multi_protein_protocol_fingerprint(
+    spec: &MultiProteinBatchSpec,
+    complex_ids: &[String],
+) -> String {
+    let joined = complex_ids
+        .iter()
+        .map(|s| s.trim().to_ascii_uppercase())
+        .collect::<Vec<_>>()
+        .join(",");
+    let payload = format!(
+        "v1|multi|complexes={joined}|pipeline={:?}|profile={:?}|scoring={:?}|seed={}|exh={}|modes={}|prep={}",
+        spec.pipeline,
+        spec.profile,
+        spec.scoring.scoring_function,
+        spec.seed,
+        spec.exhaustiveness,
+        spec.num_modes,
+        fmt_prep(&spec.prep),
+    );
+    sha256_hex(payload.as_bytes())
+}
+
+/// Atomically writes `checkpoint` to `<dir>/campaign_checkpoint.json` via temporary sibling + rename.
+pub fn write_checkpoint_atomic(
+    dir: &Path,
+    checkpoint: &CampaignCheckpointFile,
+) -> Result<PathBuf, CoreError> {
+    if !dir.exists() {
+        fs::create_dir_all(dir).map_err(|source| CoreError::Io {
+            path: dir.display().to_string(),
+            source,
+        })?;
+    }
+    let final_path = dir.join(CHECKPOINT_FILENAME);
+    let seq = TEMP_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let tmp_path = dir.join(format!("{CHECKPOINT_FILENAME}.tmp.{pid}.{seq}"));
+    let json_bytes = serde_json::to_vec_pretty(checkpoint)?;
+    fs::write(&tmp_path, &json_bytes).map_err(|source| CoreError::Io {
+        path: tmp_path.display().to_string(),
+        source,
+    })?;
+    if let Err(rename_err) = fs::rename(&tmp_path, &final_path) {
+        // Windows fallback when destination already exists
+        let _ = fs::remove_file(&final_path);
+        if let Err(second_err) = fs::rename(&tmp_path, &final_path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(CoreError::Io {
+                path: final_path.display().to_string(),
+                source: if second_err.raw_os_error().is_some() {
+                    second_err
+                } else {
+                    rename_err
+                },
+            });
+        }
+    }
+    Ok(final_path)
+}
+
+/// Loads and validates `<dir>/campaign_checkpoint.json` if it exists.
+pub fn load_checkpoint_file(dir: &Path) -> Result<Option<CampaignCheckpointFile>, CoreError> {
+    let path = dir.join(CHECKPOINT_FILENAME);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let raw = fs::read_to_string(&path).map_err(|source| CoreError::Io {
+        path: path.display().to_string(),
+        source,
+    })?;
+    let parsed: CampaignCheckpointFile =
+        serde_json::from_str(&raw).map_err(|err| CoreError::InvalidDockingConfig {
+            field: "checkpoint_dir".to_string(),
+            reason: format!(
+                "corrupted or unreadable campaign checkpoint '{}': {err}",
+                path.display()
+            ),
+        })?;
+    if parsed.schema_version != CAMPAIGN_CHECKPOINT_SCHEMA_VERSION {
+        return Err(CoreError::InvalidDockingConfig {
+            field: "checkpoint_dir".to_string(),
+            reason: format!(
+                "unsupported campaign checkpoint schema '{}' (expected '{CAMPAIGN_CHECKPOINT_SCHEMA_VERSION}')",
+                parsed.schema_version
+            ),
+        });
+    }
+    Ok(Some(parsed))
+}
+
+/// Non-mutating inspection of a checkpoint directory for UI resume discovery.
+pub fn inspect_checkpoint_dir(raw_dir: &str) -> Result<Option<CampaignCheckpointSummary>, CoreError> {
+    let dir = resolve_checkpoint_dir(raw_dir, false)?;
+    let Some(cp) = load_checkpoint_file(&dir)? else {
+        return Ok(None);
+    };
+    let completed = cp
+        .items
+        .values()
+        .filter(|r| r.result.status == BatchItemStatus::Completed)
+        .count();
+    let failed = cp
+        .items
+        .values()
+        .filter(|r| r.result.status == BatchItemStatus::Failed)
+        .count();
+    let remaining = cp.total_items.saturating_sub(completed);
+    let path_str = dir.join(CHECKPOINT_FILENAME).display().to_string();
+    Ok(Some(CampaignCheckpointSummary {
+        schema_version: cp.schema_version,
+        checkpoint_path: path_str,
+        kind: cp.kind,
+        protocol_fingerprint_sha256: cp.protocol_fingerprint_sha256,
+        complex_ids: cp.complex_ids,
+        pipeline: cp.pipeline,
+        scoring_function: cp.scoring_function,
+        seed: cp.seed,
+        exhaustiveness: cp.exhaustiveness,
+        total_items: cp.total_items,
+        completed_items: completed,
+        failed_items: failed,
+        remaining_items: remaining,
+        updated_at_ms: cp.updated_at_ms,
+        can_resume: completed > 0 || failed > 0,
+        warning: if remaining == 0 && completed > 0 {
+            Some("All items in this checkpoint are already completed; resuming restores cached results without re-docking.".to_string())
+        } else {
+            None
+        },
+    }))
+}
+
+/// Runtime manager held during a single-receptor batch run when `checkpoint_dir` is configured.
+pub struct SingleBatchCheckpointHandle {
+    pub dir: PathBuf,
+    pub path: PathBuf,
+    pub state: CampaignCheckpointFile,
+    pub ligand_hashes: BTreeMap<String, String>,
+}
+
+pub struct PreparedBatchResume {
+    pub handle: Option<SingleBatchCheckpointHandle>,
+    pub resumed_results: Vec<BatchLigandResult>,
+    pub remaining_ligand_ids: Vec<String>,
+}
+
+/// Prepares optional crash-safe checkpointing and resume partitioning for a single-receptor batch run.
+pub fn prepare_single_batch_checkpoint(
+    spec: &BatchDockingSpec,
+    stored_ligands: &[StoredLigand],
+) -> Result<PreparedBatchResume, CoreError> {
+    let Some(raw_dir) = spec
+        .checkpoint_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(PreparedBatchResume {
+            handle: None,
+            resumed_results: Vec::new(),
+            remaining_ligand_ids: spec.ligand_ids.clone(),
+        });
+    };
+
+    let dir = resolve_checkpoint_dir(raw_dir, true)?;
+    let fp = single_batch_protocol_fingerprint(spec);
+    let mut ligand_hashes = BTreeMap::new();
+    for s in stored_ligands {
+        ligand_hashes.insert(s.item.ligand_id.clone(), s.item.fnv1a_hex.clone());
+    }
+
+    let mut resumed_results = Vec::new();
+    let mut resumed_ids: BTreeSet<String> = BTreeSet::new();
+    let mut seeded_items: BTreeMap<String, CheckpointLigandRecord> = BTreeMap::new();
+
+    if spec.resume_from_checkpoint {
+        if let Some(existing) = load_checkpoint_file(&dir)? {
+            if existing.kind != "single_batch" {
+                return Err(CoreError::InvalidDockingConfig {
+                    field: "checkpoint_dir".to_string(),
+                    reason: format!(
+                        "checkpoint in '{}' is kind '{}' (expected 'single_batch')",
+                        dir.display(),
+                        existing.kind
+                    ),
+                });
+            }
+            if existing.protocol_fingerprint_sha256 != fp {
+                return Err(CoreError::InvalidDockingConfig {
+                    field: "checkpoint_dir".to_string(),
+                    reason: "existing campaign checkpoint protocol mismatch (receptor, GridBox, engine, prep, seed, or exhaustiveness differs); start in a new checkpoint folder or match original docking settings".to_string(),
+                });
+            }
+            for s in stored_ligands {
+                if let Some(rec) = existing.items.get(&s.item.ligand_id) {
+                    if rec.result.status == BatchItemStatus::Completed
+                        && rec.fnv1a_hex == s.item.fnv1a_hex
+                    {
+                        resumed_results.push(rec.result.clone());
+                        resumed_ids.insert(s.item.ligand_id.clone());
+                        seeded_items.insert(s.item.ligand_id.clone(), rec.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    let remaining_ligand_ids: Vec<String> = spec
+        .ligand_ids
+        .iter()
+        .filter(|id| !resumed_ids.contains(id.as_str()))
+        .cloned()
+        .collect();
+
+    let cp_file = CampaignCheckpointFile {
+        schema_version: CAMPAIGN_CHECKPOINT_SCHEMA_VERSION.to_string(),
+        kind: "single_batch".to_string(),
+        protocol_fingerprint_sha256: fp,
+        complex_ids: vec![spec.complex_id.trim().to_ascii_uppercase()],
+        pipeline: spec.pipeline,
+        scoring_function: spec.scoring.scoring_function,
+        profile: spec.profile,
+        seed: spec.seed,
+        exhaustiveness: spec.exhaustiveness,
+        prep_protocol_version: PREP_PROTOCOL_VERSION.to_string(),
+        total_items: spec.ligand_ids.len(),
+        updated_at_ms: current_epoch_ms(),
+        items: seeded_items,
+    };
+    let path = write_checkpoint_atomic(&dir, &cp_file)?;
+
+    Ok(PreparedBatchResume {
+        handle: Some(SingleBatchCheckpointHandle {
+            dir,
+            path,
+            state: cp_file,
+            ligand_hashes,
+        }),
+        resumed_results,
+        remaining_ligand_ids,
+    })
+}
+
+impl SingleBatchCheckpointHandle {
+    /// Atomically persists a single completed or failed ligand outcome to `campaign_checkpoint.json`.
+    pub fn record_item(&mut self, result: &BatchLigandResult) {
+        if matches!(
+            result.status,
+            BatchItemStatus::Pending | BatchItemStatus::Running | BatchItemStatus::Skipped
+        ) {
+            return;
+        }
+        let hash = self
+            .ligand_hashes
+            .get(&result.ligand_id)
+            .cloned()
+            .unwrap_or_default();
+        self.state.items.insert(
+            result.ligand_id.clone(),
+            CheckpointLigandRecord {
+                ligand_id: result.ligand_id.clone(),
+                fnv1a_hex: hash,
+                result: result.clone(),
+            },
+        );
+        self.state.updated_at_ms = current_epoch_ms();
+        let _ = write_checkpoint_atomic(&self.dir, &self.state);
+    }
+
+    /// Flushes the complete merged ligand results into `campaign_checkpoint.json`.
+    pub fn flush_all(&mut self, results: &[BatchLigandResult]) {
+        for r in results {
+            if matches!(
+                r.status,
+                BatchItemStatus::Completed | BatchItemStatus::Failed
+            ) {
+                let hash = self
+                    .ligand_hashes
+                    .get(&r.ligand_id)
+                    .cloned()
+                    .unwrap_or_default();
+                self.state.items.insert(
+                    r.ligand_id.clone(),
+                    CheckpointLigandRecord {
+                        ligand_id: r.ligand_id.clone(),
+                        fnv1a_hex: hash,
+                        result: r.clone(),
+                    },
+                );
+            }
+        }
+        self.state.updated_at_ms = current_epoch_ms();
+        let _ = write_checkpoint_atomic(&self.dir, &self.state);
+    }
+}
+
+/// Sanitizes a receptor complex ID for a deterministic per-target checkpoint subfolder name.
+pub fn multi_target_checkpoint_subdir(base_dir: &Path, complex_id: &str) -> PathBuf {
+    let safe: String = complex_id
+        .trim()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+    base_dir.join(format!("target_{}", if safe.is_empty() { "receptor" } else { &safe }))
+}
+
+/// Writes/updates the top-level multi-protein campaign summary checkpoint file atomically.
+pub fn write_multi_protein_checkpoint(
+    dir: &Path,
+    spec: &MultiProteinBatchSpec,
+    complex_ids: &[String],
+    total_pairs: usize,
+    items: BTreeMap<String, CheckpointLigandRecord>,
+) -> Result<PathBuf, CoreError> {
+    let cp = CampaignCheckpointFile {
+        schema_version: CAMPAIGN_CHECKPOINT_SCHEMA_VERSION.to_string(),
+        kind: "multi_protein".to_string(),
+        protocol_fingerprint_sha256: multi_protein_protocol_fingerprint(spec, complex_ids),
+        complex_ids: complex_ids.to_vec(),
+        pipeline: spec.pipeline,
+        scoring_function: spec.scoring.scoring_function,
+        profile: spec.profile,
+        seed: spec.seed,
+        exhaustiveness: spec.exhaustiveness,
+        prep_protocol_version: PREP_PROTOCOL_VERSION.to_string(),
+        total_items: total_pairs,
+        updated_at_ms: current_epoch_ms(),
+        items,
+    };
+    write_checkpoint_atomic(dir, &cp)
+}

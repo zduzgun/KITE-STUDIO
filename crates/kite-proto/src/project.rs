@@ -225,6 +225,37 @@ pub struct ProjectCounts {
     pub blobs: usize,
 }
 
+/// Interactive virtual-screening triage classification for a docked ligand or pose (`v0.4.1`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HitTriageStatus {
+    #[default]
+    Unreviewed,
+    Keep,
+    Review,
+    Reject,
+}
+
+/// Persistent user decision & medicinal-chemistry note attached to a docked hit or pose.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HitTriageEntry {
+    pub key: String,
+    #[serde(default)]
+    pub complex_id: String,
+    #[serde(default)]
+    pub ligand_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pose_id: Option<u32>,
+    #[serde(default)]
+    pub status: HitTriageStatus,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub updated_at_ms: u64,
+}
+
 /// Root `kiteproj.json` manifest stored inside a `.kiteproj` v1 bundle.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectManifest {
@@ -254,6 +285,8 @@ pub struct ProjectManifest {
     pub bookmark: Option<ProjectViewBookmark>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub campaign: Option<CampaignSpec>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hit_triage: BTreeMap<String, HitTriageEntry>,
 }
 
 impl Default for ProjectManifest {
@@ -273,6 +306,7 @@ impl Default for ProjectManifest {
             manifest_sha256: String::new(),
             bookmark: None,
             campaign: None,
+            hit_triage: BTreeMap::new(),
         }
     }
 }
@@ -310,6 +344,8 @@ pub struct ProjectSaveRequest {
     pub campaign: Option<CampaignSpec>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub grid_boxes: BTreeMap<String, GridBox>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hit_triage: BTreeMap<String, HitTriageEntry>,
 }
 
 /// Summary metadata returned alongside raw `.kiteproj` archive bytes.
@@ -465,6 +501,7 @@ mod tests {
             }),
             campaign: None,
             grid_boxes: BTreeMap::new(),
+            hit_triage: BTreeMap::new(),
         };
         let rt_req: ProjectSaveRequest =
             serde_json::from_str(&serde_json::to_string(&save_req).unwrap()).unwrap();

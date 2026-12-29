@@ -2119,11 +2119,19 @@ export function normalizeBatchDockingSpec(input = {}) {
   const idempotencyKey = normalizeOptionalString(
     src.idempotency_key !== undefined ? src.idempotency_key : src.idempotencyKey
   );
+  const checkpointDir = normalizeOptionalString(
+    src.checkpoint_dir !== undefined ? src.checkpoint_dir : src.checkpointDir
+  );
+  const resumeFromCheckpoint = Boolean(
+    src.resume_from_checkpoint ?? src.resumeFromCheckpoint ?? false
+  );
   return {
     ...base,
     ligand_ids: ligandIds,
     parallel_jobs: parallelJobs,
     idempotency_key: idempotencyKey,
+    ...(checkpointDir ? { checkpoint_dir: checkpointDir } : {}),
+    ...(resumeFromCheckpoint ? { resume_from_checkpoint: true } : {}),
   };
 }
 
@@ -2456,6 +2464,12 @@ export function normalizeMultiProteinBatchSpec(input = {}) {
   const idempotencyKey = normalizeOptionalString(
     src.idempotency_key !== undefined ? src.idempotency_key : src.idempotencyKey
   );
+  const checkpointDir = normalizeOptionalString(
+    src.checkpoint_dir !== undefined ? src.checkpoint_dir : src.checkpointDir
+  );
+  const resumeFromCheckpoint = Boolean(
+    src.resume_from_checkpoint ?? src.resumeFromCheckpoint ?? false
+  );
   const campaign = normalizeCampaignSpec(src.campaign);
 
   return {
@@ -2476,6 +2490,8 @@ export function normalizeMultiProteinBatchSpec(input = {}) {
     affinity: base.affinity,
     idempotency_key: idempotencyKey,
     ...(campaign ? { campaign } : {}),
+    ...(checkpointDir ? { checkpoint_dir: checkpointDir } : {}),
+    ...(resumeFromCheckpoint ? { resume_from_checkpoint: true } : {}),
   };
 }
 

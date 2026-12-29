@@ -3,6 +3,7 @@
 pub mod affinity_stats;
 pub mod autodock_gpu;
 pub mod batch;
+pub mod checkpoint;
 pub mod commands;
 pub mod custom;
 pub mod discovery;

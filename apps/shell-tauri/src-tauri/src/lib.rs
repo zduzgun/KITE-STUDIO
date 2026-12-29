@@ -2415,6 +2415,20 @@ async fn md_snapshot_to_complex(
 }
 
 #[tauri::command]
+async fn inspect_campaign_checkpoint(
+    req: kite_proto::InspectCampaignCheckpointRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<kite_proto::CampaignCheckpointSummary>, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core.inspect_campaign_checkpoint(&req.checkpoint_dir)
+    })
+    .await
+    .map_err(|e| join_err_to_structured("Checkpoint inspect worker join error", e))?
+    .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
 async fn run_batch_docking(
     spec: BatchDockingSpec,
     on_progress: Channel<BatchProgressEvent>,
@@ -3326,6 +3340,7 @@ pub fn run() {
             clear_ligands,
             reset_workspace,
             run_batch_docking,
+            inspect_campaign_checkpoint,
             run_batch_rescore_top,
             cancel_batch_docking,
             get_batch_report,

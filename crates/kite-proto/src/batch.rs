@@ -156,6 +156,12 @@ pub struct BatchDockingSpec {
     pub affinity: Option<AffinityConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<String>,
+    /// Optional directory where atomic crash-safe `campaign_checkpoint.json` is persisted after each ligand (`v0.4.1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_dir: Option<String>,
+    /// When `true` and `checkpoint_dir` holds a protocol-matching checkpoint, skip already completed ligands and resume only remaining work.
+    #[serde(default)]
+    pub resume_from_checkpoint: bool,
 }
 
 impl Default for BatchDockingSpec {
@@ -178,6 +184,8 @@ impl Default for BatchDockingSpec {
             execution: ExecutionConfig::default(),
             affinity: None,
             idempotency_key: None,
+            checkpoint_dir: None,
+            resume_from_checkpoint: false,
         }
     }
 }
@@ -292,6 +300,12 @@ pub struct BatchDockingReport {
     pub boltz2_gpu_device: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boltz2_error: Option<String>,
+    /// Number of ligands restored directly from an existing crash-safe checkpoint without re-docking (`v0.4.1`).
+    #[serde(default)]
+    pub resumed_ligands: usize,
+    /// Path to `campaign_checkpoint.json` written during this run when checkpointing is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_path: Option<String>,
 }
 
 /// Supported export formats for batch screening reports.
@@ -362,6 +376,12 @@ pub struct MultiProteinBatchSpec {
     /// When `Some`, resolved deterministically by `StudioCore::resolve_campaign`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub campaign: Option<CampaignSpec>,
+    /// Optional directory where atomic crash-safe `campaign_checkpoint.json` is persisted per target & ligand (`v0.4.1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_dir: Option<String>,
+    /// When `true` and `checkpoint_dir` holds a protocol-matching checkpoint, skip already completed pairs and resume only remaining work.
+    #[serde(default)]
+    pub resume_from_checkpoint: bool,
 }
 
 impl Default for MultiProteinBatchSpec {
@@ -384,6 +404,8 @@ impl Default for MultiProteinBatchSpec {
             affinity: None,
             idempotency_key: None,
             campaign: None,
+            checkpoint_dir: None,
+            resume_from_checkpoint: false,
         }
     }
 }
@@ -518,6 +540,48 @@ pub struct MultiProteinBatchReport {
     pub campaign_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub campaign_snapshot: Option<CampaignSpec>,
+    /// Number of `(target, ligand)` pairs restored from an existing checkpoint without re-docking (`v0.4.1`).
+    #[serde(default)]
+    pub resumed_pairs: usize,
+    /// Path to `campaign_checkpoint.json` written during this multi-protein run when checkpointing is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_path: Option<String>,
+}
+
+/// Canonical schema version for crash-safe campaign checkpoint manifests (`campaign_checkpoint.json`).
+pub const CAMPAIGN_CHECKPOINT_SCHEMA_VERSION: &str = "kite-campaign-checkpoint-v1";
+
+/// Request payload to inspect an existing crash-safe campaign checkpoint directory.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InspectCampaignCheckpointRequest {
+    pub checkpoint_dir: String,
+}
+
+/// Non-mutating summary returned when inspecting a crash-safe `campaign_checkpoint.json` directory.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CampaignCheckpointSummary {
+    pub schema_version: String,
+    pub checkpoint_path: String,
+    pub kind: String,
+    pub protocol_fingerprint_sha256: String,
+    #[serde(default)]
+    pub complex_ids: Vec<String>,
+    #[serde(default)]
+    pub pipeline: ApexPipeline,
+    #[serde(default)]
+    pub scoring_function: ScoringFunction,
+    #[serde(default)]
+    pub seed: u64,
+    #[serde(default)]
+    pub exhaustiveness: u32,
+    pub total_items: usize,
+    pub completed_items: usize,
+    pub failed_items: usize,
+    pub remaining_items: usize,
+    pub updated_at_ms: u64,
+    pub can_resume: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 #[cfg(test)]
@@ -600,6 +664,8 @@ mod tests {
             }],
             campaign_sha256: None,
             campaign_snapshot: None,
+            resumed_pairs: 0,
+            checkpoint_path: None,
         };
         let rep_json = serde_json::to_string(&report).expect("serialize MultiProteinBatchReport");
         let rep_back: MultiProteinBatchReport =

@@ -2873,6 +2873,14 @@ impl StudioCore {
         apex::batch::run_batch_docking_for_session_impl(self, spec, session, on_progress)
     }
 
+    /// Inspects an existing crash-safe `campaign_checkpoint.json` directory without mutating it.
+    pub fn inspect_campaign_checkpoint(
+        &self,
+        checkpoint_dir: &str,
+    ) -> Result<Option<kite_proto::CampaignCheckpointSummary>, CoreError> {
+        apex::checkpoint::inspect_checkpoint_dir(checkpoint_dir)
+    }
+
     /// Runs Stage B warm-GPU Boltz-2 Affinity rescoring over the Top-N hits of a completed batch run.
     pub fn run_batch_rescore_top<F>(
         &self,

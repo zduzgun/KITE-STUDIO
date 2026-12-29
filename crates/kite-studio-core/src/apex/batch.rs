@@ -1050,6 +1050,181 @@ where
 
 pub(crate) fn run_batch_docking_for_session_impl<F>(
     core: &StudioCore,
+    spec: BatchDockingSpec,
+    session: &crate::ProjectSessionToken,
+    mut on_progress: F,
+) -> Result<BatchDockingReport, CoreError>
+where
+    F: FnMut(BatchProgressEvent) + Send,
+{
+    let has_checkpoint = spec
+        .checkpoint_dir
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    if !has_checkpoint {
+        return run_batch_docking_for_session_inner(core, spec, session, on_progress);
+    }
+
+    core.ensure_project_session_current(session, "run_batch_docking")?;
+    let t_start = Instant::now();
+    validate_complex_id(&spec.complex_id)?;
+    let bundle = core.load_receptor_bundle(&spec.complex_id)?;
+    if spec.ligand_ids.is_empty() {
+        return Err(CoreError::EmptyLigandLibrary(
+            "ligand_ids cannot be empty".to_string(),
+        ));
+    }
+    let stored_ligands: Vec<StoredLigand> = {
+        let reg = core.registry().read().map_err(|_| CoreError::Parse {
+            id: bundle.complex.summary.id.clone(),
+            reason: "session registry lock poisoned".to_string(),
+        })?;
+        let mut collected = Vec::with_capacity(spec.ligand_ids.len());
+        for ligand_id in &spec.ligand_ids {
+            let stored = reg
+                .get_ligand(ligand_id)
+                .cloned()
+                .ok_or_else(|| CoreError::LigandNotFound(ligand_id.clone()))?;
+            collected.push(stored);
+        }
+        collected
+    };
+
+    let original_total = spec.ligand_ids.len();
+    let orig_order: HashMap<String, usize> = spec
+        .ligand_ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id.clone(), i))
+        .collect();
+
+    let prepared = crate::apex::checkpoint::prepare_single_batch_checkpoint(&spec, &stored_ligands)?;
+    let Some(cp_handle) = prepared.handle else {
+        return run_batch_docking_for_session_inner(core, spec, session, on_progress);
+    };
+    let cp_path_str = cp_handle.path.display().to_string();
+    let resumed_results = prepared.resumed_results;
+    let resumed_count = resumed_results.len();
+
+    // Fast path: 100% of requested ligands already completed in the verified checkpoint!
+    if prepared.remaining_ligand_ids.is_empty() {
+        let mut harvested = BTreeMap::new();
+        for res in resumed_results {
+            let idx = orig_order
+                .get(&res.ligand_id)
+                .copied()
+                .unwrap_or(harvested.len());
+            harvested.insert(idx, res);
+        }
+        let results = finalize_batch_results(harvested);
+        let completed_ligands = results
+            .iter()
+            .filter(|r| r.status == BatchItemStatus::Completed)
+            .count();
+        let failed_ligands = results
+            .iter()
+            .filter(|r| r.status == BatchItemStatus::Failed)
+            .count();
+        let batch_id = next_batch_id(&spec);
+        let report = BatchDockingReport {
+            batch_id: batch_id.clone(),
+            complex_id: bundle.complex.summary.id.clone(),
+            status: BatchJobStatus::Completed,
+            engine_mode: format!("{:?}:resumed", spec.pipeline).to_ascii_lowercase(),
+            pipeline: spec.pipeline,
+            profile: spec.profile,
+            scoring_function: spec.scoring.scoring_function,
+            grid_box: spec.grid_box.clone(),
+            prep: spec.prep.clone(),
+            ligand_centroid: [
+                bundle.complex.centroid[0] as f32,
+                bundle.complex.centroid[1] as f32,
+                bundle.complex.centroid[2] as f32,
+            ],
+            seed: spec.seed,
+            total_ligands: original_total,
+            completed_ligands,
+            failed_ligands,
+            elapsed_ms: t_start.elapsed().as_millis() as u64,
+            results,
+            resumed_ligands: resumed_count,
+            checkpoint_path: Some(cp_path_str),
+            ..Default::default()
+        };
+        core.store_batch_report_for_session(session, report.clone())?;
+        on_progress(BatchProgressEvent {
+            batch_id,
+            status: BatchJobStatus::Completed,
+            total_ligands: original_total,
+            completed_ligands,
+            failed_ligands,
+            current_ligand_id: None,
+            current_ligand_name: None,
+            latest_result: None,
+            elapsed_ms: report.elapsed_ms,
+        });
+        return Ok(report);
+    }
+
+    let mut inner_spec = spec.clone();
+    inner_spec.ligand_ids = prepared.remaining_ligand_ids;
+    inner_spec.checkpoint_dir = None;
+    inner_spec.resume_from_checkpoint = false;
+
+    let cp_mutex = Mutex::new(cp_handle);
+    let mut inner_report = run_batch_docking_for_session_inner(core, inner_spec, session, |mut ev| {
+        if let Some(ref latest) = ev.latest_result {
+            if let Ok(mut guard) = cp_mutex.lock() {
+                guard.record_item(latest);
+            }
+        }
+        ev.total_ligands = original_total;
+        ev.completed_ligands = (ev.completed_ligands + resumed_count).min(original_total);
+        on_progress(ev);
+    })?;
+
+    let mut merged_harvested: BTreeMap<usize, BatchLigandResult> = BTreeMap::new();
+    for res in resumed_results {
+        let idx = orig_order
+            .get(&res.ligand_id)
+            .copied()
+            .unwrap_or(merged_harvested.len());
+        merged_harvested.insert(idx, res);
+    }
+    for res in inner_report.results {
+        let idx = orig_order
+            .get(&res.ligand_id)
+            .copied()
+            .unwrap_or(merged_harvested.len());
+        merged_harvested.insert(idx, res);
+    }
+    let merged_results = finalize_batch_results(merged_harvested);
+    let merged_completed = merged_results
+        .iter()
+        .filter(|r| r.status == BatchItemStatus::Completed)
+        .count();
+    let merged_failed = merged_results
+        .iter()
+        .filter(|r| r.status == BatchItemStatus::Failed)
+        .count();
+
+    if let Ok(mut guard) = cp_mutex.into_inner() {
+        guard.flush_all(&merged_results);
+    }
+
+    inner_report.total_ligands = original_total;
+    inner_report.completed_ligands = merged_completed;
+    inner_report.failed_ligands = merged_failed;
+    inner_report.results = merged_results;
+    inner_report.resumed_ligands = resumed_count;
+    inner_report.checkpoint_path = Some(cp_path_str);
+    core.store_batch_report_for_session(session, inner_report.clone())?;
+    Ok(inner_report)
+}
+
+fn run_batch_docking_for_session_inner<F>(
+    core: &StudioCore,
     mut spec: BatchDockingSpec,
     session: &crate::ProjectSessionToken,
     mut on_progress: F,
@@ -3203,14 +3378,64 @@ where
     let mut completed_targets = 0usize;
     let mut completed_pairs_acc = 0usize;
     let mut failed_pairs_acc = 0usize;
+    let mut resumed_pairs_acc = 0usize;
     let mut engine_mode = String::new();
     let mut any_cancelled = false;
+
+    let multi_cp_dir: Option<PathBuf> = if let Some(raw_dir) = spec
+        .checkpoint_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let dir = crate::apex::checkpoint::resolve_checkpoint_dir(raw_dir, true)?;
+        let complex_ids: Vec<String> = resolved_targets
+            .iter()
+            .map(|t| t.complex_id.clone())
+            .collect();
+        if spec.resume_from_checkpoint {
+            if let Some(existing) = crate::apex::checkpoint::load_checkpoint_file(&dir)? {
+                let expected_fp = crate::apex::checkpoint::multi_protein_protocol_fingerprint(
+                    &spec,
+                    &complex_ids,
+                );
+                if existing.kind != "multi_protein"
+                    || existing.protocol_fingerprint_sha256 != expected_fp
+                {
+                    return Err(CoreError::InvalidDockingConfig {
+                        field: "checkpoint_dir".to_string(),
+                        reason: "existing multi-protein checkpoint protocol mismatch (targets, engine, prep, seed, or exhaustiveness differs); start in a new checkpoint folder or match original campaign settings".to_string(),
+                    });
+                }
+            }
+        }
+        Some(dir)
+    } else {
+        None
+    };
+    let mut multi_cp_items: BTreeMap<String, crate::apex::checkpoint::CheckpointLigandRecord> =
+        BTreeMap::new();
+    let multi_complex_ids: Vec<String> = resolved_targets
+        .iter()
+        .map(|t| t.complex_id.clone())
+        .collect();
+    let ligand_hash_by_id: HashMap<String, String> = selected_ligands
+        .iter()
+        .map(|l| (l.ligand_id.clone(), l.fnv1a_hex.clone()))
+        .collect();
+    let mut multi_cp_path_str: Option<String> = None;
 
     for (t_idx, target) in resolved_targets.iter().enumerate() {
         if cancel_flag.load(Ordering::Relaxed) {
             any_cancelled = true;
             break;
         }
+
+        let target_cp_dir = multi_cp_dir.as_ref().map(|base| {
+            crate::apex::checkpoint::multi_target_checkpoint_subdir(base, &target.complex_id)
+                .display()
+                .to_string()
+        });
 
         let inner_spec = BatchDockingSpec {
             complex_id: target.complex_id.clone(),
@@ -3230,6 +3455,8 @@ where
             execution: spec.execution.clone(),
             affinity: spec.affinity.clone(),
             idempotency_key: None,
+            checkpoint_dir: target_cp_dir,
+            resume_from_checkpoint: spec.resume_from_checkpoint,
         };
 
         let target_started = Instant::now();
@@ -3267,6 +3494,37 @@ where
                 }
                 completed_pairs_acc += rep.completed_ligands;
                 failed_pairs_acc += rep.failed_ligands;
+                resumed_pairs_acc += rep.resumed_ligands;
+                if let Some(ref base_dir) = multi_cp_dir {
+                    for r in &rep.results {
+                        if matches!(
+                            r.status,
+                            BatchItemStatus::Completed | BatchItemStatus::Failed
+                        ) {
+                            let pair_key = format!("{}::{}", target.complex_id, r.ligand_id);
+                            multi_cp_items.insert(
+                                pair_key,
+                                crate::apex::checkpoint::CheckpointLigandRecord {
+                                    ligand_id: r.ligand_id.clone(),
+                                    fnv1a_hex: ligand_hash_by_id
+                                        .get(&r.ligand_id)
+                                        .cloned()
+                                        .unwrap_or_default(),
+                                    result: r.clone(),
+                                },
+                            );
+                        }
+                    }
+                    if let Ok(p) = crate::apex::checkpoint::write_multi_protein_checkpoint(
+                        base_dir,
+                        &spec,
+                        &multi_complex_ids,
+                        total_pairs,
+                        multi_cp_items.clone(),
+                    ) {
+                        multi_cp_path_str = Some(p.display().to_string());
+                    }
+                }
                 if rep.status == BatchJobStatus::Cancelled {
                     any_cancelled = true;
                 }
@@ -3347,6 +3605,8 @@ where
         matrix_rows,
         campaign_sha256,
         campaign_snapshot,
+        resumed_pairs: resumed_pairs_acc,
+        checkpoint_path: multi_cp_path_str,
     };
 
     core.store_matrix_report_for_session(session, report.clone())?;

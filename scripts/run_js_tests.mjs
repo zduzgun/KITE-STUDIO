@@ -14,6 +14,7 @@ const TEST_FILES = [
   'packages/ui/test/diagram2d.test.mjs',
   'packages/ui/test/publication-figure.test.mjs',
   'packages/ui/test/docking-report-table.test.mjs',
+  'packages/ui/test/hit-triage-and-gallery.test.mjs',
   'packages/ui/test/md-publication-report.test.mjs',
   'packages/ui/test/affinity-publication-report.test.mjs',
   'packages/ui/test/docking-ui.test.mjs',

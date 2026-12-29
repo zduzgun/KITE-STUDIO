@@ -468,6 +468,13 @@ export class KiteBridge {
     return this.transport.runBatchDocking(spec, options);
   }
 
+  inspectCampaignCheckpoint(checkpointDir) {
+    if (typeof this.transport.inspectCampaignCheckpoint === 'function') {
+      return this.transport.inspectCampaignCheckpoint(checkpointDir);
+    }
+    return Promise.resolve(null);
+  }
+
   runBatchRescoreTop(req, options = {}) {
     return this.transport.runBatchRescoreTop(req, options);
   }
@@ -878,7 +885,7 @@ export class KiteBridge {
     }
     return Promise.resolve({
       schema: 1,
-      app_version: '0.4.0',
+      app_version: '0.4.1',
       os: 'Other',
       os_major: 'unknown',
       arch: 'other',

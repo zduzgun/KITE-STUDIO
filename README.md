@@ -45,7 +45,7 @@
 
 ## Quick Start
 
-> **Note:** Release `v0.4.0` ("Scientific Trust Release") - download cross-platform desktop installers (including a no-admin **Windows x64 Portable `.zip`**) from GitHub Releases, launch the zero-install **Rust WASM Web App & Tablet PWA** at [`https://app.kitestudio.duzgunlab.com`](https://app.kitestudio.duzgunlab.com), or build from a cloned checkout below (Windows x64 verified on both RTX 4070 WebGPU and Intel HD Graphics 4600 WebGL2 Studio hardware; macOS Apple Silicon `arm64` verified for WKWebView launch, live one-click `AutoDock Vina 1.2.7`, `QuickVina 2.1`, `QuickVina-W 1.2`, and native Metal 3.1 / M5 Metal 4 MPP `KITE Apex+` & `Boltz-2 GPU Affinity` docking; Linux desktop hardware validation pending).
+> **Note:** Release `v0.4.1` ("Daily-Driver Screening Release") - download cross-platform desktop installers (including a no-admin **Windows x64 Portable `.zip`**) from GitHub Releases, launch the zero-install **Rust WASM Web App & Tablet PWA** at [`https://app.kitestudio.duzgunlab.com`](https://app.kitestudio.duzgunlab.com), or build from a cloned checkout below (Windows x64 verified on both RTX 4070 WebGPU and Intel HD Graphics 4600 WebGL2 Studio hardware; macOS Apple Silicon `arm64` verified for WKWebView launch, live one-click `AutoDock Vina 1.2.7`, `QuickVina 2.1`, `QuickVina-W 1.2`, and native Metal 3.1 / M5 Metal 4 MPP `KITE Apex+` & `Boltz-2 GPU Affinity` docking; Linux desktop hardware validation pending).
 >
 > **First-Launch Security Notice (Unsigned Open-Source Builds):** Prebuilt binaries are currently unsigned (verify downloads against `SHA256SUMS.txt`). On **Windows (SmartScreen)** click **More info -> Run anyway**; on **macOS (Gatekeeper)** open **System Settings -> Privacy & Security -> Open Anyway** or run `xattr -cr "/Applications/KITE Studio.app"` in Terminal.
 
@@ -324,7 +324,7 @@ For cover-grade structural figures requiring **Oren-Nayar `Diffuse Roughness` + 
 
 ---
 
-## Where KITE Studio Fits & Known Limitations (`v0.4.0`)
+## Where KITE Studio Fits & Known Limitations (`v0.4.1`)
 
 | Workflow Need | Recommended Tool |
 | --- | --- |
@@ -333,7 +333,7 @@ For cover-grade structural figures requiring **Oren-Nayar `Diffuse Roughness` + 
 | GUI workflow with bundled AutoDock Vina | **PyRx** |
 | **Permissively licensed desktop workbench linking multi-protein docking &rarr; contact inspection &rarr; 2D diagram &rarr; WebGPU/Cycles figure &rarr; streaming MD preview &rarr; AI Assistant** | **KITE Studio** |
 
-**Not in `v0.4.0`:** In-process Python scripting API, full quantum-mechanical DFT/ab-initio or alchemical FEP+ dynamics, `.trr` / `.psf` / AMBER NetCDF trajectory readers, or hardware ray-tracing (`DXR`/`RTX`) acceleration (WebGPU compute path tracing + Three.js WebGL2 Studio rasterization). (Bundled AutoDock Vina `v1.2.7` plus one-click user-space `QuickVina 2.1`, `QuickVina-W 1.2`, `smina`, and `GNINA v1.3.3` handle standalone docking while preserving a Zero-GPL app bundle; optional GPU 3-CNN and Boltz-2 affinity ensembles use external `kite` / `kite-apex-plus-aff` executables.)
+**Not in `v0.4.1`:** In-process Python scripting API, full quantum-mechanical DFT/ab-initio or alchemical FEP+ dynamics, `.trr` / `.psf` / AMBER NetCDF trajectory readers, or hardware ray-tracing (`DXR`/`RTX`) acceleration (WebGPU compute path tracing + Three.js WebGL2 Studio rasterization). (Bundled AutoDock Vina `v1.2.7` plus one-click user-space `QuickVina 2.1`, `QuickVina-W 1.2`, `smina`, and `GNINA v1.3.3` handle standalone docking while preserving a Zero-GPL app bundle; optional GPU 3-CNN and Boltz-2 affinity ensembles use external `kite` / `kite-apex-plus-aff` executables.)
 
 **Scientific Validation (`v0.4.0` · 7 Stages):** Full 7-stage cross-validation benchmarks against **RDKit `2026.09.3`** (`60/60`), **wwPDB Validation XML** (`30` X-ray complexes), **C++ FreeSASA**, **PLIP `3.0.2`**, **MDTraj `1.11.2`** (`3 × 1,001` GROMACS trajectories), **Biopython `1.89`**, **official Meeko `0.9.0`** (`150` drugs, `2,445` heavy atoms: `100.00%` SDF+H/pH 7.4 & `99.71%` 3D-PDB AD4 parity, Gasteiger `r = 0.985`), and **Astex85 (`85 × 3` seeds · AutoDock Vina `v1.2.7`)** (`76.5% ± 0.0%` Top-1 ≤ 2 Å, `+3.2 pp` vs `v0.3.24`, `93.3%` Top-5, `98.8%` PoseBusters-style `PB-Valid`) — plus held-out evaluation of all 4 exploratory discovery modules — are documented with exact reproduction commands in [`docs/08_SCIENTIFIC_VALIDATION_REPORT.md`](docs/08_SCIENTIFIC_VALIDATION_REPORT.md).
 
@@ -444,7 +444,7 @@ npm run audit:licenses
 
 ---
 
-## Platform Status & Roadmap (`v0.4.0`)
+## Platform Status & Roadmap (`v0.4.1`)
 
 | Platform | Desktop Build | Tabs 1 / 2 / 4 | Tab 3 (WebGPU + OIDN / WebGL2 Studio) | Verification Status |
 | --- | --- | --- | --- | --- |
@@ -466,7 +466,7 @@ If you use KITE Studio in academic work, please cite [`CITATION.cff`](CITATION.c
   title   = {KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering},
   author  = {Düzgün, Zekeriya},
   year    = {2026},
-  version = {0.4.0},
+  version = {0.4.1},
   license = {Apache-2.0},
   doi     = {10.5281/zenodo.25691064},
   url     = {https://github.com/zduzgun/KITE-STUDIO}
