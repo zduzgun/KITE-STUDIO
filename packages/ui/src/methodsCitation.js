@@ -191,6 +191,23 @@ export const REFERENCE_CATALOG = Object.freeze({
     pages: '455-461',
     doi: '10.1002/jcc.21334',
   }),
+  gasteiger1980: Object.freeze({
+    id: 'gasteiger1980',
+    bibtexKey: 'gasteiger1980peoe',
+    entryType: 'article',
+    risType: 'JOUR',
+    authorList: ['Gasteiger, Johann', 'Marsili, Mario'],
+    authors: 'Gasteiger, J., & Marsili, M.',
+    shortAuthor: 'Gasteiger & Marsili',
+    year: 1980,
+    title:
+      'Iterative partial equalization of orbital electronegativity—a rapid access to atomic charges',
+    journal: 'Tetrahedron',
+    volume: '36',
+    issue: '22',
+    pages: '3219-3228',
+    doi: '10.1016/0040-4020(80)80168-2',
+  }),
   vina2021: Object.freeze({
     id: 'vina2021',
     bibtexKey: 'eberhardt2021vina',
@@ -709,9 +726,11 @@ export function formatRisEntry(ref, { appVersion = null } = {}) {
   return lines.join('\n');
 }
 
-function formatPrepClauses(prepConfig) {
+function formatPrepClauses(prepConfig, citeFn = null) {
   const prepBits = [];
   if (!prepConfig || typeof prepConfig !== 'object') return prepBits;
+  const citeGasteiger = typeof citeFn === 'function' ? citeFn('gasteiger1980') : ' (Gasteiger & Marsili, 1980)';
+  const isLegacyV1 = String(prepConfig.prep_protocol_version || '').trim() === 'prep-v1-heuristic';
   if (typeof prepConfig.water_retention === 'string') {
     const wMap = {
       strip_bulk: 'bulk crystallographic waters removed',
@@ -748,21 +767,39 @@ function formatPrepClauses(prepConfig) {
   } else if (prepConfig.keep_cofactors !== undefined) {
     prepBits.push(prepConfig.keep_cofactors !== false ? 'cofactors preserved' : 'cofactors removed');
   }
-  if (prepConfig.protonation_mode === 'physiological_ph74') {
+  if (isLegacyV1) {
+    if (prepConfig.protonation_mode === 'physiological_ph74') {
+      prepBits.push(
+        'input protonation states preserved as supplied with heuristic degree-based donor/acceptor typing and 6-step electronegativity-equalization partial charges (no automated pKa/tautomer enumeration)'
+      );
+    } else if (prepConfig.protonation_mode === 'acidic_ph55') {
+      prepBits.push(
+        'heuristic acidic pH 5.5 nitrogen formal-charge adjustment (+0.35 e) with 6-step electronegativity-equalization partial charges (no automated pKa/tautomer enumeration)'
+      );
+    } else if (prepConfig.protonation_mode === 'basic_ph85') {
+      prepBits.push(
+        'heuristic basic pH 8.5 terminal-oxygen formal-charge adjustment (-0.45 e) with 6-step electronegativity-equalization partial charges (no automated pKa/tautomer enumeration)'
+      );
+    } else if (prepConfig.protonation_mode === 'crystal_as_is') {
+      prepBits.push(
+        'crystallographic/input protonation states preserved as-is with 6-step electronegativity-equalization partial charges'
+      );
+    }
+  } else if (prepConfig.protonation_mode === 'physiological_ph74') {
     prepBits.push(
-      'input protonation states preserved as supplied with heuristic degree-based donor/acceptor typing and 6-step electronegativity-equalization partial charges (no automated pKa/tautomer enumeration)'
+      `unified chemical-graph perception with rule-based pH 7.4 functional-group ionization (carboxylate/sulfonate/phosphate deprotonation, aliphatic amine protonation with diamine pKa2 suppression, and amidine/guanidine protonation; without full tautomer enumeration), AutoDock4 atom typing, and 6-iteration Gasteiger-Marsili PEOE partial charges${citeGasteiger}`
     );
   } else if (prepConfig.protonation_mode === 'acidic_ph55') {
     prepBits.push(
-      'heuristic acidic pH 5.5 nitrogen formal-charge adjustment (+0.35 e) with 6-step electronegativity-equalization partial charges (no automated pKa/tautomer enumeration)'
+      `unified chemical-graph perception with rule-based acidic pH 5.5 functional-group ionization (including imidazole protonation), AutoDock4 atom typing, and 6-iteration Gasteiger-Marsili PEOE partial charges${citeGasteiger}`
     );
   } else if (prepConfig.protonation_mode === 'basic_ph85') {
     prepBits.push(
-      'heuristic basic pH 8.5 terminal-oxygen formal-charge adjustment (-0.45 e) with 6-step electronegativity-equalization partial charges (no automated pKa/tautomer enumeration)'
+      `unified chemical-graph perception with rule-based basic pH 8.5 functional-group ionization, AutoDock4 atom typing, and 6-iteration Gasteiger-Marsili PEOE partial charges${citeGasteiger}`
     );
   } else if (prepConfig.protonation_mode === 'crystal_as_is') {
     prepBits.push(
-      'crystallographic/input protonation states preserved as-is with 6-step electronegativity-equalization partial charges'
+      `crystallographic/input protonation states preserved as-is with unified chemical-graph AutoDock4 atom typing and 6-iteration Gasteiger-Marsili PEOE partial charges${citeGasteiger}`
     );
   }
   if (typeof prepConfig.prep_protocol_version === 'string' && prepConfig.prep_protocol_version.trim()) {
@@ -1034,7 +1071,7 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
 
   // 2. Receptor Preparation & Binding-Site Search Box
   if (activeSections.preparation) {
-    const prepBits = formatPrepClauses(prepCfg);
+    const prepBits = formatPrepClauses(prepCfg, cite);
     const boxClause = formatGridBoxClause(box);
     const prepSent =
       prepBits.length > 0

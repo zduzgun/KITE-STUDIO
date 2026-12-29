@@ -410,10 +410,23 @@ test('Copy Methods & Citation builds accurate paragraph without fabricating miss
   assert.match(txt, /engine default random seed \(not explicitly pinned\)/);
   assert.match(txt, /Quiroga & Villarreal/);
   assert.match(txt, /Boltz-2/);
-  assert.doesNotMatch(txt, /protonation assigned at physiological pH 7\.4/i);
-  assert.match(txt, /heuristic degree-based donor\/acceptor typing/);
-  assert.match(txt, /6-step electronegativity-equalization partial charges/);
-  assert.match(txt, /no automated pKa\/tautomer enumeration/);
+  assert.match(txt, /rule-based pH 7\.4 functional-group ionization/);
+  assert.match(txt, /Gasteiger-Marsili PEOE partial charges/);
+  assert.match(txt, /Gasteiger & Marsili, 1980/);
+  assert.match(txt, /without full tautomer enumeration/);
+
+  // Legacy prep-v1-heuristic projects retain exact honest v1 wording
+  const legacyTxt = buildDockingMethodsParagraph({
+    appVersion: '0.3.24',
+    pipeline: 'auto_dock_vina',
+    prepConfig: {
+      protonation_mode: 'physiological_ph74',
+      prep_protocol_version: 'prep-v1-heuristic',
+    },
+    result: { pipeline: 'auto_dock_vina', poses: [{ pose_id: 1 }] },
+  });
+  assert.match(legacyTxt, /heuristic degree-based donor\/acceptor typing/);
+  assert.match(legacyTxt, /6-step electronegativity-equalization partial charges/);
 });
 
 test('Publication Methods & Citations Writer generates inline refs, full verified bibliography, BibTeX, and RIS across all modules', () => {
@@ -452,9 +465,9 @@ test('Publication Methods & Citations Writer generates inline refs, full verifie
   assert.match(numRep.methodsText, /3SRE/);
   assert.match(numRep.methodsText, /KITE2 Boltz-2 RePaint AtomDiffusion/);
   assert.match(numRep.methodsText, /300 DPI/);
-  assert.doesNotMatch(numRep.methodsText, /protonation assigned at physiological pH 7\.4/i);
-  assert.match(numRep.methodsText, /heuristic degree-based donor\/acceptor typing/);
-  assert.match(numRep.methodsText, /no automated pKa\/tautomer enumeration/);
+  assert.match(numRep.methodsText, /rule-based pH 7\.4 functional-group ionization/);
+  assert.match(numRep.methodsText, /Gasteiger-Marsili PEOE partial charges/);
+  assert.match(numRep.referencesText, /10\.1016\/0040-4020\(80\)80168-2/); // Gasteiger & Marsili 1980
   assert.match(numRep.referencesText, /10\.5281\/zenodo\.25691064/);
   assert.match(numRep.referencesText, /10\.1093\/nar\/28\.1\.235/); // RCSB PDB
   assert.match(numRep.referencesText, /10\.1101\/2025\.06\.14\.659707/); // Boltz-2

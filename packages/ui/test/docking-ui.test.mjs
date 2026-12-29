@@ -8810,11 +8810,11 @@ test('Tab 1 Ligand Chemical Audit box renders non-blocking pre-docking warnings 
     water_count: 14,
     metal_cofactors: [],
     warnings: [],
-    prep_protocol_version: 'prep-v1-heuristic',
+    prep_protocol_version: 'prep-v2-chemgraph',
     chemical_audit: {
-      prep_protocol_version: 'prep-v1-heuristic',
-      protonation_engine: 'input_preserved_degree_heuristic_no_pka',
-      charge_model: 'electronegativity_equalization_6iter',
+      prep_protocol_version: 'prep-v2-chemgraph',
+      protonation_engine: 'rule_based_ph74_chemgraph',
+      charge_model: 'gasteiger_marsili_peoe_6iter',
       heavy_atoms: 33,
       explicit_h_atoms: 0,
       connected_components: 1,
@@ -8824,9 +8824,15 @@ test('Tab 1 Ligand Chemical Audit box renders non-blocking pre-docking warnings 
       unsupported_ad4_elements: [],
       warnings: [
         {
-          code: 'heuristic_ph74_carboxylate',
+          code: 'missing_explicit_h',
           severity: 'warn',
-          message: 'Detected 2 carboxylic acid/carboxylate group(s); prep-v1-heuristic does not auto-deprotonate at pH 7.4.',
+          message: 'No explicit ligand hydrogens supplied; polar HD placement uses unified chemical-graph valence & pH rules.',
+          atom_indices: [],
+        },
+        {
+          code: 'ph_ionization_applied',
+          severity: 'info',
+          message: 'Applied 2 rule-based ionization adjustment(s) (net formal charge -2): carboxylate_deprotonated_c18, carboxylate_deprotonated_c25.',
           atom_indices: [18, 25],
         },
         {
@@ -8843,9 +8849,9 @@ test('Tab 1 Ligand Chemical Audit box renders non-blocking pre-docking warnings 
   assert.ok(auditBox);
   assert.equal(auditBox.style.display, 'block');
   assert.equal(auditBox.dataset.auditWarnings, '1');
-  assert.match(auditBox.innerHTML, /prep-v1-heuristic/);
+  assert.match(auditBox.innerHTML, /prep-v2-chemgraph/);
   assert.match(auditBox.innerHTML, /Carboxylate \/ Carboxylic Acid/);
-  assert.match(auditBox.innerHTML, /heuristic_ph74_carboxylate/);
+  assert.match(auditBox.innerHTML, /ph_ionization_applied/);
   assert.match(auditBox.innerHTML, /chiral_centers_detected/);
 
   // Empty ligand (apo receptor) hides the chemical audit box cleanly

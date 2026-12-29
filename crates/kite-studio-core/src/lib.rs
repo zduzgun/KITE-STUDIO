@@ -7,6 +7,7 @@ pub mod app_updater;
 pub mod blender;
 pub mod bundle;
 pub mod campaign;
+pub mod chem_graph;
 pub mod compare;
 pub mod density;
 pub mod diagram2d;

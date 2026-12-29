@@ -22,14 +22,14 @@ use super::batch::{
     validate_ligand_explicit_h_for_engine,
 };
 use super::external::{
-    clean_display_path, configure_kite_command, infer_kekule_bond_orders_from_3d,
-    run_command_with_timeout, working_dir_io_error, write_ligand_kekule_sdf, TempDirGuard,
+    clean_display_path, configure_kite_command, run_command_with_timeout, working_dir_io_error,
+    write_ligand_kekule_sdf, TempDirGuard,
 };
 use super::prep::{
     covalent_radius, prepare_batch_ligand_inputs_from_snapshot, PreppedAtom, PreppedDockingInputs,
     PreppedReceptorSnapshot,
 };
-use crate::formats::{detect_stereo_defining_explicit_h, kekulize_bond_orders};
+use crate::formats::detect_stereo_defining_explicit_h;
 use crate::sha256::sha256_hex;
 use crate::registry::{LoadedReceptorBundle, StoredLigand};
 use crate::{analyze_interactions_on_parsed, fnv1a32, CoreError, ParsedAtom, ParsedComplex, StudioCore};
@@ -633,146 +633,12 @@ fn is_edge_in_cycle(n: usize, adj: &[Vec<usize>], u: usize, v: usize) -> bool {
     false
 }
 
-fn collect_small_rings(n: usize, adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    let mut ring_sigs: BTreeSet<Vec<usize>> = BTreeSet::new();
-    let mut rings = Vec::new();
-    let mut path = Vec::with_capacity(6);
-    let mut in_path = vec![false; n];
-
-    fn dfs(
-        start: usize,
-        curr: usize,
-        adj: &[Vec<usize>],
-        path: &mut Vec<usize>,
-        in_path: &mut [bool],
-        ring_sigs: &mut BTreeSet<Vec<usize>>,
-        rings: &mut Vec<Vec<usize>>,
-    ) {
-        if path.len() > 6 {
-            return;
-        }
-        for &nb in &adj[curr] {
-            if nb == start && path.len() >= 5 {
-                let mut sorted = path.clone();
-                sorted.sort_unstable();
-                if ring_sigs.insert(sorted) {
-                    rings.push(path.clone());
-                }
-            } else if !in_path[nb] && nb > start && path.len() < 6 {
-                in_path[nb] = true;
-                path.push(nb);
-                dfs(start, nb, adj, path, in_path, ring_sigs, rings);
-                path.pop();
-                in_path[nb] = false;
-            }
-        }
-    }
-
-    for start in 0..n {
-        if adj[start].len() < 2 {
-            continue;
-        }
-        in_path[start] = true;
-        path.push(start);
-        dfs(start, start, adj, &mut path, &mut in_path, &mut ring_sigs, &mut rings);
-        path.pop();
-        in_path[start] = false;
-    }
-
-    rings
-}
-
 fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
     ]
-}
-
-fn ring_is_aromatic_planar(
-    ring: &[usize],
-    atoms: &[ParsedAtom],
-    adj: &[Vec<usize>],
-    bond_orders_map: &BTreeMap<(usize, usize), u8>,
-) -> bool {
-    if ring.len() < 5 || ring.len() > 6 {
-        return false;
-    }
-    let mut double_bonds_in_ring = 0usize;
-    let mut all_aromatic_len = true;
-    let k = ring.len();
-    for i in 0..k {
-        let u = ring[i];
-        let elem = atoms[u].elem.as_str();
-        if !matches!(elem, "C" | "N" | "O" | "S") {
-            return false;
-        }
-        if elem == "C" && adj[u].len() > 3 {
-            return false;
-        }
-        let v = ring[(i + 1) % k];
-        let key = if u < v { (u, v) } else { (v, u) };
-        if bond_orders_map.get(&key).copied().unwrap_or(1) >= 2 {
-            double_bonds_in_ring += 1;
-        }
-        let dx = f64::from(atoms[u].x - atoms[v].x);
-        let dy = f64::from(atoms[u].y - atoms[v].y);
-        let dz = f64::from(atoms[u].z - atoms[v].z);
-        let d = (dx * dx + dy * dy + dz * dz).sqrt();
-        let max_arom = if matches!((elem, atoms[v].elem.as_str()), ("S", _) | (_, "S")) {
-            1.78
-        } else {
-            1.46
-        };
-        if d > max_arom {
-            all_aromatic_len = false;
-        }
-    }
-
-    // Check 3D planarity via average triangle normal across consecutive ring edges.
-    let pts: Vec<[f64; 3]> = ring
-        .iter()
-        .map(|&i| [f64::from(atoms[i].x), f64::from(atoms[i].y), f64::from(atoms[i].z)])
-        .collect();
-    let mut c = [0.0; 3];
-    for p in &pts {
-        c[0] += p[0];
-        c[1] += p[1];
-        c[2] += p[2];
-    }
-    c[0] /= k as f64;
-    c[1] /= k as f64;
-    c[2] /= k as f64;
-
-    let mut norm = [0.0; 3];
-    for i in 0..k {
-        let p0 = pts[i];
-        let p1 = pts[(i + 1) % k];
-        let r0 = [p0[0] - c[0], p0[1] - c[1], p0[2] - c[2]];
-        let r1 = [p1[0] - c[0], p1[1] - c[1], p1[2] - c[2]];
-        let n_i = cross3(r0, r1);
-        norm[0] += n_i[0];
-        norm[1] += n_i[1];
-        norm[2] += n_i[2];
-    }
-    let nlen = (norm[0] * norm[0] + norm[1] * norm[1] + norm[2] * norm[2]).sqrt();
-    if nlen < 1e-6 {
-        return false;
-    }
-    norm[0] /= nlen;
-    norm[1] /= nlen;
-    norm[2] /= nlen;
-
-    let max_dev = pts
-        .iter()
-        .map(|p| {
-            ((p[0] - c[0]) * norm[0] + (p[1] - c[1]) * norm[1] + (p[2] - c[2]) * norm[2]).abs()
-        })
-        .fold(0.0_f64, f64::max);
-
-    let min_double = if k == 6 { 2 } else { 1 };
-    max_dev <= 0.10 && (double_bonds_in_ring >= min_double || all_aromatic_len)
 }
 
 struct DisjointSet {
@@ -840,58 +706,55 @@ pub fn build_vina_ligand_pdbqt(input: VinaLigandPdbqtInput<'_>) -> GeneratedLiga
         };
     }
 
-    let orders = match explicit_orders {
-        Some(raw) if raw.len() == bonds.len() && !raw.is_empty() => {
-            kekulize_bond_orders(atoms, bonds, raw)
-        }
-        _ => infer_kekule_bond_orders_from_3d(atoms, bonds),
+    // Single unified chemical perception via `chem_graph` (`prep-v2-chemgraph`):
+    // reuse exact `prepped_atoms` when already typed without explicit bond-order overrides;
+    // otherwise evaluate `chem_graph::prepare_ligand_chemistry` with explicit SDF/MOL2 orders.
+    let explicit_bonds = if bonds.is_empty() && n > 1 {
+        None
+    } else {
+        Some(bonds)
     };
+    let mut effective_prep = kite_proto::PrepConfig::default();
+    if let Some(first) = prepped_atoms.first() {
+        effective_prep.protonation_mode = first.protonation_mode;
+        let caller_disabled_charges = prepped_atoms
+            .iter()
+            .all(|p| p.charge == 0.0 && p.polar_h_charge == 0.0)
+            && n > 1
+            && prepped_atoms.iter().any(|p| p.elem != first.elem);
+        if caller_disabled_charges {
+            effective_prep.ligand.assign_partial_charges = false;
+        }
+    }
+    let reuse_prepped = explicit_orders.is_none()
+        && prepped_atoms.len() == n
+        && prepped_atoms.first().is_some_and(|p| !p.ad4_type.is_empty());
+
+    let chem = crate::chem_graph::prepare_ligand_chemistry(
+        atoms,
+        explicit_bonds,
+        explicit_orders,
+        explicit_h,
+        &effective_prep,
+    );
+    let idx_map = crate::chem_graph::heavy_index_map(&chem.graph, n);
+    let heavy_bo_map = crate::chem_graph::bond_order_map_from_graph(&chem.graph);
 
     let mut adj = vec![Vec::<usize>::new(); n];
     let mut bond_order_map: BTreeMap<(usize, usize), u8> = BTreeMap::new();
-    let mut bond_order_sum = vec![0u32; n];
-    for (bi, &(u, v)) in bonds.iter().enumerate() {
-        if u < n && v < n && u != v {
-            let ord = orders.get(bi).copied().unwrap_or(1).max(1);
-            if bond_order_map.insert(bond_pair_key(u, v), ord).is_none() {
-                adj[u].push(v);
-                adj[v].push(u);
-                bond_order_sum[u] += u32::from(ord);
-                bond_order_sum[v] += u32::from(ord);
-            }
-        }
-    }
-
-    // Detect aromatic rings & carbonyl carbons.
-    let small_rings = collect_small_rings(n, &adj);
-    let mut in_aromatic_ring = vec![false; n];
-    let mut in_aromatic_6ring = vec![false; n];
-    for ring in &small_rings {
-        if ring_is_aromatic_planar(ring, atoms, &adj, &bond_order_map) {
-            for &idx in ring {
-                in_aromatic_ring[idx] = true;
-                if ring.len() == 6 {
-                    in_aromatic_6ring[idx] = true;
-                }
-            }
+    for (&(hu, hv), &ord) in &heavy_bo_map {
+        let u = chem.graph.heavy_indices[hu];
+        let v = chem.graph.heavy_indices[hv];
+        if u < n && v < n && u != v && bond_order_map.insert(bond_pair_key(u, v), ord).is_none() {
+            adj[u].push(v);
+            adj[v].push(u);
         }
     }
 
     let mut is_carbonyl_c = vec![false; n];
-    for i in 0..n {
-        if atoms[i].elem == "C" {
-            for &nb in &adj[i] {
-                if atoms[nb].elem == "O"
-                    && bond_order_map
-                        .get(&bond_pair_key(i, nb))
-                        .copied()
-                        .unwrap_or(1)
-                        >= 2
-                {
-                    is_carbonyl_c[i] = true;
-                    break;
-                }
-            }
+    for (hi, &orig) in chem.graph.heavy_indices.iter().enumerate() {
+        if orig < n {
+            is_carbonyl_c[orig] = chem.is_carbonyl_c[hi];
         }
     }
 
@@ -915,81 +778,43 @@ pub fn build_vina_ligand_pdbqt(input: VinaLigandPdbqtInput<'_>) -> GeneratedLiga
         }
     }
 
-    // Assign AD4 types and determine true polar hydrogens per heavy atom using Kekule bond valence.
-    let mut ad_types = Vec::with_capacity(n);
-    let mut charges = Vec::with_capacity(n);
+    // Collect unified AD4 atom types, Gasteiger heavy charges, polar HD counts, and Gasteiger polar H charges.
+    let mut ad_types: Vec<String> = Vec::with_capacity(n);
+    let mut charges: Vec<f64> = Vec::with_capacity(n);
     let mut polar_h_counts = vec![0usize; n];
-    let mut unsupported_elems: BTreeSet<String> = BTreeSet::new();
+    let mut polar_h_charges = vec![0.0_f64; n];
+    let mut unsupported_elems: BTreeSet<String> = chem.unsupported_elements.into_iter().collect();
 
     for i in 0..n {
-        let elem = atoms[i].elem.as_str();
-        let charge = prepped_atoms.get(i).map(|p| p.charge).unwrap_or(0.0);
-        charges.push(charge);
-
-        let attached_explicit_h = explicit_h_for_atom[i].len();
-        let val = bond_order_sum[i];
-
-        let is_bonded_carbonyl_c = adj[i].iter().any(|&nb| is_carbonyl_c[nb]);
-        let h_needed = match elem {
-            "N" => {
-                if attached_explicit_h > 0 {
-                    attached_explicit_h
-                } else if (in_aromatic_6ring[i] && adj[i].len() == 2)
-                    || (!explicit_h.is_empty() && adj[i].len() == 4)
-                {
-                    0
+        if reuse_prepped {
+            let p = &prepped_atoms[i];
+            if p.ad4_type == "UNSUPPORTED" {
+                unsupported_elems.insert(if p.elem.trim().is_empty() {
+                    "EMPTY".to_string()
                 } else {
-                    3usize.saturating_sub(val as usize).min(2)
-                }
+                    p.elem.trim().to_ascii_uppercase()
+                });
             }
-            "O" => usize::from(
-                attached_explicit_h > 0
-                    || (explicit_h.is_empty() && val <= 1 && charge > -0.42),
-            ),
-            "S" => usize::from(attached_explicit_h > 0 || (explicit_h.is_empty() && val <= 1)),
-            _ => 0,
-        };
-        polar_h_counts[i] = h_needed;
-
-        let ad = match elem {
-            "C" => {
-                if in_aromatic_ring[i] {
-                    "A"
-                } else {
-                    "C"
-                }
-            }
-            "O" => "OA",
-            "N" => {
-                if adj[i].len() >= 4
-                    || is_bonded_carbonyl_c
-                    || (in_aromatic_ring[i] && h_needed > 0)
-                {
-                    "N"
-                } else {
-                    "NA"
-                }
-            }
-            "S" => {
-                if adj[i].len() <= 2 {
-                    "SA"
-                } else {
-                    "S"
-                }
-            }
-            other => match try_ad4_titlecase_element(other) {
-                Some(t) => t,
+            ad_types.push(p.ad4_type.clone());
+            charges.push(p.charge);
+            polar_h_counts[i] = p.polar_h_count;
+            polar_h_charges[i] = p.polar_h_charge;
+        } else if let Some(hi) = idx_map[i] {
+            ad_types.push(chem.ad4_type[hi].to_string());
+            charges.push(chem.heavy_charge[hi]);
+            polar_h_counts[i] = chem.polar_h_count[hi];
+            polar_h_charges[i] = chem.polar_h_charge[hi];
+        } else {
+            let elem = atoms[i].elem.trim().to_ascii_uppercase();
+            match try_ad4_titlecase_element(&elem) {
+                Some(t) => ad_types.push(t.to_string()),
                 None => {
-                    unsupported_elems.insert(if other.is_empty() {
-                        "EMPTY".to_string()
-                    } else {
-                        other.to_string()
-                    });
-                    "UNSUPPORTED"
+                    unsupported_elems.insert(if elem.is_empty() { "EMPTY".to_string() } else { elem });
+                    ad_types.push("UNSUPPORTED".to_string());
                 }
-            },
-        };
-        ad_types.push(ad);
+            }
+            charges.push(0.0);
+        }
     }
     if !unsupported_elems.is_empty() {
         return GeneratedLigandPdbqt {
@@ -1142,8 +967,9 @@ pub fn build_vina_ligand_pdbqt(input: VinaLigandPdbqtInput<'_>) -> GeneratedLiga
         atoms: &'a [ParsedAtom],
         adj: &'a [Vec<usize>],
         charges: &'a [f64],
-        ad_types: &'a [&'static str],
+        ad_types: &'a [String],
         polar_h_counts: &'a [usize],
+        polar_h_charges: &'a [f64],
         explicit_h_for_atom: &'a [Vec<[f64; 3]>],
         res_label: &'a str,
         centroid: [f64; 3],
@@ -1184,7 +1010,7 @@ pub fn build_vina_ligand_pdbqt(input: VinaLigandPdbqtInput<'_>) -> GeneratedLiga
             ins_code: ' ',
             xyz,
             charge: ctx.charges[orig_idx],
-            ad_type: ctx.ad_types[orig_idx],
+            ad_type: ctx.ad_types[orig_idx].as_str(),
         }));
         ctx.out.push('\n');
 
@@ -1203,14 +1029,20 @@ pub fn build_vina_ligand_pdbqt(input: VinaLigandPdbqtInput<'_>) -> GeneratedLiga
                 .collect();
             let bl = polar_h_bond_length(atom.elem.as_str());
             let exp_hs = &ctx.explicit_h_for_atom[orig_idx];
+            // Only reuse input explicit H vectors verbatim when the count matches the pH-adjusted count
+            let use_explicit_coords = exp_hs.len() == h_count;
+            let h_charge = ctx.polar_h_charges[orig_idx];
 
             for hi in 0..h_count {
-                let pref = exp_hs.get(hi).map(|hp| {
-                    [hp[0] - origin[0], hp[1] - origin[1], hp[2] - origin[2]]
-                });
+                let pref = if use_explicit_coords {
+                    exp_hs
+                        .get(hi)
+                        .map(|hp| [hp[0] - origin[0], hp[1] - origin[1], hp[2] - origin[2]])
+                } else {
+                    None
+                };
                 let mut dir = normalized_polar_h_dir(origin, &nbs, pref);
-                if h_count == 2 && pref.is_none() {
-                    // Fan two NH2 hydrogens symmetrically in plane perpendicular to a reference axis.
+                if pref.is_none() && (h_count == 2 || h_count == 3) {
                     let ortho = if dir[0].abs() < 0.8 {
                         [1.0, 0.0, 0.0]
                     } else {
@@ -1218,13 +1050,30 @@ pub fn build_vina_ligand_pdbqt(input: VinaLigandPdbqtInput<'_>) -> GeneratedLiga
                     };
                     let t = cross3(dir, ortho);
                     let tl = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt().max(1e-6);
-                    let sign = if hi == 0 { 0.866_025 } else { -0.866_025 };
-                    let along = 0.5;
-                    dir = [
-                        dir[0] * along + (t[0] / tl) * sign,
-                        dir[1] * along + (t[1] / tl) * sign,
-                        dir[2] * along + (t[2] / tl) * sign,
-                    ];
+                    let u = [t[0] / tl, t[1] / tl, t[2] / tl];
+                    if h_count == 2 {
+                        // Symmetrical 120 deg fan for -NH2 / -NH2+
+                        let sign = if hi == 0 { 0.866_025 } else { -0.866_025 };
+                        let along = 0.5;
+                        dir = [
+                            dir[0] * along + u[0] * sign,
+                            dir[1] * along + u[1] * sign,
+                            dir[2] * along + u[2] * sign,
+                        ];
+                    } else {
+                        // Exact tetrahedral 109.47 deg 3-H cone for protonated -NH3+
+                        let v = cross3(dir, u);
+                        let along = 1.0_f64 / 3.0_f64;
+                        let rad = (8.0_f64 / 9.0_f64).sqrt();
+                        let angle = (hi as f64) * (2.0 * std::f64::consts::PI / 3.0);
+                        let ca = angle.cos() * rad;
+                        let sa = angle.sin() * rad;
+                        dir = [
+                            dir[0] * along + u[0] * ca + v[0] * sa,
+                            dir[1] * along + u[1] * ca + v[1] * sa,
+                            dir[2] * along + u[2] * ca + v[2] * sa,
+                        ];
+                    }
                 }
                 let h_xyz = [
                     xyz[0] + dir[0] * bl,
@@ -1242,7 +1091,7 @@ pub fn build_vina_ligand_pdbqt(input: VinaLigandPdbqtInput<'_>) -> GeneratedLiga
                     res_seq: 1,
                     ins_code: ' ',
                     xyz: h_xyz,
-                    charge: 0.200,
+                    charge: h_charge,
                     ad_type: "HD",
                 }));
                 ctx.out.push('\n');
@@ -1287,6 +1136,7 @@ pub fn build_vina_ligand_pdbqt(input: VinaLigandPdbqtInput<'_>) -> GeneratedLiga
         charges: &charges,
         ad_types: &ad_types,
         polar_h_counts: &polar_h_counts,
+        polar_h_charges: &polar_h_charges,
         explicit_h_for_atom: &explicit_h_for_atom,
         res_label: &res_label,
         centroid,

@@ -1315,10 +1315,10 @@ export function createWorkbenchUI({
                     <div class="kite-field">
                       <label for="prep-protonation-mode">Protonation</label>
                       <select id="prep-protonation-mode" class="kite-select-sm">
-                        <option value="physiological_ph74" selected>pH 7.4 (Input / Heuristic)</option>
+                        <option value="physiological_ph74" selected>pH 7.4 (Rule-Based)</option>
                         <option value="crystal_as_is">Crystal As-Is</option>
-                        <option value="acidic_ph55">Acidic pH 5.5 (Heuristic)</option>
-                        <option value="basic_ph85">Basic pH 8.5 (Heuristic)</option>
+                        <option value="acidic_ph55">Acidic pH 5.5 (Rule-Based)</option>
+                        <option value="basic_ph85">Basic pH 8.5 (Rule-Based)</option>
                       </select>
                     </div>
                     <div class="kite-field">
@@ -13457,7 +13457,7 @@ export function createWorkbenchUI({
             ? audit.detected_functional_groups
             : [];
           const protoTag = String(
-            audit.prep_protocol_version || report.prep_protocol_version || 'prep-v1-heuristic'
+            audit.prep_protocol_version || report.prep_protocol_version || 'prep-v2-chemgraph'
           );
           const badgeStyle =
             warnCount > 0

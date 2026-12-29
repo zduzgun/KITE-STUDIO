@@ -9,12 +9,12 @@ use kite_proto::{
 };
 
 /// Canonical preparation protocol version stamped into `ReceptorPrepReport` and `.kiteproj` provenance.
-pub const PREP_PROTOCOL_VERSION: &str = "prep-v1-heuristic";
+pub const PREP_PROTOCOL_VERSION: &str = "prep-v2-chemgraph";
 
 use crate::formats::{aux_metals_to_parsed_atoms, parse_pdb_aux_records_with_instance, ReceptorAuxData};
 use crate::{primary_ligand_instance_of, CoreError, ParsedAtom, ParsedComplex};
 
-/// Typed atom ready for KITE Apex pocket scoring and grid construction.
+/// Typed atom ready for KITE Apex pocket scoring, Gasteiger electrostatics, and PDBQT serialization.
 #[derive(Debug, Clone)]
 pub struct PreppedAtom {
     pub x: f64,
@@ -22,6 +22,13 @@ pub struct PreppedAtom {
     pub z: f64,
     pub elem: String,
     pub charge: f64,
+    pub formal_charge: i8,
+    pub ad4_type: String,
+    pub polar_h_count: usize,
+    pub polar_h_charge: f64,
+    pub is_aromatic: bool,
+    pub is_carbonyl_c: bool,
+    pub protonation_mode: ProtonationMode,
     pub vdw_radius: f64,
     pub is_donor: bool,
     pub is_acceptor: bool,
@@ -101,22 +108,6 @@ pub fn vdw_radius(elem: &str) -> f64 {
         "NI" => 1.63,
         "CD" => 1.58,
         _ => 1.80,
-    }
-}
-
-fn electronegativity(elem: &str) -> f64 {
-    match elem {
-        "H" => 2.20,
-        "C" => 2.55,
-        "N" => 3.04,
-        "O" => 3.44,
-        "F" => 3.98,
-        "P" => 2.19,
-        "S" => 2.58,
-        "CL" => 3.16,
-        "BR" => 2.96,
-        "I" => 2.66,
-        _ => 2.50,
     }
 }
 
@@ -274,6 +265,13 @@ fn type_protein_atom(atom: &ParsedAtom, mode: ProtonationMode) -> PreppedAtom {
         z: f64::from(atom.z),
         elem: atom.elem.clone(),
         charge,
+        formal_charge: 0,
+        ad4_type: String::new(),
+        polar_h_count: 0,
+        polar_h_charge: 0.0,
+        is_aromatic: false,
+        is_carbonyl_c: false,
+        protonation_mode: mode,
         vdw_radius: vdw_radius(elem),
         is_donor,
         is_acceptor,
@@ -466,138 +464,85 @@ pub fn prepare_ligand_atoms(
     explicit_h: &[[f64; 3]],
     prep: &PrepConfig,
 ) -> Vec<PreppedAtom> {
-    let n = atoms.len();
-    let mut adj = vec![Vec::new(); n];
-    for &(u, v) in bonds {
-        adj[u].push(v);
-        adj[v].push(u);
-    }
+    prepare_ligand_atoms_with_orders(atoms, bonds, None, explicit_h, prep)
+}
 
-    // Count explicit hydrogens attached to each heavy atom if strip_explicit_h == false
-    let mut attached_h = vec![0usize; n];
-    if !prep.ligand.strip_explicit_h && !explicit_h.is_empty() {
-        for &hp in explicit_h {
-            let mut best_idx = None;
-            let mut best_d2 = 1.30 * 1.30;
-            for (idx, atom) in atoms.iter().enumerate() {
-                let ap = [f64::from(atom.x), f64::from(atom.y), f64::from(atom.z)];
-                let d2 = dist2(ap, hp);
-                if d2 < best_d2 {
-                    best_d2 = d2;
-                    best_idx = Some(idx);
-                }
-            }
-            if let Some(i) = best_idx {
-                attached_h[i] += 1;
-            }
-        }
-    }
-
-    let mut charges = vec![0.0_f64; n];
-    let mut donors = vec![false; n];
-    let mut acceptors = vec![false; n];
-    let mut hydrophobics = vec![false; n];
-
-    for (i, atom) in atoms.iter().enumerate() {
-        let elem = atom.elem.as_str();
-        let deg = adj[i].len();
-        let mut is_donor = false;
-        let mut is_acceptor = false;
-        let mut formal = 0.0;
-
-        match elem {
-            "N" => {
-                is_acceptor = true;
-                if !prep.ligand.strip_explicit_h && !explicit_h.is_empty() {
-                    is_donor = attached_h[i] > 0;
-                } else {
-                    is_donor = deg < 3;
-                }
-                if deg <= 3 && matches!(prep.protonation_mode, ProtonationMode::AcidicPh55) {
-                    formal = 0.35;
-                    is_donor = true;
-                } else if deg == 4 {
-                    formal = 0.8;
-                    is_donor = attached_h[i] > 0 || prep.ligand.strip_explicit_h;
-                }
-            }
-            "O" => {
-                is_acceptor = true;
-                if !prep.ligand.strip_explicit_h && !explicit_h.is_empty() {
-                    is_donor = attached_h[i] > 0;
-                } else {
-                    is_donor = deg == 1;
-                }
-                if deg == 1 && matches!(prep.protonation_mode, ProtonationMode::BasicPh85) {
-                    formal = -0.45;
-                    is_donor = false;
-                }
-            }
-            "S" => {
-                is_acceptor = true;
-                if !prep.ligand.strip_explicit_h && !explicit_h.is_empty() {
-                    is_donor = attached_h[i] > 0;
-                }
-            }
-            "C" => {
-                let bonded_polar = adj[i]
-                    .iter()
-                    .any(|&nb| matches!(atoms[nb].elem.as_str(), "N" | "O" | "F" | "CL" | "BR"));
-                hydrophobics[i] = !bonded_polar;
-            }
-            "F" => {
-                is_acceptor = true;
-            }
-            "CL" | "BR" | "I" => {
-                // Free halide ions can accept H-bonds; covalent organic C-X acts as a sigma-hole halogen-bond donor rather than a generic HBA.
-                is_acceptor = deg == 0;
-            }
-            _ => {}
-        }
-
-        charges[i] = formal;
-        donors[i] = is_donor;
-        acceptors[i] = is_acceptor;
-    }
-
-    if prep.ligand.assign_partial_charges && n > 0 {
-        // Electronegativity equalization over covalent bonds
-        for _iter in 0..6 {
-            let mut delta = vec![0.0_f64; n];
-            for &(u, v) in bonds {
-                let chi_u = electronegativity(&atoms[u].elem) + charges[u] * 1.5;
-                let chi_v = electronegativity(&atoms[v].elem) + charges[v] * 1.5;
-                let flow = ((chi_u - chi_v) * 0.06).clamp(-0.18, 0.18);
-                delta[u] -= flow;
-                delta[v] += flow;
-            }
-            for i in 0..n {
-                charges[i] = (charges[i] + delta[i]).clamp(-1.0, 1.0);
-            }
-        }
+pub fn prepare_ligand_atoms_with_orders(
+    atoms: &[ParsedAtom],
+    bonds: &[(usize, usize)],
+    explicit_orders: Option<&[u8]>,
+    explicit_h: &[[f64; 3]],
+    prep: &PrepConfig,
+) -> Vec<PreppedAtom> {
+    let explicit_bonds = if bonds.is_empty() && atoms.len() > 1 {
+        None
     } else {
-        charges.fill(0.0);
-    }
+        Some(bonds)
+    };
+    let chem = crate::chem_graph::prepare_ligand_chemistry(
+        atoms,
+        explicit_bonds,
+        explicit_orders,
+        explicit_h,
+        prep,
+    );
+    let idx_map = crate::chem_graph::heavy_index_map(&chem.graph, atoms.len());
 
     atoms
         .iter()
         .enumerate()
-        .map(|(i, atom)| PreppedAtom {
-            x: f64::from(atom.x),
-            y: f64::from(atom.y),
-            z: f64::from(atom.z),
-            elem: atom.elem.clone(),
-            charge: charges[i],
-            vdw_radius: vdw_radius(&atom.elem),
-            is_donor: donors[i],
-            is_acceptor: acceptors[i],
-            is_hydrophobic: hydrophobics[i],
-            is_metal: false,
-            is_hetatm: true,
-            metal_coordinating: false,
-            residue_key: (atom.id.chain.clone(), atom.id.res_seq, atom.id.ins_code),
-            atom_name: atom.id.atom_name.clone(),
-            res_name: atom.id.res_name.clone(),
+        .map(|(i, atom)| {
+            if let Some(hi) = idx_map[i] {
+                PreppedAtom {
+                    x: f64::from(atom.x),
+                    y: f64::from(atom.y),
+                    z: f64::from(atom.z),
+                    elem: atom.elem.clone(),
+                    charge: chem.heavy_charge[hi],
+                    formal_charge: chem.formal_charge[hi],
+                    ad4_type: chem.ad4_type[hi].to_string(),
+                    polar_h_count: chem.polar_h_count[hi],
+                    polar_h_charge: chem.polar_h_charge[hi],
+                    is_aromatic: chem.graph.is_aromatic[hi],
+                    is_carbonyl_c: chem.is_carbonyl_c[hi],
+                    protonation_mode: prep.protonation_mode,
+                    vdw_radius: vdw_radius(&atom.elem),
+                    is_donor: chem.is_donor[hi],
+                    is_acceptor: chem.is_acceptor[hi],
+                    is_hydrophobic: chem.is_hydrophobic[hi],
+                    is_metal: false,
+                    is_hetatm: true,
+                    metal_coordinating: false,
+                    residue_key: (atom.id.chain.clone(), atom.id.res_seq, atom.id.ins_code),
+                    atom_name: atom.id.atom_name.clone(),
+                    res_name: atom.id.res_name.clone(),
+                }
+            } else {
+                PreppedAtom {
+                    x: f64::from(atom.x),
+                    y: f64::from(atom.y),
+                    z: f64::from(atom.z),
+                    elem: atom.elem.clone(),
+                    charge: 0.0,
+                    formal_charge: 0,
+                    ad4_type: String::new(),
+                    polar_h_count: 0,
+                    polar_h_charge: 0.0,
+                    is_aromatic: false,
+                    is_carbonyl_c: false,
+                    protonation_mode: prep.protonation_mode,
+                    vdw_radius: vdw_radius(&atom.elem),
+                    is_donor: false,
+                    is_acceptor: false,
+                    is_hydrophobic: false,
+                    is_metal: false,
+                    is_hetatm: true,
+                    metal_coordinating: false,
+                    residue_key: (atom.id.chain.clone(), atom.id.res_seq, atom.id.ins_code),
+                    atom_name: atom.id.atom_name.clone(),
+                    res_name: atom.id.res_name.clone(),
+                }
+            }
         })
         .collect()
 }
@@ -747,6 +692,13 @@ pub fn prepare_receptor_snapshot(
                     z: m.z,
                     elem: m.elem.clone(),
                     charge: 0.0,
+                    formal_charge: 0,
+                    ad4_type: String::new(),
+                    polar_h_count: 0,
+                    polar_h_charge: 0.0,
+                    is_aromatic: false,
+                    is_carbonyl_c: false,
+                    protonation_mode: prep.protonation_mode,
                     vdw_radius: vdw_radius(&m.elem),
                     is_donor: false,
                     is_acceptor: false,
@@ -767,6 +719,13 @@ pub fn prepare_receptor_snapshot(
                     z: m.z,
                     elem: m.elem.clone(),
                     charge: 2.0,
+                    formal_charge: 2,
+                    ad4_type: String::new(),
+                    polar_h_count: 0,
+                    polar_h_charge: 0.0,
+                    is_aromatic: false,
+                    is_carbonyl_c: false,
+                    protonation_mode: prep.protonation_mode,
                     vdw_radius: vdw_radius(&m.elem),
                     is_donor: true,
                     is_acceptor: false,
@@ -835,6 +794,13 @@ pub fn prepare_receptor_snapshot(
                 z: c.z,
                 elem: c.elem.clone(),
                 charge: if c.elem == "O" { -0.3 } else { 0.05 },
+                formal_charge: 0,
+                ad4_type: String::new(),
+                polar_h_count: 0,
+                polar_h_charge: 0.0,
+                is_aromatic: false,
+                is_carbonyl_c: false,
+                protonation_mode: prep.protonation_mode,
                 vdw_radius: vdw_radius(&c.elem),
                 is_donor: c.elem == "N",
                 is_acceptor: is_polar,
@@ -876,6 +842,13 @@ pub fn prepare_receptor_snapshot(
                 z: w.z,
                 elem: "O".to_string(),
                 charge: -0.4,
+                formal_charge: 0,
+                ad4_type: String::new(),
+                polar_h_count: 2,
+                polar_h_charge: 0.2,
+                is_aromatic: false,
+                is_carbonyl_c: false,
+                protonation_mode: prep.protonation_mode,
                 vdw_radius: vdw_radius("O"),
                 is_donor: true,
                 is_acceptor: true,
@@ -1251,8 +1224,9 @@ pub fn prepare_receptor_snapshot(
     })
 }
 
-/// Computes a non-blocking, read-only pre-docking chemical audit for a ligand without altering
-/// `prepare_ligand_atoms` or PDBQT serialization chemistry.
+/// Computes a pre-docking chemical audit directly from the unified `chem_graph` pipeline
+/// (`prep-v2-chemgraph`), reporting applied pH ionization rules, Gasteiger-Marsili charge model,
+/// functional groups, stereocenters, connectivity, and unsupported AD4 elements.
 pub fn audit_ligand_chemistry(
     atoms: &[ParsedAtom],
     bonds: &[(usize, usize)],
@@ -1261,14 +1235,14 @@ pub fn audit_ligand_chemistry(
 ) -> ChemicalPrepAudit {
     let n = atoms.len();
     let protonation_engine = match prep.protonation_mode {
-        ProtonationMode::PhysiologicalPh74 => "input_preserved_degree_heuristic_no_pka",
-        ProtonationMode::AcidicPh55 => "heuristic_acidic_ph55_formal_shift_no_pka",
-        ProtonationMode::BasicPh85 => "heuristic_basic_ph85_formal_shift_no_pka",
+        ProtonationMode::PhysiologicalPh74 => "rule_based_ph74_chemgraph",
+        ProtonationMode::AcidicPh55 => "rule_based_ph55_chemgraph",
+        ProtonationMode::BasicPh85 => "rule_based_ph85_chemgraph",
         ProtonationMode::CrystalAsIs => "input_preserved_as_is",
     }
     .to_string();
     let charge_model = if prep.ligand.assign_partial_charges {
-        "electronegativity_equalization_6iter"
+        "gasteiger_marsili_peoe_6iter"
     } else {
         "zero_charges"
     }
@@ -1311,25 +1285,25 @@ pub fn audit_ligand_chemistry(
         }
     }
 
-    // 2. Unsupported AutoDock4 elements
-    let mut unsupported_set: BTreeSet<String> = BTreeSet::new();
+    // 2. Unified chemical graph + pH ionization + Gasteiger + AD4 perception
+    let explicit_bonds = if bonds.is_empty() && n > 1 {
+        None
+    } else {
+        Some(bonds)
+    };
+    let chem =
+        crate::chem_graph::prepare_ligand_chemistry(atoms, explicit_bonds, None, explicit_h, prep);
+    let mg = &chem.graph;
+    let m = mg.elems.len();
+
     let mut unsupported_indices: Vec<usize> = Vec::new();
     for (idx, a) in atoms.iter().enumerate() {
         let up = a.elem.trim().to_ascii_uppercase();
         if crate::apex::vina::try_ad4_titlecase_element(&up).is_none() {
-            unsupported_set.insert(if up.is_empty() {
-                "EMPTY".to_string()
-            } else {
-                up
-            });
             unsupported_indices.push(idx);
         }
     }
-    let unsupported_ad4_elements: Vec<String> = unsupported_set.into_iter().collect();
-
-    // 3. RDKit-calibrated MolGraph perception for read-only functional-group & valence auditing
-    let mg = crate::medchem::build_mol_graph(atoms);
-    let m = mg.elems.len();
+    let unsupported_ad4_elements = chem.unsupported_elements.clone();
 
     let mut groups: BTreeSet<String> = BTreeSet::new();
     let mut warnings: Vec<PrepAuditWarning> = Vec::new();
@@ -1357,38 +1331,25 @@ pub fn audit_ligand_chemistry(
         });
     }
 
-    // Classify carbonyl, sulfonyl, phosphoryl, nitro centers in MolGraph
-    let mut is_carbonyl_c = vec![false; m];
-    let mut is_sulfonyl_s = vec![false; m];
+    let is_carbonyl_c = &chem.is_carbonyl_c;
+    let is_sulfonyl_s = &chem.is_sulfonyl_s;
     let mut is_phosphoryl_p = vec![false; m];
     let mut is_nitro_n = vec![false; m];
     for i in 0..m {
         match mg.elems[i].as_str() {
-            "C" => {
-                is_carbonyl_c[i] = mg.adj[i]
-                    .iter()
-                    .any(|&(j, o)| o >= 2 && matches!(mg.elems[j].as_str(), "O" | "S"));
-            }
-            "S" => {
-                let db_o = mg.adj[i]
-                    .iter()
-                    .filter(|&&(j, o)| o >= 2 && mg.elems[j] == "O")
-                    .count();
-                is_sulfonyl_s[i] = db_o >= 1;
-            }
             "P" => {
-                let o_nbrs = mg.adj[i]
+                is_phosphoryl_p[i] = mg.adj[i]
                     .iter()
                     .filter(|&&(j, _)| mg.elems[j] == "O")
-                    .count();
-                is_phosphoryl_p[i] = o_nbrs >= 2;
+                    .count()
+                    >= 2;
             }
             "N" => {
-                let term_o = mg.adj[i]
+                is_nitro_n[i] = mg.adj[i]
                     .iter()
                     .filter(|&&(j, _)| mg.elems[j] == "O" && mg.adj[j].len() == 1)
-                    .count();
-                is_nitro_n[i] = term_o >= 2;
+                    .count()
+                    >= 2;
             }
             _ => {}
         }
@@ -1580,46 +1541,50 @@ pub fn audit_ligand_chemistry(
             code: "missing_explicit_h".to_string(),
             severity: "warn".to_string(),
             message: format!(
-                "No explicit ligand hydrogens supplied ({polar_heavy_count} polar N/O/S atom(s)); polar HD placement will rely on heuristic valence rules."
+                "No explicit ligand hydrogens supplied ({polar_heavy_count} polar N/O/S atom(s)); polar HD placement uses unified chemical-graph valence & pH rules."
             ),
             atom_indices: Vec::new(),
         });
     }
 
-    if matches!(prep.protonation_mode, ProtonationMode::PhysiologicalPh74) {
-        if !carboxylate_atoms.is_empty() {
-            warnings.push(PrepAuditWarning {
-                code: "heuristic_ph74_carboxylate".to_string(),
-                severity: "warn".to_string(),
-                message: format!(
-                    "Detected {} carboxylic acid/carboxylate group(s); prep-v1-heuristic does not auto-deprotonate at pH 7.4 (verify input protonation/formal charges).",
-                    carboxylate_atoms.len()
-                ),
-                atom_indices: carboxylate_atoms,
-            });
-        }
-        if !basic_amine_atoms.is_empty() {
-            warnings.push(PrepAuditWarning {
-                code: "heuristic_ph74_basic_amine".to_string(),
-                severity: "warn".to_string(),
-                message: format!(
-                    "Detected {} aliphatic amine(s); prep-v1-heuristic does not auto-protonate to -NH3+/-NH2+ at pH 7.4 (supply explicit H for charged states).",
-                    basic_amine_atoms.len()
-                ),
-                atom_indices: basic_amine_atoms,
-            });
-        }
-        if !amidine_guanidine_atoms.is_empty() {
-            warnings.push(PrepAuditWarning {
-                code: "heuristic_ph74_amidine_guanidine".to_string(),
-                severity: "warn".to_string(),
-                message: format!(
-                    "Detected {} strongly basic amidine/guanidine center(s); verify protonated state before docking (no automated pKa enumeration in prep-v1-heuristic).",
-                    amidine_guanidine_atoms.len()
-                ),
-                atom_indices: amidine_guanidine_atoms,
-            });
-        }
+    if !chem.ionization_events.is_empty() {
+        let net_fc: i32 = chem.formal_charge.iter().map(|&c| i32::from(c)).sum();
+        let charged_atoms: Vec<usize> = chem
+            .formal_charge
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &fc)| if fc != 0 { Some(mg.heavy_indices[i]) } else { None })
+            .collect();
+        warnings.push(PrepAuditWarning {
+            code: "ph_ionization_applied".to_string(),
+            severity: "info".to_string(),
+            message: format!(
+                "Applied {} rule-based ionization adjustment(s) (net formal charge {:+}): {}.",
+                chem.ionization_events.len(),
+                net_fc,
+                chem.ionization_events.join(", ")
+            ),
+            atom_indices: charged_atoms,
+        });
+    } else if matches!(prep.protonation_mode, ProtonationMode::CrystalAsIs)
+        && explicit_h.is_empty()
+        && (!carboxylate_atoms.is_empty()
+            || !basic_amine_atoms.is_empty()
+            || !amidine_guanidine_atoms.is_empty())
+    {
+        let mut ionizable = Vec::new();
+        ionizable.extend(&carboxylate_atoms);
+        ionizable.extend(&basic_amine_atoms);
+        ionizable.extend(&amidine_guanidine_atoms);
+        warnings.push(PrepAuditWarning {
+            code: "crystal_as_is_ionizable_groups".to_string(),
+            severity: "info".to_string(),
+            message: format!(
+                "CrystalAsIs mode preserved neutral heavy-atom valence on {} ionizable group(s) without applying pH 7.4 rules.",
+                ionizable.len()
+            ),
+            atom_indices: ionizable,
+        });
     }
 
     if !quat_n_atoms.is_empty() {
@@ -1627,7 +1592,7 @@ pub fn audit_ligand_chemistry(
             code: "quaternary_nitrogen".to_string(),
             severity: "info".to_string(),
             message: format!(
-                "Detected {} quaternary nitrogen(s) (deg >= 4); typed as non-acceptor AD4 'N' with heuristic +0.80 formal seed.",
+                "Detected {} quaternary nitrogen(s) (deg >= 4); typed as non-acceptor AD4 'N' with formal +1 charge.",
                 quat_n_atoms.len()
             ),
             atom_indices: quat_n_atoms,

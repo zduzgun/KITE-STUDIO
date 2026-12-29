@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! v0.3.24 Scientific Integrity Regression Suite:
-//! 15 chemically reviewed edge-case ligands verified through both `audit_ligand_chemistry`
-//! and actual serialized AutoDock Vina `.pdbqt` output (`build_vina_ligand_pdbqt`), plus real
-//! crystal receptor+ligand prep provenance checks on 2HYY, 3HTB, and 4DFR.
+//! v0.4.0 Unified Chemical Graph (`prep-v2-chemgraph`) Integrity Regression Suite:
+//! 18 chemically reviewed edge-case ligands verified through `prepare_ligand_atoms`,
+//! `audit_ligand_chemistry`, Gasteiger-Marsili PEOE charge conservation, and serialized
+//! AutoDock Vina `.pdbqt` output (`build_vina_ligand_pdbqt`), plus real crystal receptor+ligand
+//! provenance and net-charge checks on 2HYY, 3HTB, and 4DFR.
 
 use std::path::PathBuf;
 
@@ -51,6 +52,27 @@ fn parse_pdbqt_atoms(pdbqt: &str) -> Vec<(String, String, f64)> {
         }
     }
     out
+}
+
+/// Parses PDBQT `ATOM`/`HETATM` coordinates for a given AD4 type (e.g. `"HD"`).
+fn parse_pdbqt_coords_of_type(pdbqt: &str, target_ad: &str) -> Vec<[f64; 3]> {
+    let mut out = Vec::new();
+    for line in pdbqt.lines() {
+        if (line.starts_with("ATOM  ") || line.starts_with("HETATM")) && line.len() >= 54 {
+            let ad_type = line.split_whitespace().last().unwrap_or("");
+            if ad_type == target_ad {
+                let x = line[30..38].trim().parse::<f64>().unwrap_or(0.0);
+                let y = line[38..46].trim().parse::<f64>().unwrap_or(0.0);
+                let z = line[46..54].trim().parse::<f64>().unwrap_or(0.0);
+                out.push([x, y, z]);
+            }
+        }
+    }
+    out
+}
+
+fn net_pdbqt_charge(parsed: &[(String, String, f64)]) -> f64 {
+    parsed.iter().map(|(_, _, q)| *q).sum()
 }
 
 fn run_fixture(
@@ -145,7 +167,12 @@ fn fixture_01_secondary_amide_pdbqt_types_n_not_na_with_one_polar_h() {
     assert_eq!(count_ad_type(&parsed, "HD"), 1, "secondary amide has 1 polar NH");
     assert!(audit.detected_functional_groups.iter().any(|g| g == "Amide"));
     assert!(has_warning(&audit, "missing_explicit_h"));
-    assert!(!has_warning(&audit, "heuristic_ph74_basic_amine"));
+    assert!(!has_warning(&audit, "ph_ionization_applied"));
+    assert!(
+        net_pdbqt_charge(&parsed).abs() < 0.015,
+        "neutral secondary amide must conserve 0.00 net charge, got {}",
+        net_pdbqt_charge(&parsed)
+    );
 }
 
 #[test]
@@ -172,7 +199,7 @@ fn fixture_02_tertiary_amide_has_zero_polar_h_and_n_type() {
 }
 
 #[test]
-fn fixture_03_carboxylic_acid_flags_heuristic_ph74_carboxylate_warning() {
+fn fixture_03_carboxylic_acid_deprotonates_at_ph74_and_preserves_neutral_under_crystal_as_is() {
     // Acetic acid: CH3 - C(=O) - OH
     let atoms = vec![
         lig_atom(0, "C1", "C", [-1.51, 0.0, 0.0]),
@@ -192,20 +219,49 @@ fn fixture_03_carboxylic_acid_flags_heuristic_ph74_carboxylate_warning() {
 
     assert_eq!(ad_type_of(&parsed, "O1"), "OA");
     assert_eq!(ad_type_of(&parsed, "O2"), "OA");
+    assert_eq!(
+        count_ad_type(&parsed, "HD"),
+        0,
+        "carboxylate at pH 7.4 must be deprotonated (-COO-) with 0 polar HD"
+    );
+    let net_q = net_pdbqt_charge(&parsed);
+    assert!(
+        (net_q - (-1.0)).abs() < 0.015,
+        "deprotonated acetate must conserve net charge -1.00, got {net_q:.4}"
+    );
     assert_eq!(audit.prep_protocol_version, PREP_PROTOCOL_VERSION);
+    assert_eq!(audit.protonation_engine, "rule_based_ph74_chemgraph");
+    assert_eq!(audit.charge_model, "gasteiger_marsili_peoe_6iter");
     assert!(audit
         .detected_functional_groups
         .iter()
         .any(|g| g.contains("Carboxylate")));
     assert!(
-        has_warning(&audit, "heuristic_ph74_carboxylate"),
-        "must flag carboxylate under heuristic pH 7.4 prep"
+        has_warning(&audit, "ph_ionization_applied"),
+        "must record carboxylate deprotonation in audit info"
     );
     assert!(has_warning(&audit, "missing_explicit_h"));
+
+    // CrystalAsIs must keep neutral -COOH (1 HD, net charge ~ 0)
+    let prep_as_is = PrepConfig {
+        protonation_mode: ProtonationMode::CrystalAsIs,
+        ..Default::default()
+    };
+    let (audit_as_is, _, parsed_as_is) = run_fixture(
+        "acetic_acid_as_is",
+        &atoms,
+        &bonds,
+        Some(&orders),
+        &[],
+        &prep_as_is,
+    );
+    assert_eq!(count_ad_type(&parsed_as_is, "HD"), 1);
+    assert!(net_pdbqt_charge(&parsed_as_is).abs() < 0.015);
+    assert!(has_warning(&audit_as_is, "crystal_as_is_ionizable_groups"));
 }
 
 #[test]
-fn fixture_04_aliphatic_primary_amine_flags_heuristic_ph74_basic_amine() {
+fn fixture_04_aliphatic_primary_amine_protonates_to_nh3_plus_cone_at_ph74() {
     // Ethylamine: CH3 - CH2 - NH2
     let atoms = vec![
         lig_atom(0, "C1", "C", [-1.54, 0.0, 0.0]),
@@ -216,20 +272,62 @@ fn fixture_04_aliphatic_primary_amine_flags_heuristic_ph74_basic_amine() {
     let orders = vec![1, 1];
     let prep = PrepConfig::default();
 
-    let (audit, _pdbqt, parsed) =
+    let (audit, pdbqt, parsed) =
         run_fixture("ethylamine", &atoms, &bonds, Some(&orders), &[], &prep);
 
-    assert_eq!(ad_type_of(&parsed, "N1"), "NA");
-    assert_eq!(count_ad_type(&parsed, "HD"), 2, "unprotonated primary amine gets 2 polar HD");
+    assert_eq!(
+        ad_type_of(&parsed, "N1"),
+        "N",
+        "protonated -NH3+ loses lone pair and must be AD4 'N', not 'NA'"
+    );
+    assert_eq!(
+        count_ad_type(&parsed, "HD"),
+        3,
+        "protonated ethylammonium (-NH3+) must emit 3 polar HD atoms"
+    );
+    let hd_coords = parse_pdbqt_coords_of_type(&pdbqt.pdbqt_text, "HD");
+    assert_eq!(hd_coords.len(), 3);
+    // Verify 3-H tetrahedral cone has non-overlapping geometry (~1.65 A H-H separation)
+    for i in 0..3 {
+        for j in (i + 1)..3 {
+            let d = ((hd_coords[i][0] - hd_coords[j][0]).powi(2)
+                + (hd_coords[i][1] - hd_coords[j][1]).powi(2)
+                + (hd_coords[i][2] - hd_coords[j][2]).powi(2))
+            .sqrt();
+            assert!(d > 1.45 && d < 1.85, "expected tetrahedral H-H ~1.65 A, got {d:.3}");
+        }
+    }
+    let net_q = net_pdbqt_charge(&parsed);
+    assert!(
+        (net_q - 1.0).abs() < 0.015,
+        "protonated ethylammonium must conserve +1.00 charge, got {net_q:.4}"
+    );
     assert!(audit
         .detected_functional_groups
         .iter()
         .any(|g| g == "Aliphatic Amine"));
-    assert!(has_warning(&audit, "heuristic_ph74_basic_amine"));
+    assert!(has_warning(&audit, "ph_ionization_applied"));
+
+    // CrystalAsIs keeps neutral primary amine (NA, 2 HD, net charge 0)
+    let prep_as_is = PrepConfig {
+        protonation_mode: ProtonationMode::CrystalAsIs,
+        ..Default::default()
+    };
+    let (_, _, parsed_as_is) = run_fixture(
+        "ethylamine_as_is",
+        &atoms,
+        &bonds,
+        Some(&orders),
+        &[],
+        &prep_as_is,
+    );
+    assert_eq!(ad_type_of(&parsed_as_is, "N1"), "NA");
+    assert_eq!(count_ad_type(&parsed_as_is, "HD"), 2);
+    assert!(net_pdbqt_charge(&parsed_as_is).abs() < 0.015);
 }
 
 #[test]
-fn fixture_05_quaternary_ammonium_types_n_with_zero_polar_h_and_audit_note() {
+fn fixture_05_quaternary_ammonium_types_n_with_zero_polar_h_and_plus_one_charge() {
     // Tetramethylammonium: N(CH3)4+
     let d = 0.85_f32;
     let atoms = vec![
@@ -248,8 +346,13 @@ fn fixture_05_quaternary_ammonium_types_n_with_zero_polar_h_and_audit_note() {
 
     assert_eq!(ad_type_of(&parsed, "N1"), "N");
     assert_eq!(count_ad_type(&parsed, "HD"), 0, "quaternary N has 0 polar H");
+    let net_q = net_pdbqt_charge(&parsed);
+    assert!(
+        (net_q - 1.0).abs() < 0.015,
+        "tetramethylammonium must conserve +1.00 charge, got {net_q:.4}"
+    );
     assert!(has_warning(&audit, "quaternary_nitrogen"));
-    assert!(!has_warning(&audit, "heuristic_ph74_basic_amine"));
+    assert!(!has_warning(&audit, "ph_ionization_applied"));
 }
 
 #[test]
@@ -332,7 +435,7 @@ fn fixture_08_imidazole_distinguishes_na_acceptor_and_nh_donor_in_one_ring() {
 }
 
 #[test]
-fn fixture_09_benzamidine_flags_strongly_basic_amidine_warning() {
+fn fixture_09_benzamidine_protonates_at_ph74_with_both_n_non_acceptor_and_plus_one_charge() {
     let pts = planar_ring_coords(6, 1.39);
     let atoms = vec![
         lig_atom(0, "C1", "C", pts[0]),
@@ -358,11 +461,16 @@ fn fixture_09_benzamidine_flags_strongly_basic_amidine_warning() {
 
     assert_eq!(audit.aromatic_rings, 1);
     assert_eq!(count_ad_type(&parsed, "A"), 6);
-    assert!(audit.detected_functional_groups.iter().any(|g| g == "Amidine"));
+    assert_eq!(ad_type_of(&parsed, "N1"), "N", "protonated amidinium N1 must be 'N'");
+    assert_eq!(ad_type_of(&parsed, "N2"), "N", "resonance-delocalized amidinium N2 must be 'N'");
+    assert_eq!(count_ad_type(&parsed, "HD"), 4, "benzamidinium C(=NH2+)-NH2 has 4 polar HD");
+    let net_q = net_pdbqt_charge(&parsed);
     assert!(
-        has_warning(&audit, "heuristic_ph74_amidine_guanidine"),
-        "benzamidine must flag heuristic pH 7.4 amidine/guanidine warning"
+        (net_q - 1.0).abs() < 0.015,
+        "benzamidinium must conserve +1.00 charge, got {net_q:.4}"
     );
+    assert!(audit.detected_functional_groups.iter().any(|g| g == "Amidine"));
+    assert!(has_warning(&audit, "ph_ionization_applied"));
 }
 
 #[test]
@@ -479,8 +587,8 @@ fn fixture_13_unsupported_ad4_ruthenium_organometallic_is_flagged_in_audit_and_p
 }
 
 #[test]
-fn fixture_14_chiral_l_alanine_with_explicit_h_preserves_h_and_flags_stereo() {
-    // L-alanine heavy atoms + explicit polar H on NH2 and COOH
+fn fixture_14_chiral_l_alanine_zwitterion_at_ph74_and_explicit_h_preserved_under_crystal_as_is() {
+    // L-alanine heavy atoms + explicit polar H on neutral NH2 and COOH
     let atoms = vec![
         lig_atom(0, "CA", "C", [0.0, 0.0, 0.0]),
         lig_atom(1, "CB", "C", [1.45, 0.48, 0.25]),
@@ -497,25 +605,57 @@ fn fixture_14_chiral_l_alanine_with_explicit_h_preserves_h_and_flags_stereo() {
         [-1.18, 0.80, -1.52],
         [-0.12, -2.84, -1.68],
     ];
-    let prep = PrepConfig::default();
 
-    let (audit, _pdbqt, parsed) = run_fixture(
-        "l_alanine_explicit_h",
+    // 1. CrystalAsIs preserves supplied explicit H verbatim (neutral L-alanine)
+    let prep_as_is = PrepConfig {
+        protonation_mode: ProtonationMode::CrystalAsIs,
+        ..Default::default()
+    };
+    let (audit_as_is, pdbqt_as_is, parsed_as_is) = run_fixture(
+        "l_alanine_crystal_as_is",
         &atoms,
         &bonds,
         Some(&orders),
         &explicit_h,
-        &prep,
+        &prep_as_is,
+    );
+    assert_eq!(audit_as_is.explicit_h_atoms, 3);
+    assert!(!has_warning(&audit_as_is, "missing_explicit_h"));
+    assert!(audit_as_is.chiral_center_count >= 1, "CA must be detected as a stereocenter");
+    assert!(has_warning(&audit_as_is, "chiral_centers_detected"));
+    assert_eq!(ad_type_of(&parsed_as_is, "N1"), "NA");
+    assert_eq!(count_ad_type(&parsed_as_is, "HD"), 3);
+    assert!(net_pdbqt_charge(&parsed_as_is).abs() < 0.015);
+    let h_as_is = parse_pdbqt_coords_of_type(&pdbqt_as_is.pdbqt_text, "HD");
+    // One explicit H must sit near O2 [0.22, -2.01, -1.34]
+    assert!(
+        h_as_is.iter().any(|p| ((p[0] - 0.22).powi(2) + (p[1] + 2.01).powi(2) + (p[2] + 1.34).powi(2)).sqrt() < 1.2),
+        "CrystalAsIs must retain the explicit -COOH hydrogen near O2"
     );
 
-    assert_eq!(audit.explicit_h_atoms, 3);
-    assert!(
-        !has_warning(&audit, "missing_explicit_h"),
-        "explicit H provided => must NOT warn missing_explicit_h"
+    // 2. PhysiologicalPh74 forms the true zwitterion H3N+-CH(CH3)-COO- (3 HD on N1, 0 on O1/O2, net charge 0)
+    let prep_ph74 = PrepConfig::default();
+    let (audit_ph74, pdbqt_ph74, parsed_ph74) = run_fixture(
+        "l_alanine_zwitterion",
+        &atoms,
+        &bonds,
+        Some(&orders),
+        &explicit_h,
+        &prep_ph74,
     );
-    assert!(audit.chiral_center_count >= 1, "CA must be detected as a stereocenter");
-    assert!(has_warning(&audit, "chiral_centers_detected"));
-    assert_eq!(count_ad_type(&parsed, "HD"), 3, "must emit all 3 explicit polar HD atoms");
+    assert_eq!(ad_type_of(&parsed_ph74, "N1"), "N", "zwitterionic -NH3+ must be 'N'");
+    assert_eq!(count_ad_type(&parsed_ph74, "HD"), 3, "zwitterionic L-alanine has 3 HD all on N1");
+    let h_zwit = parse_pdbqt_coords_of_type(&pdbqt_ph74.pdbqt_text, "HD");
+    for hp in &h_zwit {
+        let d_n = ((hp[0] + 0.52).powi(2) + (hp[1] - 1.12).powi(2) + (hp[2] + 0.82).powi(2)).sqrt();
+        assert!(d_n < 1.20, "all 3 zwitterion HD atoms must be bonded to N1, got d={d_n:.3}");
+    }
+    assert!(
+        net_pdbqt_charge(&parsed_ph74).abs() < 0.015,
+        "zwitterion (+1 - 1) must conserve 0.00 net charge, got {}",
+        net_pdbqt_charge(&parsed_ph74)
+    );
+    assert!(has_warning(&audit_ph74, "ph_ionization_applied"));
 }
 
 #[test]
@@ -526,7 +666,7 @@ fn fixture_15_real_crystal_complexes_attach_prep_provenance_and_chemical_audit()
         .join("fixtures");
     let core = StudioCore::new(fixtures_dir);
 
-    // 4DFR: Methotrexate (dicarboxylate + pteridine aromatic N + amide)
+    // 4DFR: Methotrexate (dicarboxylate -> net formal -2 at pH 7.4; pteridine anilines stay neutral)
     let prep_4dfr = core.inspect_receptor_prep("4DFR").expect("prep 4DFR");
     assert_eq!(
         prep_4dfr.prep_protocol_version.as_deref(),
@@ -537,13 +677,37 @@ fn fixture_15_real_crystal_complexes_attach_prep_provenance_and_chemical_audit()
         .as_ref()
         .expect("4DFR chemical audit attached");
     assert!(audit_4dfr.heavy_atoms >= 30);
+    assert_eq!(audit_4dfr.protonation_engine, "rule_based_ph74_chemgraph");
+    assert_eq!(audit_4dfr.charge_model, "gasteiger_marsili_peoe_6iter");
     assert!(
-        has_warning(audit_4dfr, "heuristic_ph74_carboxylate"),
-        "4DFR Methotrexate dicarboxylate must flag heuristic_ph74_carboxylate: {:?}",
+        has_warning(audit_4dfr, "ph_ionization_applied"),
+        "4DFR Methotrexate dicarboxylate must apply pH 7.4 ionization: {:?}",
         audit_4dfr.warnings
     );
+    let cpx_4dfr = core.load_complex("4DFR").expect("load 4DFR");
+    let prepped_4dfr = prepare_ligand_atoms(
+        &cpx_4dfr.ligand_atoms,
+        &[],
+        &[],
+        &PrepConfig::default(),
+    );
+    let pdbqt_4dfr = build_vina_ligand_pdbqt(VinaLigandPdbqtInput {
+        mol_name: "MTX",
+        atoms: &cpx_4dfr.ligand_atoms,
+        prepped_atoms: &prepped_4dfr,
+        bonds: &[],
+        explicit_orders: None,
+        explicit_h: &[],
+        allow_torsions: true,
+        centroid: cpx_4dfr.centroid,
+    });
+    let q_4dfr = net_pdbqt_charge(&parse_pdbqt_atoms(&pdbqt_4dfr.pdbqt_text));
+    assert!(
+        (q_4dfr - (-2.0)).abs() < 0.03,
+        "4DFR Methotrexate must have net charge -2.00 at pH 7.4 (both glutamyl -COO-), got {q_4dfr:.4}"
+    );
 
-    // 2HYY: Imatinib (4 aromatic rings, amide, aliphatic piperazine amine)
+    // 2HYY: Imatinib (4 aromatic rings, amide, N-methylpiperazine -> mono-protonated +1 at pH 7.4)
     let prep_2hyy = core.inspect_receptor_prep("2HYY").expect("prep 2HYY");
     let audit_2hyy = prep_2hyy
         .chemical_audit
@@ -554,15 +718,132 @@ fn fixture_15_real_crystal_complexes_attach_prep_provenance_and_chemical_audit()
         .detected_functional_groups
         .iter()
         .any(|g| g == "Amide"));
-    assert!(has_warning(audit_2hyy, "heuristic_ph74_basic_amine"));
+    assert!(has_warning(audit_2hyy, "ph_ionization_applied"));
+    let cpx_2hyy = core.load_complex("2HYY").expect("load 2HYY");
+    let prepped_2hyy = prepare_ligand_atoms(
+        &cpx_2hyy.ligand_atoms,
+        &[],
+        &[],
+        &PrepConfig::default(),
+    );
+    let pdbqt_2hyy = build_vina_ligand_pdbqt(VinaLigandPdbqtInput {
+        mol_name: "STI",
+        atoms: &cpx_2hyy.ligand_atoms,
+        prepped_atoms: &prepped_2hyy,
+        bonds: &[],
+        explicit_orders: None,
+        explicit_h: &[],
+        allow_torsions: true,
+        centroid: cpx_2hyy.centroid,
+    });
+    let q_2hyy = net_pdbqt_charge(&parse_pdbqt_atoms(&pdbqt_2hyy.pdbqt_text));
+    assert!(
+        (q_2hyy - 1.0).abs() < 0.03,
+        "2HYY Imatinib must be mono-protonated (+1.00) on piperazine at pH 7.4 (diamine pKa2 suppression), got {q_2hyy:.4}"
+    );
 
-    // 3HTB: JZ4 (1 aromatic ring phenol fragment, no ionizable acid/base)
+    // 3HTB: JZ4 (1 aromatic ring phenol fragment -> neutral 0.00 at pH 7.4)
     let prep_3htb = core.inspect_receptor_prep("3HTB").expect("prep 3HTB");
     let audit_3htb = prep_3htb
         .chemical_audit
         .as_ref()
         .expect("3HTB chemical audit attached");
     assert_eq!(audit_3htb.aromatic_rings, 1);
-    assert!(!has_warning(audit_3htb, "heuristic_ph74_carboxylate"));
-    assert!(!has_warning(audit_3htb, "heuristic_ph74_basic_amine"));
+    assert!(!has_warning(audit_3htb, "ph_ionization_applied"));
+}
+
+#[test]
+fn fixture_16_piperazine_diamine_suppresses_double_protonation() {
+    // N-methylpiperazine: 6-membered saturated chair ring with N1 (NH) and N4 (N-CH3) 3 bonds apart
+    let atoms = vec![
+        lig_atom(0, "N1", "N", [-1.42, 0.00, 0.25]),
+        lig_atom(1, "C2", "C", [-0.73, 1.21, -0.25]),
+        lig_atom(2, "C3", "C", [0.73, 1.21, 0.25]),
+        lig_atom(3, "N4", "N", [1.42, 0.00, -0.25]),
+        lig_atom(4, "C5", "C", [0.73, -1.21, 0.25]),
+        lig_atom(5, "C6", "C", [-0.73, -1.21, -0.25]),
+        lig_atom(6, "C7", "C", [2.87, 0.00, 0.05]),
+    ];
+    let bonds = vec![(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 0), (3, 6)];
+    let orders = vec![1, 1, 1, 1, 1, 1, 1];
+    let prep = PrepConfig::default();
+
+    let (audit, _pdbqt, parsed) = run_fixture(
+        "n_methylpiperazine",
+        &atoms,
+        &bonds,
+        Some(&orders),
+        &[],
+        &prep,
+    );
+
+    assert!(has_warning(&audit, "ph_ionization_applied"));
+    let net_q = net_pdbqt_charge(&parsed);
+    assert!(
+        (net_q - 1.0).abs() < 0.015,
+        "piperazine diamine must suppress pKa2 double protonation and carry +1.00 (not +2.00), got {net_q:.4}"
+    );
+    // One N becomes protonated 'N', the other stays unprotonated 'NA'
+    assert_eq!(count_ad_type(&parsed, "N"), 1);
+    assert_eq!(count_ad_type(&parsed, "NA"), 1);
+}
+
+#[test]
+fn fixture_17_gasteiger_zero_charge_toggle_zeros_heavy_and_hd_charges() {
+    // Secondary amide with assign_partial_charges = false must emit 0.000 on ALL atoms including HD
+    let atoms = vec![
+        lig_atom(0, "C1", "C", [-1.52, 0.0, 0.0]),
+        lig_atom(1, "C2", "C", [0.0, 0.0, 0.0]),
+        lig_atom(2, "O1", "O", [0.62, 1.07, 0.0]),
+        lig_atom(3, "N1", "N", [0.68, -1.16, 0.0]),
+        lig_atom(4, "C3", "C", [2.14, -1.16, 0.0]),
+    ];
+    let bonds = vec![(0, 1), (1, 2), (1, 3), (3, 4)];
+    let orders = vec![1, 2, 1, 1];
+    let mut prep = PrepConfig::default();
+    prep.ligand.assign_partial_charges = false;
+
+    let (audit, _pdbqt, parsed) =
+        run_fixture("zero_charge_amide", &atoms, &bonds, Some(&orders), &[], &prep);
+
+    assert_eq!(audit.charge_model, "zero_charges");
+    assert_eq!(count_ad_type(&parsed, "HD"), 1);
+    for (name, ad, q) in &parsed {
+        assert!(
+            q.abs() < 1e-6,
+            "expected 0.000 charge on {name} ({ad}) when assign_partial_charges=false, got {q}"
+        );
+    }
+}
+
+#[test]
+fn fixture_18_imidazole_ph55_protonates_symmetrically_conserving_plus_one_charge() {
+    let pts = planar_ring_coords(5, 1.18);
+    let atoms = vec![
+        lig_atom(0, "N1", "N", pts[0]),
+        lig_atom(1, "C2", "C", pts[1]),
+        lig_atom(2, "N3", "N", pts[2]),
+        lig_atom(3, "C4", "C", pts[3]),
+        lig_atom(4, "C5", "C", pts[4]),
+    ];
+    let bonds = vec![(0, 1), (1, 2), (2, 3), (3, 4), (4, 0)];
+    let orders = vec![1, 2, 1, 2, 1];
+    let prep = PrepConfig {
+        protonation_mode: ProtonationMode::AcidicPh55,
+        ..Default::default()
+    };
+
+    let (audit, _pdbqt, parsed) =
+        run_fixture("imidazole_ph55", &atoms, &bonds, Some(&orders), &[], &prep);
+
+    assert_eq!(audit.protonation_engine, "rule_based_ph55_chemgraph");
+    assert!(has_warning(&audit, "ph_ionization_applied"));
+    assert_eq!(ad_type_of(&parsed, "N1"), "N");
+    assert_eq!(ad_type_of(&parsed, "N3"), "N");
+    assert_eq!(count_ad_type(&parsed, "HD"), 2, "imidazolium at pH 5.5 has 2 polar NH");
+    let net_q = net_pdbqt_charge(&parsed);
+    assert!(
+        (net_q - 1.0).abs() < 0.015,
+        "imidazolium at pH 5.5 must conserve +1.00 charge, got {net_q:.4}"
+    );
 }
