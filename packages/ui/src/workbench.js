@@ -92,6 +92,7 @@ import {
 } from './welcomeScenes.js';
 import {
   EngineInstallState,
+  KiteProfile,
   MD_ANALYZE_PARAM_LIMITS,
   PROFILE_ENGINE_PRESETS,
   PROFILE_GENERATOR_NAMES,
@@ -103,9 +104,11 @@ import {
   isBatchRowPoseAvailable,
   isEngineReadyState,
   isVinaStylePipeline,
+  matchPresetForSearchConfig,
   pipelineSupportsUserSeed,
   pipelineToEngineId,
   resolveMolstarPosePillLabel,
+  searchConfigToEngineNames,
   supportsUniversalRescore,
 } from '@kite-studio/bridge';
 import {
@@ -923,9 +926,17 @@ export function createWorkbenchUI({
   const tuneApplyColorOverrides = new Map();
   let residueLabelConfig = { ...DEFAULT_RESIDUE_LABEL_CONFIG };
   let residueLabelCount = 0;
+  const DOCK_COMP_TO_SEARCH_KEY = Object.freeze({
+    kite3: 'kite3_grid_lbfgs',
+    qvina2: 'qvina_mc_bfgs',
+    gnina: 'gnina_physics_search',
+    kite_ga: 'kite_ga_chemplp',
+    kite2: 'kite2_diffusion',
+  });
   let dockPipeline = isWasmWeb ? 'vina' : 'dock';
   let dockUserTouchedPipeline = false;
   let dockProfile = 'apex';
+  let dockSearch = { ...PROFILE_ENGINE_PRESETS.apex };
   let dockTargetLigandId = null;
   let dockExportAllPoses = false;
   let preparedInputsState = {
@@ -1448,13 +1459,13 @@ export function createWorkbenchUI({
                   <button class="kite-chip sm active" data-dock-profile="apex" type="button">Apex</button>
                   <button class="kite-chip sm" data-dock-profile="apex_plus" type="button">Apex+</button>
                 </div>
-                <div class="kite-section-label" style="margin-top:6px;">Search Components (Preset Ensemble)</div>
+                <div class="kite-section-label" id="dock-comp-section-label" style="margin-top:6px;">Search Components (Click Toggle · Dbl-Click Solo)</div>
                 <div class="kite-chip-row compact kite-comp-pill-row" id="dock-component-chips">
-                  <button class="kite-chip sm active" data-dock-comp="kite3" type="button" title="KITE3 grid+L-BFGS physical search (Apex / Apex+)">KITE3</button>
-                  <button class="kite-chip sm active" data-dock-comp="qvina2" type="button" title="QVina2 Monte Carlo + BFGS (Cruise / Soar / Apex / Apex+)">QVina2</button>
-                  <button class="kite-chip sm active" data-dock-comp="gnina" type="button" title="GNINA physics search (Soar / Apex / Apex+)">GNINA</button>
-                  <button class="kite-chip sm active" data-dock-comp="kite_ga" type="button" title="KITE-GA ChemPLP genetic search (all Apex presets)">KITE-GA</button>
-                  <button class="kite-chip sm" data-dock-comp="kite2" type="button" title="KITE2 diffusion support (Apex+)">KITE2 (Apex+)</button>
+                  <button class="kite-chip sm active" data-dock-comp="kite3" aria-pressed="true" type="button" title="KITE3 grid+L-BFGS physical search — Click to toggle · Double-click (or Shift+click) to solo">KITE3</button>
+                  <button class="kite-chip sm active" data-dock-comp="qvina2" aria-pressed="true" type="button" title="QVina2 Monte Carlo + BFGS — Click to toggle · Double-click (or Shift+click) to solo">QVina2</button>
+                  <button class="kite-chip sm active" data-dock-comp="gnina" aria-pressed="true" type="button" title="GNINA physics search — Click to toggle · Double-click (or Shift+click) to solo">GNINA</button>
+                  <button class="kite-chip sm active" data-dock-comp="kite_ga" aria-pressed="true" type="button" title="KITE-GA ChemPLP genetic search — Click to toggle · Double-click (or Shift+click) to solo">KITE-GA</button>
+                  <button class="kite-chip sm" data-dock-comp="kite2" aria-pressed="false" type="button" title="KITE2 Boltz-2 diffusion generator (Apex+) — Click to toggle · Double-click (or Shift+click) to solo">KITE2 (Apex+)</button>
                 </div>
               </div>
               <div class="kite-gen-row">
@@ -3783,6 +3794,7 @@ export function createWorkbenchUI({
   const dockLigandSelect = mount.querySelector('#dock-ligand-select');
   const dockPipelineSelect = mount.querySelector('#dock-pipeline-select');
   const dockModePresetSection = mount.querySelector('#dock-mode-preset-section');
+  const dockCompSectionLabel = mount.querySelector('#dock-comp-section-label');
   const dockActiveGenerators = mount.querySelector('#dock-active-generators');
   const btnDockScorerBase = mount.querySelector('#btn-dock-scorer-base');
   const btnDockScorerVinardo = mount.querySelector('#btn-dock-scorer-vinardo');
@@ -5442,9 +5454,21 @@ export function createWorkbenchUI({
       Boolean(lastCapabilities?.resolved_kite_bin_path) &&
       !lastCapabilities.supports_boltz2_affinity &&
       !supportsUniversalRescore(lastCapabilities);
-    // Apex+ requires both `dock` pipeline AND a binary advertising `apex+` (`kite-apex-plus-aff`).
+    // Apex+ / KITE2 diffusion requires both `dock` pipeline AND a binary advertising `apex+` (`kite-apex-plus-aff`).
     if ((!isDock || kiteBinaryLacksApexPlus) && dockProfile === 'apex_plus') {
       dockProfile = 'apex';
+      dockSearch = { ...PROFILE_ENGINE_PRESETS.apex };
+    }
+    if (kiteBinaryLacksApexPlus && dockSearch.kite2_diffusion) {
+      dockSearch = { ...dockSearch, kite2_diffusion: false };
+      if (dockProfile === KiteProfile.Custom) {
+        if (searchConfigToEngineNames(dockSearch).length === 0) {
+          dockProfile = 'apex';
+          dockSearch = { ...PROFILE_ENGINE_PRESETS.apex };
+        } else {
+          dockProfile = matchPresetForSearchConfig(dockSearch) || KiteProfile.Custom;
+        }
+      }
     }
     if ((!isDock || kiteBinaryLacksBoltz2) && !supportsUniversalRescore(lastCapabilities)) {
       if (affinityPanel.getAffinityConfig()?.enabled) {
@@ -5466,25 +5490,54 @@ export function createWorkbenchUI({
       btn.disabled = !isDock || apexPlusBlocked;
       if (profKey === 'apex_plus') {
         btn.title = apexPlusBlocked
-          ? 'Apex+ requires kite-apex-plus-aff (CUDA); installed KITE Apex supports hop / cruise / soar / apex.'
+          ? 'Apex+ requires kite-apex-plus-aff (CUDA or Apple Silicon Metal); installed KITE Apex supports hop / cruise / soar / apex.'
           : 'Apex+ (adds KITE2 diffusion + Boltz-2 GPU affinity)';
       }
     });
-    const capMatchForComps = Array.isArray(lastCapabilities?.profiles_detail)
-      ? lastCapabilities.profiles_detail.find((p) => p.id === dockProfile)
-      : null;
+    const capIdForComps = dockProfile === 'apex_plus' ? 'apex+' : dockProfile;
+    const capMatchForComps =
+      dockProfile !== KiteProfile.Custom && Array.isArray(lastCapabilities?.profiles_detail)
+        ? lastCapabilities.profiles_detail.find(
+            (p) => p.id === dockProfile || p.id === capIdForComps
+          )
+        : null;
+    if (dockProfile !== KiteProfile.Custom) {
+      const syncedPreset =
+        capMatchForComps?.engines?.length > 0
+          ? enginesToSearchConfig(capMatchForComps.engines)
+          : PROFILE_ENGINE_PRESETS[dockProfile] || PROFILE_ENGINE_PRESETS.apex;
+      dockSearch = { ...syncedPreset };
+    } else if (searchConfigToEngineNames(dockSearch).length === 0) {
+      dockProfile = 'apex';
+      dockSearch = { ...PROFILE_ENGINE_PRESETS.apex };
+    }
     const activeGenList = isDock
-      ? capMatchForComps?.engines?.length > 0
-        ? capMatchForComps.engines
-        : PROFILE_GENERATOR_NAMES[dockProfile] || PROFILE_GENERATOR_NAMES.apex
+      ? dockProfile === KiteProfile.Custom
+        ? searchConfigToEngineNames(dockSearch)
+        : capMatchForComps?.engines?.length > 0
+          ? capMatchForComps.engines
+          : PROFILE_GENERATOR_NAMES[dockProfile] || PROFILE_GENERATOR_NAMES.apex
       : [];
-    const activeGenSet = new Set(activeGenList.map((g) => String(g).toLowerCase()));
     mount.querySelectorAll('[data-dock-comp]').forEach((btn) => {
       const compKey = String(btn.dataset.dockComp || '').toLowerCase();
+      const searchKey = DOCK_COMP_TO_SEARCH_KEY[compKey];
       const kite2Blocked = compKey === 'kite2' && kiteBinaryLacksApexPlus;
-      btn.classList.toggle('active', isDock && activeGenSet.has(compKey));
+      const isCompActive = isDock && Boolean(searchKey && dockSearch[searchKey]);
+      btn.classList.toggle('active', isCompActive);
+      btn.setAttribute('aria-pressed', isCompActive ? 'true' : 'false');
       btn.disabled = !isDock || kite2Blocked;
+      if (compKey === 'kite2') {
+        btn.title = kite2Blocked
+          ? 'KITE2 diffusion requires kite-apex-plus-aff; installed KITE Apex supports KITE3 / QVina2 / GNINA / KITE-GA.'
+          : 'KITE2 Boltz-2 diffusion generator (Apex+) — Click to toggle · Double-click (or Shift+click) to solo';
+      }
     });
+    if (dockCompSectionLabel) {
+      dockCompSectionLabel.textContent =
+        dockProfile === KiteProfile.Custom
+          ? 'Search Components (Custom · Click Toggle · Dbl-Click Solo)'
+          : 'Search Components (Click Toggle · Dbl-Click Solo)';
+    }
     if (dockPipelineSelect) {
       dockPipelineSelect.value = dockPipeline;
     }
@@ -5539,14 +5592,7 @@ export function createWorkbenchUI({
         const nrun = readNumericInput(dockAdgpuNrunInput, 20);
         dockActiveGenerators.textContent = `AutoDock-GPU (Device #${devnum} · ${nrun} LGA runs)`;
       } else {
-        const capMatch = Array.isArray(lastCapabilities?.profiles_detail)
-          ? lastCapabilities.profiles_detail.find((p) => p.id === dockProfile)
-          : null;
-        const gens =
-          capMatch?.engines?.length > 0
-            ? capMatch.engines
-            : PROFILE_GENERATOR_NAMES[dockProfile] || PROFILE_GENERATOR_NAMES.apex;
-        dockActiveGenerators.textContent = gens.join(' + ');
+        dockActiveGenerators.textContent = activeGenList.join(' + ');
       }
     }
     if (dockGninaPdbqtHint) {
@@ -5665,10 +5711,21 @@ export function createWorkbenchUI({
     } else if (dockPipeline === 'gnina_original') {
       dockBatchEngineSummary.textContent = `Batch Plan: GNINA v1.3.3 Original · ${devRaw} · --cnn-receptor-pdb · ${posesLabel}${affTag}`;
     } else {
-      const prof = dockProfile === 'apex_plus' ? 'Apex+' : dockProfile;
+      const customGens =
+        dockProfile === KiteProfile.Custom ? searchConfigToEngineNames(dockSearch) : [];
+      const prof =
+        dockProfile === 'apex_plus'
+          ? 'Apex+'
+          : dockProfile === KiteProfile.Custom
+            ? `Custom (${customGens.join('+')})`
+            : dockProfile;
       const calTag = dockUseCalibrationChk?.checked ? ' · Calibrated' : '';
       const runnerTag =
-        dockProfile === 'apex_plus' || devRaw === 'CUDA' || dockUseCalibrationChk?.checked || resPct <= 60
+        dockProfile === 'apex_plus' ||
+        dockProfile === KiteProfile.Custom ||
+        devRaw === 'CUDA' ||
+        dockUseCalibrationChk?.checked ||
+        resPct <= 60
           ? `per-ligand (${devRaw} · ${resPct}% CPU)`
           : `${jobsLabel} · ${resPct}% CPU`;
       dockBatchEngineSummary.textContent = `Batch Plan: KITE Apex (${prof}) · ${runnerTag} · ${posesLabel}${calTag}${affTag}`;
@@ -5758,20 +5815,39 @@ export function createWorkbenchUI({
       Boolean(lastCapabilities?.resolved_kite_bin_path) &&
       !lastCapabilities.supports_boltz2_affinity &&
       !supportsUniversalRescore(lastCapabilities);
-    const effectiveProfile =
+    let effectiveProfile =
       livePipeline === 'dock' && !kiteBinaryLacksApexPlus
         ? dockProfile
         : dockProfile === 'apex_plus'
           ? 'apex'
           : dockProfile;
     const capId = effectiveProfile === 'apex_plus' ? 'apex+' : effectiveProfile;
-    const capMatch = Array.isArray(lastCapabilities?.profiles_detail)
-      ? lastCapabilities.profiles_detail.find((p) => p.id === effectiveProfile || p.id === capId)
-      : null;
+    const capMatch =
+      effectiveProfile !== KiteProfile.Custom && Array.isArray(lastCapabilities?.profiles_detail)
+        ? lastCapabilities.profiles_detail.find((p) => p.id === effectiveProfile || p.id === capId)
+        : null;
     const presetSearch =
       capMatch?.engines?.length > 0
         ? enginesToSearchConfig(capMatch.engines)
         : PROFILE_ENGINE_PRESETS[effectiveProfile] || PROFILE_ENGINE_PRESETS.apex;
+    let effectiveSearch = { ...presetSearch };
+    if (livePipeline === 'dock' && effectiveProfile === KiteProfile.Custom) {
+      const candidateSearch = {
+        kite3_grid_lbfgs: Boolean(dockSearch.kite3_grid_lbfgs),
+        qvina_mc_bfgs: Boolean(dockSearch.qvina_mc_bfgs),
+        gnina_physics_search: Boolean(dockSearch.gnina_physics_search),
+        kite_ga_chemplp: Boolean(dockSearch.kite_ga_chemplp),
+        kite2_diffusion: kiteBinaryLacksApexPlus ? false : Boolean(dockSearch.kite2_diffusion),
+      };
+      if (searchConfigToEngineNames(candidateSearch).length > 0) {
+        effectiveSearch = candidateSearch;
+        const matched = matchPresetForSearchConfig(candidateSearch);
+        if (matched) effectiveProfile = matched;
+      } else {
+        effectiveProfile = KiteProfile.Apex;
+        effectiveSearch = { ...PROFILE_ENGINE_PRESETS.apex };
+      }
+    }
     const liveLigRaw = dockLigandSelect
       ? String(dockLigandSelect.value || '').trim()
       : String(dockTargetLigandId || '').trim();
@@ -5798,7 +5874,7 @@ export function createWorkbenchUI({
       exhaustiveness: readNumericInput(dockExhaustivenessInput, 8),
       seed: readNumericInput(dockSeedInput, 42),
       profile: effectiveProfile,
-      search: { ...presetSearch },
+      search: { ...effectiveSearch },
       scoring: {
         scoring_function:
           isVina || isSmina
@@ -5890,10 +5966,31 @@ export function createWorkbenchUI({
       dockExhaustivenessInput.value = String(cfg.exhaustiveness);
     }
 
+    let explicitNamedProfile = false;
     if (cfg.profile !== undefined) {
       const nextProf = String(cfg.profile).trim().toLowerCase();
       if (PROFILE_ENGINE_PRESETS[nextProf]) {
         dockProfile = nextProf;
+        dockSearch = { ...PROFILE_ENGINE_PRESETS[nextProf] };
+        explicitNamedProfile = true;
+      } else if (nextProf === KiteProfile.Custom) {
+        dockProfile = KiteProfile.Custom;
+      }
+    }
+    if (!explicitNamedProfile && cfg.search && typeof cfg.search === 'object') {
+      const nextSearch = {
+        kite3_grid_lbfgs: Boolean(cfg.search.kite3_grid_lbfgs),
+        qvina_mc_bfgs: Boolean(cfg.search.qvina_mc_bfgs),
+        gnina_physics_search: Boolean(cfg.search.gnina_physics_search),
+        kite_ga_chemplp: Boolean(cfg.search.kite_ga_chemplp),
+        kite2_diffusion: Boolean(cfg.search.kite2_diffusion),
+      };
+      if (searchConfigToEngineNames(nextSearch).length > 0) {
+        dockSearch = nextSearch;
+        dockProfile = matchPresetForSearchConfig(nextSearch) || KiteProfile.Custom;
+      } else if (dockProfile === KiteProfile.Custom) {
+        dockProfile = KiteProfile.Apex;
+        dockSearch = { ...PROFILE_ENGINE_PRESETS.apex };
       }
     }
 
@@ -8860,37 +8957,70 @@ export function createWorkbenchUI({
       const p = btn.dataset.dockProfile;
       if (!PROFILE_ENGINE_PRESETS[p]) return;
       dockProfile = p;
+      dockSearch = { ...PROFILE_ENGINE_PRESETS[p] };
       affinityPanel.onProfileSelected(p);
       syncDockProfileAndPipeline();
       notifyDockingSettingsChanged(`docking profile changed to ${p}`);
     });
   });
 
-  // Search component chips -> map cleanly to the matching KITE Apex --mode preset
+  // Search component chips -> independent per-component toggle (click) & solo (dblclick or Shift/Alt+click)
+  function applyCustomSearchSelection(nextSearch, reason) {
+    if (searchConfigToEngineNames(nextSearch).length === 0) {
+      return false;
+    }
+    dockSearch = { ...nextSearch };
+    const matchedPreset = matchPresetForSearchConfig(dockSearch);
+    dockProfile = matchedPreset || KiteProfile.Custom;
+    if (matchedPreset) {
+      affinityPanel.onProfileSelected(matchedPreset);
+    }
+    syncDockProfileAndPipeline();
+    notifyDockingSettingsChanged(reason);
+    return true;
+  }
+
   mount.querySelectorAll('[data-dock-comp]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
       if (btn.disabled || dockPipeline !== 'dock') return;
       const comp = String(btn.dataset.dockComp || '').toLowerCase();
-      let nextProf = dockProfile;
-      if (comp === 'kite2') {
-        nextProf = dockProfile === 'apex_plus' ? 'apex' : 'apex_plus';
-      } else if (comp === 'kite3') {
-        nextProf = dockProfile === 'apex' || dockProfile === 'apex_plus' ? 'soar' : 'apex';
-      } else if (comp === 'gnina') {
-        nextProf =
-          dockProfile === 'soar' || dockProfile === 'apex' || dockProfile === 'apex_plus'
-            ? 'cruise'
-            : 'soar';
-      } else if (comp === 'qvina2') {
-        nextProf = dockProfile === 'hop' ? 'cruise' : 'hop';
-      } else if (comp === 'kite_ga') {
-        nextProf = 'hop';
-      }
-      if (!PROFILE_ENGINE_PRESETS[nextProf]) return;
-      dockProfile = nextProf;
-      affinityPanel.onProfileSelected(nextProf);
-      syncDockProfileAndPipeline();
-      notifyDockingSettingsChanged(`search profile changed to ${nextProf}`);
+      const searchKey = DOCK_COMP_TO_SEARCH_KEY[comp];
+      if (!searchKey) return;
+      const soloRequested = Boolean(e?.shiftKey || e?.altKey);
+      const nextSearch = soloRequested
+        ? {
+            kite3_grid_lbfgs: false,
+            qvina_mc_bfgs: false,
+            gnina_physics_search: false,
+            kite_ga_chemplp: false,
+            kite2_diffusion: false,
+            [searchKey]: true,
+          }
+        : {
+            ...dockSearch,
+            [searchKey]: !dockSearch[searchKey],
+          };
+      applyCustomSearchSelection(
+        nextSearch,
+        soloRequested
+          ? `solo search component ${comp}`
+          : `toggled search component ${comp} ${nextSearch[searchKey] ? 'on' : 'off'}`
+      );
+    });
+    btn.addEventListener('dblclick', () => {
+      if (btn.disabled || dockPipeline !== 'dock') return;
+      const comp = String(btn.dataset.dockComp || '').toLowerCase();
+      const searchKey = DOCK_COMP_TO_SEARCH_KEY[comp];
+      if (!searchKey) return;
+      const soloSearch = {
+        kite3_grid_lbfgs: false,
+        qvina_mc_bfgs: false,
+        gnina_physics_search: false,
+        kite_ga_chemplp: false,
+        kite2_diffusion: false,
+        [searchKey]: true,
+      };
+      applyCustomSearchSelection(soloSearch, `solo search component ${comp}`);
     });
   });
 

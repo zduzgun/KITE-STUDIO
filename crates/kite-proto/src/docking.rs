@@ -210,7 +210,7 @@ impl Default for PreparedInputsConfig {
     }
 }
 
-/// Toggle flags for the four KITE Apex search/sampling engines.
+/// Toggle flags for the five KITE Apex search/sampling engines (`KITE3`, `QVina2`, `GNINA`, `KITE-GA`, `KITE2`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchComponentConfig {
     #[serde(default = "default_true")]
@@ -221,6 +221,8 @@ pub struct SearchComponentConfig {
     pub gnina_physics_search: bool,
     #[serde(default = "default_true")]
     pub kite_ga_chemplp: bool,
+    #[serde(default)]
+    pub kite2_diffusion: bool,
 }
 
 impl Default for SearchComponentConfig {
@@ -230,6 +232,99 @@ impl Default for SearchComponentConfig {
             qvina_mc_bfgs: true,
             gnina_physics_search: true,
             kite_ga_chemplp: true,
+            kite2_diffusion: false,
+        }
+    }
+}
+
+impl SearchComponentConfig {
+    /// Canonical search-component preset for a named KITE profile.
+    pub const fn for_profile(profile: KiteProfile) -> Self {
+        match profile {
+            KiteProfile::Hop => Self {
+                kite3_grid_lbfgs: false,
+                qvina_mc_bfgs: false,
+                gnina_physics_search: false,
+                kite_ga_chemplp: true,
+                kite2_diffusion: false,
+            },
+            KiteProfile::Cruise => Self {
+                kite3_grid_lbfgs: false,
+                qvina_mc_bfgs: true,
+                gnina_physics_search: false,
+                kite_ga_chemplp: true,
+                kite2_diffusion: false,
+            },
+            KiteProfile::Soar => Self {
+                kite3_grid_lbfgs: false,
+                qvina_mc_bfgs: true,
+                gnina_physics_search: true,
+                kite_ga_chemplp: true,
+                kite2_diffusion: false,
+            },
+            KiteProfile::Apex | KiteProfile::Custom => Self {
+                kite3_grid_lbfgs: true,
+                qvina_mc_bfgs: true,
+                gnina_physics_search: true,
+                kite_ga_chemplp: true,
+                kite2_diffusion: false,
+            },
+            KiteProfile::ApexPlus => Self {
+                kite3_grid_lbfgs: true,
+                qvina_mc_bfgs: true,
+                gnina_physics_search: true,
+                kite_ga_chemplp: true,
+                kite2_diffusion: true,
+            },
+        }
+    }
+
+    /// Returns `true` when at least one search generator is enabled.
+    pub const fn any_enabled(&self) -> bool {
+        self.kite3_grid_lbfgs
+            || self.qvina_mc_bfgs
+            || self.gnina_physics_search
+            || self.kite_ga_chemplp
+            || self.kite2_diffusion
+    }
+
+    /// Canonical engine identifier list for all enabled components.
+    pub fn enabled_engine_names(&self) -> Vec<String> {
+        let mut out = Vec::with_capacity(5);
+        if self.kite3_grid_lbfgs {
+            out.push("kite3".to_string());
+        }
+        if self.qvina_mc_bfgs {
+            out.push("qvina2".to_string());
+        }
+        if self.gnina_physics_search {
+            out.push("gnina".to_string());
+        }
+        if self.kite_ga_chemplp {
+            out.push("kite_ga".to_string());
+        }
+        if self.kite2_diffusion {
+            out.push("kite2".to_string());
+        }
+        out
+    }
+
+    /// Returns the exact named KITE Apex CLI `--mode` profile when the enabled flags match
+    /// one of the five canonical presets, or `None` for custom subsets.
+    pub const fn matching_named_profile(&self) -> Option<KiteProfile> {
+        match (
+            self.kite3_grid_lbfgs,
+            self.qvina_mc_bfgs,
+            self.gnina_physics_search,
+            self.kite_ga_chemplp,
+            self.kite2_diffusion,
+        ) {
+            (false, false, false, true, false) => Some(KiteProfile::Hop),
+            (false, true, false, true, false) => Some(KiteProfile::Cruise),
+            (false, true, true, true, false) => Some(KiteProfile::Soar),
+            (true, true, true, true, false) => Some(KiteProfile::Apex),
+            (true, true, true, true, true) => Some(KiteProfile::ApexPlus),
+            _ => None,
         }
     }
 }

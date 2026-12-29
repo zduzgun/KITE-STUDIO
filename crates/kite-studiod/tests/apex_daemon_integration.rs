@@ -459,9 +459,16 @@ async fn daemon_returns_structured_http_error_json_with_exact_status_codes() {
     let env: ErrorEnvelope = serde_json::from_slice(&body).expect("ErrorEnvelope");
     assert_eq!(env.error.code, KiteErrorCode::InvalidDockingConfig);
 
-    // 3. 400 INVALID_DOCKING_CONFIG for removed Custom profile
+    // 3. 400 INVALID_DOCKING_CONFIG for Custom profile with zero search components selected
     let mut custom_spec = DockingJobSpec::with_defaults("2HYY", base_box.clone());
     custom_spec.profile = KiteProfile::Custom;
+    custom_spec.search = kite_proto::SearchComponentConfig {
+        kite3_grid_lbfgs: false,
+        qvina_mc_bfgs: false,
+        gnina_physics_search: false,
+        kite_ga_chemplp: false,
+        kite2_diffusion: false,
+    };
     let (status, _, body) = http_json_request(
         addr,
         "POST",

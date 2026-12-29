@@ -1116,6 +1116,7 @@ test('main.js window.__KITE_STUDIO__.runDocking({ profile: "hop" }) forwards hop
     qvina_mc_bfgs: false,
     gnina_physics_search: false,
     kite_ga_chemplp: true,
+    kite2_diffusion: false,
   });
   assert.equal(result.profile, 'hop');
   assert.deepEqual(result.active_engines, ['kite_ga']);
@@ -6782,6 +6783,7 @@ test('KS-03b/KS-04/KS-05/KS-06/KS-07/KS-11 UI regressions: seed honesty, CPU/GPU
     qvina_mc_bfgs: false,
     gnina_physics_search: false,
     kite_ga_chemplp: true,
+    kite2_diffusion: false,
   });
 
   // KS-05: kite_ga ChemPLP native score must NOT show bogus 'kcal' suffix in breakdown
@@ -8596,6 +8598,86 @@ test('Tab 1 Quick Fetch 3D auto-detects RCSB PDB IDs (e.g. 3sre), AlphaFold/UniP
   await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(structCalls[2], { source: 'alphafold', query: 'P00519' });
   assert.match(status.textContent, /AlphaFold DB/);
+
+  ui.dispose();
+});
+
+test('Tab 1 Search Components allow independent per-engine toggle, solo KITE2, dblclick solo, and custom persistence', () => {
+  const { mount, ui } = createMountedWorkbench();
+  ui.setDockingCapabilities({
+    resolved_kite_bin_path: '/opt/kite/kite-apex-plus-aff',
+    supports_apex_plus: true,
+    supports_boltz2_affinity: true,
+  });
+
+  const activeGen = mount.querySelector('#dock-active-generators');
+  const compBtn = (k) => mount.querySelector(`[data-dock-comp="${k}"]`);
+  const profBtn = (p) => mount.querySelector(`[data-dock-profile="${p}"]`);
+
+  // 1) Start on Apex+, then click KITE3, QVina2, GNINA, KITE-GA off one by one -> ONLY KITE2 remains active!
+  profBtn('apex_plus').click();
+  assert.equal(ui.getDockingConfig().profile, 'apex_plus');
+  assert.equal(activeGen.textContent, 'kite3 + qvina2 + gnina + kite_ga + kite2');
+
+  compBtn('kite3').click();
+  compBtn('qvina2').click();
+  compBtn('gnina').click();
+  compBtn('kite_ga').click();
+
+  const soloKite2Cfg = ui.getDockingConfig();
+  assert.equal(soloKite2Cfg.profile, 'custom');
+  assert.deepEqual(soloKite2Cfg.search, {
+    kite3_grid_lbfgs: false,
+    qvina_mc_bfgs: false,
+    gnina_physics_search: false,
+    kite_ga_chemplp: false,
+    kite2_diffusion: true,
+  });
+  assert.equal(compBtn('kite2').classList.contains('active'), true);
+  assert.equal(compBtn('kite3').classList.contains('active'), false);
+  assert.equal(compBtn('qvina2').classList.contains('active'), false);
+  assert.equal(compBtn('gnina').classList.contains('active'), false);
+  assert.equal(compBtn('kite_ga').classList.contains('active'), false);
+  assert.equal(profBtn('apex_plus').classList.contains('active'), false);
+  assert.equal(activeGen.textContent, 'kite2');
+
+  // 2) Clicking the last remaining active chip keeps it active (never 0 components)
+  compBtn('kite2').click();
+  assert.equal(compBtn('kite2').classList.contains('active'), true);
+  assert.equal(activeGen.textContent, 'kite2');
+
+  // 3) Toggle KITE3 on alongside KITE2 -> custom two-engine subset
+  compBtn('kite3').click();
+  assert.equal(ui.getDockingConfig().profile, 'custom');
+  assert.equal(activeGen.textContent, 'kite3 + kite2');
+
+  // 4) Double-click GNINA -> immediately solos GNINA
+  compBtn('gnina').dispatchEvent('dblclick');
+  assert.equal(ui.getDockingConfig().profile, 'custom');
+  assert.deepEqual(ui.getDockingConfig().search, {
+    kite3_grid_lbfgs: false,
+    qvina_mc_bfgs: false,
+    gnina_physics_search: true,
+    kite_ga_chemplp: false,
+    kite2_diffusion: false,
+  });
+  assert.equal(activeGen.textContent, 'gnina');
+
+  // 5) Restore custom solo KITE2 config via setDockingConfig
+  ui.setDockingConfig({
+    pipeline: 'dock',
+    profile: 'custom',
+    search: {
+      kite3_grid_lbfgs: false,
+      qvina_mc_bfgs: false,
+      gnina_physics_search: false,
+      kite_ga_chemplp: false,
+      kite2_diffusion: true,
+    },
+  });
+  assert.equal(ui.getDockingConfig().profile, 'custom');
+  assert.equal(ui.getDockingConfig().search.kite2_diffusion, true);
+  assert.equal(activeGen.textContent, 'kite2');
 
   ui.dispose();
 });

@@ -43,6 +43,8 @@ import {
   createDefaultDockingConfig,
   createDefaultPrepConfig,
   enginesToSearchConfig,
+  matchPresetForSearchConfig,
+  searchConfigToEngineNames,
   formatPoseScoreSummary,
   getNativeScoreUnitMeta,
   normalizeAffinityConfig,
@@ -94,6 +96,7 @@ test('defaults and PROFILE_ENGINE_PRESETS match M1 contract', () => {
     qvina_mc_bfgs: true,
     gnina_physics_search: true,
     kite_ga_chemplp: true,
+    kite2_diffusion: false,
   });
   assert.equal(cfg.scoring.scoring_function, ScoringFunction.ApexConsensus);
   assert.equal(cfg.scoring.vdw_dispersion, true);
@@ -118,24 +121,28 @@ test('defaults and PROFILE_ENGINE_PRESETS match M1 contract', () => {
     qvina_mc_bfgs: false,
     gnina_physics_search: false,
     kite_ga_chemplp: true,
+    kite2_diffusion: false,
   });
   assert.deepEqual(PROFILE_ENGINE_PRESETS[KiteProfile.Cruise], {
     kite3_grid_lbfgs: false,
     qvina_mc_bfgs: true,
     gnina_physics_search: false,
     kite_ga_chemplp: true,
+    kite2_diffusion: false,
   });
   assert.deepEqual(PROFILE_ENGINE_PRESETS[KiteProfile.Soar], {
     kite3_grid_lbfgs: false,
     qvina_mc_bfgs: true,
     gnina_physics_search: true,
     kite_ga_chemplp: true,
+    kite2_diffusion: false,
   });
   assert.deepEqual(PROFILE_ENGINE_PRESETS[KiteProfile.Apex], {
     kite3_grid_lbfgs: true,
     qvina_mc_bfgs: true,
     gnina_physics_search: true,
     kite_ga_chemplp: true,
+    kite2_diffusion: false,
   });
 
   const beforeProfile = cfg.profile;
@@ -212,11 +219,20 @@ test('normalizeDockingSpec never silently clamps out-of-range values and validat
       expectedField: 'num_modes',
     },
     {
-      label: 'profile: custom',
-      patch: { profile: KiteProfile.Custom },
+      label: 'profile: custom with empty search components',
+      patch: {
+        profile: KiteProfile.Custom,
+        search: {
+          kite3_grid_lbfgs: false,
+          qvina_mc_bfgs: false,
+          gnina_physics_search: false,
+          kite_ga_chemplp: false,
+          kite2_diffusion: false,
+        },
+      },
       assertNormalized: (s) => assert.equal(s.profile, KiteProfile.Custom),
       expectedCode: KiteErrorCode.InvalidDockingConfig,
-      expectedField: 'profile',
+      expectedField: 'search',
     },
     {
       label: 'execution.profile: builtin_apex',
@@ -414,6 +430,13 @@ test('KiteBridge StaticFallbackTransport validates configs before reporting Unav
       bridge.runDockingJob({
         complex_id: '2HYY',
         profile: KiteProfile.Custom,
+        search: {
+          kite3_grid_lbfgs: false,
+          qvina_mc_bfgs: false,
+          gnina_physics_search: false,
+          kite_ga_chemplp: false,
+          kite2_diffusion: false,
+        },
       }),
     (err) => err instanceof KiteStudioError && err.code === KiteErrorCode.InvalidDockingConfig
   );
@@ -1190,6 +1213,7 @@ test('ApexPlus preset, AffinityConfig normalization, LocalA3m .a3m validation, a
     qvina_mc_bfgs: true,
     gnina_physics_search: true,
     kite_ga_chemplp: true,
+    kite2_diffusion: true,
   });
 
   const apexPlus = normalizeDockingSpec({
@@ -1706,5 +1730,55 @@ test('MeasurementKind.Dihedral validates exactly 4 atoms across client schema', 
         atoms: validReq.atoms.slice(0, 3),
       }),
     /4 atoms/
+  );
+});
+
+test('KiteProfile.Custom validates solo KITE2 and arbitrary non-empty search component subsets', () => {
+  const soloKite2 = normalizeDockingSpec({
+    complex_id: '2HYY',
+    pipeline: ApexPipeline.Dock,
+    profile: KiteProfile.Custom,
+    search: {
+      kite3_grid_lbfgs: false,
+      qvina_mc_bfgs: false,
+      gnina_physics_search: false,
+      kite_ga_chemplp: false,
+      kite2_diffusion: true,
+    },
+  });
+  assert.equal(soloKite2.profile, KiteProfile.Custom);
+  assert.deepEqual(searchConfigToEngineNames(soloKite2.search), ['kite2']);
+  assert.equal(matchPresetForSearchConfig(soloKite2.search), null);
+  assert.doesNotThrow(() => validateDockingSpecClient(soloKite2));
+
+  assert.equal(
+    matchPresetForSearchConfig(PROFILE_ENGINE_PRESETS[KiteProfile.ApexPlus]),
+    KiteProfile.ApexPlus
+  );
+  assert.equal(
+    matchPresetForSearchConfig(PROFILE_ENGINE_PRESETS[KiteProfile.Hop]),
+    KiteProfile.Hop
+  );
+  assert.deepEqual(
+    searchConfigToEngineNames(enginesToSearchConfig(['kite3', 'kite2'])),
+    ['kite3', 'kite2']
+  );
+
+  // Custom profile is rejected when paired with non-dock pipelines
+  const customOnVina = normalizeDockingSpec({
+    complex_id: '2HYY',
+    pipeline: ApexPipeline.AutoDockVina,
+    profile: KiteProfile.Custom,
+    search: {
+      kite3_grid_lbfgs: false,
+      qvina_mc_bfgs: false,
+      gnina_physics_search: false,
+      kite_ga_chemplp: false,
+      kite2_diffusion: true,
+    },
+  });
+  assert.throws(
+    () => validateDockingSpecClient(customOnVina),
+    (err) => err instanceof KiteStudioError && err.code === KiteErrorCode.InvalidDockingConfig
   );
 });

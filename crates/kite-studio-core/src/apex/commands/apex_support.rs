@@ -47,18 +47,32 @@ where
     run_apex_support_with_progress_for_session(core, req, session, on_progress)
 }
 
-pub(crate) fn run_apex_support_with_progress_for_session<F>(
+pub(crate) struct ApexSupportComputed {
+    pub(crate) dock_result: DockingJobResult,
+    pub(crate) binary_path: String,
+    pub(crate) binary_version: String,
+    pub(crate) exported_pose_count: usize,
+    pub(crate) wall_s_in_process: f64,
+    pub(crate) status: String,
+    pub(crate) samples: Vec<ApexSupportSampleDiag>,
+    pub(crate) raw_result_json: Option<String>,
+    pub(crate) seed: u64,
+}
+
+/// Runs `kite-apex-plus-aff apex-support` and returns the computed `DockingJobResult`
+/// without storing a duplicate entry into `RunStore` (used by both Tab 5 and Tab 1 custom search).
+pub(crate) fn run_apex_support_docking_only<F>(
     core: &StudioCore,
-    req: ApexSupportRequest,
-    session: crate::ProjectSessionToken,
+    req: &ApexSupportRequest,
+    session: &crate::ProjectSessionToken,
     mut on_progress: F,
-) -> Result<ApexSupportReport, CoreError>
+) -> Result<ApexSupportComputed, CoreError>
 where
     F: FnMut(DockingProgressEvent),
 {
-    core.ensure_project_session_current(&session, "run_apex_support")?;
+    core.ensure_project_session_current(session, "run_apex_support")?;
     let mut emit_progress = |ev: DockingProgressEvent| {
-        if core.is_project_session_current(&session) {
+        if core.is_project_session_current(session) {
             on_progress(ev);
         }
     };
@@ -146,7 +160,7 @@ where
             match acquire_gpu_permit(Some(session.cancel_flag()), Duration::from_secs(900)) {
                 Ok(p) => p,
                 Err(err) => {
-                    core.ensure_project_session_current(&session, "run_apex_support")?;
+                    core.ensure_project_session_current(session, "run_apex_support")?;
                     return Err(err);
                 }
             };
@@ -165,12 +179,12 @@ where
         ) {
             Ok(out) => out,
             Err(err) => {
-                core.ensure_project_session_current(&session, "run_apex_support")?;
+                core.ensure_project_session_current(session, "run_apex_support")?;
                 return Err(err);
             }
         };
         if !out.success {
-            core.ensure_project_session_current(&session, "run_apex_support")?;
+            core.ensure_project_session_current(session, "run_apex_support")?;
             let err_tail = String::from_utf8_lossy(&out.stderr).trim().to_string();
             let out_tail = String::from_utf8_lossy(&out.stdout).trim().to_string();
             return Err(CoreError::ExternalBinaryFailed {
@@ -298,13 +312,15 @@ where
         .iter()
         .filter_map(|p| p.crystal_rmsd_angstrom)
         .reduce(f32::min);
+    let binary_path = clean_display_path(&bin.path);
+    let binary_version = bin.version.clone();
     let mut dock_result = DockingJobResult {
         complex_id: target.complex.summary.id.clone(),
         ligand_id: req.ligand_id.clone(),
         engine_mode: format!("{}:kite2-diffusion", bin.version),
         pipeline: ApexPipeline::Dock,
-        binary_path: clean_display_path(&bin.path),
-        binary_version: bin.version.clone(),
+        binary_path: binary_path.clone(),
+        binary_version: binary_version.clone(),
         profile: KiteProfile::ApexPlus,
         scoring_function: ScoringFunction::ApexConsensus,
         seed,
@@ -320,6 +336,7 @@ where
         exported_pose_count: rows.len(),
         scored_pose_count: rows.len(),
         candidate_pool_size: rows.len(),
+        active_engines: vec!["kite2".to_string()],
         poses: rows,
         artifacts: Some(ApexRunArtifacts {
             poses_sdf: Some(poses_sdf_text),
@@ -331,7 +348,7 @@ where
     };
 
     if req.rescore_with_affinity {
-        core.ensure_project_session_current(&session, "run_apex_support")?;
+        core.ensure_project_session_current(session, "run_apex_support")?;
         emit_progress(DockingProgressEvent {
             percent: 78,
             stage: "Scoring diffusion poses with Boltz-2 GPU Affinity".to_string(),
@@ -354,19 +371,50 @@ where
             &req.prep,
             Some(session.cancel_flag()),
         ) {
-            core.ensure_project_session_current(&session, "run_apex_support")?;
+            core.ensure_project_session_current(session, "run_apex_support")?;
             return Err(err);
         }
     }
 
     let exported_pose_count = dock_result.poses.len();
+    Ok(ApexSupportComputed {
+        dock_result,
+        binary_path,
+        binary_version,
+        exported_pose_count,
+        wall_s_in_process,
+        status,
+        samples,
+        raw_result_json,
+        seed,
+    })
+}
+
+pub(crate) fn run_apex_support_with_progress_for_session<F>(
+    core: &StudioCore,
+    req: ApexSupportRequest,
+    session: crate::ProjectSessionToken,
+    mut on_progress: F,
+) -> Result<ApexSupportReport, CoreError>
+where
+    F: FnMut(DockingProgressEvent),
+{
+    let t0 = Instant::now();
+    let computed = run_apex_support_docking_only(core, &req, &session, &mut on_progress)?;
     let spec = DockingJobSpec {
         complex_id: req.complex_id.clone(),
         ligand_id: req.ligand_id.clone(),
         grid_box: req.grid_box.clone(),
         pipeline: ApexPipeline::Dock,
-        profile: KiteProfile::ApexPlus,
-        seed,
+        profile: KiteProfile::Custom,
+        search: kite_proto::SearchComponentConfig {
+            kite3_grid_lbfgs: false,
+            qvina_mc_bfgs: false,
+            gnina_physics_search: false,
+            kite_ga_chemplp: false,
+            kite2_diffusion: true,
+        },
+        seed: computed.seed,
         prep: req.prep.clone(),
         runtime: req.runtime.clone().unwrap_or_default(),
         scoring: ScoringConfig {
@@ -375,7 +423,7 @@ where
         },
         execution: ExecutionConfig {
             profile: ExecutionProfile::ExternalBinary,
-            kite_bin_path: Some(clean_display_path(&bin.path)),
+            kite_bin_path: Some(computed.binary_path.clone()),
             ..Default::default()
         },
         affinity: req.rescore_with_affinity.then(|| AffinityConfig {
@@ -384,28 +432,32 @@ where
         }),
         ..Default::default()
     };
-    emit_progress(DockingProgressEvent {
-        percent: 94,
-        stage: "Storing kite2 poses & telemetry".to_string(),
-        elapsed_ms: t0.elapsed().as_millis() as u64,
-        detail: None,
-    });
-    let stored = core.store_docking_run_for_session(&session, spec, dock_result)?;
-    emit_progress(DockingProgressEvent {
-        percent: 100,
-        stage: "Complete".to_string(),
-        elapsed_ms: t0.elapsed().as_millis() as u64,
-        detail: None,
-    });
+    if core.is_project_session_current(&session) {
+        on_progress(DockingProgressEvent {
+            percent: 94,
+            stage: "Storing kite2 poses & telemetry".to_string(),
+            elapsed_ms: t0.elapsed().as_millis() as u64,
+            detail: None,
+        });
+    }
+    let stored = core.store_docking_run_for_session(&session, spec, computed.dock_result)?;
+    if core.is_project_session_current(&session) {
+        on_progress(DockingProgressEvent {
+            percent: 100,
+            stage: "Complete".to_string(),
+            elapsed_ms: t0.elapsed().as_millis() as u64,
+            detail: None,
+        });
+    }
 
     Ok(ApexSupportReport {
-        binary_path: clean_display_path(&bin.path),
-        binary_version: bin.version,
-        exported_pose_count,
-        wall_s_in_process,
-        status,
-        samples,
-        raw_result_json,
+        binary_path: computed.binary_path,
+        binary_version: computed.binary_version,
+        exported_pose_count: computed.exported_pose_count,
+        wall_s_in_process: computed.wall_s_in_process,
+        status: computed.status,
+        samples: computed.samples,
+        raw_result_json: computed.raw_result_json,
         updated_run: stored,
     })
 }

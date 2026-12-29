@@ -1050,7 +1050,7 @@ where
 
 pub(crate) fn run_batch_docking_for_session_impl<F>(
     core: &StudioCore,
-    spec: BatchDockingSpec,
+    mut spec: BatchDockingSpec,
     session: &crate::ProjectSessionToken,
     mut on_progress: F,
 ) -> Result<BatchDockingReport, CoreError>
@@ -1246,6 +1246,36 @@ where
             &spec,
             on_progress,
         );
+    }
+
+    if spec.pipeline == ApexPipeline::Dock && spec.profile == KiteProfile::Custom {
+        if let Some(named) = spec.search.matching_named_profile() {
+            spec.profile = named;
+        } else {
+            let stage_a_report = crate::apex::custom::run_custom_batch_docking(
+                crate::apex::vina::VinaBatchRunInput {
+                    core,
+                    session,
+                    bundle: &bundle,
+                    snapshot: &snapshot,
+                    metals: &metals,
+                    stored_ligands: &stored_ligands,
+                    spec: &spec,
+                    batch_id: &batch_id,
+                    cancel_flag,
+                    batch_start,
+                },
+                &mut on_progress,
+            )?;
+            idem_guard.committed = true;
+            return finalize_stage_a_with_optional_stage_b(
+                core,
+                session,
+                stage_a_report,
+                &spec,
+                on_progress,
+            );
+        }
     }
 
     let cli_mode = match spec.pipeline {

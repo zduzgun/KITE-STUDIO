@@ -4,6 +4,7 @@ pub mod affinity_stats;
 pub mod autodock_gpu;
 pub mod batch;
 pub mod commands;
+pub mod custom;
 pub mod discovery;
 pub mod external;
 pub(crate) mod parse;
@@ -99,10 +100,18 @@ pub fn validate_docking_spec(
         });
     }
     if spec.profile == KiteProfile::Custom {
-        return Err(CoreError::InvalidDockingConfig {
-            field: "profile".to_string(),
-            reason: "real KITE Apex supports named profiles: hop, cruise, soar, apex, apex+".to_string(),
-        });
+        if spec.pipeline != ApexPipeline::Dock {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "profile".to_string(),
+                reason: "custom search component selection is only available on the KITE Apex (`dock`) pipeline".to_string(),
+            });
+        }
+        if !spec.search.any_enabled() {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "search".to_string(),
+                reason: "select at least one search component (KITE3, QVina2, GNINA, KITE-GA, or KITE2)".to_string(),
+            });
+        }
     }
     if spec.profile == KiteProfile::ApexPlus && spec.pipeline != ApexPipeline::Dock {
         return Err(CoreError::InvalidDockingConfig {
@@ -316,7 +325,11 @@ where
             }
         }
         ApexPipeline::Dock | ApexPipeline::DockNative | ApexPipeline::GninaOriginal => {
-            external::run_docking_job_external_with_progress(core, &spec, on_progress)
+            if spec.pipeline == ApexPipeline::Dock && spec.profile == KiteProfile::Custom {
+                custom::run_custom_component_docking_with_progress(core, &spec, on_progress)
+            } else {
+                external::run_docking_job_external_with_progress(core, &spec, on_progress)
+            }
         }
     }
 }

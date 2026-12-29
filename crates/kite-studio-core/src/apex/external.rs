@@ -668,11 +668,25 @@ where
         detail: None,
     });
     let wants_affinity = spec.affinity.as_ref().is_some_and(|a| a.enabled);
-    let bin = resolve_kite_binary_for_job(
-        spec.execution.kite_bin_path.as_deref(),
-        spec.profile,
-        wants_affinity,
-    )?;
+    let bin = if spec.pipeline == ApexPipeline::DockNative
+        && spec
+            .execution
+            .kite_bin_path
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(str::is_empty)
+    {
+        super::discovery::resolve_classic_kite_binary(None).map_or_else(
+            || resolve_kite_binary_for_job(None, spec.profile, wants_affinity),
+            Ok,
+        )?
+    } else {
+        resolve_kite_binary_for_job(
+            spec.execution.kite_bin_path.as_deref(),
+            spec.profile,
+            wants_affinity,
+        )?
+    };
     if spec.profile == KiteProfile::ApexPlus && !bin.supports_apex_plus {
         return Err(CoreError::InvalidDockingConfig {
             field: "profile".to_string(),

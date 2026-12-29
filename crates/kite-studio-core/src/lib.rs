@@ -2068,6 +2068,7 @@ impl StudioCore {
                 qvina_mc_bfgs: has("qvina2") || has("qvina"),
                 gnina_physics_search: has("gnina"),
                 kite_ga_chemplp: has("kite_ga") || has("kite-ga"),
+                kite2_diffusion: has("kite2"),
             };
         }
         if let Ok(mut box_guard) = self.active_boxes.write() {
@@ -6629,6 +6630,13 @@ HETATM    2  RU1 LIG A 401      14.000  10.000  10.000  1.00 14.00          RU  
 
         let mut custom_spec = DockingJobSpec::with_defaults("2HYY", focused_2hyy.clone());
         custom_spec.profile = kite_proto::KiteProfile::Custom;
+        custom_spec.search = kite_proto::SearchComponentConfig {
+            kite3_grid_lbfgs: false,
+            qvina_mc_bfgs: false,
+            gnina_physics_search: false,
+            kite_ga_chemplp: false,
+            kite2_diffusion: false,
+        };
         assert!(matches!(
             core.run_docking_job(custom_spec),
             Err(CoreError::InvalidDockingConfig { .. })

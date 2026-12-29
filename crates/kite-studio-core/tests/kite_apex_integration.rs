@@ -385,11 +385,18 @@ fn invalid_configs_and_missing_binary_return_structured_errors() {
         KiteErrorCode::InvalidDockingConfig,
     );
 
-    // 2. Custom profile rejected
+    // 2. Custom profile with zero search components rejected
     let mut custom_spec = DockingJobSpec::with_defaults("2HYY", box_2hyy.clone());
     custom_spec.profile = KiteProfile::Custom;
+    custom_spec.search = kite_proto::SearchComponentConfig {
+        kite3_grid_lbfgs: false,
+        qvina_mc_bfgs: false,
+        gnina_physics_search: false,
+        kite_ga_chemplp: false,
+        kite2_diffusion: false,
+    };
     assert_structured_code(
-        core.run_docking_job(custom_spec).expect_err("Custom profile"),
+        core.run_docking_job(custom_spec).expect_err("Custom profile with no search components"),
         KiteErrorCode::InvalidDockingConfig,
     );
 

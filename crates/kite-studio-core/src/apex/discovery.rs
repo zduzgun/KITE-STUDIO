@@ -743,6 +743,27 @@ pub(crate) fn resolve_kite_binary_for_job(
     Ok(primary)
 }
 
+/// Resolves a classic `kite` binary (supporting `dock-native` and `score` subcommands) even when
+/// `kite-apex-plus-aff` is also installed as the highest-tier binary on the host.
+pub(crate) fn resolve_classic_kite_binary(explicit_path: Option<&str>) -> Option<ResolvedBinary> {
+    if let Some(raw) = explicit_path.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Ok(resolved) = resolve_kite_binary(Some(raw)) {
+            if resolved.tier == ApexBinaryTier::ClassicApex {
+                return Some(resolved);
+            }
+        }
+    }
+    let discovered = discover_kite_binaries();
+    discovered
+        .into_iter()
+        .find(|b| b.tier == ApexBinaryTier::ClassicApex)
+        .map(|cand| {
+            let p = PathBuf::from(&cand.path);
+            let probe = probe_binary_metadata(&p);
+            build_resolved_binary(p, probe)
+        })
+}
+
 /// Resolves the best Tier 2 Boltz-2 GPU affinity binary (`ApexPlusAffinity` / `ApexAffinity` / `kite-affinity`).
 pub(crate) fn resolve_affinity_binary(
     explicit_path: Option<&str>,

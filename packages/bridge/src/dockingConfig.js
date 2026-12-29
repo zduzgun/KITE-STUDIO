@@ -431,6 +431,7 @@ const VALID_PROFILES = new Set([
   KiteProfile.Soar,
   KiteProfile.Apex,
   KiteProfile.ApexPlus,
+  KiteProfile.Custom,
 ]);
 const VALID_AFFINITY_MODES = new Set(Object.values(AffinityMode));
 const VALID_AFFINITY_MSA_MODES = new Set(Object.values(AffinityMsaMode));
@@ -454,6 +455,7 @@ const SEARCH_KEYS = Object.freeze([
   'qvina_mc_bfgs',
   'gnina_physics_search',
   'kite_ga_chemplp',
+  'kite2_diffusion',
 ]);
 
 export const PROFILE_GENERATOR_NAMES = Object.freeze({
@@ -473,7 +475,35 @@ export function enginesToSearchConfig(engines) {
     qvina_mc_bfgs: set.has('qvina2') || set.has('qvina'),
     gnina_physics_search: set.has('gnina'),
     kite_ga_chemplp: set.has('kite_ga') || set.has('kite-ga'),
+    kite2_diffusion: set.has('kite2'),
   };
+}
+
+export function searchConfigToEngineNames(search) {
+  const s = search && typeof search === 'object' ? search : {};
+  const out = [];
+  if (s.kite3_grid_lbfgs) out.push('kite3');
+  if (s.qvina_mc_bfgs) out.push('qvina2');
+  if (s.gnina_physics_search) out.push('gnina');
+  if (s.kite_ga_chemplp) out.push('kite_ga');
+  if (s.kite2_diffusion) out.push('kite2');
+  return out;
+}
+
+export function matchPresetForSearchConfig(search) {
+  for (const prof of [
+    KiteProfile.Hop,
+    KiteProfile.Cruise,
+    KiteProfile.Soar,
+    KiteProfile.Apex,
+    KiteProfile.ApexPlus,
+  ]) {
+    const preset = PROFILE_ENGINE_PRESETS[prof];
+    if (SEARCH_KEYS.every((k) => Boolean(search?.[k]) === Boolean(preset[k]))) {
+      return prof;
+    }
+  }
+  return null;
 }
 
 export const PROFILE_ENGINE_PRESETS = Object.freeze({
@@ -482,30 +512,35 @@ export const PROFILE_ENGINE_PRESETS = Object.freeze({
     qvina_mc_bfgs: false,
     gnina_physics_search: false,
     kite_ga_chemplp: true,
+    kite2_diffusion: false,
   }),
   [KiteProfile.Cruise]: Object.freeze({
     kite3_grid_lbfgs: false,
     qvina_mc_bfgs: true,
     gnina_physics_search: false,
     kite_ga_chemplp: true,
+    kite2_diffusion: false,
   }),
   [KiteProfile.Soar]: Object.freeze({
     kite3_grid_lbfgs: false,
     qvina_mc_bfgs: true,
     gnina_physics_search: true,
     kite_ga_chemplp: true,
+    kite2_diffusion: false,
   }),
   [KiteProfile.Apex]: Object.freeze({
     kite3_grid_lbfgs: true,
     qvina_mc_bfgs: true,
     gnina_physics_search: true,
     kite_ga_chemplp: true,
+    kite2_diffusion: false,
   }),
   [KiteProfile.ApexPlus]: Object.freeze({
     kite3_grid_lbfgs: true,
     qvina_mc_bfgs: true,
     gnina_physics_search: true,
     kite_ga_chemplp: true,
+    kite2_diffusion: true,
   }),
 });
 
@@ -1227,6 +1262,7 @@ export function normalizeDockingSpec(input = {}) {
       qvina_mc_bfgs: Boolean(src.search.qvina_mc_bfgs),
       gnina_physics_search: Boolean(src.search.gnina_physics_search),
       kite_ga_chemplp: Boolean(src.search.kite_ga_chemplp),
+      kite2_diffusion: Boolean(src.search.kite2_diffusion),
     };
   } else {
     search = { ...defaults.search };
@@ -1506,12 +1542,25 @@ export function validateDockingSpecClient(spec) {
   if (!VALID_PROFILES.has(spec.profile)) {
     throw new KiteStudioError({
       code: KiteErrorCode.InvalidDockingConfig,
-      message:
-        spec.profile === KiteProfile.Custom
-          ? 'Custom profile is not supported by external KITE Apex CLI; select hop, cruise, soar, apex, or apex_plus'
-          : `Unsupported profile "${spec.profile}"`,
+      message: `Unsupported profile "${spec.profile}"`,
       field: 'profile',
     });
+  }
+  if (spec.profile === KiteProfile.Custom) {
+    if (spec.pipeline !== ApexPipeline.Dock) {
+      throw new KiteStudioError({
+        code: KiteErrorCode.InvalidDockingConfig,
+        message: 'Custom search component selection requires the external KITE Apex (`dock`) pipeline',
+        field: 'profile',
+      });
+    }
+    if (searchConfigToEngineNames(spec.search).length === 0) {
+      throw new KiteStudioError({
+        code: KiteErrorCode.InvalidDockingConfig,
+        message: 'Select at least one search component (KITE3, QVina2, GNINA, KITE-GA, or KITE2)',
+        field: 'search',
+      });
+    }
   }
   if (spec.profile === KiteProfile.ApexPlus && spec.pipeline !== ApexPipeline.Dock) {
     throw new KiteStudioError({
