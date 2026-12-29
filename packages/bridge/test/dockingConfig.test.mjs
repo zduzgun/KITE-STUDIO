@@ -1813,3 +1813,51 @@ test('KiteBridge.resetWorkspace clears all uploaded receptors and ligands on Sta
   assert.equal((await bridge.listComplexes()).some((c) => c.id === 'CUSTOM_TARGET'), false);
   assert.equal((await bridge.listLigands()).length, 0);
 });
+
+test('WasmTransport unwraps _rpc data for generate3dConformer & runKiteScript and caches generated SDF for worker docking', async () => {
+  const { WasmTransport } = await import('../src/transports/wasmTransport.js');
+  const transport = new WasmTransport({ wasmSource: 'mock.wasm' });
+  const rpcCalls = [];
+  transport._rpc = async (method, payload) => {
+    rpcCalls.push({ method, payload });
+    if (method === 'generate_3d_conformer') {
+      return {
+        data: {
+          name: 'Aspirin',
+          smiles: 'CC(=O)Oc1ccccc1C(=O)O',
+          sdf: 'Aspirin\n  KITE\n\n  1  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n$$$$\n',
+          heavy_atom_count: 13,
+          total_atom_count: 21,
+          added_ligand_id: 'smi_aspirin',
+          elapsed_ms: 8,
+        },
+        bin: null,
+      };
+    }
+    if (method === 'run_kite_script') {
+      return {
+        data: {
+          ok: true,
+          statements_executed: 1,
+          elapsed_ms: 3,
+          lines: [{ line: 1, command: 'select ligand', ok: true, message: 'Selected 37 atoms', matched_atoms: 37 }],
+          actions: [],
+        },
+        bin: null,
+      };
+    }
+    throw new Error(`Unexpected RPC ${method}`);
+  };
+
+  const conf = await transport.generate3dConformer({ smiles: 'CC(=O)Oc1ccccc1C(=O)O', add_to_library: true });
+  assert.equal(conf.added_ligand_id, 'smi_aspirin');
+  assert.equal(conf.heavy_atom_count, 13);
+  assert.ok(transport._rawLigandUploads.has('smi_aspirin'));
+  assert.equal(transport._rawLigandUploads.get('smi_aspirin').format, 'sdf');
+
+  const scriptRep = await transport.runKiteScript({ script: 'select ligand', complex_id: '2HYY' });
+  assert.equal(scriptRep.ok, true);
+  assert.equal(scriptRep.lines.length, 1);
+  assert.equal(scriptRep.lines[0].matched_atoms, 37);
+  assert.equal(rpcCalls.length, 2);
+});

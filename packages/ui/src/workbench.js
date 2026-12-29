@@ -4038,6 +4038,21 @@ export function createWorkbenchUI({
     };
   }
 
+  function refreshLigandAuditTargetNote() {
+    const noteEl = mount.querySelector('#prep-audit-external-target-note');
+    if (!noteEl) return;
+    const lid = String(dockTargetLigandId || dockLigandSelect?.value || '').trim();
+    if (!lid || lid === TARGET_SELECTED_LIBRARY_BATCH) {
+      noteEl.style.display = 'none';
+      noteEl.textContent = '';
+      return;
+    }
+    const item = ligandLibraryItems.find((it) => it.ligand_id === lid);
+    const label = item ? `${item.name || lid} (${item.heavy_atom_count ?? '?'} heavy · ${String(item.format || 'SDF').toUpperCase()})` : lid;
+    noteEl.style.display = 'block';
+    noteEl.textContent = `Selected Target Ligand: ${label} — prepared with the same prep-v2-chemgraph rules at docking time (atom audit below previews the bound crystal ligand).`;
+  }
+
   function refreshPrepBenchmarkScopePill() {
     const pill = prepChemicalAuditEl?.querySelector?.('#prep-audit-benchmark-pill');
     if (!pill) return;
@@ -5315,6 +5330,7 @@ export function createWorkbenchUI({
     }
     tab5AffinityPanel?.setEngineCatalog?.(engineCatalog, engineInstallProgress);
     syncRunDockingButtonLabel();
+    refreshLigandAuditTargetNote();
   }
 
   function focusInlineEngineInstallerCard() {
@@ -6972,6 +6988,7 @@ export function createWorkbenchUI({
       dockLigandSelect.value = dockTargetLigandId || '';
     }
     syncRunDockingButtonLabel();
+    refreshLigandAuditTargetNote();
   }
 
   function updateBatchActionButtons() {
@@ -9367,6 +9384,7 @@ export function createWorkbenchUI({
     const val = String(dockLigandSelect.value || '').trim();
     dockTargetLigandId = val.length > 0 ? val : null;
     syncRunDockingButtonLabel();
+    refreshLigandAuditTargetNote();
     notifyDockingSettingsChanged('target ligand changed');
   });
 
@@ -14176,6 +14194,7 @@ export function createWorkbenchUI({
                 ${warnCount > 0 ? `${warnCount} warning${warnCount > 1 ? 's' : ''}` : 'No warnings'} · ${escapeHtml(protoTag)}
               </span>
             </div>
+            <div id="prep-audit-external-target-note" style="display:none;margin-bottom:5px;padding:4px 6px;border-radius:5px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;font-size:9.5px;line-height:1.35;"></div>
             <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:4px;">
               <span id="prep-audit-net-charge-pill" style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;${fcPillStyle}">Net ${fcStr} (q=${netQ >= 0 ? '+' : ''}${netQ.toFixed(2)}e)</span>
               <span style="font-size:9.5px;padding:1px 6px;border-radius:4px;background:#f8fafc;border:1px solid #cbd5e1;color:#334155;">${polarH} polar HD</span>
@@ -14279,6 +14298,7 @@ export function createWorkbenchUI({
             refreshPrepBenchmarkScopePill();
             onPrepConfigChange?.(readPrepConfig());
           });
+          refreshLigandAuditTargetNote();
         } else {
           prepChemicalAuditEl.style.display = 'none';
           prepChemicalAuditEl.innerHTML = '';

@@ -167,6 +167,12 @@ export function bindScriptConsole({
             : 'Error';
           badgeEl.className = `kite-badge ${report.ok ? 'ok' : 'err'}`;
         }
+      } else {
+        appendLog('✕ Script engine returned no structured output.', 'err');
+        if (badgeEl) {
+          badgeEl.textContent = 'No output';
+          badgeEl.className = 'kite-badge err';
+        }
       }
       if (inputEl && rawText === undefined) {
         inputEl.value = '';

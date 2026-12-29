@@ -9197,6 +9197,20 @@ test('v0.5.0 Prep Inspector Before/After diff, revertable FC overrides, dynamic 
   await ui.runKiteScript('select ligand');
   assert.deepEqual(ranScripts, ['select ligand']);
   assert.match(mount.querySelector('#script-console-log').textContent, /Selected 37 atoms/);
+  assert.match(mount.querySelector('#script-console-badge').textContent, /1 ok/);
 
+  ui.dispose();
+});
+
+test('KITE Script console never hangs on Running when backend returns malformed payload', async () => {
+  const { mount, ui } = createMountedWorkbench({
+    transportKind: 'wasm-local',
+    initialTab: 'docking',
+    onRunKiteScript: async () => ({ unexpected: true }),
+  });
+  mount.querySelector('#btn-script-console-toggle').click();
+  await ui.runKiteScript('help');
+  assert.equal(mount.querySelector('#script-console-badge').textContent, 'No output');
+  assert.match(mount.querySelector('#script-console-log').textContent, /no structured output/i);
   ui.dispose();
 });

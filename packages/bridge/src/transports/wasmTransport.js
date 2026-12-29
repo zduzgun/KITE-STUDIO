@@ -1496,12 +1496,21 @@ export class WasmTransport {
   }
 
   async generate3dConformer(req) {
-    const resp = await this._rpc('generate_3d_conformer', req || {});
-    return resp;
+    const { data } = await this._rpc('generate_3d_conformer', req || {});
+    if (data?.added_ligand_id && data?.sdf) {
+      this._rawLigandUploads.set(data.added_ligand_id, {
+        filename: `${data.name || data.added_ligand_id}.sdf`,
+        content: data.sdf,
+        format: 'sdf',
+        preferred_ligand_res: null,
+      });
+    }
+    return data;
   }
 
   async runKiteScript(req) {
-    return this._rpc('run_kite_script', req || {});
+    const { data } = await this._rpc('run_kite_script', req || {});
+    return data;
   }
 
   async runBatchDocking() {
