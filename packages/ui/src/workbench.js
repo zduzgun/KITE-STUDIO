@@ -1203,7 +1203,7 @@ export function createWorkbenchUI({
           <div class="kite-tab-panel" data-panel="docking" id="panel-docking">
             <div class="kite-dock-mode-bar" id="dock-workflow-mode-bar" role="tablist" aria-label="Docking Workflow Mode">
               <button id="btn-dock-mode-single" class="kite-dock-mode-btn active" type="button" role="tab" aria-selected="true">Single Docking</button>
-              <button id="btn-dock-mode-batch" class="kite-dock-mode-btn"${nativeDesktopOnly} type="button" role="tab" aria-selected="false">Batch Docking <span class="kite-dock-mode-pill" id="dock-mode-batch-pill">0</span></button>
+              <button id="btn-dock-mode-batch" class="kite-dock-mode-btn"${desktopOnly} type="button" role="tab" aria-selected="false">Batch Docking <span class="kite-dock-mode-pill" id="dock-mode-batch-pill">0</span></button>
             </div>
             <div class="kite-wizard-entry-bar" id="batch-wizard-launch-row" style="display:none;"${nativeDesktopOnly}>
               <button id="btn-open-batch-wizard" class="kite-btn soft sm kite-wizard-entry-btn" type="button" title="Step-by-step guided multi-protein batch docking wizard">&#10022; Setup Wizard</button>
@@ -1846,25 +1846,25 @@ export function createWorkbenchUI({
               </div>
             </section>
 
-            <section class="kite-card" id="card-dock-batch" style="display:none;"${nativeDesktopOnly}>
+            <section class="kite-card" id="card-dock-batch" style="display:none;"${desktopOnly}>
               <div class="kite-card-header">
                 <span class="kite-card-title">Batch Virtual Screening</span>
                 <span class="kite-badge" id="batch-status-badge">Idle</span>
               </div>
-              <div class="kite-batch-mode-tabs" role="tablist" aria-label="Screening Mode">
+              <div class="kite-batch-mode-tabs"${nativeDesktopOnly} role="tablist" aria-label="Screening Mode">
                 <button id="btn-batch-mode-single" class="kite-batch-mode-btn active" type="button" role="tab" aria-selected="true">Single Protein (1&times;N)</button>
                 <button id="btn-batch-mode-multi" class="kite-batch-mode-btn" type="button" role="tab" aria-selected="false">Multi-Protein Matrix (M&times;N)</button>
               </div>
               <div id="batch-single-pane">
-                <div class="kite-action-row">
+                <div class="kite-action-row"${nativeDesktopOnly}>
                   <button id="btn-run-batch" class="kite-btn primary sm" type="button" disabled>Screen Library (0)</button>
                   <button id="btn-cancel-batch" class="kite-btn sm" type="button" disabled>Cancel</button>
                 </div>
                 <div id="batch-progress-wrap" class="kite-progress-wrap">
                   <div id="batch-progress-fill" class="kite-progress-fill" style="width:0%"></div>
                 </div>
-                <div class="kite-summary-meta" id="batch-status-text">Select ligands above to run batch virtual screening.</div>
-                <details id="batch-checkpoint-details" class="kite-details" style="margin-top:6px;">
+                <div class="kite-summary-meta" id="batch-status-text">${isWasmWeb ? 'Explore Interactive Hit Triage &amp; Booktabs via the curated showcase study or a Desktop .kiteproj (multi-core batch screening runs in Desktop).' : 'Select ligands above to run batch virtual screening.'}</div>
+                <details id="batch-checkpoint-details" class="kite-details"${nativeDesktopOnly} style="margin-top:6px;">
                   <summary style="font-size:11px;font-weight:600;color:#334155;">Crash-Safe Checkpoint &amp; Resume</summary>
                   <div style="display:flex;flex-direction:column;gap:5px;padding-top:6px;">
                     <div style="display:flex;gap:4px;align-items:center;">
@@ -1879,15 +1879,15 @@ export function createWorkbenchUI({
                     <div id="batch-checkpoint-summary" class="kite-summary-meta" style="display:none;padding:4px 7px;border:1px solid #bfdbfe;background:#eff6ff;color:#1e3a8a;border-radius:5px;font-size:10.5px;"></div>
                   </div>
                 </details>
-                <div class="kite-action-row" style="margin-top:6px;">
+                <div class="kite-action-row"${nativeDesktopOnly} style="margin-top:6px;">
                   <label class="kite-inline-num-label" for="batch-rescore-top-n">Top N</label>
                   <input id="batch-rescore-top-n" class="kite-num-input" style="width:56px;" type="number" min="1" max="500" value="10" title="Stage B top N screening hits to rescore on Boltz-2 GPU" />
                   <button id="btn-batch-rescore-top" class="kite-btn soft sm" type="button" disabled>Rescore Top-N (GPU)</button>
                 </div>
                 <div class="kite-action-row" style="margin-top:6px;">
-                  <button id="btn-export-csv" class="kite-btn sm" type="button" disabled>CSV</button>
-                  <button id="btn-export-affinity-csv" class="kite-btn sm" type="button" disabled>Affinity CSV</button>
-                  <button id="btn-export-xlsx" class="kite-btn sm" type="button" disabled>Excel .xlsx</button>
+                  <button id="btn-export-csv" class="kite-btn sm"${nativeDesktopOnly} type="button" disabled>CSV</button>
+                  <button id="btn-export-affinity-csv" class="kite-btn sm"${nativeDesktopOnly} type="button" disabled>Affinity CSV</button>
+                  <button id="btn-export-xlsx" class="kite-btn sm"${nativeDesktopOnly} type="button" disabled>Excel .xlsx</button>
                   <button id="btn-batch-pub-table" class="kite-btn soft sm" type="button" disabled title="Open Booktabs Publication Table (LaTeX / Word / Markdown) &amp; SAR Chart">Pub Table &amp; SAR&hellip;</button>
                   <button id="btn-export-triage-csv" class="kite-btn sm" type="button" disabled title="Export currently filtered triaged hits (with Keep/Review/Reject status, notes, and Pose Trust) as CSV">Triage CSV</button>
                 </div>
@@ -6896,16 +6896,17 @@ export function createWorkbenchUI({
     btnRunBatch.textContent = batchBusy ? 'Screening...' : `Screen Library (${selectedCount})`;
     btnRunBatch.disabled = batchBusy || selectedCount === 0;
     btnCancelBatch.disabled = !batchBusy;
-    const hasReport = Boolean(currentBatchReport && currentBatchReport.batch_id);
-    btnExportCsv.disabled = !hasReport;
-    if (btnExportAffinityCsv) btnExportAffinityCsv.disabled = !hasReport;
-    btnExportXlsx.disabled = !hasReport;
+    const isShowcase = String(currentBatchReport?.batch_id || '').startsWith('showcase_');
+    const hasBackendReport = Boolean(currentBatchReport && currentBatchReport.batch_id && !isShowcase);
+    btnExportCsv.disabled = !hasBackendReport;
+    if (btnExportAffinityCsv) btnExportAffinityCsv.disabled = !hasBackendReport;
+    btnExportXlsx.disabled = !hasBackendReport;
     if (btnBatchPubTable) {
       btnBatchPubTable.disabled = !(
         Array.isArray(currentBatchReport?.results) && currentBatchReport.results.length > 0
       );
     }
-    if (btnBatchRescoreTop) btnBatchRescoreTop.disabled = batchBusy || !hasReport;
+    if (btnBatchRescoreTop) btnBatchRescoreTop.disabled = batchBusy || !hasBackendReport;
     syncDockLigandSelector();
     syncMultiTargetLigandOverrides();
     renderMultiTargetsTable();
@@ -7305,7 +7306,9 @@ export function createWorkbenchUI({
         if (row) {
           selectedBatchLigandId = lid;
           renderBatchResultsTable();
-          onSelectBatchLigand?.(row);
+          if (!String(currentBatchReport?.batch_id || '').startsWith('showcase_')) {
+            onSelectBatchLigand?.(row);
+          }
         }
       });
     });
@@ -12418,20 +12421,29 @@ export function createWorkbenchUI({
         if (study.seedShowcaseBatch) {
           const { batchReport, triageMap } = buildCuratedTriageShowcaseStudy();
           applyTabVisuals('docking');
+          onTabChange?.('docking');
           applyDockWorkflowMode('batch');
           applyBatchScreeningMode('single');
+          if (cardDockBatch) cardDockBatch.hidden = false;
           hitTriageMap = normalizeTriageMap(triageMap);
           activeBatchTriageFilter = 'all';
           batchTriagePbValidOnly = false;
           if (batchTriagePbValidChk) batchTriagePbValidChk.checked = false;
           currentBatchReport = batchReport;
           selectedBatchLigandId = batchReport.results[0]?.ligand_id ?? null;
-          batchProgressFill.style.width = '100%';
-          batchStatusBadge.textContent = '4 showcase hits';
-          batchStatusBadge.className = 'kite-badge ok';
-          batchStatusText.textContent =
-            'Curated Showcase Study (2HYY · ABL1 Kinase) · Keep/Review/Reject, Pose Trust, SAR & .kiteproj ready';
+          if (batchProgressFill) batchProgressFill.style.width = '100%';
+          if (batchStatusBadge) {
+            batchStatusBadge.textContent = '4 showcase hits';
+            batchStatusBadge.className = 'kite-badge ok';
+          }
+          if (batchStatusText) {
+            batchStatusText.textContent =
+              'Curated Showcase Study (2HYY · ABL1 Kinase) · Keep/Review/Reject, Pose Trust, SAR & .kiteproj ready';
+          }
           renderBatchResultsTable();
+          setTimeout(() => {
+            cardDockBatch?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+          }, 120);
         } else {
           if (study.targetTab) {
             applyTabVisuals(study.targetTab);

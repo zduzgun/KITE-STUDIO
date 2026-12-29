@@ -9019,3 +9019,49 @@ test('v0.4.1 Welcome Sample Studies Gallery, Interactive Hit Triage, and Checkpo
 
   ui.dispose();
 });
+
+test('v0.4.1 WASM Web App (wasm-local) keeps Batch Hit Triage card visible for curated showcase & .kiteproj', async () => {
+  const switchedTabs = [];
+  const selectedComplexes = [];
+  const { mount, ui } = createMountedWorkbench({
+    transportKind: 'wasm-local',
+    initialTab: 'analyze',
+    onTabChange: (tab) => switchedTabs.push(tab),
+    onComplexChange: (id) => {
+      selectedComplexes.push(id);
+      return Promise.resolve();
+    },
+  });
+
+  // Batch tab button and card must NOT carry nativeDesktopOnly hidden attribute on wasm-local
+  assert.equal(mount.querySelector('#btn-dock-mode-batch').getAttribute('hidden'), null);
+  assert.equal(mount.querySelector('#card-dock-batch').getAttribute('hidden'), null);
+  // Desktop-only multi-protein switcher and filesystem checkpoint stay hidden on wasm-local
+  assert.equal(mount.querySelector('.kite-batch-mode-tabs').getAttribute('hidden'), '');
+  assert.equal(mount.querySelector('#batch-checkpoint-details').getAttribute('hidden'), '');
+
+  const showcaseBtn = mount.querySelector('[data-welcome-study="kinase-triage-showcase"]');
+  assert.ok(showcaseBtn);
+  showcaseBtn.click();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.ok(selectedComplexes.includes('2HYY'));
+  assert.ok(switchedTabs.includes('docking'));
+  assert.equal(ui.getDockWorkflowMode(), 'batch');
+  assert.equal(mount.querySelector('#card-dock-batch').style.display, '');
+  assert.equal(mount.querySelector('#batch-triage-bar').style.display, 'flex');
+  assert.equal(mount.querySelector('#btn-triage-filter-all').textContent, 'All (4)');
+  assert.equal(mount.querySelector('#btn-triage-filter-keep').textContent, 'Keep (2)');
+  assert.equal(mount.querySelectorAll('#batch-results-tbody tr[data-batch-ligand-id]').length, 4);
+  assert.equal(mount.querySelector('#btn-batch-pub-table').disabled, false);
+  assert.equal(mount.querySelector('#btn-export-triage-csv').disabled, false);
+  assert.equal(mount.querySelector('#btn-export-csv').disabled, true);
+
+  // PB-Valid filter hides the 1 invalid decoy row -> 3 rows remain
+  const pbChk = mount.querySelector('#chk-batch-triage-pbvalid');
+  pbChk.checked = true;
+  pbChk.dispatchEvent('change');
+  assert.equal(mount.querySelectorAll('#batch-results-tbody tr[data-batch-ligand-id]').length, 3);
+
+  ui.dispose();
+});

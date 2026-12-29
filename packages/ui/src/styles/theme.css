@@ -720,7 +720,11 @@ body.kite-resizing-inspector * {
   display: contents;
 }
 
-.kite-web-edition [hidden] {
+.kite-web-edition [hidden],
+.kite-action-row[hidden],
+.kite-batch-mode-tabs[hidden],
+.kite-btn[hidden],
+.kite-details[hidden] {
   display: none;
 }
 
