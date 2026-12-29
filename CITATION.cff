@@ -10,8 +10,8 @@ identifiers:
     value: "10.5281/zenodo.25691064"
     description: "Zenodo Concept DOI representing all versions of KITE Studio"
   - type: doi
-    value: "10.5281/zenodo.25748629"
-    description: "Zenodo Version DOI for KITE Studio v0.3.22"
+    value: "10.5281/zenodo.25754045"
+    description: "Zenodo Version DOI for KITE Studio v0.3.23"
 license: Apache-2.0
 repository-code: "https://github.com/zduzgun/KITE-STUDIO"
 url: "https://github.com/zduzgun/KITE-STUDIO"
