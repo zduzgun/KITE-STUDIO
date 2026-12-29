@@ -40,7 +40,7 @@ export function renderMethodsWriterModalHtml() {
                 <div class="kite-chip-row compact" id="mw-style-chips" role="radiogroup" aria-label="Citation Style">
                   <button class="kite-chip sm active" data-mw-style="numbered" type="button" aria-checked="true">Numbered [1, 2]</button>
                   <button class="kite-chip sm" data-mw-style="author_year" type="button" aria-checked="false">Author–Year (Author, Year)</button>
-                  <button class="kite-chip sm" data-mw-style="latex" type="button" aria-checked="false">LaTeX (\cite{})</button>
+                  <button class="kite-chip sm" data-mw-style="latex" type="button" aria-checked="false">LaTeX (\\cite{})</button>
                 </div>
               </div>
               <div class="kite-methods-control-group">
@@ -79,15 +79,15 @@ export function renderMethodsWriterModalHtml() {
                 <textarea id="mw-refs-code" class="kite-methods-textarea mono" readonly style="display:none;" aria-label="BibTeX or RIS export"></textarea>
               </section>
             </div>
+          </div>
 
-            <div class="kite-methods-footer">
-              <span class="kite-mono-meta" id="mw-status-line">All upstream tools &amp; databases used in your session are automatically cited.</span>
-              <div class="kite-header-actions">
-                <button id="btn-mw-dl-bib" class="kite-btn sm" type="button" title="Download BibTeX (.bib) for LaTeX / Overleaf">Download .bib</button>
-                <button id="btn-mw-dl-ris" class="kite-btn sm" type="button" title="Download RIS (.ris) for EndNote / Zotero / Mendeley">Download .ris</button>
-                <button id="btn-mw-dl-md" class="kite-btn sm" type="button" title="Download Markdown (.md) manuscript draft">Download .md</button>
-                <button id="btn-mw-copy-all" class="kite-btn primary sm" type="button" title="Copy complete Materials &amp; Methods + References to clipboard">Copy Methods + References</button>
-              </div>
+          <div class="kite-methods-footer">
+            <span class="kite-mono-meta" id="mw-status-line">All upstream tools &amp; databases used in your session are automatically cited.</span>
+            <div class="kite-header-actions">
+              <button id="btn-mw-dl-bib" class="kite-btn sm" type="button" title="Download BibTeX (.bib) for LaTeX / Overleaf">Download .bib</button>
+              <button id="btn-mw-dl-ris" class="kite-btn sm" type="button" title="Download RIS (.ris) for EndNote / Zotero / Mendeley">Download .ris</button>
+              <button id="btn-mw-dl-md" class="kite-btn sm" type="button" title="Download Markdown (.md) manuscript draft">Download .md</button>
+              <button id="btn-mw-copy-all" class="kite-btn primary sm" type="button" title="Copy complete Materials &amp; Methods + References to clipboard">Copy Methods + References</button>
             </div>
           </div>
         </div>

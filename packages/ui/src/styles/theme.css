@@ -10209,9 +10209,15 @@ body.kite-resizing-inspector * {
 .kite-methods-writer-dialog {
   width: min(1060px, 94vw);
   max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .kite-methods-writer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -10225,6 +10231,7 @@ body.kite-resizing-inspector * {
   border: 1px solid var(--kite-border);
   border-radius: 8px;
   background: #f8fafc;
+  flex-shrink: 0;
 }
 
 .kite-methods-control-group {
@@ -10256,20 +10263,20 @@ body.kite-resizing-inspector * {
   display: grid;
   grid-template-columns: 1.15fr 0.85fr;
   gap: 10px;
-  min-height: 320px;
+  flex-shrink: 0;
 }
 
 .kite-methods-pane {
   display: flex;
   flex-direction: column;
   margin: 0;
-  min-height: 320px;
+  min-width: 0;
 }
 
 .kite-methods-textarea {
-  flex: 1;
   width: 100%;
-  min-height: 270px;
+  height: 280px;
+  min-height: 180px;
   resize: vertical;
   border: 1px solid var(--kite-border);
   border-radius: 6px;
@@ -10288,9 +10295,8 @@ body.kite-resizing-inspector * {
 }
 
 .kite-methods-refs-list {
-  flex: 1;
-  min-height: 270px;
-  max-height: 380px;
+  height: 280px;
+  min-height: 180px;
   overflow-y: auto;
   border: 1px solid var(--kite-border);
   border-radius: 6px;
@@ -10315,17 +10321,24 @@ body.kite-resizing-inspector * {
 }
 
 .kite-methods-footer {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-  padding-top: 4px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--kite-border);
+  background: #f8fafc;
 }
 
 @media (max-width: 900px) {
   .kite-methods-preview-grid {
     grid-template-columns: 1fr;
+  }
+  .kite-methods-textarea,
+  .kite-methods-refs-list {
+    height: 200px;
   }
 }
 
