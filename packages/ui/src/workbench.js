@@ -1992,7 +1992,7 @@ export function createWorkbenchUI({
                   Single-ligand <strong>AutoDock Vina / Vinardo</strong> docking runs 100% locally in your browser above. For multi-core Batch Screening, KITE Apex+, GNINA 3-CNN, AutoDock-GPU, or Boltz-2 GPU affinity, use KITE Studio Desktop or connect a local <code>kite-cli serve</code> engine:
                 </p>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-                  <a id="btn-web-download-desktop" class="kite-btn soft sm" data-web-ext-link="1" href="https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.3.20" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v0.3.20 &rarr;</a>
+                  <a id="btn-web-download-desktop" class="kite-btn soft sm" data-web-ext-link="1" href="https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.3.21" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v0.3.21 &rarr;</a>
                   <a id="btn-web-open-portal" class="kite-btn sm" data-web-ext-link="1" href="https://kitestudio.duzgunlab.com/#download" target="_blank" rel="noopener" style="text-decoration:none;">Portal &amp; Docs</a>
                 </div>
                 <details class="kite-details" style="margin-top:8px;">
@@ -4608,7 +4608,7 @@ export function createWorkbenchUI({
   const btnCopyDockMethods = mount.querySelector('#btn-copy-dock-methods');
   btnCopyDockMethods?.addEventListener('click', async () => {
     if (!lastDockingResult) return;
-    const appVer = appUpdateModal?.getState?.()?.currentVersion || '0.3.20';
+    const appVer = appUpdateModal?.getState?.()?.currentVersion || '0.3.21';
     const rawSeed = String(dockSeedInput?.value || '').trim();
     const text = buildDockingMethodsParagraph({
       appVersion: appVer,

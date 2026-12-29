@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.21] - 2026-12-29
+
+### Tab 1 Docking Comparison / SAR / Booktabs Studio + Tab 4 MD Publication Studio (300/600 DPI PNG & TIFF)
+- **Tab 1 Multi-Ligand / Multi-Pose Docking Comparison, Interactive SAR Charts & Booktabs Table Studio (`packages/ui/src/{dockingReportTable.js,panels/dockingTableModal.js,workbench.js,styles/theme.css}`, `apps/shell-tauri/src/main.js`):** Added 1-click **`Pub Table & Chart…`** (Single Poses), **`Pub Table & SAR…`** (Batch 1×N virtual screening with Hopkins Ligand Efficiency `LE = −ΔG / N_heavy`, MW, CNN, pK, and Boltz-2), and **`Pub Table & Heatmap…`** (Multi-Protein M×N selectivity matrix) workflows exporting journal-ready LaTeX `booktabs` (`.tex`), Word/Google Docs rich HTML (`.html`), Markdown (`.md`), TSV (`.tsv`), and interactive vector `.svg` + `300 DPI pHYs` `.png` charts (Ranked Bars, SAR `MW vs ΔG` / Funnel `RMSD vs ΔG`, and Selectivity Heatmap).
+- **Tab 4 MD Publication Studio & True 300/600 DPI Raster Export (`packages/ui/src/{mdPublicationReport.js,panels/mdPubStudioModal.js,panels/mdAdvancedPanels.js,workbench.js,styles/theme.css}`):** Added an interactive **`Pub Figure & Booktabs…`** studio in Tab 4 Step 3 with 5 journal print presets (`Nature/Science 180 mm @ 300/600 DPI`, `ACS 178 mm`, `Cell 174 mm`, `16:9 Slide`), 4 multi-panel layouts (`6-Panel 3×2`, `4-Panel Core 2×2`, `4-Panel Dynamics`, and `4-Panel + Vector Booktabs Summary Strip`), 13 swappable MD chart panels, `A,B,C` / `a,b,c` / `None` panel labels, and 1-click `.svg`, `300/600 DPI pHYs .png`, `300/600 DPI` uncompressed Baseline `.tiff`, and `.html` report exports, plus 4 Booktabs MD summary tables (*Trajectory Summary* with `Mean ± SD / Min / Max / Final`, *Contacts & SID*, *GROMOS Clusters & PCA/FEL Basins*, and *Multi-Replica / Apo–Holo Compare*) with `pdflatex`-safe Greek/Å² escaping. Also upgraded the quick Tab 4 `Pub Figure .png` button to inject RFC-2083 `300 DPI pHYs` metadata.
+
 ## [0.3.20] - 2026-12-29
 
 ### 4-Point IUPAC Dihedral Measurements, WYSIWYG Studio Vector & Draggable Labels + One-Click Multi-Panel Publication Figure Composer
