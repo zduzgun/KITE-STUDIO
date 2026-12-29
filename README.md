@@ -26,6 +26,8 @@
   <sub><strong>Human ABL1 Kinase bound to Imatinib (PDB <code>2HYY</code>, Chain A):</strong> Calibrated thin-wall <em>Optical Ice Crystal</em> glass with internal satin ribbon &amp; 24K Gold Imatinib (left, 15.2 s) and <em>Warm Beeswax Sculpt SSS</em> with 3D interacting-residue labels (right, 15.4 s). Both rendered locally via Three.js WebGPU Path Tracing + Intel OIDN at 1440&times;1080 and 96 spp on an NVIDIA GeForce RTX 4070 Laptop GPU.</sub>
 </p>
 
+[Compare three views of a protein structure (PDB 2HYY) in Düzgün Lab’s interactive preview](https://duzgunlab.com/software/#kite-studio).
+
 ## Highlights
 
 | Pillar | What Ships Out of the Box |
