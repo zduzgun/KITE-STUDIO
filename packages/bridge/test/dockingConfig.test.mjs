@@ -81,6 +81,7 @@ test('defaults and PROFILE_ENGINE_PRESETS match M1 contract', () => {
     allow_torsion_sampling: true,
     coordinate_mode: LigandCoordinateMode.PreserveOriginal,
     allow_lossy_stereo_h_strip: false,
+    atom_charge_overrides: {},
   });
 
   const cfg = createDefaultDockingConfig();

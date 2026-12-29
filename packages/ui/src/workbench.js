@@ -81,6 +81,10 @@ import {
   getSampleStudyById,
 } from './sampleStudies.js';
 import {
+  renderScriptConsoleHtml,
+  bindScriptConsole,
+} from './panels/scriptConsolePanel.js';
+import {
   renderMdPubStudioModalHtml,
   bindMdPubStudioModal,
 } from './panels/mdPubStudioModal.js';
@@ -865,6 +869,8 @@ export function createWorkbenchUI({
   onExportGlb,
   onFetchOnlineStructure,
   onFetchOnlineLigand,
+  onGenerate3dConformer,
+  onRunKiteScript,
   onSearchChemblActives,
   onMdPickFile,
   onMdOpenSession,
@@ -1157,6 +1163,7 @@ export function createWorkbenchUI({
 
           ${renderProjectTopbarControlsHtml({ desktopOnly })}
           <button id="btn-online-db" class="kite-btn"${desktopOnly} type="button" title="Fetch structures &amp; ligands directly from RCSB PDB, AlphaFold DB, PubChem 3D, or ChEMBL">Online DB</button>
+          <button id="btn-script-console-toggle" class="kite-btn sm"${desktopOnly} type="button" aria-pressed="false" title="Toggle KITE Script selection language &amp; command console (Ctrl+\`)">&gt;_ Script</button>
 
           <div id="ai-menu-wrap" class="kite-topbar-menu-wrap"${nativeDesktopOnly}>
             <button id="btn-ai-menu" data-topbar-menu-trigger="ai-menu-pop" class="kite-btn kite-topbar-menu-trigger kite-ai-menu-trigger"${nativeDesktopOnly} type="button" aria-haspopup="menu" aria-expanded="false" title="AI Assistant (Ctrl+K) &amp; local MCP AI Bridge"><span class="kite-ai-status-dot" aria-hidden="true"></span><span>✦ AI</span><span class="kite-caret" aria-hidden="true">▾</span></button>
@@ -2086,7 +2093,7 @@ export function createWorkbenchUI({
                   Single-ligand <strong>AutoDock Vina / Vinardo</strong> docking runs 100% locally in your browser above. For multi-core Batch Screening, KITE Apex+, GNINA 3-CNN, AutoDock-GPU, or Boltz-2 GPU affinity, use KITE Studio Desktop or connect a local <code>kite-cli serve</code> engine:
                 </p>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-                  <a id="btn-web-download-desktop" class="kite-btn soft sm" data-web-ext-link="1" href="https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.4.1" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v0.4.1 &rarr;</a>
+                  <a id="btn-web-download-desktop" class="kite-btn soft sm" data-web-ext-link="1" href="https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.5.0" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v0.5.0 &rarr;</a>
                   <a id="btn-web-open-portal" class="kite-btn sm" data-web-ext-link="1" href="https://kitestudio.duzgunlab.com/#download" target="_blank" rel="noopener" style="text-decoration:none;">Portal &amp; Docs</a>
                 </div>
                 <details class="kite-details" style="margin-top:8px;">
@@ -3548,7 +3555,7 @@ export function createWorkbenchUI({
                   <span class="kite-welcome-badge">Active Development · Apache-2.0 · Zero-GPL</span>
                   <div class="kite-welcome-links">
                     <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/issues" title="Share feedback, ideas, or bug reports on GitHub Issues">Feedback &amp; Issues</button>
-                    <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/blob/main/docs/08_SCIENTIFIC_VALIDATION_REPORT.md" title="Read the full 7-stage scientific validation, Meeko 0.9.0 &amp; Astex85 parity report">Full Validation Report</button>
+                    <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/blob/main/docs/08_SCIENTIFIC_VALIDATION_REPORT.md" title="Read the full 8-stage scientific validation, Meeko 0.9.0, Astex85 &amp; Conformer3D parity report">Full Validation Report</button>
                     <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/blob/main/CONTRIBUTING.md" title="Contribution guidelines, CLA, and DCO sign-off">Contribute</button>
                   </div>
                 </div>
@@ -3556,7 +3563,7 @@ export function createWorkbenchUI({
                   <strong>Thank you for using KITE Studio.</strong> This workbench is under active development, and module-level scientific validation benchmarks are summarized below. Ideas, bug reports, and critical feedback are warmly welcomed - every perspective helps strengthen the platform. Community contributors are credited on this welcome screen and, depending on the scope of their contribution, recognized in the <strong>Acknowledgments</strong> or invited as <strong>co-authors</strong> (under standard academic authorship criteria) on future publications.
                 </p>
                 <details class="kite-welcome-validation" id="kite-welcome-validation">
-                  <summary>Module Scientific Validation Summary (7 Stages · Meeko 0.9.0, Astex85 &amp; Held-Out Parity)</summary>
+                  <summary>Module Scientific Validation Summary (8 Stages · Meeko 0.9.0, Astex85, Conformer3D &amp; Held-Out Parity)</summary>
                   <div class="kite-welcome-val-wrap">
                     <table class="kite-welcome-val-table">
                       <thead>
@@ -3605,7 +3612,12 @@ export function createWorkbenchUI({
                         <tr>
                           <td><strong>Vina Redocking &amp; Pose Trust</strong></td>
                           <td>Astex85 (85 × 3 seeds · Vina 1.2.7, exh 8, pad 4 Å, pH 7.4)</td>
-                          <td>Top-1 ≤2.0 Å 76.5% ± 0.0% (+3.2 pp vs v0.3.24) · Top-5 93.3% · Med RMSD 0.72 Å · PB-Valid 98.8% (84/84 completed; 1 fail-closed V/VO4 kept in denominator)</td>
+                          <td>Top-1 ≤2.0 Å 76.5% ± 0.0% (+3.2 pp vs v0.3.24) · Top-5 93.3% · Med RMSD 0.72 Å · PB-Valid 98.8% · Native crystal 82/85 valid (0 non-covalent FPs)</td>
+                        </tr>
+                        <tr>
+                          <td><strong>Offline 3D Conformers &amp; KITE Script</strong></td>
+                          <td>30 FDA Drugs SMILES + Blind Vina 3HTB + 2HYY Grammar</td>
+                          <td>30/30 valid internal Pose Trust (0 clashes, E/Z &amp; @/@@ stereo preserved) · Blind SMILES→3D→Vina 3HTB −7.28 kcal/mol (0.38 Å)</td>
                         </tr>
                       </tbody>
                     </table>
@@ -3682,6 +3694,7 @@ export function createWorkbenchUI({
           </div>
 
           <div class="kite-error-banner" id="error-banner"></div>
+          ${renderScriptConsoleHtml()}
           <div id="copilot-floating-approvals" class="kite-copilot-floating-approvals"></div>
           <div id="copilot-dock-host" class="kite-copilot-dock-host"></div>
         </main>
@@ -3794,6 +3807,7 @@ export function createWorkbenchUI({
   let appUpdateModal = null;
   let bugReportModal = null;
   let usageSurveyModal = null;
+  let scriptConsole = null;
   let activityListenerCleanup = null;
   let triageKeyListenerCleanup = null;
   let topbarMenusCleanup = null;
@@ -3805,6 +3819,7 @@ export function createWorkbenchUI({
     appUpdateModal?.dispose?.();
     bugReportModal?.dispose?.();
     usageSurveyModal?.dispose?.();
+    scriptConsole?.dispose?.();
     activityListenerCleanup?.();
     triageKeyListenerCleanup?.();
     if (mount && typeof mount === 'object' && WORKBENCH_MOUNT_CLEANUPS.get(mount) === disposeWorkbench) {
@@ -3999,7 +4014,54 @@ export function createWorkbenchUI({
   const dockStereoConfirmBox = mount.querySelector('#dock-stereo-confirm-box');
   const batchRowErrorDetail = mount.querySelector('#batch-row-error-detail');
   let workbenchInitialized = false;
+  let prepAtomChargeOverrides = {};
+  let latestPrepProtocolVersion = 'prep-v2-chemgraph';
+  let latestPrepUserOverrideCount = 0;
+
+  function computeBenchmarkScopeState() {
+    const protoOk = latestPrepProtocolVersion === 'prep-v2-chemgraph';
+    const pipeline = String(dockPipeline || 'dock').toLowerCase();
+    const scoring = String(dockVinaScoringSelect?.value || 'vina').toLowerCase();
+    const prot = String(prepProtonationMode?.value || 'physiological_ph74').toLowerCase();
+    const exh = Number(dockExhaustivenessInput?.value ?? 8);
+    const overrides = Math.max(latestPrepUserOverrideCount, Object.keys(prepAtomChargeOverrides).length);
+    const reasons = [];
+    if (!protoOk) reasons.push(`protocol=${latestPrepProtocolVersion}`);
+    if (pipeline !== 'vina') reasons.push(`engine=${pipeline}`);
+    if (scoring !== 'vina' && scoring !== 'vina_empirical') reasons.push(`scoring=${scoring}`);
+    if (prot !== 'physiological_ph74') reasons.push(`pH=${prot}`);
+    if (!Number.isFinite(exh) || exh < 8) reasons.push(`exh=${Number.isFinite(exh) ? exh : '?'}<8`);
+    if (overrides > 0) reasons.push(`${overrides} user FC override${overrides === 1 ? '' : 's'}`);
+    return {
+      inScope: reasons.length === 0,
+      reasons,
+    };
+  }
+
+  function refreshPrepBenchmarkScopePill() {
+    const pill = prepChemicalAuditEl?.querySelector?.('#prep-audit-benchmark-pill');
+    if (!pill) return;
+    const { inScope, reasons } = computeBenchmarkScopeState();
+    if (inScope) {
+      pill.textContent = 'Astex85 · Vina 1.2.7: 76.5% Top-1 · 98.8% PB-Valid';
+      pill.title =
+        'Protocol-scoped benchmark: AutoDock Vina v1.2.7 + prep-v2-chemgraph on Astex85 (85 complexes × 3 seeds, exh=8, pad=4 Å, pH 7.4): 76.5% Top-1 ≤ 2.0 Å (+3.2 pp vs v0.3.24), 93.3% Top-5, 98.8% PB-Valid (84/84 completed, 1 fail-closed VO4 kept in denominator).';
+      pill.style.background = '#eff6ff';
+      pill.style.borderColor = '#bfdbfe';
+      pill.style.color = '#1d4ed8';
+      pill.dataset.benchmarkScope = 'in_scope';
+    } else {
+      pill.textContent = 'Custom protocol (outside Astex85 Vina 1.2.7 / pH 7.4 scope)';
+      pill.title = `Current protocol deviates from the Astex85 benchmark scope (${reasons.join(', ')}). Re-select AutoDock Vina + vina scoring + pH 7.4 + exh >= 8 without overrides to restore the protocol-scoped Astex85 benchmark badge.`;
+      pill.style.background = '#fffbeb';
+      pill.style.borderColor = '#fcd34d';
+      pill.style.color = '#92400e';
+      pill.dataset.benchmarkScope = 'out_of_scope';
+    }
+  }
+
   function notifyDockingSettingsChanged(reason) {
+    refreshPrepBenchmarkScopePill();
     if (workbenchInitialized) {
       onDockingSettingsChange?.(reason);
     }
@@ -4755,11 +4817,17 @@ export function createWorkbenchUI({
       document.removeEventListener('keydown', onUserInteract);
     };
   }
+  scriptConsole = bindScriptConsole({
+    mount,
+    escapeHtml,
+    onRunKiteScript,
+    onSaveExportFile,
+  });
   const methodsWriterModal = bindMethodsWriterModal({
     mount,
     onSaveExportFile,
     getSessionSnapshot: () => {
-      const appVer = appUpdateModal?.getState?.()?.currentVersion || '0.4.1';
+      const appVer = appUpdateModal?.getState?.()?.currentVersion || '0.5.0';
       const externalSnap =
         typeof getMethodsSessionSnapshot === 'function' ? getMethodsSessionSnapshot() || {} : {};
       const dockCfg = readDockingConfig();
@@ -4991,6 +5059,7 @@ export function createWorkbenchUI({
         allow_torsion_sampling: Boolean(prepLigTorsion.checked),
         coordinate_mode: prepLigCoordMode?.value || 'preserve_original',
         allow_lossy_stereo_h_strip: Boolean(prepLigAllowLossyStereoH?.checked),
+        atom_charge_overrides: { ...prepAtomChargeOverrides },
       },
     };
   }
@@ -5034,6 +5103,20 @@ export function createWorkbenchUI({
         prepLigAllowLossyStereoH.checked = Boolean(
           lig.allow_lossy_stereo_h_strip ?? lig.allowLossyStereoHStrip
         );
+      }
+      const rawOverrides = lig.atom_charge_overrides ?? lig.atomChargeOverrides;
+      if (rawOverrides && typeof rawOverrides === 'object' && !Array.isArray(rawOverrides)) {
+        const cleanOv = {};
+        for (const [k, v] of Object.entries(rawOverrides)) {
+          const idx = Number(k);
+          const fc = Number(v);
+          if (Number.isInteger(idx) && idx >= 0 && Number.isInteger(fc) && fc >= -2 && fc <= 2) {
+            cleanOv[String(idx)] = fc;
+          }
+        }
+        prepAtomChargeOverrides = cleanOv;
+      } else if (rawOverrides !== undefined) {
+        prepAtomChargeOverrides = {};
       }
     }
     syncFlexResiduesState();
@@ -7138,6 +7221,31 @@ export function createWorkbenchUI({
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || ev.target?.isContentEditable) return;
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
       const k = String(ev.key || '').toLowerCase();
+      if (k === 'arrowdown' || k === 'arrowup') {
+        const cid = getActiveBatchComplexId();
+        const visible = filterRowsByTriage(
+          currentBatchReport.results,
+          hitTriageMap,
+          (r) => buildBatchTriageKey(cid, r.ligand_id),
+          { triageFilter: activeBatchTriageFilter, onlyValidPoses: batchTriagePbValidOnly }
+        );
+        if (!visible.length) return;
+        const curIdx = visible.findIndex((r) => r.ligand_id === selectedBatchLigandId);
+        const nextIdx =
+          k === 'arrowdown'
+            ? (curIdx < 0 ? 0 : Math.min(visible.length - 1, curIdx + 1))
+            : (curIdx <= 0 ? 0 : curIdx - 1);
+        const nextRow = visible[nextIdx];
+        if (nextRow && nextRow.ligand_id !== selectedBatchLigandId) {
+          ev.preventDefault?.();
+          selectedBatchLigandId = nextRow.ligand_id;
+          renderBatchResultsTable();
+          if (!String(currentBatchReport?.batch_id || '').startsWith('showcase_')) {
+            onSelectBatchLigand?.(nextRow);
+          }
+        }
+        return;
+      }
       const mapStatus = k === 'k' ? 'keep' : k === 'r' ? 'review' : k === 'x' ? 'reject' : null;
       if (!mapStatus) return;
       const row = currentBatchReport.results.find((r) => r.ligand_id === selectedBatchLigandId);
@@ -12209,8 +12317,8 @@ export function createWorkbenchUI({
       setQuickLigandStatus('Online RCSB PDB / AlphaFold fetch is unavailable in this environment.', 'error');
       return;
     }
-    if (hasLigEntries && typeof onFetchOnlineLigand !== 'function') {
-      setQuickLigandStatus('Online PubChem fetch is unavailable in this environment.', 'error');
+    if (hasLigEntries && typeof onFetchOnlineLigand !== 'function' && typeof onGenerate3dConformer !== 'function') {
+      setQuickLigandStatus('Online PubChem fetch and offline 3D conformer generation are unavailable in this environment.', 'error');
       return;
     }
 
@@ -12218,6 +12326,7 @@ export function createWorkbenchUI({
     const loadedStructures = [];
     const addedIds = [];
     let count3d = 0;
+    let countOffline3d = 0;
     let count2d = 0;
     let failed = 0;
     let totalMs = 0;
@@ -12255,6 +12364,40 @@ export function createWorkbenchUI({
           ? { query: entry.query, query_kind: entry.query_kind, label: entry.label }
           : { query: entry.query, query_kind: entry.query_kind };
         const disp = entry.label || entry.query;
+        if (entry.query_kind === 'smiles' && typeof onGenerate3dConformer === 'function') {
+          setQuickLigandStatus(
+            entries.length === 1
+              ? `Generating 3D conformer offline in pure Rust for "${disp}"…`
+              : `Generating ${idx + 1}/${entries.length}: offline 3D conformer for "${disp}"…`,
+            'info'
+          );
+          try {
+            const rep = await onGenerate3dConformer({
+              smiles: entry.query,
+              name: entry.label || null,
+              seed: 42,
+              num_conformers: 5,
+              add_explicit_hydrogens: true,
+              add_to_library: true,
+            });
+            totalMs += Number(rep?.elapsed_ms ?? rep?.compute_ms ?? 0);
+            const ids = Array.isArray(rep?.ligand_ids)
+              ? rep.ligand_ids.filter(Boolean)
+              : rep?.added_ligand_id
+                ? [rep.added_ligand_id]
+                : [];
+            for (const lid of ids) addedIds.push(lid);
+            count3d += Math.max(1, ids.length);
+            countOffline3d += Math.max(1, ids.length);
+            continue;
+          } catch (err) {
+            if (typeof onFetchOnlineLigand !== 'function') {
+              failed += 1;
+              lastErr = err?.message || String(err);
+              continue;
+            }
+          }
+        }
         setQuickLigandStatus(
           entries.length === 1
             ? `Fetching "${disp}" (3D SDF) from PubChem…`
@@ -12328,7 +12471,7 @@ export function createWorkbenchUI({
             } else {
               const targetHint = dockWorkflowMode === 'single' ? ' · selected as Target Ligand' : ' · added to Batch Library';
               setQuickLigandStatus(
-                `✓ Added ${firstLabel} (3D SDF) in ${totalMs} ms${targetHint}.${truncNote}`,
+                `✓ ${countOffline3d > 0 ? `Generated ${firstLabel} (Offline Pure-Rust 3D Conformer)` : `Added ${firstLabel} (3D SDF)`} in ${totalMs} ms${targetHint}.${truncNote}`,
                 'ok'
               );
             }
@@ -13401,6 +13544,9 @@ export function createWorkbenchUI({
       campaignWizard?.refresh?.();
     },
     setSelectedComplex(id) {
+      if (activeReferenceComplexId && activeReferenceComplexId !== id) {
+        prepAtomChargeOverrides = {};
+      }
       complexSelect.value = id;
       activeReferenceComplexId = id;
       if (superposeRefLabel) superposeRefLabel.textContent = id;
@@ -13924,6 +14070,13 @@ export function createWorkbenchUI({
               ? Object.entries(audit.ad4_type_counts)
               : [];
           const atomRows = Array.isArray(audit.atom_inspector) ? audit.atom_inspector : [];
+          const changedAtomCount = atomRows.filter((r) => Boolean(r.changed)).length;
+          const userOverrideCount = Number(audit.user_override_count || 0);
+          latestPrepProtocolVersion = protoTag;
+          latestPrepUserOverrideCount = userOverrideCount;
+          const prevDrawerOpen = Boolean(
+            prepChemicalAuditEl.querySelector?.('#prep-atom-inspector-drawer')?.open
+          );
           const fcStr = netFc > 0 ? `+${netFc}` : String(netFc);
           const fcPillStyle =
             netFc > 0
@@ -13939,6 +14092,9 @@ export function createWorkbenchUI({
                 : String(audit.charge_model || 'Partial Charges');
           const renderInspectorRows = (filterMode = 'all') => {
             const filtered = atomRows.filter((row) => {
+              if (filterMode === 'changed') {
+                return Boolean(row.changed || row.user_overridden);
+              }
               if (filterMode === 'charged') {
                 return Number(row.formal_charge || 0) !== 0 || Math.abs(Number(row.partial_charge || 0)) >= 0.2;
               }
@@ -13952,19 +14108,47 @@ export function createWorkbenchUI({
             }
             return filtered
               .map((row) => {
+                const aIdx = Number(row.atom_index || 0);
                 const fc = Number(row.formal_charge || 0);
+                const bFc = Number(row.before_formal_charge ?? fc);
                 const q = Number(row.partial_charge || 0);
                 const hd = Number(row.polar_h_count || 0);
+                const bHd = Number(row.before_polar_h_count ?? hd);
                 const qh = Number(row.polar_h_charge || 0);
                 const fcTxt = fc > 0 ? `+${fc}` : fc < 0 ? String(fc) : '0';
+                const bFcTxt = bFc > 0 ? `+${bFc}` : bFc < 0 ? String(bFc) : '0';
                 const fcClr = fc > 0 ? '#1d4ed8' : fc < 0 ? '#be185d' : '#64748b';
+                const fcDiffHtml =
+                  fc !== bFc
+                    ? `<span style="color:#94a3b8;font-weight:500;">${bFcTxt}&rarr;</span><span style="color:${fcClr};">${fcTxt}</span>`
+                    : `<span style="color:${fcClr};">${fcTxt}</span>`;
                 const qTxt = `${q >= 0 ? '+' : ''}${q.toFixed(3)}`;
-                const hdTxt = hd > 0 ? `${hd} (${qh >= 0 ? '+' : ''}${qh.toFixed(2)})` : '—';
+                const hdBase = hd > 0 ? `${hd} (${qh >= 0 ? '+' : ''}${qh.toFixed(2)})` : '—';
+                const hdTxt = hd !== bHd ? `${bHd}&rarr;${hdBase}` : hdBase;
+                const adType = String(row.ad4_type || '');
+                const bAdType = String(row.before_ad4_type || adType);
+                const adHtml =
+                  bAdType && bAdType !== adType
+                    ? `<span style="color:#94a3b8;">${escapeHtml(bAdType)}&rarr;</span><span style="padding:0 4px;border-radius:3px;background:#eef2ff;color:#3730a3;font-weight:700;">${escapeHtml(adType)}</span>`
+                    : `<span style="padding:0 4px;border-radius:3px;background:#eef2ff;color:#3730a3;font-weight:700;">${escapeHtml(adType)}</span>`;
                 const roles = Array.isArray(row.role_tags) && row.role_tags.length > 0 ? row.role_tags.join(', ') : '—';
-                return `<tr class="kite-prep-atom-row" data-atom-index="${Number(row.atom_index || 0)}" style="border-top:1px solid #e2e8f0;">
+                const isOverridden = Boolean(row.user_overridden);
+                const isChanged = Boolean(row.changed || isOverridden);
+                const rowBg = isOverridden ? '#fffbeb' : isChanged ? '#f0f9ff' : 'transparent';
+                const canOverride = ['N', 'O', 'S', 'P', 'C'].includes(String(row.elem || '').toUpperCase());
+                const ovBtns = canOverride
+                  ? `<span class="kite-fc-ov-group" style="display:inline-flex;gap:2px;margin-left:3px;">${[-1, 0, 1]
+                      .map((v) => {
+                        const active = isOverridden && fc === v;
+                        const lbl = v > 0 ? '+1' : String(v);
+                        return `<button type="button" data-prep-fc-atom="${aIdx}" data-prep-fc-val="${v}" title="Override atom ${escapeHtml(row.atom_name || '')} formal charge to ${lbl} (click active to revert)" style="font-size:8.5px;line-height:1.1;padding:1px 3px;border-radius:3px;border:1px solid ${active ? '#2563eb' : '#cbd5e1'};background:${active ? '#dbeafe' : '#ffffff'};color:${active ? '#1d4ed8' : '#475569'};cursor:pointer;font-weight:${active ? '700' : '500'};">${lbl}</button>`;
+                      })
+                      .join('')}</span>`
+                  : '';
+                return `<tr class="kite-prep-atom-row${isChanged ? ' is-changed' : ''}${isOverridden ? ' is-overridden' : ''}" data-atom-index="${aIdx}" style="border-top:1px solid #e2e8f0;background:${rowBg};">
                   <td style="padding:3px 4px;font-family:ui-monospace,Consolas,monospace;font-weight:600;color:#0f172a;">${escapeHtml(row.atom_name || row.elem || '')}</td>
-                  <td style="padding:3px 4px;font-family:ui-monospace,Consolas,monospace;"><span style="padding:0 4px;border-radius:3px;background:#eef2ff;color:#3730a3;font-weight:700;">${escapeHtml(row.ad4_type || '')}</span></td>
-                  <td style="padding:3px 4px;text-align:right;font-family:ui-monospace,Consolas,monospace;font-weight:700;color:${fcClr};">${fcTxt}</td>
+                  <td style="padding:3px 4px;font-family:ui-monospace,Consolas,monospace;">${adHtml}</td>
+                  <td style="padding:3px 4px;text-align:right;font-family:ui-monospace,Consolas,monospace;font-weight:700;white-space:nowrap;">${fcDiffHtml}${ovBtns}</td>
                   <td style="padding:3px 4px;text-align:right;font-family:ui-monospace,Consolas,monospace;color:#334155;">${qTxt}</td>
                   <td style="padding:3px 4px;text-align:right;font-family:ui-monospace,Consolas,monospace;color:#475569;">${hdTxt}</td>
                   <td style="padding:3px 4px;color:#475569;">${escapeHtml(roles)}</td>
@@ -13975,6 +14159,16 @@ export function createWorkbenchUI({
 
           prepChemicalAuditEl.style.display = 'block';
           prepChemicalAuditEl.dataset.auditWarnings = String(warnCount);
+          const scopeState = computeBenchmarkScopeState();
+          const scopeBg = scopeState.inScope ? '#eff6ff' : '#fffbeb';
+          const scopeBorder = scopeState.inScope ? '#bfdbfe' : '#fcd34d';
+          const scopeColor = scopeState.inScope ? '#1d4ed8' : '#92400e';
+          const scopeLabel = scopeState.inScope
+            ? 'Astex85 · Vina 1.2.7: 76.5% Top-1 · 98.8% PB-Valid'
+            : 'Custom protocol (outside Astex85 Vina 1.2.7 / pH 7.4 scope)';
+          const scopeTitle = scopeState.inScope
+            ? 'Protocol-scoped benchmark: AutoDock Vina v1.2.7 + prep-v2-chemgraph on Astex85 (85 complexes × 3 seeds, exh=8, pad=4 Å, pH 7.4): 76.5% Top-1 ≤ 2.0 Å (+3.2 pp vs v0.3.24), 93.3% Top-5, 98.8% PB-Valid (84/84 completed, 1 fail-closed VO4 kept in denominator).'
+            : `Current protocol deviates from the Astex85 benchmark scope (${scopeState.reasons.join(', ')}).`;
           prepChemicalAuditEl.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;flex-wrap:wrap;">
               <span style="font-size:10px;font-weight:700;color:#334155;">LIGAND CHEMICAL AUDIT (PRE-RUN)</span>
@@ -13986,11 +14180,7 @@ export function createWorkbenchUI({
               <span id="prep-audit-net-charge-pill" style="font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:4px;${fcPillStyle}">Net ${fcStr} (q=${netQ >= 0 ? '+' : ''}${netQ.toFixed(2)}e)</span>
               <span style="font-size:9.5px;padding:1px 6px;border-radius:4px;background:#f8fafc;border:1px solid #cbd5e1;color:#334155;">${polarH} polar HD</span>
               <span style="font-size:9.5px;padding:1px 6px;border-radius:4px;background:#f8fafc;border:1px solid #cbd5e1;color:#475569;">${escapeHtml(chargeModelLabel)}</span>
-              ${
-                protoTag === 'prep-v2-chemgraph'
-                  ? '<span id="prep-audit-benchmark-pill" title="Protocol-scoped benchmark: AutoDock Vina v1.2.7 + prep-v2-chemgraph on Astex85 (85 complexes × 3 seeds, exh=8, pad=4 Å, pH 7.4): 76.5% Top-1 ≤ 2.0 Å (+3.2 pp vs v0.3.24), 93.3% Top-5, 98.8% PB-Valid (84/84 completed, 1 fail-closed VO4 kept in denominator)." style="font-size:9.5px;font-weight:600;padding:1px 6px;border-radius:4px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;">Astex85 · Vina 1.2.7: 76.5% Top-1 · 98.8% PB-Valid</span>'
-                  : ''
-              }
+              <span id="prep-audit-benchmark-pill" data-benchmark-scope="${scopeState.inScope ? 'in_scope' : 'out_of_scope'}" title="${escapeHtml(scopeTitle)}" style="font-size:9.5px;font-weight:600;padding:1px 6px;border-radius:4px;background:${scopeBg};border:1px solid ${scopeBorder};color:${scopeColor};">${escapeHtml(scopeLabel)}</span>
             </div>
             <div style="font-size:10px;color:#475569;margin-bottom:4px;line-height:1.35;">
               ${Number(audit.heavy_atoms || 0)} heavy · ${Number(audit.explicit_h_atoms || 0)} explicit H · ${Number(audit.aromatic_rings || 0)} arom. ring${Number(audit.aromatic_rings || 0) === 1 ? '' : 's'} · ${Number(audit.connected_components || 1)} fragment${Number(audit.connected_components || 1) === 1 ? '' : 's'}${Number(audit.chiral_center_count || 0) > 0 ? ` · ${Number(audit.chiral_center_count)} stereo center${Number(audit.chiral_center_count) === 1 ? '' : 's'}` : ''}
@@ -14016,15 +14206,17 @@ export function createWorkbenchUI({
             }
             ${
               atomRows.length > 0
-                ? `<details id="prep-atom-inspector-drawer" style="margin-top:6px;border:1px solid #dbe4f0;border-radius:6px;background:#ffffff;">
+                ? `<details id="prep-atom-inspector-drawer"${prevDrawerOpen ? ' open' : ''} style="margin-top:6px;border:1px solid #dbe4f0;border-radius:6px;background:#ffffff;">
                     <summary style="cursor:pointer;padding:4px 7px;font-size:10px;font-weight:700;color:#1e3a8a;user-select:none;">
-                      Chemical Prep Inspector — ${atomRows.length} Atoms, AD4 Types &amp; Charges
+                      Chemical Prep Inspector — ${atomRows.length} Atoms${changedAtomCount > 0 ? ` · ${changedAtomCount} Changed` : ''}${userOverrideCount > 0 ? ` · ${userOverrideCount} Overridden` : ''}
                     </summary>
                     <div style="padding:5px 6px 6px;border-top:1px solid #e2e8f0;">
-                      <div style="display:flex;gap:4px;margin-bottom:5px;flex-wrap:wrap;">
+                      <div style="display:flex;gap:4px;margin-bottom:5px;flex-wrap:wrap;align-items:center;">
                         <button type="button" class="kite-btn xs primary" data-prep-atom-filter="all">All (${atomRows.length})</button>
+                        <button type="button" class="kite-btn xs" data-prep-atom-filter="changed">Changed (${changedAtomCount})</button>
                         <button type="button" class="kite-btn xs" data-prep-atom-filter="polar">Polar / H-Bond</button>
                         <button type="button" class="kite-btn xs" data-prep-atom-filter="charged">Ionized / |q|≥0.2</button>
+                        ${userOverrideCount > 0 || Object.keys(prepAtomChargeOverrides).length > 0 ? '<button type="button" id="btn-prep-reset-overrides" class="kite-btn xs" style="margin-left:auto;color:#b45309;border-color:#fcd34d;background:#fffbeb;">Reset Overrides</button>' : ''}
                       </div>
                       <div style="max-height:180px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:5px;">
                         <table style="width:100%;border-collapse:collapse;font-size:9.5px;">
@@ -14032,7 +14224,7 @@ export function createWorkbenchUI({
                             <tr style="background:#f8fafc;color:#475569;text-align:left;">
                               <th style="padding:3px 4px;">Atom</th>
                               <th style="padding:3px 4px;">AD4</th>
-                              <th style="padding:3px 4px;text-align:right;">FC</th>
+                              <th style="padding:3px 4px;text-align:right;">FC (Override)</th>
                               <th style="padding:3px 4px;text-align:right;">q (e)</th>
                               <th style="padding:3px 4px;text-align:right;">HD (qH)</th>
                               <th style="padding:3px 4px;">Roles</th>
@@ -14047,7 +14239,26 @@ export function createWorkbenchUI({
             }`;
 
           const inspectorTbody = prepChemicalAuditEl.querySelector('#prep-atom-inspector-tbody');
+          const bindOverrideButtons = () => {
+            if (!inspectorTbody) return;
+            inspectorTbody.querySelectorAll('[data-prep-fc-atom]').forEach((ovBtn) => {
+              ovBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation?.();
+                const aKey = String(ovBtn.getAttribute('data-prep-fc-atom') ?? '');
+                const val = Number(ovBtn.getAttribute('data-prep-fc-val'));
+                if (!aKey || !Number.isInteger(val)) return;
+                if (Object.prototype.hasOwnProperty.call(prepAtomChargeOverrides, aKey) && prepAtomChargeOverrides[aKey] === val) {
+                  delete prepAtomChargeOverrides[aKey];
+                } else {
+                  prepAtomChargeOverrides[aKey] = val;
+                }
+                refreshPrepBenchmarkScopePill();
+                onPrepConfigChange?.(readPrepConfig());
+              });
+            });
+          };
           if (inspectorTbody && atomRows.length > 0) {
+            bindOverrideButtons();
             const filterBtns = Array.from(
               prepChemicalAuditEl.querySelectorAll('[data-prep-atom-filter]')
             );
@@ -14058,9 +14269,16 @@ export function createWorkbenchUI({
                   b.classList.toggle('primary', b === btn);
                 }
                 inspectorTbody.innerHTML = renderInspectorRows(mode);
+                bindOverrideButtons();
               });
             }
           }
+          const btnResetOv = prepChemicalAuditEl.querySelector('#btn-prep-reset-overrides');
+          btnResetOv?.addEventListener('click', () => {
+            prepAtomChargeOverrides = {};
+            refreshPrepBenchmarkScopePill();
+            onPrepConfigChange?.(readPrepConfig());
+          });
         } else {
           prepChemicalAuditEl.style.display = 'none';
           prepChemicalAuditEl.innerHTML = '';
@@ -15651,6 +15869,8 @@ export function createWorkbenchUI({
       copilotPanel.onAgentApprovalResolved(resolved);
     },
     resetWorkspaceUi() {
+      prepAtomChargeOverrides = {};
+      latestPrepUserOverrideCount = 0;
       activeReceptorHasCrystalLigand = false;
       dockTargetLigandId = null;
       preparedInputsState = {
@@ -15769,6 +15989,30 @@ export function createWorkbenchUI({
     },
     getHitTriageSnapshot() {
       return serializeTriageForProject(hitTriageMap);
+    },
+    setBatchHitTriage(ligandId, status, note = undefined) {
+      const cid = getActiveBatchComplexId();
+      const key = buildBatchTriageKey(cid, ligandId);
+      const row = currentBatchReport?.results?.find?.((r) => r.ligand_id === ligandId);
+      hitTriageMap = setTriageDecision(hitTriageMap, {
+        key,
+        complexId: cid,
+        ligandId,
+        ligandName: row?.ligand_name || ligandId,
+        poseId: 1,
+        status,
+        ...(note !== undefined ? { note } : {}),
+      });
+      renderBatchResultsTable();
+    },
+    openScriptConsole() {
+      scriptConsole?.open?.();
+    },
+    closeScriptConsole() {
+      scriptConsole?.close?.();
+    },
+    runKiteScript(script) {
+      return scriptConsole?.run?.(script);
     },
     setHitTriageSnapshot(rawMap) {
       hitTriageMap = deserializeTriageFromProject(rawMap);

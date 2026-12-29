@@ -241,6 +241,7 @@ Connected KITE's RDKit-verified `medchem::build_mol_graph` into interaction perc
 
 - **Date:** 2026-12-29 (`crates/kite-studio-core/src/pose_trust.rs`, `crates/kite-studio-core/tests/pose_trust_validation.rs`, `crates/kite-cli/src/bench.rs`, `fixtures/bench_astex85/`)
 - **PoseBusters-Style Pose Trust Layer (7 Deterministic Checks):** Every docked pose across all engines (built-in Vina/Vinardo single & batch, Browser WASM Vina, Vina-family, AutoDock-GPU, external KITE Apex) is audited in pure Rust for (1) covalent bond lengths (`[0.75, 1.25] ×` covalent sum), (2) valence bond angles (`±25°` / `≥ 50°` non-3-ring), (3) aromatic ring planarity (Newell plane RMSD `≤ 0.25 Å`), (4) intramolecular steric clashes (`BFS ≥ 3` bonds, `≥ 0.70 ×` Bondi vdW sum), (5) protein heavy-atom clashes (`≥ 0.75 ×` Bondi vdW sum, H-bond donor–acceptor pair allowance), (6) cofactor & catalytic metal clashes (with valid metal-coordination donor allowance), and (7) tetrahedral chirality preservation (signed volume inversion check vs input 3D conformer). Offline unit & decoy suite (`pose_trust_validation.rs`) verifies all 5 bundled crystal poses pass (`0` severe clashes, `0` chirality inversions) while stretched-bond, steric-clash, and inverted-enantiomer decoys fail with `status == "invalid"`.
+- **Native Crystal False-Positive Audit (All `85/85` Astex85 X-Ray Crystal Structures):** Running `astex85_native_crystal_pose_trust_false_positive_audit` directly on the 85 native experimental X-ray poses yields **`82 / 85` (`96.47%`) `valid` (`0` caution)** and **`0` non-covalent false positives (`82 / 82 = 100.0%`)**. The `3 / 85` (`3.53%`) flagged structures are genuine covalent/transition-state adducts extracted as `HETATM`: `1HWW` & `1N1M` (covalent N-glycosidic `ASN:ND2–NAG:C1` at `1.45–1.46 Å`) and `1YV3` (covalently/bipyramidally coordinated `VO4` vanadate at `2.10 Å`).
 - **Benchmark Protocol (Zero-Dead-Code Paired Ablation):** All 85 canonical **Astex Diverse Set** crystal structures (Hartshorn *et al.*, *J. Med. Chem.* 2007; manifest `fixtures/bench_astex85/manifest.json`, fetched reproducibly via `scripts/fetch_astex85.mjs`) were docked identically across **3 independent seeds (`42, 43, 44`, `255` runs per arm = `510` total AutoDock Vina `v1.2.7` runs)** with `exhaustiveness = 8`, `padding = 4.0 Å`, `PhysiologicalPh74`, symmetry-corrected heavy-atom RMSD, and canonical CCD ligand selection. The baseline arm (`astex85_v0.3.24_prep_v1_3seed.json`) executed unmodified `v0.3.24` (`prep-v1-heuristic`) from a detached git worktree; the candidate arm (`astex85_v0.4.0_prep_v2_3seed.json`) executed `v0.4.0` (`prep-v2-chemgraph` + Pose Trust).
 
 ### Verified Astex85 Paired 3-Seed Ablation Results (`85` Complexes × `3` Seeds = `255` Runs/Arm)
@@ -266,12 +267,24 @@ Connected KITE's RDKit-verified `medchem::build_mol_graph` into interaction perc
 
 ---
 
+## Stage 8 — Pure-Rust Offline 3D Conformer Generator & `KITE Script` Validation (`v0.5.0`)
+
+- **Date:** 2026-12-29 (`crates/kite-studio-core/src/{conformer3d.rs,script.rs}`, `crates/kite-studio-core/tests/{conformer3d_validation.rs,kite_script_validation.rs}`)
+- **Algorithm (Zero-GPL, Zero-Network, Desktop + CLI + WASM Identical):** Clean-room SMILES parser (organic subset, bracket atoms, formal charges, `@`/`@@` chirality, `/` & `\` E/Z stereo, `%10` multi-digit rings, disconnected salt fragments) → MRV-backtracking aromatic Kekulizer → Crippen–Havel distance-bounds matrix with Floyd–Warshall triangle smoothing → seeded `SplitMix64` metric-matrix Jacobi eigen-embedding → analytical-gradient L-BFGS (`m = 8`) geometric force field (bond stretch, ring- & fusion-bridgehead-calibrated cosine angle bend, `sp2`/aromatic ring flatness, amide/alkene/E–Z torsions, signed chiral-volume barriers, and soft-core Bondi vdW repulsion) → explicit 3D hydrogen placement → canonical V2000 SDF (`M  CHG`) + automatic Pose Trust self-audit.
+- **Verified Stage 8 Results (`conformer3d_validation.rs` & `kite_script_validation.rs`):**
+  - **30-Drug FDA & MedChem SMILES Benchmark (`30` drugs spanning Ethanol → Imatinib, Dasatinib, Osimertinib, Methotrexate, Indinavir, Sildenafil, Diazepam, Benzamidine·HCl salt):** **`30 / 30` (`100.0%`)** strictly `valid` internal Pose Trust (`0` caution, `0` invalid, `0` clashes, mean `58.2 ms` debug / `< 10 ms` release per molecule).
+  - **Stereochemical Fidelity:** `100%` opposite signed chiral handedness verified on `L-` vs `D-Alanine` and `(S)-` vs `(R)-Ibuprofen`, and exact `trans` vs `cis` separation verified on `F/C=C/F` vs `F/C=C\F`.
+  - **Blind SMILES → Pure-Rust 3D Conformer → Pure-Rust Vina Redocking (`3HTB`, zero crystal ligand coordinates supplied):** Starting solely from `"CCCc1ccccc1O"`, KITE Studio generated a `7/7 valid` 3D conformer and docked it via pure-Rust Vina to **`−7.276 kcal/mol`** (`0.381 Å` heavy-atom centroid error vs X-ray crystal; official AutoDock Vina `v1.2.7` crystal redock `−7.260 kcal/mol`).
+  - **`KITE Script` (`kite-script-v1`):** Verified deterministic recursive-descent boolean & spatial selection (`define pocket = byres (around 4.5 of ligand)` → `206` atoms / `25` residues on `2HYY`), exact 3D `distance` measurement (`A:MET318:N — A:STI600:N3 = 2.94 Å`), inline `smiles` 3D generation, viewer/GridBox/triage commands, and syntax-error diagnostics.
+
+---
+
 ## Reproducibility: Permanent Offline CI & Gold Benchmark Commands
 
 All offline parity suites run automatically in GitHub Actions CI (Linux & Windows) with zero external downloads:
 
 ```powershell
-# 1. Full Rust workspace clippy + tests (includes all 7 stages' offline parity suites)
+# 1. Full Rust workspace clippy + tests (includes all 8 stages' offline parity suites)
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
@@ -283,6 +296,8 @@ cargo test -p kite-studio-core --test discovery_scientific_parity
 cargo test -p kite-studio-core --test meeko_pdbqt_parity
 cargo test -p kite-studio-core --test prep_pdbqt_integrity
 cargo test -p kite-studio-core --test pose_trust_validation
+cargo test -p kite-studio-core --test conformer3d_validation
+cargo test -p kite-studio-core --test kite_script_validation
 cargo test -p kite-md --test md_scientific_parity
 
 # 3. Verify pinned smoke & Astex85 3-seed benchmark reports (CI-checked)

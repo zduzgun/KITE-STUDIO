@@ -993,6 +993,7 @@ export function createDefaultPrepConfig() {
       allow_torsion_sampling: true,
       coordinate_mode: LigandCoordinateMode.PreserveOriginal,
       allow_lossy_stereo_h_strip: false,
+      atom_charge_overrides: {},
     },
   };
 }
@@ -1184,8 +1185,24 @@ function normalizePrepConfig(rawPrep) {
           : lig.allowLossyStereoHStrip !== undefined
             ? Boolean(lig.allowLossyStereoHStrip)
             : defaults.ligand.allow_lossy_stereo_h_strip,
+      atom_charge_overrides: normalizeAtomChargeOverrides(
+        lig.atom_charge_overrides ?? lig.atomChargeOverrides
+      ),
     },
   };
+}
+
+function normalizeAtomChargeOverrides(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw)) {
+    const idx = Number(k);
+    const fc = Number(v);
+    if (Number.isInteger(idx) && idx >= 0 && Number.isInteger(fc) && fc >= -2 && fc <= 2) {
+      out[String(idx)] = fc;
+    }
+  }
+  return out;
 }
 
 /**

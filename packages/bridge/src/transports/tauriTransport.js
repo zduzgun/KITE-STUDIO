@@ -812,6 +812,14 @@ export class TauriTransport {
     return this._invoke('inspect_campaign_checkpoint', { req: { checkpoint_dir: dir } });
   }
 
+  async generate3dConformer(req) {
+    return this._invoke('generate_3d_conformer', { req });
+  }
+
+  async runKiteScript(req) {
+    return this._invoke('run_kite_script', { req });
+  }
+
   async getBatchReport(batchId) {
     return this._invoke('get_batch_report', { batchId });
   }

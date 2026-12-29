@@ -522,7 +522,7 @@ pub enum LigandCoordinateMode {
 }
 
 /// Ligand preparation options.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LigandPrepConfig {
     #[serde(default = "default_true")]
     pub strip_explicit_h: bool,
@@ -536,6 +536,9 @@ pub struct LigandPrepConfig {
     /// definition (e.g., `C=N-H` E/Z imine or wedged 2D chiral H) (`T-4 / R-6`).
     #[serde(default)]
     pub allow_lossy_stereo_h_strip: bool,
+    /// Revertable per-atom user formal-charge overrides keyed by original heavy-atom index (`-2..=+2`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub atom_charge_overrides: BTreeMap<usize, i8>,
 }
 
 impl Default for LigandPrepConfig {
@@ -546,6 +549,7 @@ impl Default for LigandPrepConfig {
             allow_torsion_sampling: true,
             coordinate_mode: LigandCoordinateMode::PreserveOriginal,
             allow_lossy_stereo_h_strip: false,
+            atom_charge_overrides: BTreeMap::new(),
         }
     }
 }
@@ -750,6 +754,21 @@ pub struct PrepAtomInspectionRow {
     pub is_aromatic: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub role_tags: Vec<String>,
+    /// Pre-ionization (`CrystalAsIs`, no overrides) baseline formal charge for Before/After diff.
+    #[serde(default)]
+    pub before_formal_charge: i8,
+    /// Pre-ionization baseline AD4 type.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub before_ad4_type: String,
+    /// Pre-ionization baseline polar HD count.
+    #[serde(default)]
+    pub before_polar_h_count: usize,
+    /// True when active pH ionization or a user override altered formal charge, AD4 type, or polar H count.
+    #[serde(default)]
+    pub changed: bool,
+    /// True when a revertable user formal-charge override is active on this atom.
+    #[serde(default)]
+    pub user_overridden: bool,
 }
 
 /// Compact pre-docking ligand chemical audit summary + preparation provenance.
@@ -781,6 +800,8 @@ pub struct ChemicalPrepAudit {
     pub ad4_type_counts: BTreeMap<String, usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub atom_inspector: Vec<PrepAtomInspectionRow>,
+    #[serde(default)]
+    pub user_override_count: usize,
 }
 
 /// Receptor preparation diagnostic report for a molecular complex.

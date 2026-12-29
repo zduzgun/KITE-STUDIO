@@ -2429,6 +2429,29 @@ async fn inspect_campaign_checkpoint(
 }
 
 #[tauri::command]
+async fn generate_3d_conformer(
+    req: kite_proto::GenerateConformerRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<kite_proto::GenerateConformerResponse, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.generate_3d_conformer(&req))
+        .await
+        .map_err(|e| join_err_to_structured("3D conformer worker join error", e))?
+        .map_err(|e| e.to_structured_error())
+}
+
+#[tauri::command]
+async fn run_kite_script(
+    req: kite_proto::KiteScriptRequest,
+    state: tauri::State<'_, AppState>,
+) -> Result<kite_proto::KiteScriptReport, StructuredError> {
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.run_kite_script(&req))
+        .await
+        .map_err(|e| join_err_to_structured("KITE Script worker join error", e))
+}
+
+#[tauri::command]
 async fn run_batch_docking(
     spec: BatchDockingSpec,
     on_progress: Channel<BatchProgressEvent>,
@@ -3341,6 +3364,8 @@ pub fn run() {
             reset_workspace,
             run_batch_docking,
             inspect_campaign_checkpoint,
+            generate_3d_conformer,
+            run_kite_script,
             run_batch_rescore_top,
             cancel_batch_docking,
             get_batch_report,

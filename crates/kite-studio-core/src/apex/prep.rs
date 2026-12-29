@@ -1611,6 +1611,13 @@ pub fn audit_ligand_chemistry(
         });
     }
 
+    let mut baseline_prep = prep.clone();
+    baseline_prep.protonation_mode = ProtonationMode::CrystalAsIs;
+    baseline_prep.ligand.atom_charge_overrides.clear();
+    let baseline_chem = crate::chem_graph::prepare_ligand_chemistry_from_graph(mg, &baseline_prep);
+
+    let mut user_override_count = 0usize;
+    let mut overridden_atom_indices: Vec<usize> = Vec::new();
     let net_formal_charge: i32 = chem.formal_charge.iter().map(|&c| i32::from(c)).sum();
     let total_polar_h: usize = chem.polar_h_count.iter().sum();
     let mut net_partial_sum = 0.0_f64;
@@ -1626,7 +1633,23 @@ pub fn audit_ligand_chemistry(
         let q_heavy = chem.heavy_charge[i];
         net_partial_sum += q_heavy + (pol_h as f64) * q_h;
 
+        let base_fc = baseline_chem.formal_charge[i];
+        let base_ad = baseline_chem.ad4_type[i].to_string();
+        let base_pol_h = baseline_chem.polar_h_count[i];
+        let user_overridden = prep.ligand.atom_charge_overrides.contains_key(&orig_idx);
+        if user_overridden {
+            user_override_count += 1;
+            overridden_atom_indices.push(orig_idx);
+        }
+        let changed = user_overridden
+            || chem.formal_charge[i] != base_fc
+            || ad != base_ad
+            || pol_h != base_pol_h;
+
         let mut role_tags = Vec::new();
+        if user_overridden {
+            role_tags.push("UserOverride".to_string());
+        }
         if chem.formal_charge[i] != 0 {
             role_tags.push(format!("Ionized({:+})", chem.formal_charge[i]));
         }
@@ -1665,6 +1688,21 @@ pub fn audit_ligand_chemistry(
             polar_h_charge: (q_h * 10_000.0).round() / 10_000.0,
             is_aromatic: mg.is_aromatic[i],
             role_tags,
+            before_formal_charge: base_fc,
+            before_ad4_type: base_ad,
+            before_polar_h_count: base_pol_h,
+            changed,
+            user_overridden,
+        });
+    }
+    if user_override_count > 0 {
+        warnings.push(PrepAuditWarning {
+            code: "user_charge_overrides_active".to_string(),
+            severity: "info".to_string(),
+            message: format!(
+                "Applied {user_override_count} revertable user formal-charge override(s) prior to Gasteiger-Marsili PEOE charge computation and AD4 typing."
+            ),
+            atom_indices: overridden_atom_indices,
         });
     }
     if total_polar_h > 0 {
@@ -1689,6 +1727,7 @@ pub fn audit_ligand_chemistry(
         ionization_events: chem.ionization_events,
         ad4_type_counts,
         atom_inspector,
+        user_override_count,
     }
 }
 

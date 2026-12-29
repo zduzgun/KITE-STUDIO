@@ -1268,6 +1268,8 @@ async function bootstrap() {
     },
     onFetchOnlineStructure: (req) => fetchOnlineStructureHandler(req),
     onFetchOnlineLigand: (req) => fetchOnlineLigandHandler(req),
+    onGenerate3dConformer: (req) => generate3dConformerHandler(req),
+    onRunKiteScript: (script) => runKiteScriptHandler(script),
     onSearchChemblActives: (req) => bridge.searchChemblActives(req),
   });
 
@@ -4033,6 +4035,133 @@ async function bootstrap() {
           addedItems,
           sourceFiles: [rep.query ? `${rep.query}.sdf` : 'online_pubchem.sdf'],
         });
+      }
+    }
+    return rep;
+  }
+
+  async function generate3dConformerHandler(req) {
+    ui.clearError();
+    const rep = await bridge.generate3dConformer(req);
+    const ids = rep?.added_ligand_id ? [rep.added_ligand_id] : [];
+    for (const lid of ids) {
+      ligandLibrarySeq += 1;
+      ligandUploadRevMap.set(lid, ligandLibrarySeq);
+    }
+    if (ids.length > 0) {
+      invalidatePendingStereoConfirm('offline 3D conformer generated');
+    }
+    const libs = await refreshLigandLibrary().catch(() => []);
+    if (ids.length > 0) {
+      const idSet = new Set(ids);
+      const addedItems = libs.filter((it) => idSet.has(it.ligand_id));
+      if (addedItems.length > 0) {
+        ui.notifyLigandsImported?.({
+          addedItems,
+          sourceFiles: [`${rep.name || 'smiles_3d'}.sdf`],
+        });
+      }
+    }
+    return {
+      ...rep,
+      ligand_ids: ids,
+      added_count: ids.length,
+      is_3d_conformer: true,
+      compute_ms: rep?.elapsed_ms ?? 0,
+    };
+  }
+
+  async function runKiteScriptHandler(scriptText) {
+    const rep = await bridge.runKiteScript({
+      script: String(scriptText || ''),
+      complex_id: activeComplex || null,
+    });
+    const actions = Array.isArray(rep?.actions) ? rep.actions : [];
+    for (const act of actions) {
+      if (!act || typeof act !== 'object') continue;
+      if (act.kind === 'select' && Array.isArray(act.residue_keys) && molstarInitialized) {
+        if (act.residue_keys.length > 0) {
+          molstar.focusResidue?.(act.residue_keys[0]);
+        }
+      } else if (act.kind === 'zoom' && molstarInitialized) {
+        if (Array.isArray(act.residue_keys) && act.residue_keys.length > 0) {
+          molstar.focusResidue?.(act.residue_keys[0]);
+        } else {
+          molstar.resetCamera?.();
+        }
+      } else if (act.kind === 'show' || act.kind === 'hide') {
+        const visible = act.kind === 'show';
+        const t = String(act.target || '').toLowerCase();
+        const nextApp = normalizeSceneAppearance(activeSceneAppearance);
+        if (t === 'surface') {
+          nextApp.showSurface = visible;
+          if (nextApp.components?.surface) nextApp.components.surface.visible = visible;
+        } else if (t === 'cartoon') {
+          nextApp.proteinStyle = visible ? 'cartoon' : 'hidden';
+          if (nextApp.components?.protein) nextApp.components.protein.visible = visible;
+        } else if (t === 'water') {
+          nextApp.showWater = visible;
+          if (nextApp.components?.water) nextApp.components.water.visible = visible;
+        } else if (t === 'ligand') {
+          if (nextApp.components?.ligand) nextApp.components.ligand.visible = visible;
+        }
+        activeSceneAppearance = nextApp;
+        ui.setSceneAppearance?.(activeSceneAppearance);
+        if (molstarInitialized) {
+          await molstar.applySceneAppearance?.(extractScientificAppearanceForMolstar(activeSceneAppearance));
+        }
+      } else if (act.kind === 'color' && act.value) {
+        const val = String(act.value);
+        const tgt = String(act.target || '').toLowerCase();
+        const sciMaps = new Set(['electrostatic', 'hydrophobic', 'sasa', 'plddt', 'chain']);
+        const nextApp = normalizeSceneAppearance(activeSceneAppearance);
+        if (sciMaps.has(val) || tgt === 'surface') {
+          nextApp.showSurface = true;
+          nextApp.surfaceColorMode = sciMaps.has(val) ? val : 'uniform';
+          if (nextApp.components?.surface) {
+            nextApp.components.surface.visible = true;
+            if (!sciMaps.has(val) && val.startsWith('#')) {
+              nextApp.components.surface.color = val;
+            }
+          }
+        } else if (val.startsWith('#')) {
+          if (tgt === 'ligand' && nextApp.components?.ligand) {
+            nextApp.components.ligand.color = val;
+          } else if (nextApp.components?.protein) {
+            nextApp.components.protein.color = val;
+          }
+        }
+        activeSceneAppearance = nextApp;
+        ui.setSceneAppearance?.(activeSceneAppearance);
+        if (molstarInitialized) {
+          await molstar.applySceneAppearance?.(extractScientificAppearanceForMolstar(activeSceneAppearance));
+        }
+      } else if (act.kind === 'box_auto') {
+        const pad = Number(act.numbers?.[0] ?? 4.0);
+        await runAutoBox(pad);
+      } else if (act.kind === 'box_blind') {
+        const pad = Number(act.numbers?.[0] ?? 4.0);
+        await runBlindBox(pad);
+      } else if (act.kind === 'box_set' && Array.isArray(act.numbers) && act.numbers.length >= 6) {
+        await applyGridBox(
+          {
+            center: [act.numbers[0], act.numbers[1], act.numbers[2]],
+            size: [act.numbers[3], act.numbers[4], act.numbers[5]],
+            padding_angstrom: 4.0,
+            visible: true,
+          },
+          { boxMode: 'custom', syncMode: true }
+        );
+      } else if (act.kind === 'preset' && act.value) {
+        await selectPreset(act.value, { applyVisibility: true });
+      } else if (act.kind === 'tab' && act.value) {
+        await switchTab(act.value);
+      } else if (act.kind === 'triage' && act.target && act.value) {
+        ui.setBatchHitTriage?.(act.target, act.value, act.note ?? undefined);
+      } else if (act.kind === 'add_conformer') {
+        await refreshLigandLibrary().catch(() => []);
+      } else if (act.kind === 'clear' && act.target === 'scene') {
+        await clearWorkspaceHandler();
       }
     }
     return rep;

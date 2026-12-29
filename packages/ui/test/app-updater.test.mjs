@@ -99,9 +99,9 @@ function createFakeMount() {
 }
 
 test('app update chip & modal HTML render cleanly', () => {
-  const chip = renderAppUpdateTopbarChipHtml({ currentVersion: '0.4.1' });
+  const chip = renderAppUpdateTopbarChipHtml({ currentVersion: '0.5.0' });
   assert.match(chip, /id="btn-app-update"/);
-  assert.match(chip, />v0\.4\.1</);
+  assert.match(chip, />v0\.5\.0</);
 
   const modal = renderAppUpdateModalHtml();
   assert.match(modal, /id="app-update-modal"/);
@@ -118,29 +118,29 @@ test('app updater lifecycle: silent check, safe release notes, SHA-256 download,
 
   const mockReport = {
     current_version: '0.3.9',
-    latest_version: '0.4.1',
-    latest_tag: 'v0.4.1',
+    latest_version: '0.5.0',
+    latest_tag: 'v0.5.0',
     update_available: true,
-    release_name: 'KITE Studio v0.4.1',
-    release_url: 'https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.4.1',
+    release_name: 'KITE Studio v0.5.0',
+    release_url: 'https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.5.0',
     published_at: '2026-12-30T10:00:00Z',
     release_notes: 'Renamed AI Assistant & <script>alert(1)</script> safe text check.',
     platform_key: 'macos-aarch64',
     recommended_asset: {
-      name: 'KITE.Studio_0.4.1_universal.dmg',
+      name: 'KITE.Studio_0.5.0_universal.dmg',
       label: 'macOS Universal Installer (.dmg)',
       download_url:
-        'https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.4.1/KITE.Studio_0.4.1_universal.dmg',
+        'https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.5.0/KITE.Studio_0.5.0_universal.dmg',
       size_bytes: 42 * 1024 * 1024,
       sha256: 'a'.repeat(64),
       recommended: true,
     },
     platform_assets: [
       {
-        name: 'KITE.Studio_0.4.1_universal.dmg',
+        name: 'KITE.Studio_0.5.0_universal.dmg',
         label: 'macOS Universal Installer (.dmg)',
         download_url:
-          'https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.4.1/KITE.Studio_0.4.1_universal.dmg',
+          'https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.5.0/KITE.Studio_0.5.0_universal.dmg',
         size_bytes: 42 * 1024 * 1024,
         sha256: 'a'.repeat(64),
         recommended: true,
@@ -156,8 +156,8 @@ test('app updater lifecycle: silent check, safe release notes, SHA-256 download,
       downloadedReqs.push(req);
       return {
         asset_name: req.asset_name,
-        saved_path: '/Users/demo/Downloads/KITE-STUDIO-Updates/v0.4.1/KITE.Studio_0.4.1_universal.dmg',
-        folder_path: '/Users/demo/Downloads/KITE-STUDIO-Updates/v0.4.1',
+        saved_path: '/Users/demo/Downloads/KITE-STUDIO-Updates/v0.5.0/KITE.Studio_0.5.0_universal.dmg',
+        folder_path: '/Users/demo/Downloads/KITE-STUDIO-Updates/v0.5.0',
         bytes_written: 42 * 1024 * 1024,
         sha256_actual: 'a'.repeat(64),
         sha256_verified: true,
@@ -176,12 +176,12 @@ test('app updater lifecycle: silent check, safe release notes, SHA-256 download,
     },
   });
 
-  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.4.1');
+  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.5.0');
   assert.equal(mount.map.get('btn-app-update').classList.contains('has-update'), false);
 
   await ctrl.checkNow({ silent: true });
 
-  assert.equal(mount.map.get('btn-app-update').textContent, '↑ v0.4.1');
+  assert.equal(mount.map.get('btn-app-update').textContent, '↑ v0.5.0');
   assert.equal(mount.map.get('btn-app-update').classList.contains('has-update'), true);
   assert.equal(
     mount.map.get('app-update-release-notes').textContent,
@@ -196,7 +196,7 @@ test('app updater lifecycle: silent check, safe release notes, SHA-256 download,
   await new Promise((r) => setTimeout(r, 10));
 
   assert.equal(downloadedReqs.length, 1);
-  assert.equal(downloadedReqs[0].asset_name, 'KITE.Studio_0.4.1_universal.dmg');
+  assert.equal(downloadedReqs[0].asset_name, 'KITE.Studio_0.5.0_universal.dmg');
   assert.equal(downloadedReqs[0].expected_sha256, 'a'.repeat(64));
   assert.equal(mount.map.get('btn-app-update-open').style.display, '');
   assert.equal(mount.map.get('btn-app-update-reveal').style.display, '');
@@ -330,12 +330,12 @@ test('startup check stays hidden when app is already up to date', async () => {
     mount,
     transportKind: 'tauri-ipc',
     onCheckAppUpdate: async () => ({
-      current_version: '0.4.1',
-      latest_version: '0.4.1',
-      latest_tag: 'v0.4.1',
+      current_version: '0.5.0',
+      latest_version: '0.5.0',
+      latest_tag: 'v0.5.0',
       update_available: false,
-      release_name: 'KITE Studio v0.4.1',
-      release_url: 'https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.4.1',
+      release_name: 'KITE Studio v0.5.0',
+      release_url: 'https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.5.0',
       release_notes: '',
       platform_key: 'macos-aarch64',
       recommended_asset: null,
@@ -346,7 +346,7 @@ test('startup check stays hidden when app is already up to date', async () => {
   await ctrl.checkNow({ silent: true, promptOnUpdate: true });
   assert.equal(ctrl.getState().modalOpen, false);
   assert.equal(ctrl.getState().startupPromptActive, false);
-  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.4.1');
+  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.5.0');
   ctrl.dispose();
 });
 

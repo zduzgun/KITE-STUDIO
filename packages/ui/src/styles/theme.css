@@ -10505,6 +10505,118 @@ body.kite-resizing-inspector * {
 }
 
 /* ============================================================================
+ * KITE Script Selection Language & Command Console (`v0.5.0`)
+ * ============================================================================ */
+.kite-script-console {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 14px;
+  z-index: 42;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.97);
+  border: 1px solid var(--kite-border);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+  backdrop-filter: blur(8px);
+  max-height: 290px;
+}
+
+.kite-script-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kite-script-title {
+  font-family: var(--kite-font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--kite-text);
+}
+
+.kite-script-quick-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.kite-script-log {
+  flex: 1 1 auto;
+  min-height: 72px;
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  font-family: var(--kite-font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--kite-text);
+}
+
+.kite-script-entry {
+  padding: 2px 0;
+  word-break: break-word;
+}
+
+.kite-script-entry.cmd {
+  color: #0b63ce;
+  font-weight: 600;
+}
+
+.kite-script-entry.ok {
+  color: #15803d;
+}
+
+.kite-script-entry.err {
+  color: #b91c1c;
+}
+
+.kite-script-entry.info {
+  color: #475569;
+}
+
+.kite-script-meta {
+  color: #64748b;
+  font-size: 10px;
+}
+
+.kite-script-input-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.kite-script-textarea {
+  flex: 1 1 auto;
+  resize: vertical;
+  min-height: 36px;
+  max-height: 92px;
+  padding: 6px 8px;
+  border: 1px solid var(--kite-border);
+  border-radius: 6px;
+  font-family: var(--kite-font-mono);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--kite-text);
+  background: var(--kite-surface);
+}
+
+.kite-script-textarea:focus {
+  outline: none;
+  border-color: var(--kite-accent);
+  box-shadow: 0 0 0 2px rgba(11, 99, 206, 0.14);
+}
+
+/* ============================================================================
  * Automatic Mobile Viewer Mode (Phones <= 780px)
  * Kept strictly at the end of theme.css so it ALWAYS overrides base .kite-inspector
  * and .kite-viewport-wrap flex rules without crushing 3D canvases in portrait mode.

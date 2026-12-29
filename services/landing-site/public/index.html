@@ -513,7 +513,7 @@
       <a class="brand" href="#top">
         <img src="/assets/logo.svg" alt="KITE Studio golden-ratio emblem" />
         <span>KITE Studio</span>
-        <span class="brand-tag">v0.4.1</span>
+        <span class="brand-tag">v0.5.0</span>
       </a>
       <nav class="nav-links" aria-label="Primary navigation">
         <a href="#pillars">Features</a>
@@ -546,10 +546,10 @@
         <div class="download-panel" id="download">
           <div class="download-row">
             <a id="launch-web-app" class="btn primary" href="https://app.kitestudio.duzgunlab.com" target="_blank" rel="noopener" style="background:#0f766e;border-color:#0f766e;">Launch Web App (No Install · Rust WASM) &rarr;</a>
-            <a id="dl-win" class="btn primary" href="https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.4.1/KITE.Studio_0.4.1_x64-setup.exe" target="_blank" rel="noopener">Download Windows x64 (.exe)</a>
-            <a id="dl-win-port" class="btn soft" href="https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.4.1/KITE-Studio_v0.4.1_x64_portable.zip" target="_blank" rel="noopener">Windows Portable (.zip · No Admin)</a>
-            <a id="dl-mac" class="btn soft" href="https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.4.1/KITE.Studio_0.4.1_universal.dmg" target="_blank" rel="noopener">macOS Universal (.dmg · Apple Silicon &amp; Intel)</a>
-            <a id="dl-linux" class="btn soft" href="https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.4.1/KITE.Studio_0.4.1_amd64.AppImage" target="_blank" rel="noopener">Linux x64 (.AppImage)</a>
+            <a id="dl-win" class="btn primary" href="https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.5.0/KITE.Studio_0.5.0_x64-setup.exe" target="_blank" rel="noopener">Download Windows x64 (.exe)</a>
+            <a id="dl-win-port" class="btn soft" href="https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.5.0/KITE-Studio_v0.5.0_x64_portable.zip" target="_blank" rel="noopener">Windows Portable (.zip · No Admin)</a>
+            <a id="dl-mac" class="btn soft" href="https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.5.0/KITE.Studio_0.5.0_universal.dmg" target="_blank" rel="noopener">macOS Universal (.dmg · Apple Silicon &amp; Intel)</a>
+            <a id="dl-linux" class="btn soft" href="https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.5.0/KITE.Studio_0.5.0_amd64.AppImage" target="_blank" rel="noopener">Linux x64 (.AppImage)</a>
             <a class="btn" href="https://github.com/zduzgun/KITE-STUDIO/releases/latest" target="_blank" rel="noopener">All Releases &amp; SHA256SUMS.txt &rarr;</a>
           </div>
           <p class="download-meta">
@@ -607,7 +607,7 @@
     <section class="block alt" id="validation">
       <div class="container">
         <div class="sec-head">
-          <div class="sec-kicker">7-Stage Scientific Verification</div>
+          <div class="sec-kicker">8-Stage Scientific Verification</div>
           <h2>Calibrated against independent reference standards</h2>
           <p>Every analytical module ships with deterministic offline parity benchmarks and transparent held-out evaluation boundaries (<a href="https://github.com/zduzgun/KITE-STUDIO/blob/main/docs/08_SCIENTIFIC_VALIDATION_REPORT.md" target="_blank" rel="noopener">Full Validation Report &rarr;</a>).</p>
         </div>
@@ -660,7 +660,48 @@
               <tr>
                 <td><strong>Vina Redocking &amp; Pose Trust</strong></td>
                 <td>Astex85 (85 × 3 seeds · Vina 1.2.7, exh 8, pad 4 Å, pH 7.4)</td>
-                <td class="mono">Top-1 ≤2.0 Å 76.5% ± 0.0% (+3.2 pp vs v0.3.24) · Top-5 93.3% · Med RMSD 0.72 Å · PB-Valid 98.8% (84/84 completed)</td>
+                <td class="mono">Top-1 ≤2.0 Å 76.5% ± 0.0% (+3.2 pp vs v0.3.24) · Top-5 93.3% · Med RMSD 0.72 Å · PB-Valid 98.8% · Native crystal 82/85 (0 non-covalent FPs)</td>
+              </tr>
+              <tr>
+                <td><strong>Offline 3D Conformers &amp; KITE Script</strong></td>
+                <td>30 FDA Drugs SMILES + Blind Vina 3HTB + 2HYY Grammar</td>
+                <td class="mono">30/30 valid internal Pose Trust (0 clashes, E/Z &amp; @/@@ stereo preserved) · Blind SMILES→3D→Vina 3HTB −7.28 kcal/mol (0.38 Å)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="table-wrap" style="margin-top:20px;">
+          <table class="val-table">
+            <thead>
+              <tr>
+                <th colspan="4">Public Astex85 Paired 3-Seed Ablation (85 Complexes × 3 Seeds = 510 AutoDock Vina v1.2.7 Runs · exh=8, pad=4.0 Å, pH 7.4)</th>
+              </tr>
+              <tr>
+                <th>Metric (85/85 Denominator Always Preserved)</th>
+                <th>v0.3.24 (<code>prep-v1-heuristic</code>)</th>
+                <th>v0.4.0+ (<code>prep-v2-chemgraph</code>)</th>
+                <th>Paired Delta (<code>v2 − v1</code>)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Top-1 RMSD ≤ 2.0 Å (3-seed mean ± SD)</strong></td>
+                <td class="mono">73.3% ± 0.57%</td>
+                <td class="mono"><strong>76.5% ± 0.00%</strong> (65/85 all seeds)</td>
+                <td class="mono"><strong>+3.2 pp</strong> (4 FAIL→PASS vs 1 PASS→FAIL)</td>
+              </tr>
+              <tr>
+                <td><strong>Top-5 RMSD ≤ 2.0 Å · Median Top-1 RMSD</strong></td>
+                <td class="mono">93.7% · 0.776 Å</td>
+                <td class="mono"><strong>93.3% · 0.718 Å</strong></td>
+                <td class="mono">−0.4 pp · <strong>−0.058 Å</strong></td>
+              </tr>
+              <tr>
+                <td><strong>Pose Trust PB-Valid (7 Physical Checks)</strong></td>
+                <td class="mono">n/a</td>
+                <td class="mono"><strong>98.8%</strong> (252/252 completed · 1 fail-closed VO4)</td>
+                <td class="mono">Native crystal: 82/85 valid (0 non-covalent FPs)</td>
               </tr>
             </tbody>
           </table>
@@ -808,12 +849,12 @@
         software: {
           status: 'Zenodo Concept DOI: 10.5281/zenodo.25691064',
           btnLabel: 'Copy Software BibTeX',
-          plain: 'Düzgün, Z. (2026). KITE Studio (v0.4.1) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25691064',
+          plain: 'Düzgün, Z. (2026). KITE Studio (v0.5.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25691064',
           bibtex: `@software{kite_studio_2026,
   title   = {KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering},
   author  = {Düzgün, Zekeriya},
   year    = {2026},
-  version = {0.4.1},
+  version = {0.5.0},
   license = {Apache-2.0},
   doi     = {10.5281/zenodo.25691064},
   url     = {https://github.com/zduzgun/KITE-STUDIO}

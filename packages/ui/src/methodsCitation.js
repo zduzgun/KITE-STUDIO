@@ -814,6 +814,14 @@ function formatPrepClauses(prepConfig, citeFn = null) {
     prepBits.push(
       `unified chemical-graph perception with rule-based basic pH 8.5 functional-group ionization, AutoDock4 atom typing, and 6-iteration Gasteiger-Marsili PEOE partial charges${citeGasteiger}`
     );
+  }
+  const overrides = prepConfig?.ligand?.atom_charge_overrides;
+  const overrideCount =
+    overrides && typeof overrides === 'object' ? Object.keys(overrides).length : 0;
+  if (overrideCount > 0) {
+    prepBits.push(
+      `${overrideCount} user-specified per-atom formal-charge override${overrideCount === 1 ? '' : 's'} applied prior to Gasteiger-Marsili PEOE charge calculation`
+    );
   } else if (prepConfig.protonation_mode === 'crystal_as_is') {
     prepBits.push(
       `crystallographic/input protonation states preserved as-is with unified chemical-graph AutoDock4 atom typing and 6-iteration Gasteiger-Marsili PEOE partial charges${citeGasteiger}`
@@ -888,7 +896,7 @@ function normalizeActiveEngines(dockingResult, dockingConfig) {
  * and BibTeX + RIS exports strictly grounded in the user's real KITE Studio session activity.
  */
 export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
-  const ver = String(snapshot.appVersion || '0.4.1').replace(/^v/i, '');
+  const ver = String(snapshot.appVersion || '0.5.0').replace(/^v/i, '');
   const style = [
     CitationStyle.Numbered,
     CitationStyle.AuthorYear,
@@ -1409,7 +1417,7 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
  * job metadata. Never fabricates unrecorded parameters (explicitly marks them when omitted).
  */
 export function buildDockingMethodsParagraph({
-  appVersion = '0.4.1',
+  appVersion = '0.5.0',
   result = null,
   pipeline = 'auto_dock_vina',
   gridBox = null,
@@ -1419,7 +1427,7 @@ export function buildDockingMethodsParagraph({
   scoring = null,
   seed = null,
 } = {}) {
-  const ver = String(appVersion || '0.4.1').replace(/^v/i, '');
+  const ver = String(appVersion || '0.5.0').replace(/^v/i, '');
   const key = normalizeEngineKey(result?.pipeline || pipeline, result?.scoring_function || scoring);
   const engMeta = ENGINE_CITATIONS[key] || ENGINE_CITATIONS.vina;
 

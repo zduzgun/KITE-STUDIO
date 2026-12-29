@@ -1495,6 +1495,15 @@ export class WasmTransport {
     return null;
   }
 
+  async generate3dConformer(req) {
+    const resp = await this._rpc('generate_3d_conformer', req || {});
+    return resp;
+  }
+
+  async runKiteScript(req) {
+    return this._rpc('run_kite_script', req || {});
+  }
+
   async runBatchDocking() {
     throw desktopRequiredError('Batch virtual screening');
   }

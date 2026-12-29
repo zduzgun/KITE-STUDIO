@@ -1619,6 +1619,43 @@ pub fn prepare_ligand_chemistry_from_graph(
         }
     }
 
+    // 2b. Apply revertable per-atom user formal-charge overrides (keyed by original heavy-atom index)
+    if !prep.ligand.atom_charge_overrides.is_empty() {
+        for i in 0..n {
+            let orig_idx = g.heavy_indices[i];
+            if let Some(&raw_fc) = prep.ligand.atom_charge_overrides.get(&orig_idx) {
+                let fc = raw_fc.clamp(-2, 2);
+                formal_charge[i] = fc;
+                resonance_formal[i] = f64::from(fc);
+                // Clear delocalized fractional resonance charges on geminal partners (e.g. carboxylate
+                // =O / -O- or amidine/guanidine partners) so sum(resonance_formal) == sum(formal_charge).
+                for &(hub, _) in &g.adj[i] {
+                    for &(sibling, _) in &g.adj[hub] {
+                        if sibling != i
+                            && (resonance_formal[sibling] - f64::from(formal_charge[sibling])).abs()
+                                > 1e-6
+                        {
+                            resonance_formal[sibling] = f64::from(formal_charge[sibling]);
+                        }
+                    }
+                }
+                let bond_order_sum: i32 = g.adj[i].iter().map(|&(_, o)| i32::from(o)).sum();
+                let target_valence: Option<i32> = match g.elems[i].as_str() {
+                    "N" => Some(3 + i32::from(fc)),
+                    "O" => Some(2 + i32::from(fc)),
+                    "S" => Some(if is_sulfonyl_s[i] { 6 } else { 2 + i32::from(fc) }),
+                    "C" => Some(4 - i32::from(fc.abs())),
+                    "P" => Some(if is_phosphoryl_p[i] { 5 } else { 3 + i32::from(fc) }),
+                    _ => None,
+                };
+                if let Some(val) = target_valence {
+                    total_h[i] = (val - bond_order_sum).clamp(0, 4) as usize;
+                }
+                ionization_events.push(format!("user_override_fc_{fc:+}_a{orig_idx}"));
+            }
+        }
+    }
+
     // 3. Polar H counts, H-bond donor/acceptor, hydrophobic, and unified AutoDock4 (AD4) typing
     // AutoDock4/Meeko convention: carbons belong to AD4 type 'A' iff they lie in a true
     // non-carbonyl aromatic ring (excluding pyridone/uracil/xanthine/quinolone lactam rings).

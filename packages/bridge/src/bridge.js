@@ -475,6 +475,24 @@ export class KiteBridge {
     return Promise.resolve(null);
   }
 
+  generate3dConformer(req) {
+    if (typeof this.transport.generate3dConformer === 'function') {
+      return this.transport.generate3dConformer(req);
+    }
+    return Promise.reject(
+      new Error('Offline 3D conformer generation is not supported by this transport.')
+    );
+  }
+
+  runKiteScript(req) {
+    if (typeof this.transport.runKiteScript === 'function') {
+      return this.transport.runKiteScript(req);
+    }
+    return Promise.reject(
+      new Error('KITE Script execution is not supported by this transport.')
+    );
+  }
+
   runBatchRescoreTop(req, options = {}) {
     return this.transport.runBatchRescoreTop(req, options);
   }
@@ -885,7 +903,7 @@ export class KiteBridge {
     }
     return Promise.resolve({
       schema: 1,
-      app_version: '0.4.1',
+      app_version: '0.5.0',
       os: 'Other',
       os_major: 'unknown',
       arch: 'other',

@@ -367,6 +367,7 @@ fn t4_r6_apex_blocks_strip_off_and_lossy_stereo_h_before_spawning_motor() {
                 allow_torsion_sampling: true,
                 coordinate_mode: LigandCoordinateMode::PreserveOriginal,
                 allow_lossy_stereo_h_strip: allow_lossy,
+                ..Default::default()
             },
             ..Default::default()
         },

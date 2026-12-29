@@ -438,6 +438,8 @@ fn build_router_full(
             "/api/dock/batch/checkpoint/inspect",
             post(handle_inspect_campaign_checkpoint),
         )
+        .route("/api/conformer/smiles", post(handle_generate_3d_conformer))
+        .route("/api/script/run", post(handle_run_kite_script))
         .route("/api/dock/batch/{batch_id}", get(handle_get_batch_report))
         .route(
             "/api/dock/batch/{batch_id}/export/{format}",
@@ -2445,6 +2447,29 @@ async fn handle_inspect_campaign_checkpoint(
         Ok(Ok(summary)) => Json(summary).into_response(),
         Ok(Err(err)) => core_error_response(err),
         Err(join_err) => internal_join_error("Checkpoint inspect worker join error", join_err),
+    }
+}
+
+async fn handle_generate_3d_conformer(
+    State(state): State<DaemonState>,
+    Json(payload): Json<kite_proto::GenerateConformerRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.generate_3d_conformer(&payload)).await {
+        Ok(Ok(resp)) => Json(resp).into_response(),
+        Ok(Err(err)) => core_error_response(err),
+        Err(join_err) => internal_join_error("3D conformer worker join error", join_err),
+    }
+}
+
+async fn handle_run_kite_script(
+    State(state): State<DaemonState>,
+    Json(payload): Json<kite_proto::KiteScriptRequest>,
+) -> Response {
+    let core = Arc::clone(&state.core);
+    match tokio::task::spawn_blocking(move || core.run_kite_script(&payload)).await {
+        Ok(rep) => Json(rep).into_response(),
+        Err(join_err) => internal_join_error("KITE Script worker join error", join_err),
     }
 }
 

@@ -417,7 +417,7 @@ test('Copy Methods & Citation builds accurate paragraph without fabricating miss
 
   // Legacy prep-v1-heuristic projects retain exact honest v1 wording
   const legacyTxt = buildDockingMethodsParagraph({
-    appVersion: '0.4.1',
+    appVersion: '0.5.0',
     pipeline: 'auto_dock_vina',
     prepConfig: {
       protonation_mode: 'physiological_ph74',
@@ -431,7 +431,7 @@ test('Copy Methods & Citation builds accurate paragraph without fabricating miss
 
 test('Publication Methods & Citations Writer generates inline refs, full verified bibliography, BibTeX, and RIS across all modules', () => {
   const fullSnap = {
-    appVersion: '0.4.1',
+    appVersion: '0.5.0',
     complexId: '3SRE',
     fetchedPdbIds: ['3SRE'],
     fetchedAlphafoldIds: ['AF-P00519-F1'],
@@ -506,7 +506,7 @@ test('Publication Methods & Citations Writer generates inline refs, full verifie
 
   // 4) Solo KITE2 custom run must cite KITE Studio + Boltz-2 without erroneously citing AutoDock-GPU or GROMACS
   const soloKite2Rep = buildPublicationMethodsReport({
-    appVersion: '0.4.1',
+    appVersion: '0.5.0',
     complexId: '2HYY',
     dockingResult: {
       pipeline: 'dock',

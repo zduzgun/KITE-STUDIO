@@ -8,6 +8,7 @@ pub mod blender;
 pub mod bundle;
 pub mod campaign;
 pub mod chem_graph;
+pub mod conformer3d;
 pub mod pose_trust;
 pub mod compare;
 pub mod density;
@@ -26,6 +27,7 @@ pub mod pockets;
 pub mod project;
 pub mod registry;
 pub(crate) mod runtime;
+pub mod script;
 pub mod sha256;
 pub mod superpose;
 pub mod surface;
@@ -53,9 +55,9 @@ use kite_proto::{
     DensityLoadRequest, DensityValidationReport, DockingCapabilities, DockingJobResult,
     DockingJobSpec, DockingProgressEvent, EngineCatalogEntry, EngineId,
     EngineInstallProgressEvent, EngineInstallResult, EngineRegistryRefreshResult, FrameKind,
-    GridBox, HydroSiteReport,
+    GenerateConformerRequest, GenerateConformerResponse, GridBox, HydroSiteReport,
     HydroSiteRequest, InstallEngineRequest, InteractionDiagram2dReport, InteractionKind,
-    InteractionRow, KiteErrorCode, LigandLibraryItem,
+    InteractionRow, KiteErrorCode, KiteScriptReport, KiteScriptRequest, LigandLibraryItem,
     LigandTargetMode,
     MdAlignMode, MdAnalysisReport, MdAnalyzeRequest, MdBindingEnergyReport, MdBindingEnergyRequest,
     MdBindingScoreEngine, MdComparisonReport, MdComparisonRequest, MdCrypticPocketReport,
@@ -2828,6 +2830,25 @@ impl StudioCore {
             .read()
             .map(|r| r.list_ligands())
             .unwrap_or_default()
+    }
+
+    /// Generates an offline pure-Rust 3D conformer directly from a SMILES string
+    /// (Distance Geometry + L-BFGS + Pose Trust), optionally registering it in the session library.
+    pub fn generate_3d_conformer(
+        &self,
+        req: &GenerateConformerRequest,
+    ) -> Result<GenerateConformerResponse, CoreError> {
+        let mut resp = conformer3d::generate_3d_conformer(req)?;
+        if req.add_to_library {
+            resp.added_ligand_id =
+                script::add_generated_conformer_to_library(self, &resp.name, &resp.sdf);
+        }
+        Ok(resp)
+    }
+
+    /// Executes a `KITE Script` selection/command program deterministically against the active complex.
+    pub fn run_kite_script(&self, req: &KiteScriptRequest) -> KiteScriptReport {
+        script::execute_kite_script(self, req)
     }
 
     /// Removes a single ligand by ID from the session library.

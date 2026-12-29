@@ -259,6 +259,16 @@ pub fn dispatch_rpc(
             let epoch = studio.reset_project_workspace().map_err(map_core)?;
             ok_json(&json!({ "epoch": epoch }))
         }
+        "generate_3d_conformer" => {
+            let r: kite_proto::GenerateConformerRequest = parse_req(req_json)?;
+            let resp = studio.generate_3d_conformer(&r).map_err(map_core)?;
+            ok_json(&resp)
+        }
+        "run_kite_script" => {
+            let r: kite_proto::KiteScriptRequest = parse_req(req_json)?;
+            let rep = studio.run_kite_script(&r);
+            ok_json(&rep)
+        }
 
         // ── Receptor Prep & Interactive 3D GridBox ───────────────────────────
         "get_receptor_prep" => {

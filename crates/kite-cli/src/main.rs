@@ -35,6 +35,8 @@ fn print_usage() {
          kite-cli diagram-2d <fixtures_dir> <complex_id>\n  \
          kite-cli bench-proto\n  \
          kite-cli bench --suite smoke [--engine vina|vinardo] [--seed 42] [--exhaustiveness 8] [--out <report.json>]\n  \
+         kite-cli smiles <SMILES> [--name <label>] [--seed 42] [--conformers 5] [--out <ligand.sdf>]\n  \
+         kite-cli script (<script_text> | --file <file.kitescript>) [--complex 2HYY] [--fixtures <dir>]\n  \
          kite-cli serve <fixtures_dir> [port] [--web-dir <dist_dir>] [--enable-ai-bridge] [--allow-root <dir>...]\n  \
          kite-cli daemon-headless [--fixtures <dir>] [--allow-root <dir>...] [--artifact-dir <dir>] [--idle-mins N]\n  \
          kite-cli mcp [--session auto|live|headless] [--allow-root <dir>...] [--fixtures <dir>] [--artifact-dir <dir>]\n  \
@@ -441,6 +443,8 @@ async fn main() -> ExitCode {
         },
         "ctl" => ctl::run_ctl(&args[1..]).await,
         "replay" => replay::cmd_replay(&args[1..]),
+        "smiles" => cmd_smiles(&args[1..]),
+        "script" => cmd_script(&args[1..]),
         other => {
             eprintln!("error: unknown subcommand '{other}'");
             print_usage();
@@ -454,5 +458,129 @@ async fn main() -> ExitCode {
             eprintln!("error: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn cmd_smiles(args: &[String]) -> Result<(), String> {
+    if args.is_empty() {
+        return Err(
+            "usage: kite-cli smiles <SMILES> [--name <label>] [--seed 42] [--conformers 5] [--out <file.sdf>]"
+                .to_string(),
+        );
+    }
+    let smiles = args[0].clone();
+    let mut name: Option<String> = None;
+    let mut seed: u64 = 42;
+    let mut num_conformers: usize = 5;
+    let mut out_path: Option<PathBuf> = None;
+    let mut idx = 1usize;
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--name" if idx + 1 < args.len() => {
+                idx += 1;
+                name = Some(args[idx].clone());
+            }
+            "--seed" if idx + 1 < args.len() => {
+                idx += 1;
+                seed = args[idx]
+                    .parse()
+                    .map_err(|_| format!("invalid --seed '{}'", args[idx]))?;
+            }
+            "--conformers" if idx + 1 < args.len() => {
+                idx += 1;
+                num_conformers = args[idx]
+                    .parse()
+                    .map_err(|_| format!("invalid --conformers '{}'", args[idx]))?;
+            }
+            "--out" if idx + 1 < args.len() => {
+                idx += 1;
+                out_path = Some(PathBuf::from(&args[idx]));
+            }
+            other => return Err(format!("unexpected argument for smiles: {other}")),
+        }
+        idx += 1;
+    }
+    let resp = kite_studio_core::conformer3d::generate_3d_conformer(
+        &kite_proto::GenerateConformerRequest {
+            smiles,
+            name,
+            seed,
+            num_conformers,
+            add_explicit_hydrogens: true,
+            add_to_library: false,
+        },
+    )
+    .map_err(|e| format!("3D conformer generation failed: {e}"))?;
+
+    if let Some(ref p) = out_path {
+        fs::write(p, &resp.sdf)
+            .map_err(|e| format!("failed to write SDF to {}: {e}", p.display()))?;
+    }
+    let summary = serde_json::json!({
+        "name": resp.name,
+        "smiles": resp.smiles,
+        "heavy_atom_count": resp.heavy_atom_count,
+        "total_atom_count": resp.total_atom_count,
+        "rotatable_bonds": resp.rotatable_bonds,
+        "chiral_centers": resp.chiral_centers,
+        "conformers_evaluated": resp.conformers_evaluated,
+        "best_energy": resp.best_energy,
+        "pose_trust": resp.pose_trust,
+        "elapsed_ms": resp.elapsed_ms,
+        "out_sdf": out_path.as_ref().map(|p| p.display().to_string()),
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&summary).unwrap_or_else(|_| summary.to_string())
+    );
+    Ok(())
+}
+
+fn cmd_script(args: &[String]) -> Result<(), String> {
+    if args.is_empty() {
+        return Err(
+            "usage: kite-cli script (<script> | --file <path.kitescript>) [--complex 2HYY] [--fixtures <dir>]"
+                .to_string(),
+        );
+    }
+    let mut script_text: Option<String> = None;
+    let mut complex_id: Option<String> = Some("2HYY".to_string());
+    let mut fixtures_override: Option<PathBuf> = None;
+    let mut idx = 0usize;
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--file" if idx + 1 < args.len() => {
+                idx += 1;
+                let txt = fs::read_to_string(&args[idx])
+                    .map_err(|e| format!("failed to read script '{}': {e}", args[idx]))?;
+                script_text = Some(txt);
+            }
+            "--complex" if idx + 1 < args.len() => {
+                idx += 1;
+                complex_id = Some(args[idx].clone());
+            }
+            "--fixtures" if idx + 1 < args.len() => {
+                idx += 1;
+                fixtures_override = Some(PathBuf::from(&args[idx]));
+            }
+            other if !other.starts_with('-') && script_text.is_none() => {
+                script_text = Some(other.to_string());
+            }
+            other => return Err(format!("unexpected argument for script: {other}")),
+        }
+        idx += 1;
+    }
+    let script = script_text.ok_or_else(|| "missing script text or --file".to_string())?;
+    let fixtures_dir = fixtures_override.unwrap_or_else(|| resolve_fixtures_dir(None));
+    let core = StudioCore::new(fixtures_dir);
+    let rep = core.run_kite_script(&kite_proto::KiteScriptRequest { script, complex_id });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&rep).unwrap_or_else(|_| format!("{rep:?}"))
+    );
+    if rep.ok {
+        Ok(())
+    } else {
+        Err("one or more KITE Script statements reported errors".to_string())
     }
 }

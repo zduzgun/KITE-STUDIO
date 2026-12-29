@@ -519,6 +519,14 @@ export class WsTransport {
     return Boolean(res?.cancelled ?? res);
   }
 
+  async generate3dConformer(req) {
+    return this._postJson('/api/conformer/smiles', req || {});
+  }
+
+  async runKiteScript(req) {
+    return this._postJson('/api/script/run', req || {});
+  }
+
   async getBatchReport(batchId) {
     return this._getJson(`/api/dock/batch/${encodeURIComponent(batchId)}`);
   }

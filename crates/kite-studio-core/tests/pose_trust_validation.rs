@@ -167,3 +167,147 @@ fn pose_trust_flags_bond_stretch_ring_pucker_protein_clash_and_chiral_inversion(
         .iter()
         .any(|c| c.name == "chirality_preserved" && c.severity == "fail"));
 }
+
+#[test]
+fn prep_inspector_before_after_diff_and_revertable_atom_charge_overrides() {
+    let fx = fixtures_dir();
+    let core = StudioCore::new(fx);
+    // 4DFR Methotrexate has 2 carboxylates that deprotonate from 0 -> -1 at pH 7.4
+    let mut prep = PrepConfig::default();
+    let rep_ph74 = core
+        .inspect_receptor_prep_with_config("4DFR", &prep)
+        .expect("prep 4DFR pH74");
+    let audit = rep_ph74.chemical_audit.expect("chemical audit");
+    assert_eq!(audit.net_formal_charge, -2);
+    assert_eq!(audit.user_override_count, 0);
+    let changed_rows: Vec<_> = audit.atom_inspector.iter().filter(|r| r.changed).collect();
+    assert!(
+        changed_rows.len() >= 2,
+        "4DFR pH 7.4 must mark carboxylate atoms as changed vs CrystalAsIs baseline"
+    );
+    let target_idx = changed_rows
+        .iter()
+        .find(|r| r.formal_charge == -1)
+        .expect("deprotonated carboxylate O")
+        .atom_index;
+
+    // Revert that single carboxylate oxygen back to formal charge 0 via user override
+    prep.ligand.atom_charge_overrides.insert(target_idx, 0);
+    let rep_ov = core
+        .inspect_receptor_prep_with_config("4DFR", &prep)
+        .expect("prep 4DFR override");
+    let audit_ov = rep_ov.chemical_audit.expect("audit override");
+    assert_eq!(audit_ov.net_formal_charge, -1);
+    assert_eq!(audit_ov.user_override_count, 1);
+    assert!(audit_ov
+        .warnings
+        .iter()
+        .any(|w| w.code == "user_charge_overrides_active"));
+    let ov_row = audit_ov
+        .atom_inspector
+        .iter()
+        .find(|r| r.atom_index == target_idx)
+        .expect("overridden row");
+    assert!(ov_row.user_overridden);
+    assert_eq!(ov_row.formal_charge, 0);
+    assert_eq!(ov_row.polar_h_count, 1);
+    assert!((audit_ov.net_partial_charge - (-1.0)).abs() < 0.02);
+
+    // Reverting override restores exact pH 7.4 state
+    prep.ligand.atom_charge_overrides.clear();
+    let rep_reverted = core
+        .inspect_receptor_prep_with_config("4DFR", &prep)
+        .expect("prep 4DFR reverted");
+    assert_eq!(rep_reverted.chemical_audit.unwrap().net_formal_charge, -2);
+}
+
+#[test]
+fn astex85_native_crystal_pose_trust_false_positive_audit() {
+    let cache_dir = PathBuf::from("/tmp/kite-astex85-cache");
+    let manifest_path = fixtures_dir().join("bench_astex85").join("manifest.json");
+    if !cache_dir.is_dir() || !manifest_path.is_file() {
+        return; // Offline CI without downloaded Astex85 PDB cache skips gracefully
+    }
+    let manifest_raw = std::fs::read_to_string(&manifest_path).expect("read astex85 manifest");
+    let manifest: serde_json::Value = serde_json::from_str(&manifest_raw).expect("parse manifest");
+    let entries = manifest["complexes"].as_array().expect("complexes array");
+    let core = StudioCore::new(fixtures_dir());
+
+    let mut total = 0usize;
+    let mut valid_count = 0usize;
+    let mut caution_count = 0usize;
+    let mut invalid_count = 0usize;
+    let mut invalid_ids: Vec<String> = Vec::new();
+
+    for entry in entries {
+        let cid = entry["complex_id"].as_str().unwrap_or("").to_uppercase();
+        let pdb_path = cache_dir.join(format!("{cid}.pdb"));
+        if !pdb_path.is_file() {
+            continue;
+        }
+        let pdb_text = std::fs::read_to_string(&pdb_path).expect("read astex pdb");
+        if core
+            .register_receptor(UploadReceptorRequest {
+                id: Some(cid.clone()),
+                filename: format!("{cid}.pdb"),
+                content: pdb_text.clone(),
+                format: Some(kite_proto::ReceptorFormat::Pdb),
+            })
+            .is_err()
+        {
+            continue;
+        }
+        let Ok(cpx) = core.load_complex(&cid) else {
+            continue;
+        };
+        if cpx.ligand_atoms.is_empty() {
+            continue;
+        }
+        let Ok(gbox) = core.auto_grid_box(&cid, 4.0) else {
+            continue;
+        };
+        let Ok(prepped) = prepare_docking_inputs(&cpx, &pdb_text, &gbox, &PrepConfig::default())
+        else {
+            continue;
+        };
+        let coords = flat_coords(&cpx.ligand_atoms);
+        let report = evaluate_pose_trust(
+            &prepped.receptor_atoms,
+            &cpx.ligand_atoms,
+            &prepped.ligand_bonds,
+            None,
+            &coords,
+        );
+        total += 1;
+        match report.status.as_str() {
+            "valid" => valid_count += 1,
+            "caution" => caution_count += 1,
+            _ => {
+                invalid_count += 1;
+                let failed: Vec<String> = report
+                    .checks
+                    .iter()
+                    .filter(|c| c.severity == "fail")
+                    .map(|c| format!("{}({})", c.name, c.detail))
+                    .collect();
+                invalid_ids.push(format!("{cid}: {}", failed.join("; ")));
+            }
+        }
+    }
+    eprintln!(
+        "[Astex85 Crystal Pose Trust Audit] total={total} valid={valid_count} caution={caution_count} invalid={invalid_count} non_invalid_rate={:.2}%",
+        if total > 0 { 100.0 * ((valid_count + caution_count) as f64) / (total as f64) } else { 0.0 }
+    );
+    for line in &invalid_ids {
+        eprintln!("  [crystal-invalid] {line}");
+    }
+    if total >= 80 {
+        let fp_rate = (invalid_count as f64) / (total as f64);
+        assert!(
+            fp_rate <= 0.10,
+            "Native crystal Pose Trust false-positive rate too high ({invalid_count}/{total} = {:.1}%): {:?}",
+            fp_rate * 100.0,
+            invalid_ids
+        );
+    }
+}

@@ -9065,3 +9065,138 @@ test('v0.4.1 WASM Web App (wasm-local) keeps Batch Hit Triage card visible for c
 
   ui.dispose();
 });
+
+test('v0.5.0 Prep Inspector Before/After diff, revertable FC overrides, dynamic protocol badge, KITE Script console & offline SMILES->3D', async () => {
+  const prepChanges = [];
+  const generatedSmiles = [];
+  const ranScripts = [];
+  const { mount, ui } = createMountedWorkbench({
+    transportKind: 'wasm-local',
+    initialTab: 'docking',
+    onPrepConfigChange: (prep) => prepChanges.push(prep),
+    onGenerate3dConformer: async (req) => {
+      generatedSmiles.push(req);
+      return {
+        name: req.name || 'Aspirin_3D',
+        smiles: req.smiles,
+        added_ligand_id: 'lig_smiles_01',
+        ligand_ids: ['lig_smiles_01'],
+        added_count: 1,
+        is_3d_conformer: true,
+        elapsed_ms: 12,
+      };
+    },
+    onRunKiteScript: async (script) => {
+      ranScripts.push(script);
+      return {
+        protocol_version: 'kite-script-v1',
+        ok: true,
+        statements_executed: 1,
+        elapsed_ms: 2,
+        lines: [
+          {
+            line_number: 1,
+            command: script,
+            ok: true,
+            message: 'Selected 37 atoms across 1 residues.',
+            matched_atoms: 37,
+            matched_residues: 1,
+          },
+        ],
+      };
+    },
+  });
+
+  // 1. Dynamic protocol badge starts in_scope on wasm-local Vina + pH 7.4 + exh 8
+  ui.setReceptorPrep({
+    complex_id: '4DFR',
+    protein_atoms: 1200,
+    ligand_atoms: 33,
+    protonation_mode: 'physiological_ph74',
+    prep_protocol_version: 'prep-v2-chemgraph',
+    chemical_audit: {
+      prep_protocol_version: 'prep-v2-chemgraph',
+      charge_model: 'gasteiger_marsili_peoe_6iter',
+      heavy_atoms: 33,
+      net_formal_charge: -2,
+      net_partial_charge: -2.0,
+      polar_h_count: 5,
+      user_override_count: 0,
+      warnings: [],
+      atom_inspector: [
+        {
+          atom_index: 5,
+          atom_name: 'O1',
+          elem: 'O',
+          ad4_type: 'OA',
+          formal_charge: -1,
+          before_formal_charge: 0,
+          before_ad4_type: 'OA',
+          before_polar_h_count: 1,
+          partial_charge: -0.612,
+          polar_h_count: 0,
+          polar_h_charge: 0,
+          changed: true,
+          user_overridden: false,
+          role_tags: ['Ionized(-1)', 'HBA'],
+        },
+        {
+          atom_index: 6,
+          atom_name: 'C1',
+          elem: 'C',
+          ad4_type: 'C',
+          formal_charge: 0,
+          before_formal_charge: 0,
+          before_ad4_type: 'C',
+          before_polar_h_count: 0,
+          partial_charge: 0.251,
+          polar_h_count: 0,
+          polar_h_charge: 0,
+          changed: false,
+          user_overridden: false,
+          role_tags: [],
+        },
+      ],
+    },
+  });
+
+  const badge = mount.querySelector('#prep-audit-benchmark-pill');
+  assert.ok(badge);
+  assert.equal(badge.dataset.benchmarkScope, 'in_scope');
+  assert.match(badge.textContent, /Astex85/);
+
+  // Filter to Changed (1) shows strictly the ionized carboxylate atom
+  const changedFilter = mount.querySelector('[data-prep-atom-filter="changed"]');
+  assert.ok(changedFilter);
+  assert.match(changedFilter.textContent, /Changed \(1\)/);
+  changedFilter.click();
+  assert.equal(mount.querySelectorAll('#prep-atom-inspector-tbody tr.kite-prep-atom-row').length, 1);
+
+  // Clicking FC override '0' on atom 5 emits atom_charge_overrides and drops benchmark scope honestly
+  const ovBtn = mount.querySelector('[data-prep-fc-atom="5"][data-prep-fc-val="0"]');
+  assert.ok(ovBtn);
+  ovBtn.click();
+  assert.equal(prepChanges.length, 1);
+  assert.deepEqual(prepChanges[0].ligand.atom_charge_overrides, { '5': 0 });
+  assert.equal(badge.dataset.benchmarkScope, 'out_of_scope');
+
+  // 2. Quick Fetch 3D routes SMILES offline to pure-Rust 3D conformer generator
+  const qInput = mount.querySelector('#dock-quick-ligand-input');
+  qInput.value = 'CC(=O)Oc1ccccc1C(=O)O';
+  mount.querySelector('#btn-dock-quick-ligand-fetch').click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(generatedSmiles.length, 1);
+  assert.equal(generatedSmiles[0].smiles, 'CC(=O)Oc1ccccc1C(=O)O');
+  assert.match(mount.querySelector('#dock-quick-ligand-status').textContent, /Offline Pure-Rust 3D Conformer/);
+
+  // 3. KITE Script console toggles open and executes commands cleanly
+  const scriptBtn = mount.querySelector('#btn-script-console-toggle');
+  assert.ok(scriptBtn);
+  scriptBtn.click();
+  assert.equal(mount.querySelector('#kite-script-console').style.display, 'flex');
+  await ui.runKiteScript('select ligand');
+  assert.deepEqual(ranScripts, ['select ligand']);
+  assert.match(mount.querySelector('#script-console-log').textContent, /Selected 37 atoms/);
+
+  ui.dispose();
+});
