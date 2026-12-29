@@ -71,7 +71,7 @@ function normalizeEngineKey(rawEngine, scoring) {
  * job metadata. Never fabricates unrecorded parameters (explicitly marks them when omitted).
  */
 export function buildDockingMethodsParagraph({
-  appVersion = '0.3.19',
+  appVersion = '0.3.20',
   result = null,
   pipeline = 'auto_dock_vina',
   gridBox = null,
@@ -81,7 +81,7 @@ export function buildDockingMethodsParagraph({
   scoring = null,
   seed = null,
 } = {}) {
-  const ver = String(appVersion || '0.3.19').replace(/^v/i, '');
+  const ver = String(appVersion || '0.3.20').replace(/^v/i, '');
   const key = normalizeEngineKey(result?.pipeline || pipeline, result?.scoring_function || scoring);
   const engMeta = ENGINE_CITATIONS[key] || ENGINE_CITATIONS.vina;
 
