@@ -8732,3 +8732,61 @@ test('Clear Scene topbar button and Project menu item fire onClearWorkspace and 
 
   ui.dispose();
 });
+
+test('Methods & Citations Writer modal opens from Export menu and Docking card, switches citation styles, and exports .bib/.ris/.md', () => {
+  const savedFiles = [];
+  const { mount, ui } = createMountedWorkbench({
+    onSaveExportFile: (payload) => {
+      savedFiles.push(payload);
+      return { saved: true, filename: payload.filename };
+    },
+    getMethodsSessionSnapshot: () => ({
+      fetchedPdbIds: ['3SRE'],
+      fetchedPubchemCount: 1,
+      analysisUsed: { interactions: true, surfaceSasa: true },
+      studioRenderUsed: { rendered: true, backend: 'webgpu', exportedDpi: 300 },
+    }),
+  });
+
+  ui.setDockingResult({
+    run_id: 12,
+    complex_id: '3SRE',
+    pipeline: 'dock',
+    profile: 'custom',
+    active_engines: ['kite2'],
+    poses: [{ pose_id: 1, affinity_kcal: -10.2, cnn_score: 0.92 }],
+  });
+
+  // Open from Export menu item
+  const btnExportMethods = mount.querySelector('#btn-methods-writer');
+  assert.ok(btnExportMethods, 'Export dropdown should include #btn-methods-writer');
+  btnExportMethods.click();
+  const modal = mount.querySelector('#methods-writer-modal');
+  assert.equal(modal.style.display, 'flex');
+
+  const methodsTa = mount.querySelector('#mw-methods-text');
+  assert.match(methodsTa.value, /3SRE/);
+  assert.match(methodsTa.value, /KITE2 Boltz-2 RePaint AtomDiffusion/);
+  assert.match(methodsTa.value, /\[1\]/);
+
+  // Switch citation style to Author-Year and LaTeX
+  mount.querySelector('[data-mw-style="author_year"]').click();
+  assert.match(methodsTa.value, /\(Berman et al\., 2000\)/);
+  mount.querySelector('[data-mw-style="latex"]').click();
+  assert.match(methodsTa.value, /\\cite\{/);
+
+  // Export .bib, .ris, and .md
+  mount.querySelector('#btn-mw-dl-bib').click();
+  mount.querySelector('#btn-mw-dl-ris').click();
+  mount.querySelector('#btn-mw-dl-md').click();
+  assert.deepEqual(
+    savedFiles.map((f) => f.filename),
+    ['kite_studio_references.bib', 'kite_studio_references.ris', 'kite_studio_methods.md']
+  );
+
+  // Close cleanly
+  mount.querySelector('#btn-close-methods-writer').click();
+  assert.equal(modal.style.display, 'none');
+
+  ui.dispose();
+});

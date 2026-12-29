@@ -22,7 +22,12 @@ import {
   renderUsageSurveyModalHtml,
   bindUsageSurveyModal,
 } from '../src/panels/usageSurveyModal.js';
-import { buildDockingMethodsParagraph } from '../src/methodsCitation.js';
+import {
+  CitationStyle,
+  REFERENCE_CATALOG,
+  buildDockingMethodsParagraph,
+  buildPublicationMethodsReport,
+} from '../src/methodsCitation.js';
 import feedbackWorker from '../../../services/feedback-worker/src/index.js';
 
 function createMemoryStorage() {
@@ -405,6 +410,90 @@ test('Copy Methods & Citation builds accurate paragraph without fabricating miss
   assert.match(txt, /engine default random seed \(not explicitly pinned\)/);
   assert.match(txt, /Quiroga & Villarreal/);
   assert.match(txt, /Boltz-2/);
+});
+
+test('Publication Methods & Citations Writer generates inline refs, full verified bibliography, BibTeX, and RIS across all modules', () => {
+  const fullSnap = {
+    appVersion: '0.3.22',
+    complexId: '3SRE',
+    fetchedPdbIds: ['3SRE'],
+    fetchedAlphafoldIds: ['AF-P00519-F1'],
+    fetchedPubchemCount: 2,
+    fetchedChemblCount: 5,
+    prepConfig: {
+      water_retention: 'strip_bulk',
+      metal_retention: 'retain_and_coordinate',
+      cofactor_retention: 'retain_all',
+      protonation_mode: 'physiological_ph74',
+    },
+    gridBox: { center: [12.5, -3.2, 18.4], size: [22, 22, 22], padding_angstrom: 4.0 },
+    dockingResult: {
+      pipeline: 'dock',
+      profile: 'custom',
+      active_engines: ['kite2', 'qvina2', 'gnina', 'kite_ga'],
+      seed: 42,
+      cnn_device: 'cpu',
+      poses: [{ pose_id: 1, cnn_score: 0.91, boltz2_affinity: { est_pk: 8.4 } }],
+    },
+    analysisUsed: { interactions: true, surfaceSasa: true, superpose: true },
+    mdSession: { format: 'xtc', frame_count: 500 },
+    studioRenderUsed: { rendered: true, backend: 'webgpu', exportedDpi: 300, multiPanelFigure: true },
+  };
+
+  // 1) Numbered style [1, 2]
+  const numRep = buildPublicationMethodsReport(fullSnap, { citationStyle: CitationStyle.Numbered });
+  assert.equal(numRep.citationAudit.allInlineMatched, true);
+  assert.ok(numRep.references.length >= 12, `Expected >=12 refs, got ${numRep.references.length}`);
+  assert.match(numRep.methodsText, /\[1\]/);
+  assert.match(numRep.methodsText, /3SRE/);
+  assert.match(numRep.methodsText, /KITE2 Boltz-2 RePaint AtomDiffusion/);
+  assert.match(numRep.methodsText, /300 DPI/);
+  assert.match(numRep.referencesText, /10\.5281\/zenodo\.25691064/);
+  assert.match(numRep.referencesText, /10\.1093\/nar\/28\.1\.235/); // RCSB PDB
+  assert.match(numRep.referencesText, /10\.1101\/2025\.06\.14\.659707/); // Boltz-2
+  assert.match(numRep.referencesText, /10\.1093\/nar\/gkab314/); // Mol*
+  assert.match(numRep.referencesText, /10\.1002\/bip\.360221211/); // DSSP
+  assert.match(numRep.bibtexText, /@article\{berman2000pdb,/);
+  assert.match(numRep.risText, /TY  - JOUR/);
+  assert.match(numRep.risText, /ER  - /);
+
+  // Every reference number 1..N must appear inline in methodsText
+  for (const r of numRep.references) {
+    assert.ok(
+      numRep.methodsText.includes(`${r.num}`),
+      `Reference #${r.num} (${r.id}) must be cited inline`
+    );
+  }
+
+  // 2) Author-Year style (Author et al., Year)
+  const ayRep = buildPublicationMethodsReport(fullSnap, { citationStyle: CitationStyle.AuthorYear });
+  assert.match(ayRep.methodsText, /\(Berman et al\., 2000\)/);
+  assert.match(ayRep.methodsText, /\(Passaro et al\., 2025\)/);
+  assert.equal(ayRep.references.length, numRep.references.length);
+
+  // 3) LaTeX style (\cite{...})
+  const texRep = buildPublicationMethodsReport(fullSnap, { citationStyle: CitationStyle.Latex });
+  assert.match(texRep.methodsText, /\\cite\{duzgun2026kitestudio\}/);
+  assert.match(texRep.methodsText, /\\cite\{passaro2025boltz2\}/);
+  assert.match(texRep.fullDocumentText, /\\section\*\{Materials and Methods\}/);
+
+  // 4) Solo KITE2 custom run must cite KITE Studio + Boltz-2 without erroneously citing AutoDock-GPU or GROMACS
+  const soloKite2Rep = buildPublicationMethodsReport({
+    appVersion: '0.3.22',
+    complexId: '2HYY',
+    dockingResult: {
+      pipeline: 'dock',
+      profile: 'custom',
+      active_engines: ['kite2'],
+      poses: [{ pose_id: 1 }],
+    },
+  });
+  const soloIds = soloKite2Rep.references.map((r) => r.id);
+  assert.ok(soloIds.includes('kite_studio'));
+  assert.ok(soloIds.includes('boltz2'));
+  assert.ok(!soloIds.includes('autodock_gpu'));
+  assert.ok(!soloIds.includes('gromacs'));
+  assert.ok(Object.keys(REFERENCE_CATALOG).length >= 20);
 });
 
 test('Cloudflare Feedback Worker validates strict allowlists, deduplicates idempotency keys, supports admin delete & kill switch', async () => {

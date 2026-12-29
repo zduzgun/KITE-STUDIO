@@ -47,6 +47,10 @@ import {
 } from './panels/usageSurveyModal.js';
 import { buildDockingMethodsParagraph } from './methodsCitation.js';
 import {
+  renderMethodsWriterModalHtml,
+  bindMethodsWriterModal,
+} from './panels/methodsWriterModal.js';
+import {
   renderStudioPngModalHtml,
   bindStudioPngModal,
 } from './panels/studioPngExportModal.js';
@@ -880,6 +884,7 @@ export function createWorkbenchUI({
   onSaveProject,
   onOpenProject,
   onClearWorkspace,
+  getMethodsSessionSnapshot,
   onOpenExternalUrl,
   onClearError,
   onRequestProjectAudit,
@@ -1156,6 +1161,11 @@ export function createWorkbenchUI({
               <button id="btn-glb" class="kite-topbar-menu-item" role="menuitem" type="button" title="Export molecular scene as .glb">
                 <span class="kite-menu-item-title">Export .glb</span>
                 <span class="kite-menu-item-sub">3D scene for Blender &amp; glTF viewers</span>
+              </button>
+              <div class="kite-topbar-menu-sep" role="separator"></div>
+              <button id="btn-methods-writer" class="kite-topbar-menu-item" role="menuitem" type="button" title="Auto-draft publication Materials &amp; Methods with inline citations and complete BibTeX/RIS references">
+                <span class="kite-menu-item-title">Methods &amp; Citations…</span>
+                <span class="kite-menu-item-sub">Inline refs + complete BibTeX / RIS bibliography</span>
               </button>
             </div>
           </div>
@@ -1947,7 +1957,7 @@ export function createWorkbenchUI({
                 <span class="kite-card-title">Docking Results (Ranked)</span>
                 <div class="kite-header-actions">
                   <button id="btn-dock-pub-table" class="kite-btn sm soft" type="button" disabled title="Open Ranked Pose Comparison, SAR/RMSD Chart &amp; LaTeX / Word Booktabs Table">Pub Table &amp; Chart&hellip;</button>
-                  <button id="btn-copy-dock-methods" class="kite-btn sm soft" type="button" disabled title="Copy a publication-ready Methods & Citation paragraph for this docking run">Copy Methods &amp; Citation</button>
+                  <button id="btn-copy-dock-methods" class="kite-btn sm soft" type="button" disabled title="Open Methods &amp; Citations Writer (inline refs + complete BibTeX/RIS references)">Methods &amp; Refs&hellip;</button>
                   <span class="kite-badge" id="dock-poses-badge">0 poses</span>
                 </div>
               </div>
@@ -3611,6 +3621,7 @@ export function createWorkbenchUI({
       ${renderDockingTableModalHtml()}
       ${renderMdPubStudioModalHtml()}
       ${renderAffinityPubStudioModalHtml()}
+      ${renderMethodsWriterModalHtml()}
       ${renderOnlineHubModalHtml()}
       <div id="copilot-modal-host"></div>
     </div>
@@ -4658,37 +4669,44 @@ export function createWorkbenchUI({
       document.removeEventListener('keydown', onUserInteract);
     };
   }
+  const methodsWriterModal = bindMethodsWriterModal({
+    mount,
+    onSaveExportFile,
+    getSessionSnapshot: () => {
+      const appVer = appUpdateModal?.getState?.()?.currentVersion || '0.3.22';
+      const externalSnap =
+        typeof getMethodsSessionSnapshot === 'function' ? getMethodsSessionSnapshot() || {} : {};
+      const dockCfg = readDockingConfig();
+      const tab5State = tab5AffinityPanel?.getState?.() || null;
+      return {
+        appVersion: appVer,
+        complexId: activeReferenceComplexId && activeReferenceComplexId !== '—' ? activeReferenceComplexId : null,
+        prepConfig: readPrepConfig(),
+        gridBox: gridBoxState,
+        dockingConfig: dockCfg,
+        dockingResult: lastDockingResult,
+        batchReport: currentBatchReport,
+        multiProteinReport: currentMultiProteinReport,
+        affinityReport: tab5State?.lastValidationReport || null,
+        affinityUsed: Boolean(
+          dockCfg?.affinity?.enabled ||
+            lastDockingResult?.poses?.some?.((p) => p?.boltz2_affinity != null) ||
+            tab5State?.lastValidationReport
+        ),
+        mdSession: mdSessionState,
+        mdReport: mdReportState,
+        uploadedLigandCount: Array.isArray(ligandLibraryItems) ? ligandLibraryItems.length : 0,
+        ...externalSnap,
+      };
+    },
+  });
+  const btnTopbarMethodsWriter = mount.querySelector('#btn-methods-writer');
+  btnTopbarMethodsWriter?.addEventListener('click', () => {
+    methodsWriterModal.open();
+  });
   const btnCopyDockMethods = mount.querySelector('#btn-copy-dock-methods');
-  btnCopyDockMethods?.addEventListener('click', async () => {
-    if (!lastDockingResult) return;
-    const appVer = appUpdateModal?.getState?.()?.currentVersion || '0.3.22';
-    const rawSeed = String(dockSeedInput?.value || '').trim();
-    const text = buildDockingMethodsParagraph({
-      appVersion: appVer,
-      result: lastDockingResult,
-      pipeline: dockPipeline,
-      gridBox: gridBoxState,
-      prepConfig: readPrepConfig(),
-      exhaustiveness: readNumericInput(dockExhaustivenessInput, null),
-      topN: readNumericInput(dockModesInput, null),
-      scoring: dockVinaScoringSelect?.value || null,
-      seed: rawSeed || null,
-    });
-    try {
-      if (globalThis.navigator?.clipboard?.writeText) {
-        await globalThis.navigator.clipboard.writeText(text);
-      }
-      const prev = btnCopyDockMethods.textContent;
-      btnCopyDockMethods.textContent = 'Copied Methods!';
-      setTimeout(() => {
-        if (btnCopyDockMethods) btnCopyDockMethods.textContent = prev;
-      }, 1800);
-    } catch {
-      btnCopyDockMethods.textContent = 'Copy Failed';
-      setTimeout(() => {
-        if (btnCopyDockMethods) btnCopyDockMethods.textContent = 'Copy Methods & Citation';
-      }, 1800);
-    }
+  btnCopyDockMethods?.addEventListener('click', () => {
+    methodsWriterModal.open();
   });
   const copilotPanel = bindCopilotPanel({
     mount,
@@ -13948,6 +13966,15 @@ export function createWorkbenchUI({
     },
     closeAffinityPubStudioModal() {
       affPubStudioModal.close();
+    },
+    openMethodsWriterModal() {
+      methodsWriterModal.open();
+    },
+    closeMethodsWriterModal() {
+      methodsWriterModal.close();
+    },
+    getMethodsWriterReport() {
+      return methodsWriterModal.getReport();
     },
     setTab5Busy(busy, label = '', opts = {}) {
       tab5AffinityPanel.setBusy(busy, label, opts);

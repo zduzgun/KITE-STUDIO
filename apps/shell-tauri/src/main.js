@@ -327,6 +327,68 @@ async function bootstrap() {
   let receptorUploadSeq = 0;
   let ligandLibrarySeq = 0;
   const ligandUploadRevMap = new Map();
+  let sessionMethodsLedger = createEmptyMethodsLedger();
+  function createEmptyMethodsLedger() {
+    return {
+      fetchedPdbIds: new Set(),
+      fetchedAlphafoldIds: new Set(),
+      uploadedReceptorNames: new Set(),
+      fetchedPubchemCount: 0,
+      fetchedChemblCount: 0,
+      uploadedLigandCount: 0,
+      analysisUsed: {
+        interactions: false,
+        diagram2d: false,
+        surfaceSasa: false,
+        superpose: false,
+        density: false,
+        pockets: false,
+        mutation: false,
+        medchem: false,
+        hydrosite: false,
+        trustShield: false,
+      },
+      studioRenderUsed: {
+        rendered: false,
+        backend: null,
+        oidnUsed: false,
+        exportedDpi: null,
+        multiPanelFigure: false,
+        dockingTableExported: false,
+      },
+    };
+  }
+  function buildMethodsSessionSnapshot() {
+    return {
+      complexId: activeComplex,
+      fetchedPdbIds: Array.from(sessionMethodsLedger.fetchedPdbIds),
+      fetchedAlphafoldIds: Array.from(sessionMethodsLedger.fetchedAlphafoldIds),
+      uploadedReceptorNames: Array.from(sessionMethodsLedger.uploadedReceptorNames),
+      fetchedPubchemCount: sessionMethodsLedger.fetchedPubchemCount,
+      fetchedChemblCount: sessionMethodsLedger.fetchedChemblCount,
+      uploadedLigandCount: Math.max(
+        sessionMethodsLedger.uploadedLigandCount,
+        Array.isArray(ligandLibrary) ? ligandLibrary.length : 0
+      ),
+      analysisUsed: {
+        ...sessionMethodsLedger.analysisUsed,
+        interactions:
+          sessionMethodsLedger.analysisUsed.interactions ||
+          (Array.isArray(activeInteractions) && activeInteractions.length > 0),
+        diagram2d: sessionMethodsLedger.analysisUsed.diagram2d || Boolean(activeDiagram2dReport),
+        surfaceSasa: sessionMethodsLedger.analysisUsed.surfaceSasa || Boolean(latestSurfaceMetrics),
+        superpose: sessionMethodsLedger.analysisUsed.superpose || Boolean(activeSuperposeResult),
+      },
+      studioRenderUsed: {
+        ...sessionMethodsLedger.studioRenderUsed,
+        rendered:
+          sessionMethodsLedger.studioRenderUsed.rendered || Boolean(studioInitialized && studioComplexId),
+        backend:
+          sessionMethodsLedger.studioRenderUsed.backend ||
+          (studioInitialized ? (engine?.activeBackend === 'webgpu' ? 'webgpu' : 'webgl2') : null),
+      },
+    };
+  }
   let activeSuperposeInputKey = null;
   let activeRescoreOp = null;
   let activePoseCompareRev = null;
@@ -977,10 +1039,25 @@ async function bootstrap() {
     },
     onFreestyleCaptureCanvasDataUrl: () => (studioInitialized ? engine.exportPngDataUrl?.() : null),
     onGetStudioPngCapabilities: () => getStudioPngExportCapabilities(),
-    onRenderHighResStudioPng: (opts, hooks) => renderHighResStudioPng(opts, hooks),
+    onRenderHighResStudioPng: async (opts, hooks) => {
+      const res = await renderHighResStudioPng(opts, hooks);
+      sessionMethodsLedger.studioRenderUsed.rendered = true;
+      if (Number.isFinite(Number(opts?.dpi)) && Number(opts.dpi) > 0) {
+        sessionMethodsLedger.studioRenderUsed.exportedDpi = Number(opts.dpi);
+      }
+      return res;
+    },
     onCancelHighResStudioPng: () => cancelHighResStudioPng(),
     onFetchPubFigurePreview: () => collectPublicationFigurePreview(),
-    onRenderPubFigure: (opts, hooks) => renderAndSavePublicationFigure(opts, hooks),
+    onRenderPubFigure: async (opts, hooks) => {
+      const res = await renderAndSavePublicationFigure(opts, hooks);
+      sessionMethodsLedger.studioRenderUsed.rendered = true;
+      sessionMethodsLedger.studioRenderUsed.multiPanelFigure = true;
+      if (Number.isFinite(Number(opts?.dpi)) && Number(opts.dpi) > 0) {
+        sessionMethodsLedger.studioRenderUsed.exportedDpi = Number(opts.dpi);
+      }
+      return res;
+    },
     onSaveExportFile: ({ filename, mime, bytes, filterName, extensions }) =>
       downloadBinaryFile(filename, mime, bytes, { filterName, extensions }),
     onOpenStudioInBrowser: () => openStudioInBrowser(),
@@ -1144,6 +1221,7 @@ async function bootstrap() {
     onSaveProject: (opts) => saveProject(opts),
     onOpenProject: (file) => openProject(file),
     onClearWorkspace: () => clearWorkspace(),
+    getMethodsSessionSnapshot: () => buildMethodsSessionSnapshot(),
     onOpenExternalUrl: (url) => bridge.openExternalUrl(url),
     onClearError: () => {
       window.__KITE_ERROR__ = null;
@@ -3894,6 +3972,11 @@ async function bootstrap() {
   async function fetchOnlineStructureHandler(req) {
     ui.clearError();
     const rep = await bridge.fetchOnlineStructure(req);
+    if (rep?.is_alphafold) {
+      sessionMethodsLedger.fetchedAlphafoldIds.add(String(rep.resolved_id || req?.query || '').toUpperCase());
+    } else if (rep?.resolved_id) {
+      sessionMethodsLedger.fetchedPdbIds.add(String(rep.resolved_id).toUpperCase());
+    }
     const complexes = await bridge.listComplexes().catch(() => []);
     if (Array.isArray(complexes) && complexes.length > 0) {
       complexInventory = complexes.map((c) => ({
@@ -3925,6 +4008,14 @@ async function bootstrap() {
   async function fetchOnlineLigandHandler(req) {
     ui.clearError();
     const rep = await bridge.fetchOnlineLigand(req);
+    if (Number(rep?.added_count || 0) > 0) {
+      const src = String(req?.source || '').toLowerCase();
+      if (src.includes('chembl')) {
+        sessionMethodsLedger.fetchedChemblCount += Number(rep.added_count || 0);
+      } else {
+        sessionMethodsLedger.fetchedPubchemCount += Number(rep.added_count || 0);
+      }
+    }
     if (Array.isArray(rep?.ligand_ids)) {
       for (const lid of rep.ligand_ids) {
         ligandLibrarySeq += 1;
@@ -3950,6 +4041,9 @@ async function bootstrap() {
     try {
       ui.clearError();
       const res = await bridge.uploadReceptor(fileInfo);
+      if (fileInfo?.filename) {
+        sessionMethodsLedger.uploadedReceptorNames.add(String(fileInfo.filename));
+      }
       const complexes = await bridge.listComplexes().catch(() => []);
       if (Array.isArray(complexes) && complexes.length > 0) {
         complexInventory = complexes.map((c) => ({
@@ -4031,6 +4125,9 @@ async function bootstrap() {
     try {
       ui.clearError();
       const res = await bridge.uploadReceptor(fileInfo);
+      if (fileInfo?.filename) {
+        sessionMethodsLedger.uploadedReceptorNames.add(String(fileInfo.filename));
+      }
       receptorUploadSeq += 1;
       invalidatePendingStereoConfirm('receptor uploaded', { showNotice: false });
       const complexes = await bridge.listComplexes().catch(() => []);
@@ -4077,6 +4174,7 @@ async function bootstrap() {
         if (res?.total_library_count !== undefined) totalCount = res.total_library_count;
       }
       if (added.length > 0) {
+        sessionMethodsLedger.uploadedLigandCount += added.length;
         invalidatePendingStereoConfirm('ligand uploaded or updated');
       }
       await refreshLigandLibrary();
@@ -9934,6 +10032,7 @@ async function bootstrap() {
       mdStoryboard = { version: 1, title: 'MD Scenario', templateId: null, shots: [], totalDurationSec: 0 };
 
       bridge._rawPdbCache?.clear?.();
+      sessionMethodsLedger = createEmptyMethodsLedger();
       resetDocumentStudioSession({ resetAppearance: true });
 
       molstarLoadedComplexId = null;
@@ -11021,6 +11120,8 @@ async function bootstrap() {
       saveProject: (opts = {}) => saveProject(opts),
       openProject: (fileOrNull = null) => openProject(fileOrNull),
       clearWorkspace: () => clearWorkspace(),
+      openMethodsWriter: () => ui.openMethodsWriterModal?.(),
+      getMethodsReport: () => ui.getMethodsWriterReport?.(),
       newProject: (complexId = null) => selectComplex(complexId || activeComplex || '3HTB', { forceNewDocument: true }),
       getDocumentEpoch: () => studioDocumentEpoch,
       getProjectAudit: () => refreshProjectAudit(),

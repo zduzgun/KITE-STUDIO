@@ -21,6 +21,7 @@ export * from './panels/appUpdateModal.js';
 export * from './panels/bugReportModal.js';
 export * from './panels/usageSurveyModal.js';
 export * from './methodsCitation.js';
+export * from './panels/methodsWriterModal.js';
 export * from './publicationFigure.js';
 export * from './panels/publicationFigureModal.js';
 export * from './dockingReportTable.js';
