@@ -682,7 +682,7 @@ export function renderDockingComparisonSvg(
     .filter((x) => x.val !== null);
 
   const labelW = 165;
-  const rightPad = 96;
+  const rightPad = 185;
   const topPad = 56;
   const botPad = 36;
   const barH = 22;
