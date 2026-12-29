@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.22] - 2026-12-29
+
+### Tab 5 Affinity Publication Studio (ROC/Correlation/Residuals 300/600 DPI + Booktabs) & Quick Fetch Auto PDB/AlphaFold
+- **Tab 5 Affinity Publication Studio (`packages/ui/src/{affinityPublicationReport.js,panels/affinityPubStudioModal.js,panels/tab5AffinityPanel.js,workbench.js}`, `packages/ui/src/dockingReportTable.js`):** Completed journal-ready publication export across all 5 KITE Studio tabs with a dedicated **`Pub Figure & Booktabs…`** studio in Tab 5 Step 3. Includes multi-method **ROC Enrichment Curves** (`TPR vs FPR` with AUC legend), **Prediction Residuals (`Pred − Exp pK`)** with `±1.0 pK` bands, 5 journal presets (`Nature/Science 180 mm @ 300/600 DPI`, `ACS 178 mm`, `Cell 174 mm`, `16:9 Slide`), 4 multi-panel layouts (`4-Panel 2×2`, `4-Panel + Vector Booktabs Summary`, `3-Panel Strip`, `2-Panel Compact`), `.svg` / `300–600 DPI pHYs .png` / uncompressed `.tiff` / `.html` exports, and 2 Booktabs tables (*Method Benchmark* with `pdflatex` `$\rho$`/`$\tau$` escaping + bold best metrics, and *Compound Predictions & Dual-Head Telemetry* adapting cleanly to prospective or retrospective data).
+- **Tab 1 Quick Fetch 3D Smart RCSB PDB & AlphaFold DB Auto-Detection (`packages/ui/src/{panels/onlineHubModal.js,workbench.js}`):** Upgraded Tab 1 Step 1's inline **Quick Fetch 3D** input (`classifyQuickFetchStructure`, `parseQuickFetchQueries`) to auto-detect 4-character **RCSB PDB IDs** (`3sre`, `1M17`, `pdb:2hyy`, `pdb_00003sre`), **UniProt / AlphaFold DB IDs** (`P00519`, `AF-P00918-F1`, auto-colored by pLDDT), Drug Names, PubChem CIDs (never misrouting numeric CIDs like `5291` or cyclic SMILES like `C1CCC1`), SMILES, and mixed receptor + ligand batch queries (`3sre; Dasatinib`) in one click.
+
 ## [0.3.21] - 2026-12-29
 
 ### Tab 1 Docking Comparison / SAR / Booktabs Studio + Tab 4 MD Publication Studio (300/600 DPI PNG & TIFF)

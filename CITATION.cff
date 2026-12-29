@@ -2,16 +2,13 @@ cff-version: 1.2.0
 title: "KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering"
 message: "If you use KITE Studio in academic work, please cite this software and the upstream scientific engines used in your workflow."
 type: software
-version: "0.3.21"
+version: "0.3.22"
 date-released: "2026-12-29"
 doi: "10.5281/zenodo.25691064"
 identifiers:
   - type: doi
     value: "10.5281/zenodo.25691064"
     description: "Zenodo Concept DOI representing all versions of KITE Studio"
-  - type: doi
-    value: "10.5281/zenodo.25743215"
-    description: "Zenodo Version DOI for KITE Studio v0.3.21"
 license: Apache-2.0
 repository-code: "https://github.com/zduzgun/KITE-STUDIO"
 url: "https://github.com/zduzgun/KITE-STUDIO"

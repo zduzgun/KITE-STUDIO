@@ -1,6 +1,6 @@
 {
   "name": "@kite-studio/viewer-molstar",
-  "version": "0.3.21",
+  "version": "0.3.22",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
