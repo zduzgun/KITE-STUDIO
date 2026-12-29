@@ -1196,6 +1196,8 @@ export class StudioEngine {
     this._initParams = null;
 
     this._rafId = null;
+    this._lastRafTickAt = 0;
+    this._inRenderStep = false;
     this._fixedSize = false;
     this._onUpdate = null;
     this._onError = null;
@@ -1467,52 +1469,72 @@ export class StudioEngine {
     if (typeof requestAnimationFrame === 'function') {
       const tick = () => {
         this._rafId = requestAnimationFrame(tick);
-        if (this._disposed || this._sceneBusy || this._deviceLost || this._recoveringPromise) {
-          return;
-        }
-        this._stepLevelAnimation();
-        this.controls?.update?.();
-
-        if (this.renderBackend === 'webgl2') {
-          if (this._webglNeedsRender && this.activeSceneGroup) {
-            this._renderTickCount += 1;
-            this._renderWebGLNow();
-          }
-          return;
-        }
-        if (!this.pathTracer?.scene || this.triangles === 0) {
-          return;
-        }
-        if (this._pointerDragging || this._wheelActive) {
-          if (this._needsDragRasterRender && this._webgpuRasterSupported && this.activeSceneGroup) {
-            this._needsDragRasterRender = false;
-            this._renderTickCount += 1;
-            this._renderWebgpuDragRaster();
-          } else if (!this._webgpuRasterSupported) {
-            if (this._pendingCameraSettle) {
-              this._pendingCameraSettle = false;
-              this._settleWebgpuCamera();
-            }
-            this._renderTickCount += 1;
-            this.pathTracer.renderSample();
-          }
-          return;
-        }
-        if (this._pendingCameraSettle) {
-          this._flushInteractionSettle();
-        }
-        // F11 (PERF-01): Never spam fullscreen WebGPU present/draw passes at 144 Hz once a frame
-        // (and its optional OIDN pass) has completely finished; wake immediately on any reset or resize.
-        const isFullySettled =
-          this.complete && (!(this.useOidn && this.denoiser) || this.oidnComplete || Boolean(this.oidnError));
-        if (isFullySettled && !this._needsPresentFrame) {
-          return;
-        }
-        this._needsPresentFrame = false;
-        this._renderTickCount += 1;
-        this.pathTracer.renderSample();
+        this._lastRafTickAt = performance.now();
+        this._stepRenderFrame();
       };
       tick();
+    }
+  }
+
+  _stepRenderFrame() {
+    if (
+      this._disposed ||
+      this._sceneBusy ||
+      this._deviceLost ||
+      this._recoveringPromise ||
+      this._inRenderStep
+    ) {
+      return false;
+    }
+    this._inRenderStep = true;
+    try {
+      this._stepLevelAnimation();
+      this.controls?.update?.();
+
+      if (this.renderBackend === 'webgl2') {
+        if (this._webglNeedsRender && this.activeSceneGroup) {
+          this._renderTickCount += 1;
+          this._renderWebGLNow();
+          return true;
+        }
+        return false;
+      }
+      if (!this.pathTracer?.scene || this.triangles === 0) {
+        return false;
+      }
+      if (this._pointerDragging || this._wheelActive) {
+        if (this._needsDragRasterRender && this._webgpuRasterSupported && this.activeSceneGroup) {
+          this._needsDragRasterRender = false;
+          this._renderTickCount += 1;
+          this._renderWebgpuDragRaster();
+          return true;
+        } else if (!this._webgpuRasterSupported) {
+          if (this._pendingCameraSettle) {
+            this._pendingCameraSettle = false;
+            this._settleWebgpuCamera();
+          }
+          this._renderTickCount += 1;
+          this.pathTracer.renderSample();
+          return true;
+        }
+        return false;
+      }
+      if (this._pendingCameraSettle) {
+        this._flushInteractionSettle();
+      }
+      // F11 (PERF-01): Never spam fullscreen WebGPU present/draw passes at 144 Hz once a frame
+      // (and its optional OIDN pass) has completely finished; wake immediately on any reset or resize.
+      const isFullySettled =
+        this.complete && (!(this.useOidn && this.denoiser) || this.oidnComplete || Boolean(this.oidnError));
+      if (isFullySettled && !this._needsPresentFrame) {
+        return false;
+      }
+      this._needsPresentFrame = false;
+      this._renderTickCount += 1;
+      this.pathTracer.renderSample();
+      return true;
+    } finally {
+      this._inRenderStep = false;
     }
   }
 
@@ -8123,6 +8145,17 @@ export class StudioEngine {
     if (this.renderBackend === 'webgl2') {
       this._renderWebGLNow();
     } else if (this.renderBackend === 'webgpu' && this.pathTracer?.scene && this.triangles > 0) {
+      // When the window is occluded (e.g. macOS WKWebView App Nap / hidden tab) after a scene
+      // update, requestAnimationFrame may never have ticked even one sample. Pump a single sample
+      // before presenting so workbench_capture never returns a stale framebuffer.
+      if (
+        !this._sceneBusy &&
+        !this._recoveringPromise &&
+        !this.complete &&
+        Number(this.latestSamples?.avg ?? 0) === 0
+      ) {
+        this._stepRenderFrame();
+      }
       this.pathTracer.renderTo(null);
     }
     this._renderStudioFogOverlay();
@@ -9737,7 +9770,13 @@ export class StudioEngine {
    * (or immediately for synchronous WebGL2 PBR fallback).
    * Immediately rejects if the WebGPU device is lost so callers never hang (KS-43).
    */
-  waitForRenderComplete({ timeoutMs = 120000, signal = null, cancelMessage = 'MD movie rendering cancelled' } = {}) {
+  waitForRenderComplete({
+    timeoutMs = 120000,
+    signal = null,
+    cancelMessage = 'MD movie rendering cancelled',
+    rafFallbackThresholdMs = 100,
+    fallbackPumpIntervalMs = 16,
+  } = {}) {
     if (this._disposed) {
       return Promise.reject(new Error('StudioEngine disposed'));
     }
@@ -9765,18 +9804,55 @@ export class StudioEngine {
       const started = performance.now();
       let settled = false;
       let timer = null;
+      let fallbackTimer = null;
       const failOnDeviceLoss = (err) => finish(reject, err);
       const finish = (fn, val) => {
         if (settled) return;
         settled = true;
-        if (timer) clearInterval(timer);
+        if (timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+        if (fallbackTimer) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
         if (signal && onAbort) signal.removeEventListener('abort', onAbort);
         this._activeRenderWaiters.delete(failOnDeviceLoss);
         fn(val);
       };
       const onAbort = () => finish(reject, new Error(cancelMessage));
+      const isRafStalled = () =>
+        (typeof document !== 'undefined' && Boolean(document.hidden)) ||
+        performance.now() - (this._lastRafTickAt || 0) >= rafFallbackThresholdMs;
+      const scheduleFallbackPump = () => {
+        if (settled) return;
+        fallbackTimer = setTimeout(() => {
+          fallbackTimer = null;
+          if (settled || this._disposed || this._deviceLost || signal?.aborted) return;
+          if (isDone()) {
+            finish(resolve, this.getState());
+            return;
+          }
+          if (isRafStalled()) {
+            try {
+              this._stepRenderFrame();
+            } catch (err) {
+              finish(reject, err);
+              return;
+            }
+          }
+          if (settled) return;
+          if (isDone()) {
+            finish(resolve, this.getState());
+          } else {
+            scheduleFallbackPump();
+          }
+        }, fallbackPumpIntervalMs);
+      };
       this._activeRenderWaiters.add(failOnDeviceLoss);
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      scheduleFallbackPump();
       timer = setInterval(() => {
         if (this._disposed) {
           finish(reject, new Error('StudioEngine disposed'));
