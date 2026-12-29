@@ -23,9 +23,14 @@ function escapeLatexStr(s) {
     .replace(/~/g, '\\textasciitilde{}')
     .replace(/\^/g, '\\textasciicircum{}')
     .replace(/Å/g, '\\AA{}')
+    .replace(/²/g, '$^2$')
     .replace(/Δ/g, '$\\Delta$')
+    .replace(/α/g, '$\\alpha$')
+    .replace(/β/g, '$\\beta$')
+    .replace(/π/g, '$\\pi$')
     .replace(/±/g, '$\\pm$')
-    .replace(/−/g, '$-$');
+    .replace(/−/g, '$-$')
+    .replace(/–/g, '--');
 }
 
 function finiteOrNull(v) {

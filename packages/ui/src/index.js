@@ -25,3 +25,5 @@ export * from './publicationFigure.js';
 export * from './panels/publicationFigureModal.js';
 export * from './dockingReportTable.js';
 export * from './panels/dockingTableModal.js';
+export * from './mdPublicationReport.js';
+export * from './panels/mdPubStudioModal.js';

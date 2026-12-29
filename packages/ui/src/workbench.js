@@ -58,6 +58,11 @@ import {
   renderDockingTableModalHtml,
   bindDockingTableModal,
 } from './panels/dockingTableModal.js';
+import {
+  renderMdPubStudioModalHtml,
+  bindMdPubStudioModal,
+} from './panels/mdPubStudioModal.js';
+import { injectFigurePngDpi } from './publicationFigure.js';
 import { bindCopilotPanel } from './panels/copilotPanel.js';
 import {
   renderImportAssignBarHtml,
@@ -3152,7 +3157,8 @@ export function createWorkbenchUI({
                 <span class="kite-card-title-group"><span class="kite-step-num" aria-hidden="true">3</span><span class="kite-card-title">Export &amp; Studio Handoff</span></span>
               </div>
               <div class="kite-action-row">
-                <button id="btn-md-export-pub-html" class="kite-btn sm primary" type="button" disabled title="Self-contained printable HTML publication report">Pub Report .html</button>
+                <button id="btn-md-pub-studio" class="kite-btn sm primary" type="button" disabled title="Open MD Publication Studio: 300/600 DPI multi-panel PNG/TIFF/SVG figures &amp; LaTeX/Word Booktabs summary tables">Pub Figure &amp; Booktabs…</button>
+                <button id="btn-md-export-pub-html" class="kite-btn sm soft" type="button" disabled title="Self-contained printable HTML publication report">Pub Report .html</button>
                 <button id="btn-md-export-pub-png" class="kite-btn sm soft" type="button" disabled title="Composite 6-panel A–F 300 DPI PNG">Pub Figure .png</button>
                 <button id="btn-md-export-pub-svg" class="kite-btn sm soft" type="button" disabled title="Composite 6-panel A–F publication vector figure">Pub Figure .svg</button>
               </div>
@@ -3580,6 +3586,7 @@ export function createWorkbenchUI({
       ${renderStudioPngModalHtml()}
       ${renderPublicationFigureModalHtml()}
       ${renderDockingTableModalHtml()}
+      ${renderMdPubStudioModalHtml()}
       ${renderOnlineHubModalHtml()}
       <div id="copilot-modal-host"></div>
     </div>
@@ -7395,6 +7402,7 @@ export function createWorkbenchUI({
   const btnMdExportPca = mount.querySelector('#btn-md-export-pca');
   const btnMdExportDssp = mount.querySelector('#btn-md-export-dssp');
   const btnMdExportChartSvg = mount.querySelector('#btn-md-export-chart-svg');
+  const btnMdPubStudio = mount.querySelector('#btn-md-pub-studio');
   const btnMdExportPubSvg = mount.querySelector('#btn-md-export-pub-svg');
   const btnMdExportPubPng = mount.querySelector('#btn-md-export-pub-png');
   const btnMdExportPubHtml = mount.querySelector('#btn-md-export-pub-html');
@@ -7906,6 +7914,11 @@ export function createWorkbenchUI({
       if (staleTip) btnMdExportChartSvg.title = staleTip;
       else if (btnMdExportChartSvg.title?.includes('re-run Trajectory Analytics')) btnMdExportChartSvg.title = '';
     }
+    setExportBtn(
+      btnMdPubStudio,
+      hasFreshReport,
+      'Open MD Publication Studio: 300/600 DPI multi-panel PNG/TIFF/SVG figures & LaTeX/Word Booktabs summary tables'
+    );
     setExportBtn(btnMdExportPubSvg, hasFreshReport, 'Composite 6-panel A–F publication vector figure');
     setExportBtn(btnMdExportPubPng, hasFreshReport, 'Composite 6-panel A–F 300 DPI PNG');
     setExportBtn(btnMdExportPubHtml, hasFreshReport, 'Self-contained printable HTML publication report');
@@ -8369,6 +8382,37 @@ export function createWorkbenchUI({
       energyReport: mdAdvancedPanel.getBindingEnergyReport(),
       diagram2dSvg: mdGeometryAnd2dPanel.get2dOccupancySvg(),
     });
+  const mdPubStudioModal = bindMdPubStudioModal({
+    mount,
+    getMdSnapshot: () => ({
+      session: mdSessionState,
+      report: mdReportState,
+      energyReport: mdAdvancedPanel.getBindingEnergyReport(),
+      thermoReport: mdAdvancedPanel.getThermodynamicsReport?.() || null,
+      comparisonReport: mdAdvancedPanel.getComparisonReport(),
+      pinnedRuns: mdAdvancedPanel.getPinnedRuns?.() || [],
+      diagram2dSvg: mdGeometryAnd2dPanel.get2dOccupancySvg(),
+    }),
+    onSaveExportFile: (payload) => {
+      if (typeof onDownloadArtifact === 'function') {
+        return onDownloadArtifact({
+          ...payload,
+          mimeType: payload.mimeType || payload.mime,
+        });
+      }
+      if (typeof onSaveExportFile === 'function') {
+        return onSaveExportFile({
+          ...payload,
+          mime: payload.mime || payload.mimeType,
+        });
+      }
+      return undefined;
+    },
+  });
+  btnMdPubStudio?.addEventListener('click', () => {
+    if (!mdReportState || mdReportStale || mdFieldErrors.size > 0) return;
+    mdPubStudioModal.open({ view: 'figure' });
+  });
   btnMdExportPubSvg?.addEventListener('click', async () => {
     if (!mdReportState || mdReportStale || mdFieldErrors.size > 0) return;
     const base = (mdSessionState?.title || mdSessionState?.session_id || 'md_trajectory')
@@ -8387,7 +8431,13 @@ export function createWorkbenchUI({
     const base = (mdSessionState?.title || mdSessionState?.session_id || 'md_trajectory')
       .replace(/[^A-Za-z0-9_-]+/g, '_')
       .slice(0, 32);
-    const bytes = await svgMarkupToPngBytes(composePubFigure(), 2);
+    const rawBytes = await svgMarkupToPngBytes(composePubFigure(), 2);
+    let bytes = rawBytes;
+    try {
+      bytes = injectFigurePngDpi(rawBytes, 300);
+    } catch {
+      bytes = rawBytes;
+    }
     await onDownloadArtifact?.({
       filename: `${base}_pub_figure_300dpi.png`,
       mimeType: 'image/png',
@@ -13651,6 +13701,12 @@ export function createWorkbenchUI({
     },
     closeDockingTableModal() {
       dockTableModal.close();
+    },
+    openMdPubStudioModal(opts = {}) {
+      mdPubStudioModal.open(opts);
+    },
+    closeMdPubStudioModal() {
+      mdPubStudioModal.close();
     },
     setTab5Busy(busy, label = '', opts = {}) {
       tab5AffinityPanel.setBusy(busy, label, opts);

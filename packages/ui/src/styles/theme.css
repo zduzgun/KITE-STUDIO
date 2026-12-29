@@ -10058,6 +10058,107 @@ body.kite-resizing-inspector * {
   display: block;
 }
 
+.kite-mdpub-dialog {
+  width: min(1040px, 96vw);
+  max-height: min(92vh, 880px);
+}
+
+.kite-mdpub-spec {
+  font-size: 11px;
+  color: #475569;
+  background: #f1f5f9;
+  border: 1px solid #d6dde8;
+  border-radius: 999px;
+  padding: 2px 9px;
+}
+
+.kite-mdpub-controls-grid {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr auto;
+  gap: 10px;
+  align-items: end;
+}
+
+.kite-mdpub-checks {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding-bottom: 5px;
+}
+
+.kite-mdpub-layout-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kite-mdpub-title-inp {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.kite-mdpub-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 10px;
+}
+
+.kite-mdpub-slot-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+}
+
+.kite-mdpub-slot-item span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: #16202e;
+  color: #ffffff;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.kite-mdpub-slot-item select {
+  flex: 1;
+  min-width: 0;
+}
+
+.kite-mdpub-svg-stage {
+  max-height: 360px;
+  background: #f8fafc;
+}
+
+.kite-mdpub-caption {
+  font-size: 11.5px;
+  color: #475569;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 7px 10px;
+  line-height: 1.4;
+}
+
+.kite-mdpub-footer {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.kite-mdpub-footer-group {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
 @media (max-width: 820px) {
   .kite-pubfig-body {
     grid-template-columns: 1fr;
@@ -10070,6 +10171,12 @@ body.kite-resizing-inspector * {
   }
   .kite-docktable-controls-row {
     grid-template-columns: 1fr;
+  }
+  .kite-mdpub-controls-grid {
+    grid-template-columns: 1fr;
+  }
+  .kite-mdpub-slots-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

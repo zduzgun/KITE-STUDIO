@@ -374,6 +374,9 @@ export function attachMdAdvancedPanels(
     getBindingEnergyReport() {
       return energyReport;
     },
+    getThermodynamicsReport() {
+      return thermoReport;
+    },
     setThermodynamicsReport(report) {
       thermoReport = report || null;
       thermoSeriesIdx = 0;

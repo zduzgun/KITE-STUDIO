@@ -8353,3 +8353,98 @@ test('Tab 1 Docking Comparison & Booktabs Publication Table modal syncs with Sin
 
   ui.dispose();
 });
+
+test('Tab 4 MD Publication Studio modal composes 300/600 DPI multi-panel figures & LaTeX/Word Booktabs summary tables', async () => {
+  const savedExports = [];
+  const { mount, ui } = createMountedWorkbench({
+    onDownloadArtifact: async (payload) => {
+      savedExports.push(payload);
+      return { saved: true, cancelled: false, filename: payload.filename };
+    },
+  });
+
+  const btnStudio = mount.querySelector('#btn-md-pub-studio');
+  const modal = mount.querySelector('#md-pubstudio-modal');
+  assert.equal(btnStudio.disabled, true);
+  assert.equal(modal.style.display, 'none');
+
+  ui.setMdSession({
+    session_id: 'md_pub_1',
+    title: 'hCA2_100ns',
+    frame_count: 3,
+    atom_count: 100,
+    start_time_ps: 0,
+    end_time_ps: 100000,
+  });
+  ui.setMdAnalysisReport({
+    session_id: 'md_pub_1',
+    align_mode: 'backbone',
+    analyzed_frames: 3,
+    total_frames: 3,
+    mean_backbone_rmsd_angstrom: 1.2,
+    max_backbone_rmsd_angstrom: 1.6,
+    mean_rg_angstrom: 17.4,
+    mean_sasa_angstrom2: 11200,
+    frames: [
+      { frame_index: 0, time_ps: 0, backbone_rmsd_angstrom: 0.0, rg_angstrom: 17.3, total_sasa_angstrom2: 11100, hbond_count: 2 },
+      { frame_index: 1, time_ps: 50000, backbone_rmsd_angstrom: 1.2, rg_angstrom: 17.4, total_sasa_angstrom2: 11200, hbond_count: 3 },
+      { frame_index: 2, time_ps: 100000, backbone_rmsd_angstrom: 1.6, rg_angstrom: 17.5, total_sasa_angstrom2: 11300, hbond_count: 3 },
+    ],
+    rmsf: [
+      { chain: 'A', res_seq: 94, res_name: 'HIS', rmsf_angstrom: 0.45, is_pocket: true },
+      { chain: 'A', res_seq: 199, res_name: 'THR', rmsf_angstrom: 0.85, is_pocket: true },
+    ],
+    hbonds: [
+      { protein_chain: 'A', protein_res_seq: 199, protein_res_name: 'THR', protein_atom: 'OG1', partner_label: 'LIG:B:1', partner_atom: 'O1', is_ligand_contact: true, occupancy_pct: 91.5, mean_distance_angstrom: 2.88 },
+    ],
+    clustering: {
+      cutoff_angstrom: 1.5,
+      clusters: [
+        { cluster_id: 1, size: 3, population_pct: 100.0, medoid_frame_index: 1, medoid_time_ps: 50000, mean_intra_rmsd_angstrom: 0.35 },
+      ],
+    },
+  });
+
+  assert.equal(btnStudio.disabled, false);
+  btnStudio.click();
+  assert.equal(modal.style.display, 'flex');
+  assert.match(mount.querySelector('#mdpub-svg-stage').innerHTML, /<svg /);
+
+  // Switch preset to Nature 600 DPI & layout to 4-Panel + Booktabs
+  const presetSel = mount.querySelector('#mdpub-preset');
+  presetSel.value = 'nature_600';
+  presetSel.dispatchEvent('change');
+  mount.querySelector('#btn-mdpub-lay-core4tbl').click();
+  assert.match(mount.querySelector('#mdpub-spec-badge').textContent, /4252 × \d+ px/);
+  assert.match(mount.querySelector('#mdpub-spec-badge').textContent, /600 DPI/);
+  assert.match(mount.querySelector('#mdpub-svg-stage').innerHTML, /booktabs_summary/);
+
+  // Export SVG and HTML report
+  mount.querySelector('#btn-mdpub-save-svg').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(savedExports.length, 1);
+  assert.match(savedExports[0].filename, /_md_core_4_table\.svg$/);
+
+  mount.querySelector('#btn-mdpub-save-html').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(savedExports.length, 2);
+  assert.match(savedExports[1].filename, /_md_publication_report\.html$/);
+
+  // Switch to Booktabs Tables view and verify LaTeX + Word + save .tex
+  mount.querySelector('#btn-mdpub-view-table').click();
+  assert.equal(mount.querySelector('#mdpub-pane-table').style.display, 'flex');
+  assert.match(mount.querySelector('#mdpub-tbl-code-out').value, /\\toprule/);
+  assert.match(mount.querySelector('#mdpub-tbl-code-out').value, /Backbone RMSD/);
+
+  // Switch to Clusters & Basins table and save .tex
+  mount.querySelector('#btn-mdpub-tbl-clusters').click();
+  assert.match(mount.querySelector('#mdpub-tbl-html-preview').innerHTML, /Cluster #1/);
+  mount.querySelector('#btn-mdpub-save-table').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(savedExports.length, 3);
+  assert.match(savedExports[2].filename, /_md_clusters_table\.tex$/);
+
+  mount.querySelector('#btn-mdpub-close').click();
+  assert.equal(modal.style.display, 'none');
+  ui.dispose();
+});

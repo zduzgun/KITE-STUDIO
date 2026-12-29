@@ -14,6 +14,7 @@ const TEST_FILES = [
   'packages/ui/test/diagram2d.test.mjs',
   'packages/ui/test/publication-figure.test.mjs',
   'packages/ui/test/docking-report-table.test.mjs',
+  'packages/ui/test/md-publication-report.test.mjs',
   'packages/ui/test/docking-ui.test.mjs',
   'packages/ui/test/engine-installer.test.mjs',
   'packages/ui/test/round3-integrity.test.mjs',
