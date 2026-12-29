@@ -363,6 +363,7 @@ export function renderTab5InspectorHtml({ isWebEdition = false, desktopOnly = ''
       </details>
       <div class="kite-mono-meta" id="aff5-val-diagnostics" style="margin-top:6px;display:none;white-space:pre-line;"></div>
       <div class="kite-aff-export-section">
+        <button id="btn-aff5-pub-studio" class="kite-btn primary sm" type="button" disabled style="width:100%;margin-bottom:6px;" title="Open Affinity Publication Studio: 300/600 DPI correlation/ROC/residual figures &amp; LaTeX/Word Booktabs tables">Pub Figure &amp; Booktabs…</button>
         <div class="kite-aff-export-grid">
           <button id="btn-aff5-export-csv" class="kite-btn sm" type="button" disabled title="Run docking rescore or batch screening to enable Affinity CSV export">Affinity CSV</button>
           <button id="btn-aff5-export-xlsx" class="kite-btn sm" type="button" disabled title="Run docking rescore or batch screening to enable Excel export">Excel .xlsx</button>
@@ -480,6 +481,7 @@ export function bindTab5AffinityPanel({
   onSaveProject,
   onDownloadArtifact,
   onSelectTelemetryTarget,
+  onOpenPubStudio,
 }) {
   const gpuCard = mount.querySelector('#aff5-gpu-card');
   const btnGpuToggle = mount.querySelector('#btn-aff5-gpu-toggle');
@@ -594,6 +596,7 @@ export function bindTab5AffinityPanel({
   const expTextarea = mount.querySelector('#aff5-exp-textarea');
   const valDiagEl = mount.querySelector('#aff5-val-diagnostics');
 
+  const btnPubStudio = mount.querySelector('#btn-aff5-pub-studio');
   const btnExportCsv = mount.querySelector('#btn-aff5-export-csv');
   const btnExportXlsx = mount.querySelector('#btn-aff5-export-xlsx');
   const btnExportSvg = mount.querySelector('#btn-aff5-export-svg');
@@ -1054,6 +1057,13 @@ export function bindTab5AffinityPanel({
       null;
 
     const candidateCount = predictedRows.length > 0 ? predictedRows.length : rows.length;
+    if (btnPubStudio) {
+      btnPubStudio.disabled = !(
+        rows.length > 0 ||
+        Boolean(lastValidationReport?.methods?.length) ||
+        Boolean(lastValidationReport?.points?.length)
+      );
+    }
     if (kpiCandidates) kpiCandidates.textContent = candidateCount > 0 ? `${candidateCount}` : '—';
     if (kpiN) {
       kpiN.textContent =
@@ -1668,6 +1678,10 @@ export function bindTab5AffinityPanel({
     });
   });
 
+  btnPubStudio?.addEventListener('click', () => {
+    if (btnPubStudio.disabled) return;
+    onOpenPubStudio?.();
+  });
   btnExportCsv?.addEventListener('click', () => {
     const target = resolveExportTarget();
     if (target.kind === 'batch' || target.kind === 'run') {
@@ -2262,6 +2276,13 @@ export function bindTab5AffinityPanel({
         dockSourceBadge.className = `kite-badge ${report.matched_count > 0 ? 'ok' : 'warn'}`;
       }
       renderDockTelemetry();
+    },
+    getPublicationSnapshot() {
+      return {
+        validationReport: lastValidationReport,
+        telemetryRows: currentTelemetryRows(),
+        primaryMethodId: primaryMethodEl?.value || lastValidationReport?.primary_method_id || 'hybrid_pk',
+      };
     },
     getState() {
       return {

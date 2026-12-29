@@ -8448,3 +8448,78 @@ test('Tab 4 MD Publication Studio modal composes 300/600 DPI multi-panel figures
   assert.equal(modal.style.display, 'none');
   ui.dispose();
 });
+
+test('Tab 5 Affinity Publication Studio modal composes 300/600 DPI benchmark/ROC figures & LaTeX/Word Booktabs tables', async () => {
+  const savedExports = [];
+  const { mount, ui } = createMountedWorkbench({
+    onDownloadArtifact: async (payload) => {
+      savedExports.push(payload);
+      return { saved: true, cancelled: false, filename: payload.filename };
+    },
+  });
+
+  const btnStudio = mount.querySelector('#btn-aff5-pub-studio');
+  const modal = mount.querySelector('#aff-pubstudio-modal');
+  assert.equal(btnStudio.disabled, true);
+  assert.equal(modal.style.display, 'none');
+
+  ui.setTab5ValidationReport({
+    source_label: 'TYK2',
+    matched_count: 4,
+    active_cutoff_pk: 7.0,
+    primary_method_id: 'hybrid_pk',
+    methods: [
+      { method_id: 'hybrid_pk', label: 'Boltz-2 Hybrid pK', unit: 'pK', higher_is_better: true, n: 4, spearman_rho: 0.95, pearson_r: 0.94, kendall_tau_b: 0.88, rmse_pk: 0.42, mae_pk: 0.35, roc_auc: 1.0, ef_5pct: 2.0, ef_10pct: 2.0 },
+      { method_id: 'native_score_kcal', label: 'Vina Native', unit: 'kcal/mol', higher_is_better: false, n: 4, spearman_rho: 0.6, pearson_r: 0.58, kendall_tau_b: 0.5, rmse_pk: null, mae_pk: null, roc_auc: 0.75, ef_5pct: 1.0, ef_10pct: 1.0 },
+    ],
+    points: [
+      { compound_id: 'A1', experimental_pk: 8.8, is_active: true, hybrid_pk: 8.6, hybrid_s_rank: 0.95, binder_probability: 0.96, native_score_kcal: -10.8, head1: -2.6, head2: -2.5, rmsd_to_anchor_a: 0.9 },
+      { compound_id: 'A2', experimental_pk: 7.9, is_active: true, hybrid_pk: 7.7, hybrid_s_rank: 0.84, binder_probability: 0.88, native_score_kcal: -9.5, head1: -1.8, head2: -1.7, rmsd_to_anchor_a: 1.3 },
+      { compound_id: 'I1', experimental_pk: 6.1, is_active: false, hybrid_pk: 6.3, hybrid_s_rank: 0.45, binder_probability: 0.32, native_score_kcal: -8.8, head1: -0.3, head2: -0.4, rmsd_to_anchor_a: 1.9 },
+      { compound_id: 'I2', experimental_pk: 5.2, is_active: false, hybrid_pk: 5.4, hybrid_s_rank: 0.25, binder_probability: 0.14, native_score_kcal: -7.9, head1: 0.6, head2: 0.7, rmsd_to_anchor_a: 2.4 },
+    ],
+  });
+
+  assert.equal(btnStudio.disabled, false);
+  btnStudio.click();
+  assert.equal(modal.style.display, 'flex');
+  assert.match(mount.querySelector('#affpub-svg-stage').innerHTML, /data-aff-pub-panel="roc"/);
+  assert.match(mount.querySelector('#affpub-svg-stage').innerHTML, /ROC Enrichment Curves/);
+
+  // Switch preset to Nature 600 DPI & layout to 4-Panel + Booktabs
+  const presetSel = mount.querySelector('#affpub-preset');
+  presetSel.value = 'nature_600';
+  presetSel.dispatchEvent('change');
+  mount.querySelector('#btn-affpub-lay-quad4tbl').click();
+  assert.match(mount.querySelector('#affpub-spec-badge').textContent, /4252 × \d+ px/);
+  assert.match(mount.querySelector('#affpub-spec-badge').textContent, /600 DPI/);
+  assert.match(mount.querySelector('#affpub-svg-stage').innerHTML, /booktabs_summary/);
+
+  // Save SVG & HTML report
+  mount.querySelector('#btn-affpub-save-svg').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(savedExports.length, 1);
+  assert.match(savedExports[0].filename, /_affinity_quad_4_table\.svg$/);
+
+  mount.querySelector('#btn-affpub-save-html').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(savedExports.length, 2);
+  assert.match(savedExports[1].filename, /_affinity_publication_report\.html$/);
+
+  // Switch to Booktabs Tables view and verify Method Benchmark + Compound Predictions LaTeX export
+  mount.querySelector('#btn-affpub-view-table').click();
+  assert.equal(mount.querySelector('#affpub-pane-table').style.display, 'flex');
+  assert.match(mount.querySelector('#affpub-tbl-code-out').value, /\\toprule/);
+  assert.match(mount.querySelector('#affpub-tbl-code-out').value, /Spearman \$\\rho\$/);
+
+  mount.querySelector('#btn-affpub-tbl-predictions').click();
+  assert.match(mount.querySelector('#affpub-tbl-html-preview').innerHTML, /A1/);
+  mount.querySelector('#btn-affpub-save-table').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(savedExports.length, 3);
+  assert.match(savedExports[2].filename, /_affinity_predictions_table\.tex$/);
+
+  mount.querySelector('#btn-affpub-close').click();
+  assert.equal(modal.style.display, 'none');
+  ui.dispose();
+});

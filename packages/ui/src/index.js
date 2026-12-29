@@ -27,3 +27,5 @@ export * from './dockingReportTable.js';
 export * from './panels/dockingTableModal.js';
 export * from './mdPublicationReport.js';
 export * from './panels/mdPubStudioModal.js';
+export * from './affinityPublicationReport.js';
+export * from './panels/affinityPubStudioModal.js';

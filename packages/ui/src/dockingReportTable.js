@@ -28,6 +28,8 @@ function escapeLatexStr(s) {
     .replace(/α/g, '$\\alpha$')
     .replace(/β/g, '$\\beta$')
     .replace(/π/g, '$\\pi$')
+    .replace(/ρ/g, '$\\rho$')
+    .replace(/τ/g, '$\\tau$')
     .replace(/±/g, '$\\pm$')
     .replace(/−/g, '$-$')
     .replace(/–/g, '--');

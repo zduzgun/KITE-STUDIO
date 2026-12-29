@@ -62,6 +62,10 @@ import {
   renderMdPubStudioModalHtml,
   bindMdPubStudioModal,
 } from './panels/mdPubStudioModal.js';
+import {
+  renderAffinityPubStudioModalHtml,
+  bindAffinityPubStudioModal,
+} from './panels/affinityPubStudioModal.js';
 import { injectFigurePngDpi } from './publicationFigure.js';
 import { bindCopilotPanel } from './panels/copilotPanel.js';
 import {
@@ -3587,6 +3591,7 @@ export function createWorkbenchUI({
       ${renderPublicationFigureModalHtml()}
       ${renderDockingTableModalHtml()}
       ${renderMdPubStudioModalHtml()}
+      ${renderAffinityPubStudioModalHtml()}
       ${renderOnlineHubModalHtml()}
       <div id="copilot-modal-host"></div>
     </div>
@@ -4390,6 +4395,29 @@ export function createWorkbenchUI({
     onSaveProject,
     onDownloadArtifact,
     onSelectTelemetryTarget: onTab5SelectTelemetryTarget,
+    onOpenPubStudio: () => affPubStudioModal?.open?.({ view: 'figure' }),
+  });
+  const affPubStudioModal = bindAffinityPubStudioModal({
+    mount,
+    getAffinitySnapshot: () => ({
+      complexId: activeReferenceComplexId || complexSelect?.value || '',
+      ...tab5AffinityPanel.getPublicationSnapshot(),
+    }),
+    onSaveExportFile: (payload) => {
+      if (typeof onDownloadArtifact === 'function') {
+        return onDownloadArtifact({
+          ...payload,
+          mimeType: payload.mimeType || payload.mime,
+        });
+      }
+      if (typeof onSaveExportFile === 'function') {
+        return onSaveExportFile({
+          ...payload,
+          mime: payload.mime || payload.mimeType,
+        });
+      }
+      return undefined;
+    },
   });
   const poseComparisonPanel = bindPoseComparisonPanel({
     mount,
@@ -13707,6 +13735,12 @@ export function createWorkbenchUI({
     },
     closeMdPubStudioModal() {
       mdPubStudioModal.close();
+    },
+    openAffinityPubStudioModal(opts = {}) {
+      affPubStudioModal.open(opts);
+    },
+    closeAffinityPubStudioModal() {
+      affPubStudioModal.close();
     },
     setTab5Busy(busy, label = '', opts = {}) {
       tab5AffinityPanel.setBusy(busy, label, opts);
