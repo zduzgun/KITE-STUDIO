@@ -981,6 +981,8 @@ async function bootstrap() {
     onCancelHighResStudioPng: () => cancelHighResStudioPng(),
     onFetchPubFigurePreview: () => collectPublicationFigurePreview(),
     onRenderPubFigure: (opts, hooks) => renderAndSavePublicationFigure(opts, hooks),
+    onSaveExportFile: ({ filename, mime, bytes, filterName, extensions }) =>
+      downloadBinaryFile(filename, mime, bytes, { filterName, extensions }),
     onOpenStudioInBrowser: () => openStudioInBrowser(),
     onDetectBlender: (pathVal) => refreshBlenderCapabilities(pathVal || null),
     onBrowseBlenderBin: () => browseBlenderBinary(),

@@ -54,6 +54,10 @@ import {
   renderPublicationFigureModalHtml,
   bindPublicationFigureModal,
 } from './panels/publicationFigureModal.js';
+import {
+  renderDockingTableModalHtml,
+  bindDockingTableModal,
+} from './panels/dockingTableModal.js';
 import { bindCopilotPanel } from './panels/copilotPanel.js';
 import {
   renderImportAssignBarHtml,
@@ -801,6 +805,7 @@ export function createWorkbenchUI({
   onCancelHighResStudioPng,
   onFetchPubFigurePreview,
   onRenderPubFigure,
+  onSaveExportFile,
   onOpenStudioInBrowser,
   onDetectBlender,
   onBrowseBlenderBin,
@@ -1810,6 +1815,7 @@ export function createWorkbenchUI({
                   <button id="btn-export-csv" class="kite-btn sm" type="button" disabled>CSV</button>
                   <button id="btn-export-affinity-csv" class="kite-btn sm" type="button" disabled>Affinity CSV</button>
                   <button id="btn-export-xlsx" class="kite-btn sm" type="button" disabled>Excel .xlsx</button>
+                  <button id="btn-batch-pub-table" class="kite-btn soft sm" type="button" disabled title="Open Booktabs Publication Table (LaTeX / Word / Markdown) &amp; SAR Chart">Pub Table &amp; SAR&hellip;</button>
                 </div>
                 <div class="kite-table-wrap">
                   <table class="kite-table" id="batch-results-table">
@@ -1885,6 +1891,7 @@ export function createWorkbenchUI({
                   <button id="btn-export-multi-csv" class="kite-btn sm" type="button" disabled>Matrix CSV</button>
                   <button id="btn-export-multi-xlsx" class="kite-btn sm" type="button" disabled>Excel .xlsx (3 Sheets)</button>
                   <button id="btn-export-multi-bundle" class="kite-btn soft sm" type="button" disabled title="Export full folder with Top-1 PDB complexes, single SDF ligands, data tables, 2D/3D figures, and HTML report">Output Folder&hellip;</button>
+                  <button id="btn-multi-pub-table" class="kite-btn soft sm" type="button" disabled title="Open Multi-Protein Booktabs Table (LaTeX / Word) &amp; Selectivity Heatmap">Pub Table &amp; Heatmap&hellip;</button>
                 </div>
                 <div id="multi-bundle-status-bar" class="kite-bundle-status-bar" style="display:none;">
                   <span id="multi-bundle-status-text"></span>
@@ -1911,6 +1918,7 @@ export function createWorkbenchUI({
               <div class="kite-card-header">
                 <span class="kite-card-title">Docking Results (Ranked)</span>
                 <div class="kite-header-actions">
+                  <button id="btn-dock-pub-table" class="kite-btn sm soft" type="button" disabled title="Open Ranked Pose Comparison, SAR/RMSD Chart &amp; LaTeX / Word Booktabs Table">Pub Table &amp; Chart&hellip;</button>
                   <button id="btn-copy-dock-methods" class="kite-btn sm soft" type="button" disabled title="Copy a publication-ready Methods & Citation paragraph for this docking run">Copy Methods &amp; Citation</button>
                   <span class="kite-badge" id="dock-poses-badge">0 poses</span>
                 </div>
@@ -3571,6 +3579,7 @@ export function createWorkbenchUI({
       ${renderUsageSurveyModalHtml({ desktopOnly: nativeDesktopOnly })}
       ${renderStudioPngModalHtml()}
       ${renderPublicationFigureModalHtml()}
+      ${renderDockingTableModalHtml()}
       ${renderOnlineHubModalHtml()}
       <div id="copilot-modal-host"></div>
     </div>
@@ -4395,6 +4404,23 @@ export function createWorkbenchUI({
     onRenderAndSaveFigure: onRenderPubFigure,
     onCancelRender: onCancelHighResStudioPng,
   });
+  const dockTableModal = bindDockingTableModal({
+    mount,
+    getDataSnapshot: () => ({
+      complexId: activeReferenceComplexId || complexSelect?.value || '',
+      dockingResult: lastDockingResult,
+      batchReport: currentBatchReport,
+      multiReport: currentMultiProteinReport,
+      ligandLibrary: ligandLibraryItems,
+    }),
+    onSaveExportFile,
+  });
+  const btnDockPubTable = mount.querySelector('#btn-dock-pub-table');
+  const btnBatchPubTable = mount.querySelector('#btn-batch-pub-table');
+  const btnMultiPubTable = mount.querySelector('#btn-multi-pub-table');
+  btnDockPubTable?.addEventListener('click', () => dockTableModal.open('single'));
+  btnBatchPubTable?.addEventListener('click', () => dockTableModal.open('batch'));
+  btnMultiPubTable?.addEventListener('click', () => dockTableModal.open('multi'));
   const projectPanel = bindProjectPanel({
     mount,
     transportKind,
@@ -6553,6 +6579,11 @@ export function createWorkbenchUI({
     btnExportCsv.disabled = !hasReport;
     if (btnExportAffinityCsv) btnExportAffinityCsv.disabled = !hasReport;
     btnExportXlsx.disabled = !hasReport;
+    if (btnBatchPubTable) {
+      btnBatchPubTable.disabled = !(
+        Array.isArray(currentBatchReport?.results) && currentBatchReport.results.length > 0
+      );
+    }
     if (btnBatchRescoreTop) btnBatchRescoreTop.disabled = batchBusy || !hasReport;
     syncDockLigandSelector();
     syncMultiTargetLigandOverrides();
@@ -6861,6 +6892,12 @@ export function createWorkbenchUI({
     if (btnExportMultiCsv) btnExportMultiCsv.disabled = !hasReport;
     if (btnExportMultiXlsx) btnExportMultiXlsx.disabled = !hasReport;
     if (btnExportMultiBundle) btnExportMultiBundle.disabled = !hasReport || multiBatchBusy;
+    if (btnMultiPubTable) {
+      btnMultiPubTable.disabled = !(
+        Array.isArray(currentMultiProteinReport?.matrix_rows) &&
+        currentMultiProteinReport.matrix_rows.length > 0
+      );
+    }
     if (multiTargetsTbody) {
       multiTargetsTbody.querySelectorAll('[data-multi-target-run]').forEach((btn) => {
         const cid = btn.dataset.multiTargetRun;
@@ -13506,6 +13543,7 @@ export function createWorkbenchUI({
         if (dockNextStepBar) dockNextStepBar.style.display = 'none';
         renderDockingTable();
         if (btnCopyDockMethods) btnCopyDockMethods.disabled = true;
+        if (btnDockPubTable) btnDockPubTable.disabled = true;
         return;
       }
       const engineMode = result.engine_mode || `kite-apex:${result.profile || 'apex'}`;
@@ -13513,6 +13551,7 @@ export function createWorkbenchUI({
       badgeEl.className = 'kite-badge ok';
       currentPoses = Array.isArray(result.poses) ? result.poses : [];
       if (btnCopyDockMethods) btnCopyDockMethods.disabled = currentPoses.length === 0;
+      if (btnDockPubTable) btnDockPubTable.disabled = currentPoses.length === 0;
       if (currentPoses.length > 0) {
         usageSurveyModal?.recordJobCompleted?.();
       }
@@ -13606,6 +13645,12 @@ export function createWorkbenchUI({
     },
     closePublicationFigureModal() {
       pubFigureModal.close();
+    },
+    openDockingTableModal(source = null) {
+      dockTableModal.open(source);
+    },
+    closeDockingTableModal() {
+      dockTableModal.close();
     },
     setTab5Busy(busy, label = '', opts = {}) {
       tab5AffinityPanel.setBusy(busy, label, opts);

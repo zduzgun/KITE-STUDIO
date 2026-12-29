@@ -23,3 +23,5 @@ export * from './panels/usageSurveyModal.js';
 export * from './methodsCitation.js';
 export * from './publicationFigure.js';
 export * from './panels/publicationFigureModal.js';
+export * from './dockingReportTable.js';
+export * from './panels/dockingTableModal.js';

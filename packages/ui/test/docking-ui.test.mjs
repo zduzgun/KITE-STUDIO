@@ -8283,3 +8283,73 @@ test('Multi-Panel Publication Figure Composer opens from Topbar Export & Tab 3, 
 
   ui.dispose();
 });
+
+test('Tab 1 Docking Comparison & Booktabs Publication Table modal syncs with Single & Batch results and exports LaTeX / Word / SVG', async () => {
+  const savedExports = [];
+  const { mount, ui } = createMountedWorkbench({
+    onSaveExportFile: async (payload) => {
+      savedExports.push(payload);
+      return { saved: true, cancelled: false, filename: payload.filename };
+    },
+  });
+
+  const btnSingle = mount.querySelector('#btn-dock-pub-table');
+  const btnBatch = mount.querySelector('#btn-batch-pub-table');
+  const modal = mount.querySelector('#docktable-modal');
+  assert.equal(btnSingle.disabled, true);
+  assert.equal(btnBatch.disabled, true);
+  assert.equal(modal.style.display, 'none');
+
+  // Populate single docking result -> enables #btn-dock-pub-table
+  ui.setDockingResult({
+    run_id: 1,
+    complex_id: '2HYY',
+    pipeline: 'auto_dock_vina',
+    poses: [
+      { pose_id: 1, source_engine: 'vina', affinity_kcal: -12.8, native_score: -12.8, crystal_rmsd_angstrom: 0.42, hbond_count: 3 },
+      { pose_id: 2, source_engine: 'vina', affinity_kcal: -11.5, native_score: -11.5, crystal_rmsd_angstrom: 2.31, hbond_count: 1 },
+    ],
+  });
+  assert.equal(btnSingle.disabled, false);
+
+  btnSingle.click();
+  assert.equal(modal.style.display, 'flex');
+  assert.match(mount.querySelector('#docktable-code-out').value, /\\toprule/);
+  assert.match(mount.querySelector('#docktable-code-out').value, /\\textbf\{-12\.80\}/);
+
+  // Switch format to Word HTML and save
+  const fmtSel = mount.querySelector('#docktable-format');
+  fmtSel.value = 'word';
+  fmtSel.dispatchEvent('change');
+  assert.match(mount.querySelector('#docktable-code-out').value, /<!DOCTYPE html>/);
+  mount.querySelector('#btn-docktable-save').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(savedExports.length, 1);
+  assert.match(savedExports[0].filename, /\.html$/);
+
+  // Switch to SAR & Score Chart view and save SVG
+  mount.querySelector('#btn-dt-view-chart').click();
+  assert.equal(mount.querySelector('#docktable-pane-chart').style.display, 'flex');
+  assert.match(mount.querySelector('#docktable-svg-stage').innerHTML, /<svg /);
+  mount.querySelector('#btn-dt-save-svg').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(savedExports.length, 2);
+  assert.match(savedExports[1].filename, /\.svg$/);
+
+  // Populate batch report -> enables #btn-batch-pub-table and switches cleanly to Batch source
+  mount.querySelector('#btn-docktable-close').click();
+  ui.setBatchReport({
+    batch_id: 'b1',
+    complex_id: '2HYY',
+    results: [
+      { rank: 1, ligand_id: 'lig_1', ligand_name: 'Imatinib', best_affinity_kcal: -12.4, best_source_engine: 'vina', status: 'completed' },
+      { rank: 2, ligand_id: 'lig_2', ligand_name: 'Dasatinib', best_affinity_kcal: -11.1, best_source_engine: 'vina', status: 'completed' },
+    ],
+  });
+  assert.equal(btnBatch.disabled, false);
+  btnBatch.click();
+  assert.equal(modal.style.display, 'flex');
+  assert.match(mount.querySelector('#docktable-html-preview').innerHTML, /Imatinib/);
+
+  ui.dispose();
+});
