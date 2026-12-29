@@ -4008,14 +4008,6 @@ async function bootstrap() {
   async function fetchOnlineLigandHandler(req) {
     ui.clearError();
     const rep = await bridge.fetchOnlineLigand(req);
-    if (Number(rep?.added_count || 0) > 0) {
-      const src = String(req?.source || '').toLowerCase();
-      if (src.includes('chembl')) {
-        sessionMethodsLedger.fetchedChemblCount += Number(rep.added_count || 0);
-      } else {
-        sessionMethodsLedger.fetchedPubchemCount += Number(rep.added_count || 0);
-      }
-    }
     if (Array.isArray(rep?.ligand_ids)) {
       for (const lid of rep.ligand_ids) {
         ligandLibrarySeq += 1;
@@ -4024,6 +4016,14 @@ async function bootstrap() {
       invalidatePendingStereoConfirm('ligand library updated');
     }
     const libs = await refreshLigandLibrary().catch(() => []);
+    if (Number(rep?.added_count || 0) > 0) {
+      const src = String(req?.source || '').toLowerCase();
+      if (src.includes('chembl')) {
+        sessionMethodsLedger.fetchedChemblCount += Number(rep.added_count || 0);
+      } else {
+        sessionMethodsLedger.fetchedPubchemCount += Number(rep.added_count || 0);
+      }
+    }
     if (Array.isArray(rep?.ligand_ids) && rep.ligand_ids.length > 0) {
       const idSet = new Set(rep.ligand_ids);
       const addedItems = libs.filter((it) => idSet.has(it.ligand_id));
