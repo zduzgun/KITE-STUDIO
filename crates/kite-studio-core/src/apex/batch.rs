@@ -1084,14 +1084,14 @@ fn hash_file_required(path: &Path) -> Result<String, CoreError> {
 fn collect_dir_files_recursive(
     root: &Path,
     current: &Path,
-    visited_dirs: &mut BTreeSet<PathBuf>,
+    ancestor_dirs: &mut BTreeSet<PathBuf>,
     out: &mut Vec<(String, PathBuf)>,
 ) -> Result<(), CoreError> {
     let canon = std::fs::canonicalize(current).map_err(|source| CoreError::Io {
         path: current.display().to_string(),
         source,
     })?;
-    if !visited_dirs.insert(canon) {
+    if !ancestor_dirs.insert(canon.clone()) {
         return Err(CoreError::InvalidDockingConfig {
             field: "asset_dir".to_string(),
             reason: format!(
@@ -1100,29 +1100,33 @@ fn collect_dir_files_recursive(
             ),
         });
     }
-    let read_dir = std::fs::read_dir(current).map_err(|source| CoreError::Io {
-        path: current.display().to_string(),
-        source,
-    })?;
-    for entry_res in read_dir {
-        let entry = entry_res.map_err(|source| CoreError::Io {
+    let res = (|| -> Result<(), CoreError> {
+        let read_dir = std::fs::read_dir(current).map_err(|source| CoreError::Io {
             path: current.display().to_string(),
             source,
         })?;
-        let path = entry.path();
-        let meta = std::fs::metadata(&path).map_err(|source| CoreError::Io {
-            path: path.display().to_string(),
-            source,
-        })?;
-        if meta.is_dir() {
-            collect_dir_files_recursive(root, &path, visited_dirs, out)?;
-        } else if meta.is_file() {
-            let rel = path.strip_prefix(root).unwrap_or(&path);
-            let norm_rel = rel.to_string_lossy().replace('\\', "/");
-            out.push((norm_rel, path));
+        for entry_res in read_dir {
+            let entry = entry_res.map_err(|source| CoreError::Io {
+                path: current.display().to_string(),
+                source,
+            })?;
+            let path = entry.path();
+            let meta = std::fs::metadata(&path).map_err(|source| CoreError::Io {
+                path: path.display().to_string(),
+                source,
+            })?;
+            if meta.is_dir() {
+                collect_dir_files_recursive(root, &path, ancestor_dirs, out)?;
+            } else if meta.is_file() {
+                let rel = path.strip_prefix(root).unwrap_or(&path);
+                let norm_rel = rel.to_string_lossy().replace('\\', "/");
+                out.push((norm_rel, path));
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })();
+    ancestor_dirs.remove(&canon);
+    res
 }
 
 fn hash_path_or_dir_required(

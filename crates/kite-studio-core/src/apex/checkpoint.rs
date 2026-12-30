@@ -187,7 +187,7 @@ fn validate_stage_b_coverage(
     selected_scored == expected_n && seen_ranks.len() == expected_n
 }
 
-fn hybrid_stage_a_artifacts_sufficient(
+pub fn hybrid_stage_a_artifacts_sufficient(
     spec: &BatchDockingSpec,
     artifacts: Option<&PersistedStageAArtifacts>,
 ) -> bool {
@@ -198,8 +198,20 @@ fn hybrid_stage_a_artifacts_sufficient(
     if !wants_hybrid {
         return true;
     }
-    // KITE CLI Stage A pipelines (`Dock`, `DockNative`, `GninaOriginal`) emit `run.json`
-    // (and `ApexPlus` additionally emits `hybrid_candidates.sdf`) required by Hybrid Stage B.
+    // Determine artifact requirements from the effective execution path (mirroring `batch.rs`):
+    // genuine Custom component pooling (`custom::run_custom_batch_docking`) never emits Stage A
+    // `run.json` or `hybrid_candidates.sdf` (Stage B synthesizes `run.json` from docked poses),
+    // whereas Custom configs resolving to a named KITE profile execute through the KITE CLI path.
+    let effective_profile = if spec.pipeline == ApexPipeline::Dock
+        && spec.profile == KiteProfile::Custom
+    {
+        match spec.search.matching_named_profile() {
+            Some(named) => named,
+            None => return true,
+        }
+    } else {
+        spec.profile
+    };
     let uses_kite_cli = matches!(
         spec.pipeline,
         ApexPipeline::Dock | ApexPipeline::DockNative | ApexPipeline::GninaOriginal
@@ -213,7 +225,7 @@ fn hybrid_stage_a_artifacts_sufficient(
     if art.run_json_raw.as_deref().map(str::trim).unwrap_or("").is_empty() {
         return false;
     }
-    if spec.pipeline == ApexPipeline::Dock && spec.profile == KiteProfile::ApexPlus {
+    if spec.pipeline == ApexPipeline::Dock && effective_profile == KiteProfile::ApexPlus {
         return !art
             .hybrid_candidates_sdf
             .as_deref()
@@ -623,7 +635,7 @@ pub fn prepare_single_batch_checkpoint_with_digests(
         }
     }
 
-    let (jsonl_log, recovered_jsonl) = AppendOnlyCheckpointLog::open_or_create(
+    let (mut jsonl_log, recovered_jsonl) = AppendOnlyCheckpointLog::open_or_create(
         &dir,
         &fp,
         receptor_sha256,
@@ -717,23 +729,18 @@ pub fn prepare_single_batch_checkpoint_with_digests(
                 if let Some(rec) = existing.items.get(&s.item.ligand_id) {
                     if let Some(ref art) = rec.stage_a_artifacts {
                         art.verify(&s.item.ligand_id)?;
-                        if rec.fnv1a_hex == s.item.fnv1a_hex {
-                            resumed_stage_a_artifacts
-                                .entry(s.item.ligand_id.clone())
-                                .or_insert_with(|| art.clone());
-                            if let Some(seeded) = seeded_items.get_mut(&s.item.ligand_id) {
-                                if seeded.stage_a_artifacts.is_none() {
-                                    seeded.stage_a_artifacts = Some(art.clone());
-                                }
-                            }
-                        }
                     }
                 }
+                // Never splice JSON artifacts onto a JSONL-recovered result: each storage layer
+                // must supply a coherent `(result, stage_a_artifacts)` pair atomically.
                 if seeded_items.contains_key(&s.item.ligand_id) {
                     continue;
                 }
                 if let Some(rec) = existing.items.get(&s.item.ligand_id) {
                     if rec.fnv1a_hex == s.item.fnv1a_hex {
+                        if let Some(ref art) = rec.stage_a_artifacts {
+                            resumed_stage_a_artifacts.insert(s.item.ligand_id.clone(), art.clone());
+                        }
                         if rec.result.status == BatchItemStatus::Completed {
                             resumed_results.push(rec.result.clone());
                             resumed_ids.insert(s.item.ligand_id.clone());
@@ -792,7 +799,8 @@ pub fn prepare_single_batch_checkpoint_with_digests(
         }
         // If Hybrid Stage B is enabled on a KITE CLI pipeline and Stage B is NOT already cached,
         // ensure every resumed Stage A item carries its required Stage A auxiliary artifacts;
-        // any item lacking them is scheduled back into `remaining_ligand_ids` so Stage A regenerates them.
+        // any item lacking them is invalidated in `jsonl_log` + removed from `seeded_items` and
+        // scheduled back into `remaining_ligand_ids` so Stage A durably appends a fresh coherent pair.
         if stage_b_cached_results.is_none() {
             resumed_results.retain(|res| {
                 let ok = hybrid_stage_a_artifacts_sufficient(
@@ -801,6 +809,9 @@ pub fn prepare_single_batch_checkpoint_with_digests(
                 );
                 if !ok {
                     resumed_ids.remove(&res.ligand_id);
+                    seeded_items.remove(&res.ligand_id);
+                    resumed_stage_a_artifacts.remove(&res.ligand_id);
+                    jsonl_log.invalidate_completed_key(&res.ligand_id);
                 }
                 ok
             });
@@ -1447,6 +1458,13 @@ impl AppendOnlyCheckpointLog {
 
     pub fn is_completed(&self, item_key: &str) -> bool {
         self.completed_keys.contains(item_key)
+    }
+
+    /// Removes `item_key` from the in-memory completed deduplication set when a recovery step
+    /// schedules regeneration (e.g., missing required Hybrid Stage A artifacts), allowing the
+    /// regenerated coherent `(result, stage_a_artifacts)` record to be durably appended.
+    pub fn invalidate_completed_key(&mut self, item_key: &str) {
+        self.completed_keys.remove(item_key);
     }
 
     /// Durably appends a single completed/failed item record and calls `sync_data()`.

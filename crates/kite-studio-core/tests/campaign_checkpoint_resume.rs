@@ -652,6 +652,7 @@ fn fresh_session_hybrid_affinity_resume_preserves_stage_a_artifacts_and_detects_
 
     let work_dir = temp_test_dir("hybrid_stage_a_resume");
     let stage_b_audit_log = work_dir.join("hybrid_stage_b_audit.jsonl");
+    let regen_v2_marker = work_dir.join("regen_v2.flag");
     let fake_apex = work_dir.join("kite-apex-plus-aff");
     let script = format!(
         r#"#!/usr/bin/env python3
@@ -672,9 +673,12 @@ if args[0] == "dock":
     os.makedirs(out_dir, exist_ok=True)
     lig_txt = open(lig_path, encoding="utf-8").read()
     base_name = os.path.splitext(os.path.basename(lig_path))[0]
+    regen_v2 = os.path.exists({regen_flag:?})
     h = (zlib.crc32(base_name.encode("utf-8")) % 200) / 100.0
-    cnn_pk = round(6.5 + h, 3)
-    cnn_sc = round(0.75 + h / 10.0, 4)
+    cnn_pk = round((7.8 if regen_v2 else 6.5) + h, 3)
+    cnn_sc = round((0.88 if regen_v2 else 0.75) + h / 20.0, 4)
+    native_sc = -9.4 if regen_v2 else -8.2
+    tag_prefix = "anchor_v2_" if regen_v2 else "anchor_"
     # Write poses.sdf and hybrid_candidates.sdf with explicit hybrid slot tags
     open(os.path.join(out_dir, "poses.sdf"), "w", encoding="utf-8").write(lig_txt)
     hyb_body = lig_txt.replace("$$$$", "> <hybrid_slot>\n1\n\n> <hybrid_role>\nphysical_anchor\n\n> <cnn_score>\n" + str(cnn_sc) + "\n\n$$$$")
@@ -684,12 +688,12 @@ if args[0] == "dock":
         "mode": "apex+",
         "engine": "kite-apex+",
         "top1_cnn_affinity_pk": cnn_pk,
-        "physical_anchor": {{"pose_id": 1, "source_engine": "kite3", "tag": "anchor_" + base_name}},
+        "physical_anchor": {{"pose_id": 1, "source_engine": "kite3", "tag": tag_prefix + base_name}},
         "hybrid_candidates": [
-            {{"hybrid_slot": 1, "role": "physical_anchor", "pool_index": 0, "cnn_rank": 1, "cnn_score": cnn_sc, "cnn_affinity_pk": cnn_pk, "native_score": -8.2, "source_engine": "kite3"}}
+            {{"hybrid_slot": 1, "role": "physical_anchor", "pool_index": 0, "cnn_rank": 1, "cnn_score": cnn_sc, "cnn_affinity_pk": cnn_pk, "native_score": native_sc, "source_engine": "kite3"}}
         ],
         "ranked_poses": [
-            {{"cnn_rank": 1, "cnn_score": cnn_sc, "cnn_affinity_pk": cnn_pk, "native_score": -8.2, "pool_index": 0, "source_engine": "kite3"}}
+            {{"cnn_rank": 1, "cnn_score": cnn_sc, "cnn_affinity_pk": cnn_pk, "native_score": native_sc, "pool_index": 0, "source_engine": "kite3"}}
         ]
     }}
     open(os.path.join(out_dir, "run.json"), "w", encoding="utf-8").write(json.dumps(run_doc, indent=2))
@@ -709,9 +713,14 @@ if args[0] == "rescore-batch":
             has_hyb = os.path.isfile(hyb_path) and os.path.getsize(hyb_path) > 0
             rj = json.load(open(rj_path)) if os.path.isfile(rj_path) else {{}}
             anchor = rj.get("physical_anchor")
-            has_anchor = isinstance(anchor, dict) and str(anchor.get("tag", "")).startswith("anchor_")
+            anchor_tag = str(anchor.get("tag", "")) if isinstance(anchor, dict) else ""
+            has_anchor = anchor_tag.startswith("anchor_")
             pk_val = float(rj.get("top1_cnn_affinity_pk", 5.0))
-            audit_rows.append({{"case": cid, "has_hyb": has_hyb, "has_anchor": has_anchor, "pk_val": pk_val}})
+            pose_cnn = None
+            rp = rj.get("ranked_poses") or []
+            if rp and isinstance(rp[0], dict):
+                pose_cnn = rp[0].get("cnn_affinity_pk")
+            audit_rows.append({{"case": cid, "has_hyb": has_hyb, "has_anchor": has_anchor, "anchor_tag": anchor_tag, "pk_val": pk_val, "pose_cnn": pose_cnn}})
             if not (has_hyb and has_anchor):
                 sys.stderr.write(f"Missing hybrid Stage A artifacts in {{dock_dir}}: has_hyb={{has_hyb}}, has_anchor={{has_anchor}}\n")
                 sys.exit(2)
@@ -747,6 +756,7 @@ if args[0] == "rescore-batch":
 sys.exit(1)
 "#,
         audit_path = stage_b_audit_log.display().to_string(),
+        regen_flag = regen_v2_marker.display().to_string(),
     );
     fs::write(&fake_apex, script).expect("write fake kite-apex-plus-aff");
     fs::set_permissions(&fake_apex, fs::Permissions::from_mode(0o755))
@@ -863,7 +873,129 @@ sys.exit(1)
         "fresh-session hybrid resume must match uninterrupted ordered hybrid scores and ranks identically"
     );
 
-    // 3. Tamper Stage A artifact payload in checkpoint -> MUST fail closed on SHA-256 verification!
+    // 3. Round 6 P0 regression: missing artifacts -> regeneration -> durable JSONL replacement ->
+    //    fresh-session membership change MUST NOT splice stale poses with new artifacts or re-dock!
+    let cp_jsonl_path = cp_dir.join(kite_studio_core::apex::checkpoint::CHECKPOINT_JSONL_FILENAME);
+    let stripped_jsonl: String = fs::read_to_string(&cp_jsonl_path)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
+            if v.get("item_key").and_then(|x| x.as_str()) == Some(ids2[0].as_str()) {
+                v.as_object_mut().unwrap().remove("stage_a_artifacts");
+            }
+            serde_json::to_string(&v).unwrap()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    fs::write(&cp_jsonl_path, stripped_jsonl).unwrap();
+    let mut stripped_cp: kite_studio_core::apex::checkpoint::CampaignCheckpointFile =
+        serde_json::from_str(&fs::read_to_string(&cp_json_path).unwrap()).unwrap();
+    stripped_cp.items.get_mut(&ids2[0]).unwrap().stage_a_artifacts = None;
+    stripped_cp.stage_b_completed = false;
+    fs::write(&cp_json_path, serde_json::to_vec_pretty(&stripped_cp).unwrap()).unwrap();
+
+    // Flip dock harness to `regen_v2` so regenerated Stage A produces observably distinct scores & anchor_v2!
+    fs::write(&regen_v2_marker, "1").unwrap();
+    let regen_rep = core2
+        .run_batch_docking(
+            mk_hyb_spec(ids2.clone(), gb2.clone(), Some(cp_str.clone()), true),
+            |_| {},
+        )
+        .expect("missing Stage A artifacts must trigger durable regeneration of ligand 0 only");
+    assert_eq!(
+        regen_rep.resumed_ligands, 1,
+        "only ligand 1 had valid artifacts; ligand 0 must be regenerated"
+    );
+    let regen_lig0 = regen_rep
+        .results
+        .iter()
+        .find(|r| r.ligand_id == ids2[0])
+        .expect("regenerated ligand 0");
+    assert!(
+        regen_lig0.best_cnn_affinity_pk.unwrap_or(0.0) > 7.5,
+        "ligand 0 must carry regen_v2 cnn_affinity_pk (>7.5), got {:?}",
+        regen_lig0.best_cnn_affinity_pk
+    );
+
+    // Fresh StudioCore #3 with membership change `[ids[0]]` forces Stage B recomputation from JSONL/JSON!
+    // Must reuse the regenerated coherent pair WITHOUT re-docking and with matching regen_v2 poses + anchor_v2!
+    let (core3, ids3, gb3) = init_core_with_two_ligands();
+    assert_eq!(ids3[0], ids2[0]);
+    let single_mem_rep = core3
+        .run_batch_docking(
+            mk_hyb_spec(vec![ids3[0].clone()], gb3.clone(), Some(cp_str.clone()), true),
+            |_| {},
+        )
+        .expect("fresh-session membership change after regeneration must reuse regenerated coherent pair");
+    assert_eq!(
+        single_mem_rep.resumed_ligands, 1,
+        "regenerated ligand 0 must be durably persisted in JSONL and NOT re-docked on next resume"
+    );
+    assert_eq!(single_mem_rep.results.len(), 1);
+    assert_eq!(
+        single_mem_rep.results[0].best_cnn_affinity_pk,
+        regen_lig0.best_cnn_affinity_pk,
+        "JSONL recovery must restore regenerated poses/scores coherently (never stale pre-regen poses)"
+    );
+    assert_eq!(
+        single_mem_rep.results[0].boltz2_hybrid_pk,
+        regen_lig0.boltz2_hybrid_pk,
+    );
+    // Verify the Stage B audit log saw BOTH `anchor_v2_` AND coherent `pose_cnn == pk_val` on the last call!
+    let audit_lines: Vec<String> = fs::read_to_string(&stage_b_audit_log)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let last_audit: serde_json::Value = serde_json::from_str(audit_lines.last().unwrap()).unwrap();
+    let last_item = &last_audit.as_array().unwrap()[0];
+    assert!(
+        last_item["anchor_tag"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("anchor_v2_"),
+        "fresh-session Stage B must receive regenerated anchor_v2 artifact: {last_item}"
+    );
+    let pk_val = last_item["pk_val"].as_f64().expect("pk_val float");
+    let pose_cnn = last_item["pose_cnn"].as_f64().expect("pose_cnn float");
+    assert!(
+        (pk_val - pose_cnn).abs() < 1e-4,
+        "Stage B run.json top1_cnn_affinity_pk ({pk_val}) and pose cnn_affinity_pk ({pose_cnn}) must be coherent: {last_item}"
+    );
+    let _ = fs::remove_file(&regen_v2_marker);
+
+    // 4. Round 6 P1 regression: genuine Custom component pooling (`KITE3 + QVina2`) does NOT emit
+    //    Stage A `run.json` and MUST NOT discard reusable Stage A items under Hybrid affinity, whereas
+    //    Custom resolving to named `ApexPlus` DOES require `hybrid_candidates.sdf` + `run.json`.
+    let mut genuine_custom_hyb = mk_hyb_spec(ids2.clone(), gb2.clone(), None, false);
+    genuine_custom_hyb.profile = KiteProfile::Custom;
+    genuine_custom_hyb.search = SearchComponentConfig {
+        kite3_grid_lbfgs: true,
+        qvina_mc_bfgs: true,
+        gnina_physics_search: false,
+        kite_ga_chemplp: false,
+        kite2_diffusion: false,
+    };
+    assert!(
+        kite_studio_core::apex::checkpoint::hybrid_stage_a_artifacts_sufficient(
+            &genuine_custom_hyb,
+            None
+        ),
+        "genuine Custom Hybrid pooling must allow reusing Stage A results without run.json"
+    );
+    let mut named_custom_apex_plus = genuine_custom_hyb.clone();
+    named_custom_apex_plus.search = SearchComponentConfig::for_profile(KiteProfile::ApexPlus);
+    assert!(
+        !kite_studio_core::apex::checkpoint::hybrid_stage_a_artifacts_sufficient(
+            &named_custom_apex_plus,
+            None
+        ),
+        "Custom resolving to named ApexPlus MUST require Stage A run.json + hybrid_candidates.sdf"
+    );
+
+    // 5. Tamper Stage A artifact payload in checkpoint -> MUST fail closed on SHA-256 verification!
     let mut tampered_cp: kite_studio_core::apex::checkpoint::CampaignCheckpointFile =
         serde_json::from_str(&fs::read_to_string(&cp_json_path).unwrap()).unwrap();
     let first_rec = tampered_cp.items.get_mut(&ids2[0]).unwrap();
