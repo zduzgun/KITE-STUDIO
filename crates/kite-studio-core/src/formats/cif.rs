@@ -188,6 +188,7 @@ struct AtomSiteCols {
     cartn_x: Option<usize>,
     cartn_y: Option<usize>,
     cartn_z: Option<usize>,
+    occupancy: Option<usize>,
     b_iso_or_equiv: Option<usize>,
     model_num: Option<usize>,
 }
@@ -213,6 +214,7 @@ impl AtomSiteCols {
                 "_atom_site.cartn_x" => cols.cartn_x = Some(idx),
                 "_atom_site.cartn_y" => cols.cartn_y = Some(idx),
                 "_atom_site.cartn_z" => cols.cartn_z = Some(idx),
+                "_atom_site.occupancy" => cols.occupancy = Some(idx),
                 "_atom_site.b_iso_or_equiv" => cols.b_iso_or_equiv = Some(idx),
                 "_atom_site.pdbx_pdb_model_num" => cols.model_num = Some(idx),
                 _ => {}
@@ -303,6 +305,7 @@ struct RawAtomRecord {
     x: f64,
     y: f64,
     z: f64,
+    occupancy: f32,
     b_factor: Option<f32>,
 }
 
@@ -367,13 +370,7 @@ fn parse_atom_site_row(
     let alt_raw = cif_value_opt(row, cols.label_alt_id);
     let alt_loc = match alt_raw {
         None => ' ',
-        Some(s) => {
-            let ch = s.chars().next().unwrap_or(' ');
-            if ch != ' ' && ch != 'A' {
-                return Ok(None);
-            }
-            ch
-        }
+        Some(s) => s.chars().next().unwrap_or(' '),
     };
 
     let group = cif_value_opt(row, cols.group_pdb).unwrap_or("ATOM");
@@ -459,6 +456,11 @@ fn parse_atom_site_row(
             reason: format!("invalid Cartn_z coordinate at _atom_site row {row_num}"),
         })?;
 
+    let occupancy = cif_value_opt(row, cols.occupancy)
+        .and_then(parse_cif_float)
+        .map(|v| v as f32)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(1.0);
     let b_factor = cif_value_opt(row, cols.b_iso_or_equiv)
         .and_then(parse_cif_float)
         .map(|v| v as f32)
@@ -479,6 +481,7 @@ fn parse_atom_site_row(
         x,
         y,
         z,
+        occupancy,
         b_factor,
     }))
 }
@@ -794,6 +797,73 @@ pub fn parse_cif_text_with_preferred(
         }
     }
 
+    // Occupancy-aware altloc resolution across all mmCIF protein and HETATM residues.
+    type CifAltlocOccMap =
+        BTreeMap<crate::receptor_prep::ModelResidueKey, (String, BTreeMap<char, (f64, usize)>)>;
+    let mut altloc_occ: CifAltlocOccMap = BTreeMap::new();
+    for r in raw_protein.iter().chain(raw_het.iter()) {
+        if r.alt_loc != ' ' {
+            let entry = altloc_occ
+                .entry((r.model, r.chain.clone(), r.res_seq, r.ins_code))
+                .or_insert_with(|| (r.res_name.clone(), BTreeMap::new()));
+            let acc = entry.1.entry(r.alt_loc).or_insert((0.0, 0));
+            acc.0 += f64::from(r.occupancy);
+            acc.1 += 1;
+        }
+    }
+    let mut altloc_winners: BTreeMap<(u16, String, i32, char), char> = BTreeMap::new();
+    let mut altloc_decisions: Vec<kite_proto::AltlocDecision> = Vec::new();
+    for (key, (res_name, alts)) in altloc_occ {
+        let mut best_alt = 'A';
+        let mut best_occ = -1.0_f64;
+        for (&alt, &(sum_occ, cnt)) in &alts {
+            let mean_occ = sum_occ / (cnt.max(1) as f64);
+            if mean_occ > best_occ + 1e-6 || ((mean_occ - best_occ).abs() <= 1e-6 && alt < best_alt)
+            {
+                best_occ = mean_occ;
+                best_alt = alt;
+            }
+        }
+        altloc_winners.insert(key.clone(), best_alt);
+        if alts.len() > 1 || best_alt != 'A' {
+            let discarded: Vec<String> = alts
+                .iter()
+                .filter(|(&a, _)| a != best_alt)
+                .map(|(&a, &(s, c))| format!("{a} (occ={:.2})", s / (c.max(1) as f64)))
+                .collect();
+            let rk = if key.3 == ' ' {
+                format!("{res_name} {}:{}", key.1, key.2)
+            } else {
+                format!("{res_name} {}:{}{}", key.1, key.2, key.3)
+            };
+            altloc_decisions.push(kite_proto::AltlocDecision {
+                residue_key: rk,
+                res_name,
+                selected_altloc: best_alt.to_string(),
+                selected_occupancy: ((best_occ * 100.0).round() / 100.0) as f32,
+                discarded_altlocs: discarded,
+            });
+        }
+    }
+    if !altloc_winners.is_empty() {
+        raw_protein.retain(|r| {
+            r.alt_loc == ' '
+                || altloc_winners
+                    .get(&(r.model, r.chain.clone(), r.res_seq, r.ins_code))
+                    .copied()
+                    .unwrap_or('A')
+                    == r.alt_loc
+        });
+        raw_het.retain(|r| {
+            r.alt_loc == ' '
+                || altloc_winners
+                    .get(&(r.model, r.chain.clone(), r.res_seq, r.ins_code))
+                    .copied()
+                    .unwrap_or('A')
+                    == r.alt_loc
+        });
+    }
+
     // Select the single primary organic ligand instance on the primary model.
     let protein_coords: Vec<(u16, f64, f64, f64)> = raw_protein
         .iter()
@@ -1096,6 +1166,9 @@ pub fn parse_cif_text_with_preferred(
         metal_warnings,
         het_groups,
         receptor_explicit_h_count,
+        altloc_decisions,
+        ssbond_pairs: Vec::new(),
+        modres_records: Vec::new(),
     };
 
     Ok((complex, aux))

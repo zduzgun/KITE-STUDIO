@@ -527,13 +527,17 @@ pub fn write_vina_receptor_pdbqt(
         };
         let chain = atom.residue_key.0.chars().next().unwrap_or('A');
         let ins = atom.residue_key.2;
-        let ad_type = vina_receptor_ad4_type(atom).map_err(|bad_elem| CoreError::InvalidDockingConfig {
-            field: "receptor".to_string(),
-            reason: format!(
-                "Unsupported AD4 receptor element '{}' at {}:{}.{} ({}) — silent fallback typing is disabled",
-                bad_elem, atom.residue_key.0, atom.residue_key.1, atom.atom_name, atom.res_name
-            ),
-        })?;
+        let ad_type: &str = if !atom.ad4_type.is_empty() && atom.ad4_type != "UNSUPPORTED" {
+            atom.ad4_type.as_str()
+        } else {
+            vina_receptor_ad4_type(atom).map_err(|bad_elem| CoreError::InvalidDockingConfig {
+                field: "receptor".to_string(),
+                reason: format!(
+                    "Unsupported AD4 receptor element '{}' at {}:{}.{} ({}) — silent fallback typing is disabled",
+                    bad_elem, atom.residue_key.0, atom.residue_key.1, atom.atom_name, atom.res_name
+                ),
+            })?
+        };
         let xyz = [
             atom.x + centroid[0],
             atom.y + centroid[1],

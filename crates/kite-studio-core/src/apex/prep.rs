@@ -1198,6 +1198,34 @@ pub fn prepare_receptor_snapshot(
         ));
     }
 
+    // Run unified `receptor-prep-v3-hnet` optimization & audit (populates AD4 types, discrete
+    // His HID/HIE/HIP states, Asn/Gln flips, disulfides, missing sidechains & metal geometry).
+    let receptor_audit = crate::receptor_prep::optimize_and_audit_receptor_atoms(
+        &mut receptor_atoms,
+        prep.protonation_mode,
+        aux.altloc_decisions.clone(),
+        &aux.ssbond_pairs,
+        &aux.modres_records,
+    );
+    if !receptor_audit.altloc_decisions.is_empty() {
+        warnings.push(format!(
+            "Resolved {} alternate-conformation residue(s) by highest occupancy.",
+            receptor_audit.altloc_decisions.len()
+        ));
+    }
+    if !receptor_audit.missing_sidechains.is_empty() {
+        warnings.push(format!(
+            "Detected {} residue(s) with missing heavy side-chain atoms (audited in receptor_audit).",
+            receptor_audit.missing_sidechains.len()
+        ));
+    }
+    if !receptor_audit.amide_flips.is_empty() {
+        warnings.push(format!(
+            "Applied {} H-bond-network 180° Asn/Gln amide flip(s).",
+            receptor_audit.amide_flips.len()
+        ));
+    }
+
     let base_report = ReceptorPrepReport {
         complex_id: complex.summary.id.clone(),
         protein_atoms: complex.protein_atoms.len(),
@@ -1214,6 +1242,7 @@ pub fn prepare_receptor_snapshot(
         het_group_decisions,
         prep_protocol_version: Some(PREP_PROTOCOL_VERSION.to_string()),
         chemical_audit: None,
+        receptor_audit: Some(receptor_audit),
     };
 
     Ok(PreppedReceptorSnapshot {

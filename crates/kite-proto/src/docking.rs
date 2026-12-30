@@ -804,6 +804,97 @@ pub struct ChemicalPrepAudit {
     pub user_override_count: usize,
 }
 
+/// Auditable histidine tautomer / protonation assignment (`v0.6.0` receptor-prep-v3).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HistidineStateDecision {
+    pub residue_key: String,
+    pub state: String, // "HID" | "HIE" | "HIP"
+    pub reason: String,
+}
+
+/// Auditable 180-degree Asn/Gln/His side-chain flip decision minimizing H-bond network energy.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ResidueFlipDecision {
+    pub residue_key: String,
+    pub res_name: String,
+    pub flipped: bool,
+    pub delta_score: f32,
+    pub reason: String,
+}
+
+/// Auditable disulfide bridge (`SSBOND` header or geometric `SG-SG <= 2.35 A`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DisulfideBondRecord {
+    pub residue_a: String,
+    pub residue_b: String,
+    pub distance_angstrom: f32,
+    pub source: String, // "ssbond_header" | "geometric_sg"
+}
+
+/// Auditable alternate-conformation occupancy decision (never silently drops higher-occupancy conformers).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AltlocDecision {
+    pub residue_key: String,
+    pub res_name: String,
+    pub selected_altloc: String,
+    pub selected_occupancy: f32,
+    pub discarded_altlocs: Vec<String>,
+}
+
+/// Missing heavy atoms detected against canonical 20-amino-acid templates.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MissingSidechainFinding {
+    pub residue_key: String,
+    pub res_name: String,
+    pub missing_atoms: Vec<String>,
+    pub reconstructed: bool,
+}
+
+/// Metal coordination sphere geometry and element-specific formal-charge audit.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MetalCoordinationAudit {
+    pub metal_key: String,
+    pub element: String,
+    pub formal_charge: f32,
+    pub coordination_number: usize,
+    pub geometry: String, // "tetrahedral" | "octahedral" | "trigonal_bipyramidal" | "square_planar" | "linear" | "irregular"
+    pub coordinating_ligands: Vec<String>,
+}
+
+/// Complete receptor-side chemical preparation audit (`receptor-prep-v3-hnet`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReceptorChemicalAudit {
+    pub receptor_protocol_version: String,
+    pub protein_atoms_typed: usize,
+    pub empty_ad4_type_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub his_states: Vec<HistidineStateDecision>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub amide_flips: Vec<ResidueFlipDecision>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disulfide_bonds: Vec<DisulfideBondRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub altloc_decisions: Vec<AltlocDecision>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modified_residues: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_sidechains: Vec<MissingSidechainFinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub metal_spheres: Vec<MetalCoordinationAudit>,
+}
+
+/// Formal per-engine capability declaration preventing UI/Methods vs execution mismatches.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EngineCapabilityEntry {
+    pub pipeline: String,
+    pub supports_flexible_side_chains: bool,
+    pub supports_charge_overrides: bool,
+    pub supports_water_sensitivity: bool,
+    pub supports_pharmacophore_constraints: bool,
+    pub supports_ensemble_docking: bool,
+    pub runs_in_browser_wasm: bool,
+}
+
 /// Receptor preparation diagnostic report for a molecular complex.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReceptorPrepReport {
@@ -831,6 +922,8 @@ pub struct ReceptorPrepReport {
     pub prep_protocol_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chemical_audit: Option<ChemicalPrepAudit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receptor_audit: Option<ReceptorChemicalAudit>,
 }
 
 /// Non-covalent protein-ligand interaction category.

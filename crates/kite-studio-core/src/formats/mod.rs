@@ -72,6 +72,12 @@ pub struct ReceptorAuxData {
     pub het_groups: Vec<AuxHetGroupSummary>,
     #[serde(default)]
     pub receptor_explicit_h_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub altloc_decisions: Vec<kite_proto::AltlocDecision>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ssbond_pairs: Vec<crate::receptor_prep::DisulfideResPair>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modres_records: Vec<String>,
 }
 
 /// Explicit hydrogen attachment record linking an explicit H to its parent heavy atom (`T-4 / R-6`).
@@ -585,11 +591,46 @@ pub fn parse_pdb_aux_records_with_instance(
     let mut metal_warnings = Vec::new();
     let mut het_group_map: BTreeMap<LigandInstanceKey, (usize, String)> = BTreeMap::new();
     let mut receptor_explicit_h_count: usize = 0;
+    let (altloc_winners, altloc_decisions) =
+        crate::receptor_prep::resolve_pdb_altloc_winners(pdb_text);
+    let mut ssbond_pairs: Vec<crate::receptor_prep::DisulfideResPair> = Vec::new();
+    let mut modres_records: Vec<String> = Vec::new();
 
     for line in pdb_text.lines() {
         let bytes = line.as_bytes();
         let rec = slice_ascii(bytes, 0, 6).trim();
         match rec {
+            "SSBOND" => {
+                let c1 = slice_ascii(bytes, 15, 16).trim();
+                let c2 = slice_ascii(bytes, 29, 30).trim();
+                if let (Ok(s1), Ok(s2)) = (
+                    slice_ascii(bytes, 17, 21).trim().parse::<i32>(),
+                    slice_ascii(bytes, 31, 35).trim().parse::<i32>(),
+                ) {
+                    let ch1 = if c1.is_empty() { "A" } else { c1 }.to_string();
+                    let ch2 = if c2.is_empty() { "A" } else { c2 }.to_string();
+                    let ic1 = byte_char_or_space(bytes, 21);
+                    let ic2 = byte_char_or_space(bytes, 35);
+                    ssbond_pairs.push(((ch1, s1, ic1), (ch2, s2, ic2)));
+                }
+            }
+            "MODRES" => {
+                let rname = slice_ascii(bytes, 12, 15).trim().to_ascii_uppercase();
+                let ch = slice_ascii(bytes, 16, 17).trim();
+                let ch_s = if ch.is_empty() { "A" } else { ch };
+                let seq = slice_ascii(bytes, 18, 22).trim();
+                let std_r = slice_ascii(bytes, 24, 27).trim().to_ascii_uppercase();
+                if !rname.is_empty() {
+                    let label = if std_r.is_empty() {
+                        format!("{rname} {ch_s}:{seq}")
+                    } else {
+                        format!("{rname} {ch_s}:{seq} (std:{std_r})")
+                    };
+                    if !modres_records.contains(&label) {
+                        modres_records.push(label);
+                    }
+                }
+            }
             "MODEL" => {
                 if let Ok(m) = slice_ascii(bytes, 6, 14).trim().parse::<u16>() {
                     current_model = m;
@@ -597,8 +638,18 @@ pub fn parse_pdb_aux_records_with_instance(
             }
             "ATOM" => {
                 let alt_loc = byte_char_or_space(bytes, 16);
-                if alt_loc != ' ' && alt_loc != 'A' {
-                    continue;
+                if alt_loc != ' ' {
+                    let ch_raw = slice_ascii(bytes, 21, 22).trim();
+                    let ch = if ch_raw.is_empty() { "A" } else { ch_raw };
+                    let rs = slice_ascii(bytes, 22, 26).trim().parse::<i32>().unwrap_or(0);
+                    let ic = byte_char_or_space(bytes, 26);
+                    let winner = altloc_winners
+                        .get(&(current_model, ch.to_string(), rs, ic))
+                        .copied()
+                        .unwrap_or('A');
+                    if alt_loc != winner {
+                        continue;
+                    }
                 }
                 let atom_name = slice_ascii(bytes, 12, 16).trim();
                 let raw_elem = slice_ascii(bytes, 76, 78).trim().to_ascii_uppercase();
@@ -617,8 +668,18 @@ pub fn parse_pdb_aux_records_with_instance(
             }
             "HETATM" => {
                 let alt_loc = byte_char_or_space(bytes, 16);
-                if alt_loc != ' ' && alt_loc != 'A' {
-                    continue;
+                if alt_loc != ' ' {
+                    let ch_raw = slice_ascii(bytes, 21, 22).trim();
+                    let ch = if ch_raw.is_empty() { "A" } else { ch_raw };
+                    let rs = slice_ascii(bytes, 22, 26).trim().parse::<i32>().unwrap_or(0);
+                    let ic = byte_char_or_space(bytes, 26);
+                    let winner = altloc_winners
+                        .get(&(current_model, ch.to_string(), rs, ic))
+                        .copied()
+                        .unwrap_or('A');
+                    if alt_loc != winner {
+                        continue;
+                    }
                 }
                 let serial = slice_ascii(bytes, 6, 11).trim().parse::<i32>().unwrap_or(0);
                 let atom_name = slice_ascii(bytes, 12, 16).trim().to_string();
@@ -818,6 +879,9 @@ pub fn parse_pdb_aux_records_with_instance(
         metal_warnings,
         het_groups,
         receptor_explicit_h_count,
+        altloc_decisions,
+        ssbond_pairs,
+        modres_records,
     }
 }
 

@@ -14,6 +14,7 @@ pub mod compare;
 pub mod density;
 pub mod diagram2d;
 pub mod engine_manager;
+pub mod enrichment;
 pub mod export;
 pub mod feedback;
 pub mod formats;
@@ -25,6 +26,7 @@ pub mod online_hub;
 pub mod pharmacophore;
 pub mod pockets;
 pub mod project;
+pub mod receptor_prep;
 pub mod registry;
 pub(crate) mod runtime;
 pub mod script;
@@ -3789,6 +3791,7 @@ pub fn parse_pdb_text_with_preferred(
     let mut protein_atoms: Vec<ParsedAtom> = Vec::new();
     let mut het_atoms: Vec<(ParsedAtom, String)> = Vec::new();
     let mut chain_set: BTreeSet<String> = BTreeSet::new();
+    let (pdb_altloc_winners, _) = crate::receptor_prep::resolve_pdb_altloc_winners(pdb_text);
 
     for line in pdb_text.lines() {
         let bytes = line.as_bytes();
@@ -3838,8 +3841,18 @@ pub fn parse_pdb_text_with_preferred(
             }
             "ATOM" | "HETATM" => {
                 let alt_loc = byte_char_or_space(bytes, 16);
-                if alt_loc != ' ' && alt_loc != 'A' {
-                    continue;
+                if alt_loc != ' ' {
+                    let ch_raw = slice_ascii(bytes, 21, 22).trim();
+                    let ch = if ch_raw.is_empty() { "A" } else { ch_raw };
+                    let rs = slice_ascii(bytes, 22, 26).trim().parse::<i32>().unwrap_or(0);
+                    let ic = byte_char_or_space(bytes, 26);
+                    let winner = pdb_altloc_winners
+                        .get(&(current_model, ch.to_string(), rs, ic))
+                        .copied()
+                        .unwrap_or('A');
+                    if alt_loc != winner {
+                        continue;
+                    }
                 }
 
                 let atom_name = slice_ascii(bytes, 12, 16).trim();
@@ -6341,9 +6354,13 @@ END\n";
         assert_eq!(prep_2hyy.ligand_atoms, 37);
         assert_eq!(prep_2hyy.water_count, 51);
         assert!(prep_2hyy.metal_cofactors.is_empty());
-        assert_eq!(prep_2hyy.warnings.len(), 1);
+        assert!(!prep_2hyy.warnings.is_empty());
         assert!(prep_2hyy.warnings[0].contains("No catalytic metals or biological cofactors detected"));
         assert!(prep_2hyy.warnings[0].contains("Scope note:"));
+        assert_eq!(
+            prep_2hyy.receptor_audit.as_ref().map(|a| a.empty_ad4_type_count),
+            Some(0)
+        );
 
         let prep_4dfr = core
             .inspect_receptor_prep("4DFR")
