@@ -22,6 +22,11 @@ export function createProjectAndNavController($c) {
       ? $c.mdPreViewPermanentComplexId
       : $c.activeComplex;
     const hasMd = Boolean($c.mdSession?.session_id);
+    const provenanceTier =
+      $c.activeBatchReport?.provenance_tier ||
+      (String($c.activeBatchReport?.engine_mode || '').startsWith('showcase:')
+        ? 'ILLUSTRATIVE'
+        : $c.activeDockingResult?.provenance_tier || 'LIVE');
     return {
       active_tab: $c.activeTab,
       active_complex: bookmarkComplex,
@@ -32,6 +37,7 @@ export function createProjectAndNavController($c) {
       md_view_active: hasMd ? Boolean($c.mdActiveViewMode) : null,
       active_md_frame_index: hasMd ? Math.max(0, Math.round(Number($c.mdFrameIndex) || 0)) : null,
       studio_preset: $c.activePreset || null,
+      provenance_tier: provenanceTier,
       camera: $c.captureCurrentCameraSnapshot(),
       view_optics: $c.normalizeViewOptics($c.activeSceneAppearance?.viewOptics),
       residue_overrides: $c.normalizeResidueOverrides($c.activeSceneAppearance?.residueOverrides),

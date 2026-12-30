@@ -244,6 +244,7 @@ fn kiteproj_full_round_trip_with_run_manifest_batch_and_md_policies() {
                 md_view_active: Some(false),
                 active_md_frame_index: Some(0),
                 studio_preset: Some("waxy-sss".to_string()),
+                provenance_tier: None,
                 camera: None,
                 view_optics: Some(serde_json::json!({
                     "projection": "orthographic",

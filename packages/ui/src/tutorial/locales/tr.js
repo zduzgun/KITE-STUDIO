@@ -32,7 +32,7 @@ export const TR_STRINGS = Object.freeze({
     scopeOutOfScope: 'Rehber hız profili · Astex85 kıyaslama kapsamı dışında (exh < 8)',
     scopeInScope: 'Astex85 kıyaslama protokolüyle uyumlu',
     optionalChallengeTag: 'İsteğe Bağlı Deneme',
-    startNextTour: 'T1: Canlı Docking Turunu Başlat →',
+    startNextTour: '{code} Başlat: {title} →',
     preflightTitle: 'Açık çalışma alanı tespit edildi',
     preflightBody: 'Rehber turu başlatıldığında hazır eğitim dosyalarının kendi çalışmanızla karışmaması için mevcut çalışma alanı temizlenir.',
     preflightReasonsLabel: 'Temizlenecek mevcut öğeler:',
@@ -138,6 +138,234 @@ export const TR_STRINGS = Object.freeze({
         body: 'Hiç dosya aramadan reseptör denetiminden canlı Vina docking, RMSD ve 7-kontrol Pose Trust doğrulamasına kadar uçtan uca gerçek bir iş akışını tamamladınız.',
         status: 'Tüm adımlar canlı doğrulandı',
         challenge: '1. sekmede Poz #2\'ye tıklayıp RMSD ve temas farkını karşılaştırabilir veya İmleçle İzle ile 1. sekmeye dönebilirsiniz.',
+      },
+    },
+  },
+  t2: {
+    title: 'Hesaplamadan Önce Kimya (pH 7,4)',
+    subtitle: '4DFR + Metotreksat üzerinde protonasyon ve kısmi yükler neden 6,94 Å hatayı 1,27 Å doğruluğa çevirir?',
+    steps: {
+      load: {
+        title: 'DHFR + Metotreksat yapısını yükle (4DFR)',
+        body: 'Metotreksat (MTX) bağlı Dihidrofolat redüktaz klasik bir protonasyon testidir: MTX üzerindeki iki karboksilik asit fizyolojik pH 7,4\'te deprotone (Net −2) hâldedir.',
+        status: '4DFR 1. sekmeye (Docking) yüklendi',
+      },
+      prepOverview: {
+        title: 'Reseptör atomlarını, suları ve altloc\'ları denetle',
+        body: 'Arama kutusu kurulmadan önce Rust motoru protein ağır atomlarını, kristal sularını, kofaktörleri, alternatif konformasyonları ve H-bağı çevirmelerini otomatik denetler.',
+        status: '4DFR reseptör hazırlığı Rust ile denetlendi',
+      },
+      chemicalAudit: {
+        title: 'pH 7,4 kimyasal-graf denetimini incele',
+        body: 'Birleşik prep-v2-chemgraph iki MTX karboksilatını da tanıyarak pH 7,4\'te Net −2 (q = −2,00e) atar ve Gasteiger–Marsili PEOE kısmi yüklerini hesaplar (Meeko 0.9.0 ile %100 AD4 eşleniği).',
+        status: 'MTX kimya denetimi pH 7,4\'te Net −2 gösteriyor',
+      },
+      atomInspector: {
+        title: 'Atom bazlı Chemical Prep Inspector\'ı aç',
+        body: '33 atomluk tabloyu açarak her ligand atomunun AutoDock 4 tipini (OA, HD, A, NA), formal yükünü ve kısmi yükünü görebilir, gerekirse tekil atomlara müdahale edebilirsiniz.',
+        status: 'Chemical Prep Inspector açıldı (33 MTX ağır atomu)',
+      },
+      prepOptions: {
+        title: 'Prep Options panelini gör (Sular, Metaller, pH, Flex)',
+        body: 'Su koruma, metal koordinasyonu, fizyolojik pH protonasyonu ve esnek yan zincir seçimi şeffafça Prep Options altında yer alır ve RunManifest\'e kaydedilir.',
+        status: 'Prep Options paneli açıldı',
+      },
+      phCrystal: {
+        title: 'Crystal As-Is (iyonlaşmamış) durumla canlı karşılaştır',
+        body: 'Protonasyonu Crystal As-Is yaptığımızda ne olduğunu izleyin: Rust hazırlığı kural tabanlı karboksilat deprotonasyonu olmadan yeniden çalıştırır ve elektrostatik durum değişir.',
+        status: 'Crystal As-Is protonasyonuna canlı geçildi',
+      },
+      phRestore: {
+        title: 'pH 7,4\'e dön — belgelenmiş 6,94 Å → 1,27 Å kazanımı',
+        body: 'Tekrar pH 7,4 (Rule-Based) seçiyoruz. Doğrulanmış Astex85 / 4DFR referans ablasyonunda (docs/08) nötr karboksilatlar 6,94 Å hataya yol açarken fizyolojik Net −2 durumu 1,27 Å doğruluğa ulaşır.',
+        status: 'pH 7,4 geri yüklendi (REFERANS ablasyon: 6,94 Å → 1,27 Å)',
+      },
+      autoBox: {
+        title: 'Crystal Auto-Box ile folat cebini çerçevele',
+        body: 'Crystal Auto-Box, MTX etrafına 4,0 Å güvenlik payı koyarak aramayı katalitik cebe ve pozitif yüklü arjinin çapalarına odaklar.',
+        status: 'MTX etrafında 3B GridBox oluşturuldu',
+      },
+      contacts: {
+        title: 'Tuz köprülerini ve H-bağlarını Analyze & 3D\'de doğrula',
+        body: '2. sekmeye geçtiğimizde iyonlaşmanın fiziksel karşılığı görünür: deprotone MTX karboksilatları bazik cep kalıntılarıyla güçlü elektrostatik temaslar kurar.',
+        status: '4DFR cep temasları ve 2B diyagram senkronlandı',
+      },
+      complete: {
+        title: 'Kimya denetimi tamamlandı!',
+        body: 'Bir docking skoruna güvenmeden önce mutlaka protonasyon ve kısmi yükleri denetleyin. Sıradaki turda bağlanma cebinden yayın figürüne geçişi göreceğiz.',
+        status: 'Tüm pH 7,4 denetim adımları tamamlandı',
+        challenge: 'Chemical Prep Inspector\'da tekil atom yükü düzenlemeyi denemek için İmleçle İzle ile 1. sekmeye dönün veya T3 turunu başlatın.',
+      },
+    },
+  },
+  t3: {
+    title: 'Bağlanma Cebinden Yayın Figürüne',
+    subtitle: 'ABL1 Kinaz + İmatinib (2HYY): MET318 menteşesi, 2B SVG, SES yüzeyi, Studio Render ve Yöntem Metni',
+    steps: {
+      load: {
+        title: 'ABL1 Kinaz + İmatinib yapısını yükle (2HYY)',
+        body: 'DFG-out konformasyonunu stabilize eden 37 ağır atomlu Tip-II inhibitör İmatinib (STI) bağlı insan ABL1 kinazını (PDB 2HYY) yüklüyoruz.',
+        status: '2HYY canlı çalışma alanına yüklendi',
+      },
+      analyzeTab: {
+        title: '2. Sekmeyi (Analyze & 3D) aç',
+        body: 'Analyze & 3D sekmesi 60+ FPS Mol* 3B inceleme, deterministik etkileşim profili, 2B cep diyagramı ve saf-Rust Connolly yüzeyini birleştirir.',
+        status: '2. sekme (Analyze & 3D) etkin',
+      },
+      focusPocket: {
+        title: 'İmatinib\'i ATP / DFG-out cebinde çerçevele',
+        body: 'Focus Ligand 3B kamerayı doğrudan İmatinib, kinaz menteşesi ve bekçi kalıntılara odaklar. 3B sahneyi fareyle özgürce döndürebilirsiniz.',
+        status: '3B kamera İmatinib cebine odaklandı',
+      },
+      contacts: {
+        title: 'Deterministik kinaz etkileşimlerini hesapla (kite-ifp-v2)',
+        body: 'Rust motoru 3B koordinatlardan tüm H-bağlarını, hidrofobik temasları ve π-istifleme bağlarını hesaplayarak karakteristik MET318 menteşe H-bağını ve THR315/GLU286/ASP381 ağını çıkarır.',
+        status: '2HYY temasları Rust ile yerel hesaplandı',
+      },
+      interactionsTable: {
+        title: 'Tabloda kesin mesafe ve açıları incele',
+        body: 'Her satır donör-akseptör geometrisini gösterir ve tek tıkla 3B mesafe cetveli veya kalıntı etiketi sabitlemenizi sağlar.',
+        status: 'Rust Etkileşim Tablosu hazır',
+      },
+      diagram2d: {
+        title: 'Eşzamanlı 2B SVG cep diyagramını incele',
+        body: '2B diyagram aynı temas verisinden otomatik çizilir; renk körlüğü dostu paletler (Okabe–Ito CVD, Nature Mineral) ve dergi tek-sütun (85 mm) çıktısı sunar.',
+        status: '2B SVG cep diyagramı senkronlandı',
+      },
+      surface: {
+        title: 'Connolly SES yüzeyi ve SASA değerlerini oluştur',
+        body: 'Saf-Rust EDT algoritması pürüzsüz çözücüden arındırılmış yüzeyi ve FreeSASA ile %0,11 medyan uyumlu Shrake–Rupley SASA değerlerini hesaplar.',
+        status: 'SES yüzeyi ve SASA canlı hesaplandı',
+      },
+      studioTab: {
+        title: 'Tek birleşik sahneyi 3. Sekmeye (Studio Render) taşı',
+        body: '3. sekme dosya aktarmadan aynı 3B kamerayı, renkleri ve yüzeyi devralarak WebGPU Path Tracing + Intel OIDN (veya WebGL2 yedek) ile yayın görüntüsü üretir.',
+        status: '3. sekme (Studio Render) senkronlandı',
+      },
+      presets: {
+        title: 'Nicel yayın ön ayarlarını kapak stillerinden ayır',
+        body: 'Publication Clean veri figürleri için net ışık ve yüksek okunabilirlik korurken; SSS/cam kapak malzemeleri yalnızca sanatsal kapak ön ayarlarında ayrı tutulur.',
+        status: 'Stüdyo stil ön ayarları incelendi',
+      },
+      methodsModal: {
+        title: 'Oturuma dayalı Yöntem Metni ve BibTeX üret',
+        body: 'Export ▾ → Methods & Citations bu oturumda gerçekten kullandığınız araçlara göre metin içi atıflı Yöntem paragrafı ve tam BibTeX/RIS kaynakçası hazırlar.',
+        status: 'Methods & Citations penceresi açıldı',
+      },
+      complete: {
+        title: 'Yayın figürü iş akışı tamamlandı!',
+        body: 'Kristal yapıdan 3B/2B cep analizine, Studio Render\'a ve otomatik kaynakçalı yöntem metnine tek akışta ulaştınız. 300/600 DPI PNG/TIFF için dilediğiniz an Export ▾ kullanabilirsiniz.',
+        status: 'Tüm yayın figürü adımları tamamlandı',
+        challenge: 'Çok panelli Publication Figure (A | B) düzenleyicisini açmak için İmleçle İzle\'ye tıklayın veya T4 Sanal Tarama turunu başlatın.',
+      },
+    },
+  },
+  t4: {
+    title: 'Sanal Tarama, Hit Triyajı ve 5. Sekme Afinite',
+    subtitle: 'Pose Trust elemesi, kaynak etiketli Booktabs/CSV ve canlı Rust ROC-AUC / korelasyon hesabı',
+    steps: {
+      load: {
+        title: 'ABL1 Kinazını (2HYY) 1. Sekmede aç',
+        body: 'Sanal tarama, aday ligand kütüphanelerini hazırlanan bağlanma cebine göre sıralar; ardından hem bağlanma skoru hem fiziksel geçerlilikle triyaj yapar.',
+        status: '2HYY 1. sekmede (Docking) etkin',
+      },
+      seedShowcase: {
+        title: '4 adaylı ABL1 triyaj örnek setini yükle',
+        body: 'Batch Docking (1×N) moduna geçip şeffafça ÖRNEK VERİ (ILLUSTRATIVE) olarak işaretli 4 ligandlık kinaz panelini yüklüyoruz (İmatinib, Nilotinib analoğu, dikkat gerektiren aday ve çakışan tuzak).',
+        status: 'ÖRNEK VERİ (ILLUSTRATIVE) 4 adaylı triyaj seti yüklendi',
+      },
+      inspectTable: {
+        title: 'Afinite, LE ve 7-kontrol Pose Trust değerlerini karşılaştır',
+        body: '4. satıra (Steric_clash_decoy4) dikkat: −8,95 kcal/mol skoru bekçi kalıntı THR315 ile ciddi sterik çakışmayı gizler (6/7 Invalid); Pose Trust bunu anında yakalar.',
+        status: 'Toplu sonuçlar ve Pose Trust rozetleri incelendi',
+      },
+      filterKeep: {
+        title: 'Deney kısa listesi için yalnızca Keep adaylarını süz',
+        body: 'Keep süzgeci sterik çakışmalı tuzakları ve uyarı alan pozları eleyerek geriye yalnızca temiz 7/7 PB-Valid menteşe bağlayıcılarını bırakır.',
+        status: 'Yalnızca Keep adayları süzüldü (2/4 temiz hit)',
+      },
+      restoreAll: {
+        title: 'Şeffaf raporlama için tüm satırları geri göster',
+        body: 'All görünümü her Keep, Review ve Reject kararını ve tıbbi kimya notlarını hakem ve ekip denetimine açık tutar.',
+        status: 'Tüm 4 triyaj satırı görünür',
+      },
+      pubTable: {
+        title: 'Kaynak etiketli LaTeX Booktabs ve SAR tablosunu aç',
+        body: 'Pub Table & SAR hazır LaTeX Booktabs ve Word tablosu üretir. Örnek verinin gerçek tarama gibi alıntılanmaması için başlıkta [ILLUSTRATIVE TEACHING FIXTURE] ve % KITE-PROVENANCE etiketi otomatik korunur.',
+        status: 'ILLUSTRATIVE kaynak açıklamalı Booktabs tablosu açıldı',
+      },
+      triageCsv: {
+        title: 'Kaynak etiketli Triage CSV ihracını gör',
+        body: 'Triage CSV kararları, notları ve Pose Trust durumunu dışa aktarır — örnek setlerde dosyanın başına otomatik # provenance_tier=ILLUSTRATIVE satırı ekler.',
+        status: 'Triage CSV ve kaynak koruma kalkanı doğrulandı',
+      },
+      affinityTab: {
+        title: '5. Sekmeye (Affinity) geç',
+        body: 'Deneysel Ki/IC50/pK verisi bulunduğunda skorlama fonksiyonları mutlaka nicel korelasyon ve erken zenginleştirme metrikleriyle kıyaslanmalıdır.',
+        status: '5. sekme (Affinity) etkin',
+      },
+      liveBenchmark: {
+        title: 'Canlı saf-Rust afinite kıyaslama istatistiği çalıştır',
+        body: '4 bileşikli ABL1 paneli için deneysel pKi tablosunu yükleyip gerçek Rust evaluateAffinityBenchmark() çağırıyoruz — Pearson r, Spearman ρ, Kendall τ, RMSE ve ROC-AUC yerel hesaplanır.',
+        status: 'Canlı Rust korelasyon, RMSE ve ROC-AUC hesaplandı',
+      },
+      complete: {
+        title: 'Sanal tarama ve doğrulama turu tamamlandı!',
+        body: 'Pose Trust elemesi, kaynak korumalı Booktabs tabloları ve 5. sekme nicel kıyaslaması sanal tarama kampanyalarınızı titiz ve şeffaf kılar.',
+        status: 'Tüm triyaj ve 5. sekme kıyaslama adımları doğrulandı',
+        challenge: 'Methods & Citations penceresinin ILLUSTRATIVE kaynak uyarısını otomatik eklediğini görmek için İmleçle İzle\'ye tıklayın veya T6 turuna geçin.',
+      },
+    },
+  },
+  t6: {
+    title: 'Tekrarlanabilir Bilim (KITE Script & .kiteproj)',
+    subtitle: 'Deterministik seçimler, çevrimdışı SMILES→3B konformer, otomatik atıf ve SHA-256 RunManifest',
+    steps: {
+      load: {
+        title: 'ABL1 Kinazını (2HYY) yükle',
+        body: 'KITE Studio\'daki her arayüz adımı, aylar sonra birebir tekrarlanabilmesi için betik komutları ve kriptografik proje paketleriyle eşleştirilebilir.',
+        status: '2HYY temiz biçimde yüklendi',
+      },
+      openScript: {
+        title: 'Etkileşimli KITE Script konsolunu aç',
+        body: 'KITE Script hem Masaüstü hem Tarayıcı WASM\'da yerel Rust üzerinde çalışır — PyMOL benzeri seçimler, mesafe ölçümü, yüzey boyama ve çevrimdışı SMILES→3B üretimi destekler.',
+        status: 'KITE Script konsolu açıldı',
+      },
+      runSelection: {
+        title: '4,5 Å bağlanma cebini betikle tanımla ve seç',
+        body: '`define pocket = byres (around 4.5 of ligand)` ve `select pocket and protein` komutlarını Rust üzerinde çalıştırıp kesin atom/kalıntı sayılarını konsolda görüyoruz.',
+        status: 'Bağlanma cebi seçimi Rust üzerinde çalıştı',
+      },
+      runDistance: {
+        title: 'MET318 menteşe H-bağını betikle ölç',
+        body: '`distance chain A and resn MET and resi 318 and name N, ligand and elem N` komutu menteşe geometrisini doğrudan konsoldan doğrular.',
+        status: 'MET318 menteşe mesafesi betikle ölçüldü',
+      },
+      runSmiles3d: {
+        title: 'SMILES dizgisinden %100 çevrimdışı 3B ligand üret',
+        body: '`smiles CC(=O)Oc1ccccc1C(=O)O Aspirin_Tutorial` komutu RDKit, OpenBabel veya internet olmadan saf Rust ile 3B konformer üretip ligand kütüphanesine ekler.',
+        status: 'Aspirin_Tutorial 3B konformeri Rust ile çevrimdışı üretildi',
+      },
+      closeScript: {
+        title: 'Konsolu kapat — çalışma alanı canlı kalır',
+        body: 'Komut dizilerinizi `.kitescript` dosyası olarak kaydedip yeni yapılarda tekrar oynatabilir veya makale ek dosyası (SI) olarak paylaşabilirsiniz.',
+        status: 'Betik konsolu kapatıldı; seçimler ve ligand korundu',
+      },
+      methodsAudit: {
+        title: 'Otomatik Yöntem ve BibTeX kaynakçasını denetle',
+        body: 'KITE Studio oturum boyunca kullanılan tüm modülleri izleyerek makale yazımında yazılım sürümü veya kaynakça atlanmasını önler.',
+        status: 'Methods & Citations doğrulandı',
+      },
+      projectAudit: {
+        title: 'SHA-256 RunManifest ve .kiteproj bütünlüğünü incele',
+        body: 'Project ▾ → RunManifest girdi/çıktı SHA-256 özetlerini ve paket geçmişini gösterir. `.kiteproj` kaydı yapıları, kamerayı, etiketleri ve triyajı tek imzalı pakette saklar.',
+        status: 'RunManifest denetim penceresi açıldı',
+      },
+      complete: {
+        title: 'Tekrarlanabilir bilim turu tamamlandı!',
+        body: 'Artık rehberli incelemeden canlı docking\'e, betiklemeden kaynakça ve SHA-256 imzalı `.kiteproj` paketlerine kadar tüm KITE Studio araç setine hâkimsiniz.',
+        status: 'Blok 3B rehber turlarının tamamı bitti!',
+        challenge: 'Bu oturumu arşivlemek için Project ▾ → Save .kiteproj kullanın veya kendi komutlarınızı denemek için İmleçle İzle ile KITE Script\'i tekrar açın.',
       },
     },
   },

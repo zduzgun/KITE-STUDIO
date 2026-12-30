@@ -233,9 +233,16 @@ export function createAffinityController({
       activeCutoffPk = parsedCutoff;
     }
 
+    const predictedEntries = Array.isArray(opts.predicted_entries) ? opts.predicted_entries : [];
     const req = {
-      batch_id: opts.batch_id ?? getBatchId?.() ?? null,
+      batch_id:
+        opts.batch_id !== undefined
+          ? opts.batch_id
+          : predictedEntries.length > 0
+            ? null
+            : (getBatchId?.() ?? null),
       run_ids: Array.isArray(opts.run_ids) ? opts.run_ids : [],
+      predicted_entries: predictedEntries,
       experimental_csv: opts.experimental_csv ?? null,
       experimental_sdf: opts.experimental_sdf ?? null,
       experimental_entries: Array.isArray(opts.experimental_entries) ? opts.experimental_entries : [],

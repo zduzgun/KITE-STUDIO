@@ -4474,8 +4474,43 @@ pub(crate) fn evaluate_affinity_benchmark_impl(
         }
     }
 
-    // Fallback: if neither batch_id nor run_ids was supplied, inspect latest stored batch or recent runs.
-    if req.batch_id.is_none() && req.run_ids.is_empty() {
+    if !req.predicted_entries.is_empty() {
+        source_parts.push(format!("predicted_entries:{}", req.predicted_entries.len()));
+        for entry in &req.predicted_entries {
+            let cid = entry.compound_id.trim();
+            if cid.is_empty() {
+                continue;
+            }
+            candidates.push(PredictionCandidate {
+                compound_id: cid.to_string(),
+                ligand_id: entry.ligand_id.clone(),
+                run_id: None,
+                pose_id: Some(1),
+                hybrid_pk: entry.hybrid_pk.filter(|v| v.is_finite()),
+                hybrid_s_rank: None,
+                boltz2_top1_pk: entry.boltz2_top1_pk.filter(|v| v.is_finite()),
+                boltz2_s_rank: None,
+                binder_probability: None,
+                cnn_affinity_pk: entry.cnn_affinity_pk.filter(|v| v.is_finite()),
+                cnn_score: None,
+                native_score_kcal: entry.native_score_kcal.filter(|v| v.is_finite()),
+                head1: None,
+                head2: None,
+                prob1: None,
+                prob2: None,
+                rmsd_to_anchor_a: None,
+                decoy_inflation_suppressed: None,
+                distant_rescue_credit: None,
+                source_engine: entry.source_engine.clone(),
+                pose_format: None,
+                msa_source: None,
+                n_msa: None,
+            });
+        }
+    }
+
+    // Fallback: if neither batch_id, run_ids, nor predicted_entries was supplied, inspect latest stored batch or recent runs.
+    if req.batch_id.is_none() && req.run_ids.is_empty() && req.predicted_entries.is_empty() {
         if let Some(latest_batch) = core.batch_state().list_reports().into_iter().last() {
             source_parts.push(format!("batch:{}", latest_batch.batch_id));
             candidates.extend(candidate_from_batch(&latest_batch));
@@ -6874,5 +6909,73 @@ mod tests {
         let rt: AffinityValidationPoint =
             serde_json::from_str(&serde_json::to_string(&pt_modern).unwrap()).unwrap();
         assert_eq!(rt.pose_format.as_deref(), Some("SDF"));
+    }
+
+    #[test]
+    fn blok3b_inline_predicted_entries_evaluate_real_correlation_and_roc() {
+        let fixtures = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures");
+        let core = StudioCore::new(fixtures);
+        let req = AffinityValidationRequest {
+            experimental_csv: Some(
+                "compound_id,pKi\nDEMO_STI_01,8.96\nDEMO_NIL_02,8.52\nDEMO_DAS_03,7.60\nDEMO_DEC_04,5.40\n"
+                    .to_string(),
+            ),
+            active_cutoff_pk: 7.0,
+            predicted_entries: vec![
+                kite_proto::PredictedAffinityEntry {
+                    compound_id: "DEMO_STI_01".to_string(),
+                    ligand_id: Some("DEMO_STI_01".to_string()),
+                    native_score_kcal: Some(-11.42),
+                    source_engine: Some("vina".to_string()),
+                    ..Default::default()
+                },
+                kite_proto::PredictedAffinityEntry {
+                    compound_id: "DEMO_NIL_02".to_string(),
+                    ligand_id: Some("DEMO_NIL_02".to_string()),
+                    native_score_kcal: Some(-10.86),
+                    source_engine: Some("vina".to_string()),
+                    ..Default::default()
+                },
+                kite_proto::PredictedAffinityEntry {
+                    compound_id: "DEMO_DAS_03".to_string(),
+                    ligand_id: Some("DEMO_DAS_03".to_string()),
+                    native_score_kcal: Some(-9.54),
+                    source_engine: Some("vina".to_string()),
+                    ..Default::default()
+                },
+                kite_proto::PredictedAffinityEntry {
+                    compound_id: "DEMO_DEC_04".to_string(),
+                    ligand_id: Some("DEMO_DEC_04".to_string()),
+                    native_score_kcal: Some(-8.95),
+                    source_engine: Some("vina".to_string()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let report = evaluate_affinity_benchmark_impl(&core, req)
+            .expect("inline predicted_entries benchmark must succeed");
+        assert_eq!(report.matched_count, 4);
+        assert_eq!(report.total_predictions, 4);
+        assert!(report.source_label.contains("predicted_entries:4"));
+        let native = report
+            .methods
+            .iter()
+            .find(|m| m.method_id == "native_score_kcal")
+            .expect("native_score_kcal method metrics present");
+        assert_eq!(native.n_matched, 4);
+        assert!(
+            native.spearman_rho.unwrap_or(0.0).abs() > 0.99,
+            "monotonic ranking should yield |rho|=1.0, got {:?}",
+            native.spearman_rho
+        );
+        assert!(
+            native.roc_auc.unwrap_or(0.0) > 0.99,
+            "perfect active/decoy separation should yield ROC-AUC=1.0, got {:?}",
+            native.roc_auc
+        );
     }
 }

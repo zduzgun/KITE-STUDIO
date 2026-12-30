@@ -178,7 +178,11 @@ function escapeCsvCell(val) {
 /**
  * Generates an RFC-4180 CSV export of triaged batch hits (e.g. Kept hits with notes & Pose Trust).
  */
-export function buildBatchTriageCsv(rows, triageMap, { complexId = '' } = {}) {
+export function buildBatchTriageCsv(
+  rows,
+  triageMap,
+  { complexId = '', provenanceTier = 'LIVE', provenanceNote = '' } = {}
+) {
   const headers = [
     'rank',
     'complex_id',
@@ -196,7 +200,17 @@ export function buildBatchTriageCsv(rows, triageMap, { complexId = '' } = {}) {
     'source_engine',
     'source_file',
   ];
-  const lines = [headers.join(',')];
+  const tier = String(provenanceTier || 'LIVE').trim().toUpperCase();
+  const lines = [];
+  if (tier === 'ILLUSTRATIVE' || tier === 'REFERENCE') {
+    const note =
+      String(provenanceNote || '').trim() ||
+      (tier === 'ILLUSTRATIVE'
+        ? 'Curated illustrative teaching fixture — not live screening output'
+        : 'Reference benchmark dataset');
+    lines.push(`# provenance_tier=${tier}; note=${note.replace(/[\r\n]+/g, ' ')}`);
+  }
+  lines.push(headers.join(','));
   const cid = String(complexId || '').toUpperCase();
   for (const r of rows || []) {
     const key = buildBatchTriageKey(cid, r.ligand_id);

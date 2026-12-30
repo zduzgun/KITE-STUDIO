@@ -444,7 +444,7 @@ export function createTutorialOverlay({
           el('button', {
             className: 'kite-tour-btn sm primary',
             type: 'button',
-            text: ui.startNextTour,
+            text: vm.nextScenarioLabel || ui.startNextTour,
             onClick: () => onStartScenario?.(nextScenarioId),
           })
         );

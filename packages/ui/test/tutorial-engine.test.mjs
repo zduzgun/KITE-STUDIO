@@ -12,6 +12,13 @@ import {
   EN_STRINGS,
   TR_STRINGS,
 } from '../src/tutorial/index.js';
+import { buildCuratedTriageShowcaseStudy } from '../src/sampleStudies.js';
+import {
+  buildDockingComparisonDataset,
+  formatBooktabsLatex,
+} from '../src/dockingReportTable.js';
+import { buildBatchTriageCsv } from '../src/hitTriage.js';
+import { buildPublicationMethodsReport } from '../src/methodsCitation.js';
 
 function createMockHost({ disposition = { empty: true, busy: false, hasUserData: false, reasons: [] } } = {}) {
   const executed = [];
@@ -20,16 +27,22 @@ function createMockHost({ disposition = { empty: true, busy: false, hasUserData:
   let activeInteractions = [];
   let activeGridBox = null;
   let activeDockingResult = null;
+  let activeBatchReport = null;
+  let activeAffinityValidation = null;
+  let lastScriptReport = null;
+  let protonationMode = 'physiological_ph74';
   let showCrystalOverlay = false;
   let exhaustiveness = 8;
   let dockingRuns = 0;
+  let affinityRuns = 0;
+  let scriptRuns = 0;
   let cancelCalls = 0;
   let clearCalls = 0;
   let saveCalls = 0;
 
   return {
     executed,
-    getCounts: () => ({ dockingRuns, cancelCalls, clearCalls, saveCalls }),
+    getCounts: () => ({ dockingRuns, affinityRuns, scriptRuns, cancelCalls, clearCalls, saveCalls }),
     getMountRoot() {
       return null;
     },
@@ -46,6 +59,10 @@ function createMockHost({ disposition = { empty: true, busy: false, hasUserData:
       activeInteractions = [];
       activeGridBox = null;
       activeDockingResult = null;
+      activeBatchReport = null;
+      activeAffinityValidation = null;
+      lastScriptReport = null;
+      protonationMode = 'physiological_ph74';
     },
     async cancelActiveDocking() {
       cancelCalls += 1;
@@ -93,6 +110,23 @@ function createMockHost({ disposition = { empty: true, busy: false, hasUserData:
         case 'setCrystalOverlay':
           showCrystalOverlay = Boolean(action.visible);
           return true;
+        case 'setProtonationMode':
+          protonationMode = action.mode;
+          return true;
+        case 'seedCuratedTriageShowcase': {
+          const { batchReport } = buildCuratedTriageShowcaseStudy();
+          activeBatchReport = batchReport;
+          activeTab = 'docking';
+          return true;
+        }
+        case 'runLiveTutorialAffinityBenchmark':
+          affinityRuns += 1;
+          activeAffinityValidation = { matched_count: 4, total_experimental: 4 };
+          return activeAffinityValidation;
+        case 'runKiteScript':
+          scriptRuns += 1;
+          lastScriptReport = { lines: [{ ok: true, message: 'OK', matched_atoms: 42 }] };
+          return lastScriptReport;
         default:
           return true;
       }
@@ -115,6 +149,14 @@ function createMockHost({ disposition = { empty: true, busy: false, hasUserData:
           return showCrystalOverlay === true;
         case 'hasPoseTrust':
           return Boolean(activeDockingResult?.poses?.[0]?.pose_trust?.status === 'valid');
+        case 'protonationMode':
+          return protonationMode === cond.mode;
+        case 'hasBatchReport':
+          return Boolean(activeBatchReport?.results?.length > 0);
+        case 'hasAffinityValidation':
+          return Boolean(activeAffinityValidation?.matched_count > 0);
+        case 'hasScriptOutput':
+          return Boolean(lastScriptReport?.lines?.length > 0);
         default:
           return true;
       }
@@ -122,21 +164,71 @@ function createMockHost({ disposition = { empty: true, busy: false, hasUserData:
   };
 }
 
-test('T0 and T1 complete cleanly via Next -> alone with full expectation assertions', async () => {
-  assert.equal(listTutorialScenarios().length, 2);
-  assert.ok(getScenarioById('t0-quick-tour'));
-  assert.ok(getScenarioById('T1'));
-  assert.ok(collectScenarioTargetIds().length >= 10);
+test('All 6 registered Blok 3A+3B scenarios (T0, T1, T2, T3, T4, T6) complete cleanly via Next -> alone', async () => {
+  const scenarios = listTutorialScenarios();
+  assert.equal(scenarios.length, 6);
+  for (const id of ['T0', 'T1', 'T2', 'T3', 'T4', 'T6']) {
+    assert.ok(getScenarioById(id), `Expected scenario ${id}`);
+  }
+  assert.ok(collectScenarioTargetIds().length >= 20);
 
-  for (const sc of listTutorialScenarios()) {
+  for (const sc of scenarios) {
     const host = createMockHost();
     const player = createTutorialPlayer(host, { headless: true, assertExpectations: true });
     const res = await player.runAllStepsHeadless(sc.id);
-    assert.equal(res.passed, true);
+    assert.equal(res.passed, true, `Scenario ${sc.id} must pass headless assertions`);
     assert.equal(player.getState().state, 'IDLE');
     assert.ok(host.getCounts().clearCalls >= 2, 'must reset cleanly on enter and exit');
     assert.ok(host.getCounts().cancelCalls >= 2, 'must cancel any active docking on enter/exit');
   }
+});
+
+test('Export provenance propagates ILLUSTRATIVE disclosure into Booktabs LaTeX, Triage CSV, and Methods & Citations', () => {
+  const { batchReport, triageMap } = buildCuratedTriageShowcaseStudy();
+  assert.equal(batchReport.provenance_tier, 'ILLUSTRATIVE');
+
+  // 1. Booktabs LaTeX
+  const ds = buildDockingComparisonDataset({
+    source: 'batch',
+    complexId: '2HYY',
+    batchReport,
+    triageMap,
+  });
+  assert.equal(ds.provenanceTier, 'ILLUSTRATIVE');
+  assert.match(ds.caption, /ILLUSTRATIVE TEACHING FIXTURE/);
+  const tex = formatBooktabsLatex(ds);
+  assert.match(tex, /% KITE-PROVENANCE: ILLUSTRATIVE/);
+  assert.match(tex, /\\caption\{.*ILLUSTRATIVE/);
+
+  // 2. Triage CSV
+  const illCsv = buildBatchTriageCsv(batchReport.results, triageMap, {
+    complexId: '2HYY',
+    provenanceTier: batchReport.provenance_tier,
+    provenanceNote: batchReport.provenance_note,
+  });
+  assert.match(illCsv, /^# provenance_tier=ILLUSTRATIVE;/);
+  // LIVE CSV remains strictly RFC-4180 without comment header
+  const liveCsv = buildBatchTriageCsv(batchReport.results, triageMap, {
+    complexId: '2HYY',
+    provenanceTier: 'LIVE',
+  });
+  assert.match(liveCsv, /^rank,complex_id,/);
+
+  // 3. Methods & Citations
+  const methods = buildPublicationMethodsReport({
+    complexId: '2HYY',
+    batchReport,
+  });
+  assert.equal(methods.provenanceTier, 'ILLUSTRATIVE');
+  assert.match(methods.methodsText, /Data Provenance Disclosure \(ILLUSTRATIVE\)/);
+  assert.match(methods.fullDocumentText, /must not be reported as live prospective/i);
+
+  const liveMethods = buildPublicationMethodsReport({
+    complexId: '3HTB',
+    dockingResult: { complex_id: '3HTB', pipeline: 'vina', poses: [{ pose_id: 1, affinity_kcal: -7.12 }] },
+  });
+  assert.equal(liveMethods.provenanceTier, 'LIVE');
+  assert.doesNotMatch(liveMethods.methodsText, /ILLUSTRATIVE/);
 });
 
 test('Back and Replay never recompute expensive docking step unnecessarily', async () => {

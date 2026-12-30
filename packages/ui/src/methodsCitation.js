@@ -971,6 +971,16 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
   const dockRes = snapshot.dockingResult || null;
   const batchRep = snapshot.batchReport || null;
   const multiRep = snapshot.multiProteinReport || null;
+  const rawProv = String(
+    snapshot.provenanceTier ||
+      batchRep?.provenance_tier ||
+      dockRes?.provenance_tier ||
+      (String(batchRep?.engine_mode || '').toLowerCase().startsWith('showcase:') ? 'ILLUSTRATIVE' : 'LIVE')
+  )
+    .trim()
+    .toUpperCase();
+  const provenanceTier =
+    rawProv === 'ILLUSTRATIVE' || rawProv === 'REFERENCE' ? rawProv : 'LIVE';
   const dockCfg = snapshot.dockingConfig || null;
   const prepCfg = snapshot.prepConfig || dockCfg?.prep || null;
   const box = dockRes?.grid_box || snapshot.gridBox || null;
@@ -1402,6 +1412,21 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
     });
   }
 
+  // Provenance disclosure guard: never let ILLUSTRATIVE or REFERENCE fixtures pass silently as live research prose
+  if (provenanceTier === 'ILLUSTRATIVE') {
+    paragraphs.unshift({
+      id: 'provenance',
+      heading: 'Data Provenance Disclosure (ILLUSTRATIVE)',
+      text: `Note: This KITE Studio session contains ILLUSTRATIVE curated teaching/showcase data (${batchRep?.batch_id || 'curated_showcase'}) designed for interactive workflow instruction and must not be reported as live prospective virtual screening or experimental output.`,
+    });
+  } else if (provenanceTier === 'REFERENCE') {
+    paragraphs.unshift({
+      id: 'provenance',
+      heading: 'Data Provenance Disclosure (REFERENCE)',
+      text: 'Note: This session includes REFERENCE benchmark dataset values retained with their original documented provenance for validation comparison.',
+    });
+  }
+
   // Build ordered references list
   let orderedIds = [...citedOrder];
   if (style === CitationStyle.AuthorYear) {
@@ -1453,6 +1478,7 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
 
   return {
     citationStyle: style,
+    provenanceTier,
     detectedSections,
     activeSections,
     paragraphs,

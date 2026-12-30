@@ -30,3 +30,4 @@ export * from './mdPublicationReport.js';
 export * from './panels/mdPubStudioModal.js';
 export * from './affinityPublicationReport.js';
 export * from './panels/affinityPubStudioModal.js';
+export * from './sampleStudies.js';

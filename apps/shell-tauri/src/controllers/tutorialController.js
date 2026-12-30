@@ -3,13 +3,37 @@
 // Dynamically imports `@kite-studio/ui/tutorial` only when a user launches a tour so the eager
 // bundle stays untouched.
 
+import { buildCuratedTriageShowcaseStudy } from '@kite-studio/ui';
+
 const BUILTIN_IDS = new Set(['2HYY', '3HTB', '4DFR']);
+
+// Curated ABL1 reference experimental pKi panel matching the 4-ligand showcase IDs
+// (evaluated LIVE via Rust `evaluateAffinityBenchmark` in T4 Step 9).
+const T4_TUTORIAL_EXPERIMENTAL_CSV = [
+  'compound_id,pKi',
+  'DEMO_STI_01,8.96',
+  'DEMO_NIL_02,8.52',
+  'DEMO_DAS_03,7.60',
+  'DEMO_DEC_04,5.40',
+].join('\n');
 
 export function createTutorialController($c, actions = {}) {
   let activePlayer = null;
   let dockingBusy = false;
+  let lastAffinityValidation = null;
+  let lastScriptReport = null;
 
   const callAction = (name) => actions[name] || $c[name];
+
+  function closeTutorialModals() {
+    $c.ui?.closeDockingTableModal?.();
+    $c.ui?.closeMethodsWriterModal?.();
+    $c.ui?.closePublicationFigureModal?.();
+    const projModal = document.querySelector('#project-audit-modal');
+    if (projModal && projModal.style.display !== 'none') {
+      document.querySelector('#btn-close-project-modal')?.click?.();
+    }
+  }
 
   function getWorkspaceDisposition() {
     const reasons = [];
@@ -206,7 +230,119 @@ export function createTutorialController($c, actions = {}) {
             await callAction('setCrystalOverlayVisible')?.(Boolean(action.visible));
             return true;
           }
+          case 'togglePrepAtomInspector': {
+            const drawer = document.querySelector('#prep-atom-inspector-drawer');
+            if (drawer) drawer.open = Boolean(action.open ?? true);
+            return true;
+          }
+          case 'openDetails': {
+            const node = action.selector ? document.querySelector(action.selector) : null;
+            if (node && node.tagName === 'DETAILS') {
+              node.open = Boolean(action.open ?? true);
+            }
+            return true;
+          }
+          case 'setProtonationMode': {
+            const sel = document.querySelector('#prep-protonation-mode');
+            const details = document.querySelector('#prep-advanced-details');
+            if (details) details.open = true;
+            if (sel && action.mode) {
+              sel.value = String(action.mode);
+              sel.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            await callAction('refreshReceptorPrep')?.();
+            return true;
+          }
+          case 'seedCuratedTriageShowcase': {
+            const { batchReport, triageMap } = buildCuratedTriageShowcaseStudy();
+            $c.activeBatchReport = batchReport;
+            $c.activeBatchId = batchReport.batch_id;
+            await $c.switchTab('docking');
+            $c.ui?.setDockWorkflowMode?.('batch');
+            $c.ui?.setBatchScreeningMode?.('single');
+            const batchCard = document.querySelector('#card-dock-batch');
+            if (batchCard) batchCard.hidden = false;
+            $c.ui?.setHitTriageSnapshot?.(triageMap);
+            $c.ui?.setBatchReport?.(batchReport, batchReport.results?.[0]?.ligand_id ?? null);
+            return true;
+          }
+          case 'setBatchTriageFilter': {
+            const filt = String(action.filter || 'all').toLowerCase();
+            const btn = document.querySelector(`#btn-triage-filter-${filt}`);
+            btn?.click?.();
+            return true;
+          }
+          case 'openDockingTableModal': {
+            closeTutorialModals();
+            $c.ui?.openDockingTableModal?.(action.source || 'batch');
+            return true;
+          }
+          case 'openMethodsWriter': {
+            closeTutorialModals();
+            $c.ui?.openMethodsWriterModal?.();
+            return true;
+          }
+          case 'openPublicationFigure': {
+            closeTutorialModals();
+            $c.ui?.openPublicationFigureModal?.();
+            return true;
+          }
+          case 'openProjectAudit': {
+            closeTutorialModals();
+            await $c.refreshProjectAudit?.();
+            document.querySelector('#btn-project-audit')?.click?.();
+            return true;
+          }
+          case 'closeModals': {
+            closeTutorialModals();
+            return true;
+          }
+          case 'runLiveTutorialAffinityBenchmark': {
+            const expArea = document.querySelector('#aff5-exp-textarea');
+            if (expArea) {
+              expArea.value = T4_TUTORIAL_EXPERIMENTAL_CSV;
+              expArea.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            const sourceRows = Array.isArray($c.activeBatchReport?.results)
+              ? $c.activeBatchReport.results
+              : buildCuratedTriageShowcaseStudy().batchReport.results;
+            const predictedEntries = sourceRows.map((r) => ({
+              compound_id: r.ligand_id,
+              ligand_id: r.ligand_id,
+              native_score_kcal: Number(r.best_affinity_kcal),
+              source_engine: r.best_source_engine || 'vina',
+            }));
+            const evalFn = callAction('evaluateTab5Benchmark');
+            if (typeof evalFn !== 'function') {
+              throw new Error('Tab 5 benchmark evaluator unavailable');
+            }
+            lastAffinityValidation = await evalFn({
+              batch_id: null,
+              experimental_csv: T4_TUTORIAL_EXPERIMENTAL_CSV,
+              active_cutoff_pk: 7.0,
+              predicted_entries: predictedEntries,
+            });
+            return lastAffinityValidation;
+          }
+          case 'openScriptConsole': {
+            closeTutorialModals();
+            $c.ui?.openScriptConsole?.();
+            return true;
+          }
+          case 'closeScriptConsole': {
+            $c.ui?.closeScriptConsole?.();
+            return true;
+          }
+          case 'runKiteScript': {
+            $c.ui?.openScriptConsole?.();
+            const scriptText = String(action.script || '').trim();
+            const inp = document.querySelector('#script-console-input');
+            if (inp) inp.value = scriptText;
+            lastScriptReport = await $c.ui?.runKiteScript?.(scriptText);
+            return lastScriptReport;
+          }
           case 'restoreCheckpoint': {
+            closeTutorialModals();
             const cp = action.checkpoint || {};
             if (cp.complexId && $c.activeComplex !== cp.complexId) {
               await $c.selectComplex(cp.complexId);
@@ -219,6 +355,20 @@ export function createTutorialController($c, actions = {}) {
             }
             if (cp.surfaceMode) {
               await this.executeCommand({ type: 'setSurfaceMode', mode: cp.surfaceMode });
+            }
+            if (cp.protonationMode) {
+              await this.executeCommand({ type: 'setProtonationMode', mode: cp.protonationMode });
+            }
+            if (cp.showcaseBatch && !$c.activeBatchReport) {
+              await this.executeCommand({ type: 'seedCuratedTriageShowcase' });
+            }
+            if (cp.triageFilter) {
+              await this.executeCommand({ type: 'setBatchTriageFilter', filter: cp.triageFilter });
+            }
+            if (cp.scriptOpen === true) {
+              $c.ui?.openScriptConsole?.();
+            } else if (cp.scriptOpen === false) {
+              $c.ui?.closeScriptConsole?.();
             }
             return true;
           }
@@ -251,6 +401,16 @@ export function createTutorialController($c, actions = {}) {
             return Boolean($c.showCrystalOverlay);
           case 'hasPoseTrust':
             return Boolean($c.activeDockingResult?.poses?.[0]?.pose_trust);
+          case 'protonationMode': {
+            const sel = document.querySelector('#prep-protonation-mode');
+            return !sel || sel.value === String(cond.mode || '');
+          }
+          case 'hasBatchReport':
+            return Array.isArray($c.activeBatchReport?.results) && $c.activeBatchReport.results.length > 0;
+          case 'hasAffinityValidation':
+            return Boolean(lastAffinityValidation && Number(lastAffinityValidation.matched_count || 0) > 0);
+          case 'hasScriptOutput':
+            return Boolean(lastScriptReport && Array.isArray(lastScriptReport.lines) && lastScriptReport.lines.length > 0);
           default:
             return true;
         }

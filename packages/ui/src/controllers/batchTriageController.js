@@ -79,7 +79,16 @@ export function createBatchTriageController($c) {
       (r) => $c.buildBatchTriageKey(cid, r.ligand_id),
       { triageFilter: $c.activeBatchTriageFilter, onlyValidPoses: $c.batchTriagePbValidOnly }
     );
-    const csvText = $c.buildBatchTriageCsv(filtered, $c.hitTriageMap, { complexId: cid });
+    const provTier =
+      $c.currentBatchReport?.provenance_tier ||
+      (String($c.currentBatchReport?.engine_mode || '').toLowerCase().startsWith('showcase:')
+        ? 'ILLUSTRATIVE'
+        : 'LIVE');
+    const csvText = $c.buildBatchTriageCsv(filtered, $c.hitTriageMap, {
+      complexId: cid,
+      provenanceTier: provTier,
+      provenanceNote: $c.currentBatchReport?.provenance_note || '',
+    });
     const suffix = $c.activeBatchTriageFilter === 'all' ? 'triage_all' : `triage_${$c.activeBatchTriageFilter}`;
     const filename = `${(cid || 'batch').toLowerCase()}_${suffix}.csv`;
     if (typeof $c.onSaveExportFile === 'function') {

@@ -199,6 +199,11 @@ pub struct ProjectViewBookmark {
     pub active_md_frame_index: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub studio_preset: Option<String>,
+    /// Scientific provenance tier propagated from guided tutorials or showcase studies
+    /// (`LIVE`, `REFERENCE`, or `ILLUSTRATIVE`) so `.kiteproj` bundles never misquote
+    /// illustrative fixtures as live experimental/screening data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance_tier: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

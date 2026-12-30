@@ -139,6 +139,17 @@ export function createTutorialPlayer(host, options = {}) {
     const copy = getStepCopy(step);
     const busy = state === 'INITIALIZING' || state === 'EXECUTING' || state === 'VERIFYING';
     const scopeNote = step.showScopeOutOfScope ? copy.strings.ui.scopeOutOfScope : '';
+    const nextScId =
+      stepIndex >= activeScenario.steps.length - 1 ? activeScenario.nextScenarioId || null : null;
+    let nextScenarioLabel = '';
+    if (nextScId) {
+      const nextSc = getScenarioById(nextScId);
+      const nextTitle =
+        (nextSc && copy.strings[nextSc.localeKey]?.title) || nextSc?.code || nextScId;
+      nextScenarioLabel = String(copy.strings.ui.startNextTour || 'Start {code}: {title} →')
+        .replace('{code}', nextSc?.code || '')
+        .replace('{title}', nextTitle);
+    }
     overlay.render({
       locale,
       strings: copy.strings,
@@ -158,8 +169,8 @@ export function createTutorialPlayer(host, options = {}) {
       pauseMode,
       challengeText: copy.challenge,
       hasChallengeAction: Boolean(step.challengeAction),
-      nextScenarioId:
-        stepIndex >= activeScenario.steps.length - 1 ? activeScenario.nextScenarioId || null : null,
+      nextScenarioId: nextScId,
+      nextScenarioLabel,
     });
   }
 
@@ -569,6 +580,7 @@ export function createTutorialPlayer(host, options = {}) {
     detachGlobalListeners();
     try {
       await host.cancelActiveDocking?.();
+      await host.executeCommand?.({ type: 'closeModals' });
     } catch {
       // Ignore cancel cleanup errors.
     }

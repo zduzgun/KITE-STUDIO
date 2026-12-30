@@ -144,6 +144,7 @@ pub(crate) async fn tool_project_save(
             md_view_active,
             active_md_frame_index: ui.md_frame_index,
             studio_preset: ui.studio_preset,
+            provenance_tier: None,
             camera: ui.camera,
             view_optics: ui.view_optics,
             residue_overrides: ui.residue_overrides,

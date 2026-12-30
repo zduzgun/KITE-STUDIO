@@ -313,7 +313,7 @@ export function renderTab5InspectorHtml({ isWebEdition = false, desktopOnly = ''
       </div>
     </section>
 
-    <section class="kite-card" id="aff5-validation-card">
+    <section class="kite-card" id="aff5-validation-card" data-tour-id="affinity.validationCard">
       <div class="kite-card-header">
         <span class="kite-card-title-group"><span class="kite-step-num" aria-hidden="true">3</span><span class="kite-card-title">Benchmark &amp; Export</span></span>
         <span class="kite-badge" id="aff5-val-badge">No Data</span>
@@ -321,7 +321,7 @@ export function renderTab5InspectorHtml({ isWebEdition = false, desktopOnly = ''
       <div class="kite-action-row" style="margin-bottom:6px;">
         <button id="btn-aff5-load-exp" class="kite-btn soft sm" type="button">Load CSV / SDF Tags</button>
         <input id="input-aff5-exp-file" type="file" accept=".csv,.tsv,.txt,.sdf" style="display:none" />
-        <button id="btn-aff5-validate" class="kite-btn primary sm" type="button" style="flex:1;">Evaluate Benchmark</button>
+        <button id="btn-aff5-validate" data-tour-id="affinity.evaluateBtn" class="kite-btn primary sm" type="button" style="flex:1;">Evaluate Benchmark</button>
       </div>
       <div class="kite-prep-grid" style="margin-bottom:6px;">
         <div class="kite-field">

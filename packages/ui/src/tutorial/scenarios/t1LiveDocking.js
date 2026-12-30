@@ -11,6 +11,7 @@ export const T1_LIVE_DOCKING = Object.freeze({
   durationSec: 150,
   localeKey: 't1',
   provenance: 'LIVE',
+  nextScenarioId: 't2-ph74-chemistry',
   steps: [
     {
       id: 'load',

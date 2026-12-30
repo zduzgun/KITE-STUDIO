@@ -6,6 +6,9 @@
 // unique, and is not statically hidden on either target platform.
 
 import { mountWorkbenchShellTemplate } from '../packages/ui/src/controllers/workbenchTemplate.js';
+import { renderProjectTopbarControlsHtml } from '../packages/ui/src/panels/projectPanel.js';
+import { renderScriptConsoleHtml } from '../packages/ui/src/panels/scriptConsolePanel.js';
+import { renderTab5InspectorHtml } from '../packages/ui/src/panels/tab5AffinityPanel.js';
 import { CURATED_SAMPLE_STUDIES, CURATED_TEACHING_LABS } from '../packages/ui/src/sampleStudies.js';
 import {
   TUTORIAL_SCENARIOS,
@@ -46,6 +49,9 @@ function renderVariantHtml(transportKind) {
     SCIENTIFIC_PUBLICATION_PRESETS: [{ id: 'publication-clean', label: 'Publication Clean' }],
     CURATED_SAMPLE_STUDIES,
     CURATED_TEACHING_LABS,
+    renderProjectTopbarControlsHtml,
+    renderScriptConsoleHtml,
+    renderTab5InspectorHtml,
     DIAGRAM_2D_THEME_LIST: [{ id: 'pastel', label: 'Pastel', subtitle: 'Pastel' }],
     diagram2dThemeId: 'pastel',
     LIGAND_STYLE_OPTIONS: [{ id: 'sticks', label: 'Sticks' }],

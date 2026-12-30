@@ -701,6 +701,25 @@ pub struct ExperimentalAffinityEntry {
     pub unit: ExperimentalActivityUnit,
 }
 
+/// Inline predicted score entry supplied directly to `evaluate_affinity_benchmark`
+/// (used for reference/showcase validation panels and external predictions alongside experimental CSV/SDF).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PredictedAffinityEntry {
+    pub compound_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ligand_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_score_kcal: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cnn_affinity_pk: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boltz2_top1_pk: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hybrid_pk: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_engine: Option<String>,
+}
+
 /// Request payload for pure-Rust statistical affinity benchmark evaluation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AffinityValidationRequest {
@@ -708,6 +727,8 @@ pub struct AffinityValidationRequest {
     pub batch_id: Option<String>,
     #[serde(default)]
     pub run_ids: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub predicted_entries: Vec<PredictedAffinityEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub experimental_csv: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -734,6 +755,7 @@ impl Default for AffinityValidationRequest {
         Self {
             batch_id: None,
             run_ids: Vec::new(),
+            predicted_entries: Vec::new(),
             experimental_csv: None,
             experimental_sdf: None,
             experimental_entries: Vec::new(),

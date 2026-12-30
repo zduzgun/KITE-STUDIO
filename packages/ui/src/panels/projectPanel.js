@@ -35,7 +35,7 @@ function formatBytesSummary(bytes) {
 export function renderProjectTopbarControlsHtml({ desktopOnly = '' } = {}) {
   return `
           <div class="kite-project-toolbar kite-topbar-menu-wrap"${desktopOnly}>
-            <button id="btn-project-menu" data-topbar-menu-trigger="project-menu-pop" class="kite-btn sm kite-topbar-menu-trigger" type="button" aria-haspopup="menu" aria-expanded="false" title="Open/Save .kiteproj bundles &amp; inspect SHA-256 RunManifests">Project <span class="kite-caret" aria-hidden="true">▾</span></button>
+            <button id="btn-project-menu" data-tour-id="topbar.projectMenu" data-topbar-menu-trigger="project-menu-pop" class="kite-btn sm kite-topbar-menu-trigger" type="button" aria-haspopup="menu" aria-expanded="false" title="Open/Save .kiteproj bundles &amp; inspect SHA-256 RunManifests">Project <span class="kite-caret" aria-hidden="true">▾</span></button>
             <input id="input-project-file" type="file" accept=".kiteproj" style="display:none" />
             <div id="project-menu-pop" class="kite-topbar-menu" role="menu" hidden>
               <button id="btn-open-project" class="kite-topbar-menu-item" role="menuitem" type="button" title="Open signed .kiteproj reproducibility bundle">
@@ -53,12 +53,28 @@ export function renderProjectTopbarControlsHtml({ desktopOnly = '' } = {}) {
               </button>
               <div class="kite-topbar-menu-sep" role="separator"></div>
               <button id="btn-menu-tour-t0" class="kite-topbar-menu-item" role="menuitem" type="button" data-welcome-tour="t0-quick-tour" title="Start 90-second Guided Virtual-Cursor Tour on 3HTB">
-                <span class="kite-menu-item-title">&#9654; Guided Tour: 90s Quick Tour (T0)</span>
-                <span class="kite-menu-item-sub">Hands-free cursor tour on 3HTB + JZ4</span>
+                <span class="kite-menu-item-title">&#9654; T0: 90s Quick Tour (3HTB)</span>
+                <span class="kite-menu-item-sub">Hands-free cursor tour across 3D, 2D &amp; Studio</span>
               </button>
               <button id="btn-menu-tour-t1" class="kite-topbar-menu-item" role="menuitem" type="button" data-welcome-tour="t1-live-docking" title="Start Live AutoDock Vina Redocking &amp; Pose Trust Guided Tutorial">
-                <span class="kite-menu-item-title">&#9654; Guided Tour: Live Vina Docking (T1)</span>
-                <span class="kite-menu-item-sub">Run real Vina redocking + 7-check Pose Trust</span>
+                <span class="kite-menu-item-title">&#9654; T1: Live Vina Docking &amp; Pose Trust</span>
+                <span class="kite-menu-item-sub">Run real Vina redocking + 7 physical checks</span>
+              </button>
+              <button id="btn-menu-tour-t2" class="kite-topbar-menu-item" role="menuitem" type="button" data-welcome-tour="t2-ph74-chemistry" title="Start pH 7.4 Ionization &amp; Receptor Chemistry Audit Tutorial on 4DFR">
+                <span class="kite-menu-item-title">&#9654; T2: Chemistry &amp; pH 7.4 Audit (4DFR)</span>
+                <span class="kite-menu-item-sub">Inspect Net -2 ionization &amp; 33-atom PEOE audit</span>
+              </button>
+              <button id="btn-menu-tour-t3" class="kite-topbar-menu-item" role="menuitem" type="button" data-welcome-tour="t3-publication-figure" title="Start Binding Pocket to Publication Figure &amp; Methods Tutorial on 2HYY">
+                <span class="kite-menu-item-title">&#9654; T3: Publication Figure &amp; Methods (2HYY)</span>
+                <span class="kite-menu-item-sub">MET318 hinge, 2D SVG, SES, Studio &amp; BibTeX</span>
+              </button>
+              <button id="btn-menu-tour-t4" class="kite-topbar-menu-item" role="menuitem" type="button" data-welcome-tour="t4-virtual-screening" title="Start Virtual Screening, Hit Triage, Booktabs &amp; Tab 5 Affinity Tutorial">
+                <span class="kite-menu-item-title">&#9654; T4: Hit Triage, Booktabs &amp; Tab 5 Affinity</span>
+                <span class="kite-menu-item-sub">Pose Trust filter, LaTeX &amp; live Rust ROC-AUC</span>
+              </button>
+              <button id="btn-menu-tour-t6" class="kite-topbar-menu-item" role="menuitem" type="button" data-welcome-tour="t6-reproducible-science" title="Start Reproducible KITE Script &amp; .kiteproj RunManifest Tutorial">
+                <span class="kite-menu-item-title">&#9654; T6: KITE Script &amp; .kiteproj</span>
+                <span class="kite-menu-item-sub">Selection script, offline SMILES→3D &amp; SHA-256</span>
               </button>
               <div class="kite-topbar-menu-sep" role="separator"></div>
               <button id="btn-clear-workspace" class="kite-topbar-menu-item kite-topbar-menu-danger" role="menuitem" type="button" title="Clear Scene — remove all loaded PDBs, ligands, docking poses, MD sessions &amp; overlays">

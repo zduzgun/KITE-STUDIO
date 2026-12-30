@@ -34,7 +34,7 @@ const SCRIPT_PRESETS = Object.freeze([
 
 export function renderScriptConsoleHtml() {
   return `
-    <section id="kite-script-console" class="kite-script-console" style="display:none;" aria-label="KITE Script Command Console">
+    <section id="kite-script-console" data-tour-id="script.consolePanel" class="kite-script-console" style="display:none;" aria-label="KITE Script Command Console">
       <div class="kite-script-header">
         <div style="display:flex;align-items:center;gap:6px;">
           <span class="kite-script-title">&gt;_ KITE Script</span>
@@ -64,7 +64,7 @@ export function renderScriptConsoleHtml() {
           placeholder="Enter KITE Script (Enter to run · Shift+Enter for newline · ↑/↓ history)..."
           aria-label="KITE Script command input"
         ></textarea>
-        <button type="button" id="btn-script-run" class="kite-btn primary sm">Run</button>
+        <button type="button" id="btn-script-run" data-tour-id="script.runButton" class="kite-btn primary sm">Run</button>
       </div>
     </section>
   `;

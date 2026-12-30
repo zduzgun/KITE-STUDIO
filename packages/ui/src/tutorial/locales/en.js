@@ -32,7 +32,7 @@ export const EN_STRINGS = Object.freeze({
     scopeOutOfScope: 'Tutorial speed profile · outside Astex85 benchmark scope (exh < 8)',
     scopeInScope: 'Matches Astex85 benchmark protocol',
     optionalChallengeTag: 'Optional Challenge',
-    startNextTour: 'Start T1: Live Docking →',
+    startNextTour: 'Start {code}: {title} →',
     preflightTitle: 'Active workspace detected',
     preflightBody: 'Starting a guided tutorial clears the current workspace so bundled tutorial data never mixes with your own project.',
     preflightReasonsLabel: 'Active items that will be cleared:',
@@ -138,6 +138,234 @@ export const EN_STRINGS = Object.freeze({
         body: 'You just ran an end-to-end live docking workflow from receptor audit to RMSD and Pose Trust verification — without uploading a single file.',
         status: 'All steps verified live',
         challenge: 'Try clicking Pose #2 in Tab 1 to compare its RMSD and contacts, or click Watch Cursor Do It to jump back to Tab 1.',
+      },
+    },
+  },
+  t2: {
+    title: 'Chemistry Before Compute (pH 7.4)',
+    subtitle: 'Why protonation & partial charges on 4DFR + Methotrexate separate 6.94 Å failure from 1.27 Å accuracy',
+    steps: {
+      load: {
+        title: 'Load DHFR + Methotrexate (4DFR)',
+        body: 'Dihydrofolate reductase bound to Methotrexate (MTX) is a classic protonation benchmark: MTX carries two carboxylic acids that are deprotonated (Net −2) at physiological pH 7.4.',
+        status: '4DFR loaded into Tab 1 (Docking)',
+      },
+      prepOverview: {
+        title: 'Audit receptor heavy atoms, waters & altlocs',
+        body: 'Before any docking grid is built, Rust inspects protein heavy atoms, crystallographic waters, cofactors, alternate conformations, and H-bond flips automatically.',
+        status: '4DFR receptor preparation audited in Rust',
+      },
+      chemicalAudit: {
+        title: 'Inspect the pH 7.4 chemical-graph audit',
+        body: 'Unified prep-v2-chemgraph detects both MTX carboxylates, assigns Net −2 (q = −2.00e) at pH 7.4, and computes Gasteiger–Marsili PEOE partial charges (100% AD4 type parity with Meeko 0.9.0).',
+        status: 'MTX chemical audit shows Net −2 at pH 7.4',
+      },
+      atomInspector: {
+        title: 'Open the per-atom Chemical Prep Inspector',
+        body: 'Expand the 33-atom inspector table to examine every ligand atom’s AutoDock 4 atom type (OA, HD, A, NA), formal charge, and partial charge — and override individual atoms when needed.',
+        status: 'Chemical Prep Inspector expanded (33 MTX heavy atoms)',
+      },
+      prepOptions: {
+        title: 'Review Prep Options (Waters, Metals, pH, Flex)',
+        body: 'Every chemistry decision — water retention, metal coordination, physiological pH protonation, and flexible side chains — lives transparently in Prep Options and is logged into RunManifest.',
+        status: 'Prep Options panel open',
+      },
+      phCrystal: {
+        title: 'Compare with Crystal As-Is (un-ionized) protonation',
+        body: 'Watch what happens when we switch Protonation to Crystal As-Is: Rust re-runs preparation immediately without rule-based carboxylate deprotonation, changing the ligand’s electrostatic state.',
+        status: 'Switched to Crystal As-Is protonation live',
+      },
+      phRestore: {
+        title: 'Restore pH 7.4 — documented 6.94 Å → 1.27 Å recovery',
+        body: 'We restore pH 7.4 (Rule-Based). In our verified Astex85 / 4DFR reference ablation (docs/08), neutralizing MTX carboxylates caused a 6.94 Å docking failure, whereas physiological Net −2 recovered 1.27 Å accuracy.',
+        status: 'pH 7.4 restored (REFERENCE ablation: 6.94 Å → 1.27 Å)',
+      },
+      autoBox: {
+        title: 'Define the folate pocket with Crystal Auto-Box',
+        body: 'Crystal Auto-Box wraps MTX with a 4.0 Å margin so search focuses cleanly on the catalytic site and positively charged arginine anchors.',
+        status: '3D GridBox generated around MTX',
+      },
+      contacts: {
+        title: 'Verify salt bridges & H-bonds in Analyze & 3D',
+        body: 'Switching to Tab 2 reveals why ionization matters physically: the deprotonated MTX carboxylates form strong electrostatic interactions with pocket basic residues alongside pteridine H-bonds.',
+        status: '4DFR pocket contacts & 2D diagram synchronized',
+      },
+      complete: {
+        title: 'Chemistry audit complete!',
+        body: 'Always inspect protonation and partial charges before trusting a docking score. Next, see how KITE Studio turns a binding pocket into a journal-ready figure.',
+        status: 'All pH 7.4 audit steps completed',
+        challenge: 'Jump back to Tab 1 via Watch Cursor Do It to try editing an individual atom charge in the Chemical Prep Inspector, or launch T3.',
+      },
+    },
+  },
+  t3: {
+    title: 'From Binding Pocket to Publication Figure',
+    subtitle: 'ABL1 Kinase + Imatinib (2HYY): MET318 hinge, 2D SVG, SES surface, Studio Render & Methods',
+    steps: {
+      load: {
+        title: 'Load ABL1 Kinase + Imatinib (2HYY)',
+        body: 'We load the classic oncology target ABL1 kinase bound to Imatinib (STI, PDB 2HYY) — a 37-heavy-atom Type-II inhibitor stabilizing the DFG-out conformation.',
+        status: '2HYY loaded into the live workspace',
+      },
+      analyzeTab: {
+        title: 'Open Tab 2: Analyze & 3D',
+        body: 'Tab 2 unites 60+ FPS Mol* 3D inspection, deterministic non-covalent contact profiling, 2D pocket diagrams, and pure-Rust Connolly molecular surfaces.',
+        status: 'Tab 2 (Analyze & 3D) active',
+      },
+      focusPocket: {
+        title: 'Frame Imatinib inside the ATP/DFG-out cleft',
+        body: 'Focus Ligand centers the 3D camera cleanly onto Imatinib and its immediate kinase hinge and gatekeeper residues. Try orbiting the 3D scene freely.',
+        status: '3D camera framed on Imatinib pocket',
+      },
+      contacts: {
+        title: 'Compute deterministic kinase contacts (kite-ifp-v2)',
+        body: 'Rust profiles every H-bond, hydrophobic contact, π-stacking, and salt bridge directly from 3D coordinates — identifying the hallmark MET318 hinge H-bond and THR315/GLU286/ASP381 network.',
+        status: '2HYY contacts computed locally in Rust',
+      },
+      interactionsTable: {
+        title: 'Inspect exact distances & angles in the table',
+        body: 'Every contact row reports donor–acceptor geometry and lets you pin 3D distance rulers or residue labels directly onto the publication scene.',
+        status: 'Rust Interactions Table ready',
+      },
+      diagram2d: {
+        title: 'Review the synchronized 2D SVG pocket map',
+        body: 'The 2D diagram updates from the exact same interaction set, with colorblind-safe palettes (Okabe–Ito CVD, Nature Mineral) and journal-ready 85 mm single-column export.',
+        status: '2D SVG pocket diagram synchronized',
+      },
+      surface: {
+        title: 'Build the Connolly SES surface & SASA metrics',
+        body: 'Pure-Rust Euclidean Distance Transform generates the smooth solvent-excluded surface and computes Shrake–Rupley SASA calibrated to 0.11% median parity with FreeSASA.',
+        status: 'SES surface & SASA computed live',
+      },
+      studioTab: {
+        title: 'Transfer one unified scene to Tab 3: Studio Render',
+        body: 'Tab 3 inherits your exact 3D camera, colors, and surface without re-exporting files, rendering via WebGPU Path Tracing + Intel OIDN (or WebGL2 fallback when WebGPU is unavailable).',
+        status: 'Tab 3 (Studio Render) synchronized',
+      },
+      presets: {
+        title: 'Keep quantitative presets separate from artistic covers',
+        body: 'Publication Clean keeps flat lighting and crisp silhouette contrast for data figures; Artistic Cover materials (SSS/glass) remain strictly separated for cover art.',
+        status: 'Studio style presets inspected',
+      },
+      methodsModal: {
+        title: 'Generate grounded Materials & Methods + BibTeX',
+        body: 'Export ▾ → Methods & Citations drafts publication prose strictly from what you actually ran in this session, complete with verified inline references and BibTeX/RIS entries.',
+        status: 'Methods & Citations modal opened live',
+      },
+      complete: {
+        title: 'Publication workflow complete!',
+        body: 'You walked from a raw crystal complex to 3D/2D pocket analysis, Studio Render, and auto-cited Methods. Click Export ▾ anytime for 300/600 DPI PNG/TIFF plates.',
+        status: 'All publication figure steps completed',
+        challenge: 'Click Watch Cursor Do It to open the multi-panel Publication Figure (A | B) composer, or launch T4 Virtual Screening.',
+      },
+    },
+  },
+  t4: {
+    title: 'Virtual Screening, Hit Triage & Tab 5 Affinity',
+    subtitle: 'Pose Trust gating, provenance-tagged Booktabs/CSV, and live Rust ROC-AUC / correlation stats',
+    steps: {
+      load: {
+        title: 'Open ABL1 Kinase (2HYY) in Tab 1: Docking',
+        body: 'Virtual screening ranks libraries of candidate ligands against a prepared receptor pocket, then triages hits by both binding score and physical validity.',
+        status: '2HYY active in Tab 1 (Docking)',
+      },
+      seedShowcase: {
+        title: 'Load the curated 4-hit ABL1 triage showcase',
+        body: 'We switch to Batch Docking (1×N) and load a transparently labeled ILLUSTRATIVE 4-ligand kinase panel (Imatinib, Nilotinib analog, a caution lead, and a sterically clashing decoy).',
+        status: 'ILLUSTRATIVE 4-hit triage showcase loaded',
+      },
+      inspectTable: {
+        title: 'Compare affinity, LE, and 7-check Pose Trust',
+        body: 'Notice row #4 (Steric_clash_decoy4): a decent docking score (−8.95 kcal/mol) hides a severe protein steric clash with gatekeeper THR315 (6/7 Invalid), which Pose Trust immediately flags.',
+        status: 'Batch results & Pose Trust badges inspected',
+      },
+      filterKeep: {
+        title: 'Filter to Keep-only hits for assay shortlist',
+        body: 'Clicking Keep filters out rejected steric clashes and caution leads so only clean 7/7 PB-Valid hits with intact hinge H-bonds remain in your shortlist.',
+        status: 'Filtered to Keep hits (2/4 clean hits)',
+      },
+      restoreAll: {
+        title: 'Restore All rows for transparent reporting',
+        body: 'Restoring All keeps every Keep, Review, and Reject decision plus medicinal-chemistry notes auditable for collaborators and reviewers.',
+        status: 'All 4 triaged rows visible',
+      },
+      pubTable: {
+        title: 'Inspect provenance-tagged LaTeX Booktabs & SAR',
+        body: 'Pub Table & SAR builds ready-to-paste LaTeX Booktabs and Word tables. Notice the automatic [ILLUSTRATIVE TEACHING FIXTURE] disclosure in the caption and % KITE-PROVENANCE header so teaching data is never misquoted as live screening.',
+        status: 'Booktabs table opened with ILLUSTRATIVE provenance disclosure',
+      },
+      triageCsv: {
+        title: 'Export provenance-tagged Triage CSV',
+        body: 'Triage CSV exports filtered hit decisions, notes, and Pose Trust status — and automatically prepends # provenance_tier=ILLUSTRATIVE whenever showcase fixtures are exported.',
+        status: 'Triage CSV & provenance guard verified',
+      },
+      affinityTab: {
+        title: 'Switch to Tab 5: Affinity Workbench',
+        body: 'Scoring functions should always be benchmarked quantitatively against experimental Ki/IC50/pK data when assay labels are available.',
+        status: 'Tab 5 (Affinity) active',
+      },
+      liveBenchmark: {
+        title: 'Run live pure-Rust affinity benchmark statistics',
+        body: 'Now we load experimental pKi values for our 4-compound ABL1 panel and execute live Rust evaluateAffinityBenchmark() — computing Pearson r, Spearman ρ, Kendall τ, RMSE, and ROC-AUC locally.',
+        status: 'Live Rust correlation, RMSE & ROC-AUC computed',
+      },
+      complete: {
+        title: 'Virtual screening & validation tour complete!',
+        body: 'Combine Pose Trust filtering, provenance-tagged Booktabs tables, and quantitative Tab 5 validation to make hit selection rigorous and transparent.',
+        status: 'All triage & Tab 5 benchmark steps verified',
+        challenge: 'Click Watch Cursor Do It to inspect how Methods & Citations automatically embeds the ILLUSTRATIVE provenance disclosure, or launch T6.',
+      },
+    },
+  },
+  t6: {
+    title: 'Reproducible Science (KITE Script & .kiteproj)',
+    subtitle: 'Deterministic selections, offline SMILES→3D conformers, auto-cited Methods & SHA-256 RunManifests',
+    steps: {
+      load: {
+        title: 'Load ABL1 Kinase (2HYY)',
+        body: 'Every GUI action in KITE Studio can be paired with scriptable commands and cryptographic project bundles so collaborators can reproduce your exact analysis months later.',
+        status: '2HYY loaded cleanly',
+      },
+      openScript: {
+        title: 'Open the interactive KITE Script console',
+        body: 'KITE Script runs locally in Rust on both Desktop and Browser WASM — supporting PyMOL-like selections, distance checks, surface styling, and offline SMILES→3D generation.',
+        status: 'KITE Script console opened',
+      },
+      runSelection: {
+        title: 'Define & select the 4.5 Å binding pocket by script',
+        body: 'We execute `define pocket = byres (around 4.5 of ligand)` and `select pocket and protein` in Rust — logging exact deterministic atom and residue counts in the console.',
+        status: 'Pocket selection executed in Rust',
+      },
+      runDistance: {
+        title: 'Measure the MET318 hinge H-bond programmatically',
+        body: 'Running `distance chain A and resn MET and resi 318 and name N, ligand and elem N` verifies exact hinge geometry directly from the script console.',
+        status: 'MET318 hinge distance measured by script',
+      },
+      runSmiles3d: {
+        title: 'Generate a 3D ligand from SMILES — 100% offline',
+        body: 'Executing `smiles CC(=O)Oc1ccccc1C(=O)O Aspirin_Tutorial` builds a 3D conformer purely in Rust (no RDKit, OpenBabel, or internet needed) and adds it straight to the ligand library.',
+        status: 'Aspirin_Tutorial 3D conformer built offline in Rust',
+      },
+      closeScript: {
+        title: 'Close the console — workspace stays live',
+        body: 'You can save any command sequence as a `.kitescript` file to replay on new structures or attach as Supplementary Information.',
+        status: 'Script console closed; selections & ligand retained',
+      },
+      methodsAudit: {
+        title: 'Audit auto-generated Methods & BibTeX citations',
+        body: 'KITE Studio tracks every active module automatically so software versions, algorithms, and citations are never missed when writing your manuscript.',
+        status: 'Methods & Citations verified',
+      },
+      projectAudit: {
+        title: 'Inspect SHA-256 RunManifest & .kiteproj integrity',
+        body: 'Project ▾ → RunManifest displays SHA-256 input/output digests and bundle provenance. Saving a `.kiteproj` archives structures, camera, labels, and triage into one signed zip.',
+        status: 'RunManifest audit modal opened',
+      },
+      complete: {
+        title: 'Reproducible science workflow complete!',
+        body: 'You now have the full KITE Studio toolkit — from guided inspection and live docking to scripting, citations, and signed `.kiteproj` reproducibility bundles.',
+        status: 'All Blok 3B guided tutorials completed!',
+        challenge: 'Click Project ▾ → Save .kiteproj to archive this session, or click Watch Cursor Do It to reopen KITE Script and try your own commands.',
       },
     },
   },

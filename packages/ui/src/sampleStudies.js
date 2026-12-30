@@ -19,6 +19,7 @@ export const CURATED_SAMPLE_STUDIES = Object.freeze([
     workflowMode: 'single',
     openPrepInspector: false,
     seedShowcaseBatch: false,
+    guidedTourId: 't3-publication-figure',
   },
   {
     id: 'fragment-cavity-3htb',
@@ -42,6 +43,7 @@ export const CURATED_SAMPLE_STUDIES = Object.freeze([
     workflowMode: 'single',
     openPrepInspector: true,
     seedShowcaseBatch: false,
+    guidedTourId: 't2-ph74-chemistry',
   },
   {
     id: 'kinase-triage-showcase',
@@ -53,6 +55,7 @@ export const CURATED_SAMPLE_STUDIES = Object.freeze([
     workflowMode: 'batch',
     openPrepInspector: false,
     seedShowcaseBatch: true,
+    guidedTourId: 't4-virtual-screening',
   },
 ]);
 
@@ -157,6 +160,9 @@ export function buildCuratedTriageShowcaseStudy() {
     batch_id: 'showcase_2hyy_triage_v041',
     complex_id: complexId,
     status: 'completed',
+    provenance_tier: 'ILLUSTRATIVE',
+    provenance_note:
+      'Curated illustrative teaching fixture (2HYY ABL1 Kinase) — not a live prospective virtual screen.',
     engine_mode: 'showcase:vina_prep_v2',
     pipeline: 'vina',
     binary_version: 'AutoDock Vina v1.2.7 (Curated Showcase Study)',

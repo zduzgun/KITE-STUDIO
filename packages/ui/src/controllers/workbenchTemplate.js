@@ -53,7 +53,7 @@ export function mountWorkbenchShellTemplate($c) {
 
           ${$c.renderProjectTopbarControlsHtml({ desktopOnly: $c.desktopOnly })}
           <button id="btn-online-db" class="kite-btn"${$c.desktopOnly} type="button" title="Fetch structures &amp; ligands directly from RCSB PDB, AlphaFold DB, PubChem 3D, or ChEMBL">Online DB</button>
-          <button id="btn-script-console-toggle" class="kite-btn sm"${$c.desktopOnly} type="button" aria-pressed="false" title="Toggle KITE Script selection language &amp; command console (Ctrl+\`)">&gt;_ Script</button>
+          <button id="btn-script-console-toggle" data-tour-id="topbar.scriptConsole" class="kite-btn sm"${$c.desktopOnly} type="button" aria-pressed="false" title="Toggle KITE Script selection language &amp; command console (Ctrl+\`)">&gt;_ Script</button>
 
           <div id="ai-menu-wrap" class="kite-topbar-menu-wrap"${$c.nativeDesktopOnly}>
             <button id="btn-ai-menu" data-topbar-menu-trigger="ai-menu-pop" class="kite-btn kite-topbar-menu-trigger kite-ai-menu-trigger"${$c.nativeDesktopOnly} type="button" aria-haspopup="menu" aria-expanded="false" title="AI Assistant (Ctrl+K) &amp; local MCP AI Bridge"><span class="kite-ai-status-dot" aria-hidden="true"></span><span>✦ AI</span><span class="kite-caret" aria-hidden="true">▾</span></button>
@@ -100,7 +100,7 @@ export function mountWorkbenchShellTemplate($c) {
           <div class="kite-tab-panel" data-panel="docking" id="panel-docking">
             <div class="kite-dock-mode-bar" id="dock-workflow-mode-bar" role="tablist" aria-label="Docking Workflow Mode">
               <button id="btn-dock-mode-single" class="kite-dock-mode-btn active" type="button" role="tab" aria-selected="true">Single Docking</button>
-              <button id="btn-dock-mode-batch" class="kite-dock-mode-btn"${$c.desktopOnly} type="button" role="tab" aria-selected="false">Batch Docking <span class="kite-dock-mode-pill" id="dock-mode-batch-pill">0</span></button>
+              <button id="btn-dock-mode-batch" data-tour-id="docking.modeBatch" class="kite-dock-mode-btn"${$c.desktopOnly} type="button" role="tab" aria-selected="false">Batch Docking <span class="kite-dock-mode-pill" id="dock-mode-batch-pill">0</span></button>
             </div>
             <div class="kite-wizard-entry-bar" id="batch-wizard-launch-row" style="display:none;"${$c.nativeDesktopOnly}>
               <button id="btn-open-batch-wizard" class="kite-btn soft sm kite-wizard-entry-btn" type="button" title="Step-by-step guided multi-protein batch docking wizard">&#10022; Setup Wizard</button>
@@ -198,9 +198,9 @@ export function mountWorkbenchShellTemplate($c) {
               </div>
               <div class="kite-callout" id="prep-callout">Waiting for Rust receptor inspection...</div>
               <div id="prep-het-decisions" style="margin-top:6px;display:none;"></div>
-              <div id="prep-chemical-audit" style="margin-top:6px;display:none;"></div>
+              <div id="prep-chemical-audit" data-tour-id="docking.prepChemicalAudit" style="margin-top:6px;display:none;"></div>
 
-              <details id="prep-advanced-details" class="kite-details" style="margin-top:6px;">
+              <details id="prep-advanced-details" data-tour-id="docking.prepOptions" class="kite-details" style="margin-top:6px;">
                 <summary>Prep Options (Waters, Metals, Coords, pH, Flex)</summary>
                 <div class="kite-prep-details">
                   <div class="kite-prep-grid">
@@ -230,7 +230,7 @@ export function mountWorkbenchShellTemplate($c) {
                     </div>
                     <div class="kite-field">
                       <label for="prep-protonation-mode">Protonation</label>
-                      <select id="prep-protonation-mode" class="kite-select-sm">
+                      <select id="prep-protonation-mode" data-tour-id="docking.protonationSelect" class="kite-select-sm">
                         <option value="physiological_ph74" selected>pH 7.4 (Rule-Based)</option>
                         <option value="crystal_as_is">Crystal As-Is</option>
                         <option value="acidic_ph55">Acidic pH 5.5 (Rule-Based)</option>
@@ -786,10 +786,10 @@ export function mountWorkbenchShellTemplate($c) {
                   <button id="btn-export-csv" class="kite-btn sm"${$c.nativeDesktopOnly} type="button" disabled>CSV</button>
                   <button id="btn-export-affinity-csv" class="kite-btn sm"${$c.nativeDesktopOnly} type="button" disabled>Affinity CSV</button>
                   <button id="btn-export-xlsx" class="kite-btn sm"${$c.nativeDesktopOnly} type="button" disabled>Excel .xlsx</button>
-                  <button id="btn-batch-pub-table" class="kite-btn soft sm" type="button" disabled title="Open Booktabs Publication Table (LaTeX / Word / Markdown) &amp; SAR Chart">Pub Table &amp; SAR&hellip;</button>
-                  <button id="btn-export-triage-csv" class="kite-btn sm" type="button" disabled title="Export currently filtered triaged hits (with Keep/Review/Reject status, notes, and Pose Trust) as CSV">Triage CSV</button>
+                  <button id="btn-batch-pub-table" data-tour-id="docking.batchPubTableBtn" class="kite-btn soft sm" type="button" disabled title="Open Booktabs Publication Table (LaTeX / Word / Markdown) &amp; SAR Chart">Pub Table &amp; SAR&hellip;</button>
+                  <button id="btn-export-triage-csv" data-tour-id="docking.batchTriageCsvBtn" class="kite-btn sm" type="button" disabled title="Export currently filtered triaged hits (with Keep/Review/Reject status, notes, and Pose Trust) as CSV">Triage CSV</button>
                 </div>
-                <div id="batch-triage-bar" class="kite-triage-bar" style="display:none;">
+                <div id="batch-triage-bar" data-tour-id="docking.batchTriageBar" class="kite-triage-bar" style="display:none;">
                   <div class="kite-triage-filters" role="group" aria-label="Hit Triage Filter">
                     <button type="button" class="kite-chip xs active" data-triage-filter="all" id="btn-triage-filter-all">All (0)</button>
                     <button type="button" class="kite-chip xs" data-triage-filter="keep" id="btn-triage-filter-keep">Keep (0)</button>
@@ -802,7 +802,7 @@ export function mountWorkbenchShellTemplate($c) {
                   </label>
                 </div>
                 <div class="kite-table-wrap">
-                  <table class="kite-table" id="batch-results-table">
+                  <table class="kite-table" id="batch-results-table" data-tour-id="docking.batchResultsTable">
                     <thead>
                       <tr>
                         <th>Rank</th>
@@ -2437,6 +2437,10 @@ export function mountWorkbenchShellTemplate($c) {
                   <div class="kite-welcome-tour-actions">
                     <button type="button" class="kite-btn primary sm" id="btn-welcome-tour-t0" data-testid="btn-welcome-tour-t0" data-welcome-tour="t0-quick-tour">&#9654; 90s Quick Tour (T0)</button>
                     <button type="button" class="kite-btn soft sm" id="btn-welcome-tour-t1" data-testid="btn-welcome-tour-t1" data-welcome-tour="t1-live-docking">&#9654; Live Vina Docking (T1)</button>
+                    <button type="button" class="kite-btn xs" id="btn-welcome-tour-t2" data-testid="btn-welcome-tour-t2" data-welcome-tour="t2-ph74-chemistry">&#9654; pH 7.4 (T2)</button>
+                    <button type="button" class="kite-btn xs" id="btn-welcome-tour-t3" data-testid="btn-welcome-tour-t3" data-welcome-tour="t3-publication-figure">&#9654; Pub Figure (T3)</button>
+                    <button type="button" class="kite-btn xs" id="btn-welcome-tour-t4" data-testid="btn-welcome-tour-t4" data-welcome-tour="t4-virtual-screening">&#9654; Triage &amp; Affinity (T4)</button>
+                    <button type="button" class="kite-btn xs" id="btn-welcome-tour-t6" data-testid="btn-welcome-tour-t6" data-welcome-tour="t6-reproducible-science">&#9654; Script &amp; .kiteproj (T6)</button>
                   </div>
                 </div>
                 <div class="kite-welcome-samples-head">Zero-Install Sample Studies (1-Click · Offline &amp; Browser WASM):</div>
