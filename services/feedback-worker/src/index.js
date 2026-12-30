@@ -8,18 +8,26 @@
 //   16 KiB (bug) body limits, and applies idempotency-key deduplication + daily caps.
 // - Kill switch (`FEEDBACK_ENABLED=0`) immediately pauses ingestion cleanly.
 
+import { renderAdminInboxResponse } from './adminHtml.js';
+
 const MAX_SURVEY_BYTES = 4 * 1024;
 const MAX_LAB_BYTES = 6 * 1024;
 const MAX_BUG_BYTES = 16 * 1024;
+const MAX_ADMIN_PATCH_BYTES = 2 * 1024;
 const MAX_DAILY_SURVEYS = 5000;
 const MAX_DAILY_LABS = 500;
 const MAX_DAILY_BUGS = 2000;
 
 const ALLOWED_CORS_ORIGINS = new Set([
+  'https://app.kitestudio.duzgunlab.com',
   'https://kitestudio.duzgunlab.com',
   'https://duzgunlab.com',
   'https://www.duzgunlab.com',
 ]);
+
+const ALLOWED_BUG_STATUSES = new Set(['new', 'triaged', 'resolved']);
+const ALLOWED_ADMIN_BUG_PATCH_KEYS = new Set(['receipt_id', 'status']);
+const ALLOWED_ADMIN_LAB_PATCH_KEYS = new Set(['receipt_id', 'verified']);
 
 const ALLOWED_LAB_KEYS = new Set([
   'schema',
@@ -217,32 +225,33 @@ function isAuthorizedAdmin(request, env) {
 }
 
 async function handleSurveyPost(request, env) {
+  const cors = corsHeadersFor(request);
   if (!(await checkRateLimit(request, env, 'survey'))) {
-    return jsonResponse({ ok: false, error: 'Rate limit exceeded; please retry shortly.' }, 429);
+    return jsonResponse({ ok: false, error: 'Rate limit exceeded; please retry shortly.' }, 429, cors);
   }
   const parsed = await readJsonBodyWithLimit(request, MAX_SURVEY_BYTES);
   if (parsed.error) {
-    return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+    return jsonResponse({ ok: false, error: parsed.error }, parsed.status, cors);
   }
   const body = parsed.data;
   const unknown = hasUnknownKeys(body, ALLOWED_SURVEY_KEYS);
   if (unknown) {
-    return jsonResponse({ ok: false, error: `Unknown survey field: ${unknown}` }, 400);
+    return jsonResponse({ ok: false, error: `Unknown survey field: ${unknown}` }, 400, cors);
   }
   if (body.schema !== 1) {
-    return jsonResponse({ ok: false, error: 'Unsupported schema version' }, 400);
+    return jsonResponse({ ok: false, error: 'Unsupported schema version' }, 400, cors);
   }
   const appVersion = validateSemver(body.app_version);
   if (!appVersion) {
-    return jsonResponse({ ok: false, error: 'Invalid app_version' }, 400);
+    return jsonResponse({ ok: false, error: 'Invalid app_version' }, 400, cors);
   }
   const usageCategory = String(body.usage_category || '').trim().toLowerCase();
   if (!ALLOWED_CATEGORIES.has(usageCategory)) {
-    return jsonResponse({ ok: false, error: 'Invalid usage_category' }, 400);
+    return jsonResponse({ ok: false, error: 'Invalid usage_category' }, 400, cors);
   }
   const idempotencyKey = validateIdempotencyKey(body.idempotency_key);
   if (!idempotencyKey) {
-    return jsonResponse({ ok: false, error: 'Invalid idempotency_key' }, 400);
+    return jsonResponse({ ok: false, error: 'Invalid idempotency_key' }, 400, cors);
   }
 
   const institution = cleanOptionalString(body.institution, 160, true);
@@ -264,14 +273,14 @@ async function handleSurveyPost(request, env) {
     .bind(idempotencyKey)
     .first();
   if (existing?.receipt_id) {
-    return jsonResponse({ ok: true, receipt_id: existing.receipt_id, deduplicated: true }, 200);
+    return jsonResponse({ ok: true, receipt_id: existing.receipt_id, deduplicated: true }, 200, cors);
   }
 
   const dailyCountRow = await env.SURVEY_DB.prepare(
     "SELECT COUNT(*) AS cnt FROM survey_responses WHERE created_at >= date('now')"
   ).first();
   if (Number(dailyCountRow?.cnt || 0) >= MAX_DAILY_SURVEYS) {
-    return jsonResponse({ ok: false, error: 'Daily submission cap reached' }, 503);
+    return jsonResponse({ ok: false, error: 'Daily submission cap reached' }, 503, cors);
   }
 
   const receiptId = generateReceiptId();
@@ -292,7 +301,7 @@ async function handleSurveyPost(request, env) {
     )
     .run();
 
-  return jsonResponse({ ok: true, receipt_id: receiptId }, 201);
+  return jsonResponse({ ok: true, receipt_id: receiptId }, 201, cors);
 }
 
 async function handleLabRegisterPost(request, env) {
@@ -415,28 +424,29 @@ async function handleLabRegisterPost(request, env) {
 }
 
 async function handleBugPost(request, env) {
+  const cors = corsHeadersFor(request);
   if (!(await checkRateLimit(request, env, 'bug'))) {
-    return jsonResponse({ ok: false, error: 'Rate limit exceeded; please retry shortly.' }, 429);
+    return jsonResponse({ ok: false, error: 'Rate limit exceeded; please retry shortly.' }, 429, cors);
   }
   const parsed = await readJsonBodyWithLimit(request, MAX_BUG_BYTES);
   if (parsed.error) {
-    return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+    return jsonResponse({ ok: false, error: parsed.error }, parsed.status, cors);
   }
   const body = parsed.data;
   const unknown = hasUnknownKeys(body, ALLOWED_BUG_KEYS);
   if (unknown) {
-    return jsonResponse({ ok: false, error: `Unknown bug report field: ${unknown}` }, 400);
+    return jsonResponse({ ok: false, error: `Unknown bug report field: ${unknown}` }, 400, cors);
   }
   if (body.schema !== 1) {
-    return jsonResponse({ ok: false, error: 'Unsupported schema version' }, 400);
+    return jsonResponse({ ok: false, error: 'Unsupported schema version' }, 400, cors);
   }
   const appVersion = validateSemver(body.app_version);
   if (!appVersion) {
-    return jsonResponse({ ok: false, error: 'Invalid app_version' }, 400);
+    return jsonResponse({ ok: false, error: 'Invalid app_version' }, 400, cors);
   }
   const idempotencyKey = validateIdempotencyKey(body.idempotency_key);
   if (!idempotencyKey) {
-    return jsonResponse({ ok: false, error: 'Invalid idempotency_key' }, 400);
+    return jsonResponse({ ok: false, error: 'Invalid idempotency_key' }, 400, cors);
   }
 
   const description = cleanOptionalString(body.description, 4000, false) || '';
@@ -446,18 +456,18 @@ async function handleBugPost(request, env) {
   let errorCode = null;
   if (body.diagnostics !== undefined && body.diagnostics !== null) {
     if (typeof body.diagnostics !== 'object' || Array.isArray(body.diagnostics)) {
-      return jsonResponse({ ok: false, error: 'diagnostics must be an object' }, 400);
+      return jsonResponse({ ok: false, error: 'diagnostics must be an object' }, 400, cors);
     }
     const badDiagKey = hasUnknownKeys(body.diagnostics, ALLOWED_DIAG_KEYS);
     if (badDiagKey) {
-      return jsonResponse({ ok: false, error: `Unknown diagnostic field: ${badDiagKey}` }, 400);
+      return jsonResponse({ ok: false, error: `Unknown diagnostic field: ${badDiagKey}` }, 400, cors);
     }
     errorCode = cleanOptionalString(body.diagnostics.error_code, 64, true);
     diagnosticsJson = JSON.stringify(body.diagnostics);
   }
 
   if (!description && !errorCode) {
-    return jsonResponse({ ok: false, error: 'Description or structured error_code required' }, 400);
+    return jsonResponse({ ok: false, error: 'Description or structured error_code required' }, 400, cors);
   }
 
   const existing = await env.BUG_DB.prepare(
@@ -466,14 +476,14 @@ async function handleBugPost(request, env) {
     .bind(idempotencyKey)
     .first();
   if (existing?.receipt_id) {
-    return jsonResponse({ ok: true, receipt_id: existing.receipt_id, deduplicated: true }, 200);
+    return jsonResponse({ ok: true, receipt_id: existing.receipt_id, deduplicated: true }, 200, cors);
   }
 
   const dailyCountRow = await env.BUG_DB.prepare(
     "SELECT COUNT(*) AS cnt FROM bug_reports WHERE created_at >= date('now')"
   ).first();
   if (Number(dailyCountRow?.cnt || 0) >= MAX_DAILY_BUGS) {
-    return jsonResponse({ ok: false, error: 'Daily bug report cap reached' }, 503);
+    return jsonResponse({ ok: false, error: 'Daily bug report cap reached' }, 503, cors);
   }
 
   const receiptId = generateReceiptId();
@@ -494,7 +504,22 @@ async function handleBugPost(request, env) {
     )
     .run();
 
-  return jsonResponse({ ok: true, receipt_id: receiptId }, 201);
+  return jsonResponse({ ok: true, receipt_id: receiptId }, 201, cors);
+}
+
+function parseLimitParam(url, fallback = 100, max = 200) {
+  const raw = Number(url.searchParams.get('limit'));
+  if (!Number.isFinite(raw) || raw < 1) return fallback;
+  return Math.min(Math.floor(raw), max);
+}
+
+function safeParseJson(raw, fallback = null) {
+  if (!raw || typeof raw !== 'string') return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
 }
 
 async function handleAdminRequest(request, env, url) {
@@ -523,6 +548,155 @@ async function handleAdminRequest(request, env, url) {
       recent_labs: recentLabs,
       recent_bugs: openBugs.results || [],
     });
+  }
+  if (request.method === 'GET' && url.pathname === '/v1/admin/bugs') {
+    const statusParam = String(url.searchParams.get('status') || 'all').trim().toLowerCase();
+    if (statusParam !== 'all' && !ALLOWED_BUG_STATUSES.has(statusParam)) {
+      return jsonResponse({ ok: false, error: 'Invalid status filter' }, 400);
+    }
+    const limit = parseLimitParam(url, 100, 200);
+    const rowsRes =
+      statusParam === 'all'
+        ? await env.BUG_DB.prepare(
+            "SELECT receipt_id, app_version, error_code, description, contact_email, diagnostics_json, status, created_at FROM bug_reports WHERE status != 'deleted' ORDER BY created_at DESC LIMIT ?1"
+          )
+            .bind(limit)
+            .all()
+        : await env.BUG_DB.prepare(
+            'SELECT receipt_id, app_version, error_code, description, contact_email, diagnostics_json, status, created_at FROM bug_reports WHERE status = ?1 ORDER BY created_at DESC LIMIT ?2'
+          )
+            .bind(statusParam, limit)
+            .all();
+    const countsRes = await env.BUG_DB.prepare(
+      "SELECT status, COUNT(*) AS count FROM bug_reports WHERE status != 'deleted' GROUP BY status"
+    ).all();
+    const statusCounts = { new: 0, triaged: 0, resolved: 0 };
+    for (const c of countsRes.results || []) {
+      const k = String(c?.status || '').toLowerCase();
+      if (k in statusCounts) statusCounts[k] = Number(c?.count || 0);
+    }
+    const bugs = (rowsRes.results || []).map((row) => ({
+      receipt_id: row.receipt_id,
+      app_version: row.app_version,
+      error_code: row.error_code ?? null,
+      description: row.description ?? '',
+      contact_email: row.contact_email ?? null,
+      diagnostics: safeParseJson(row.diagnostics_json, null),
+      status: row.status || 'new',
+      created_at: row.created_at ?? null,
+    }));
+    return jsonResponse({ ok: true, status_counts: statusCounts, bugs });
+  }
+  if (request.method === 'PATCH' && url.pathname === '/v1/admin/bug') {
+    const parsed = await readJsonBodyWithLimit(request, MAX_ADMIN_PATCH_BYTES);
+    if (parsed.error) {
+      return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+    }
+    const body = parsed.data;
+    const unknown = hasUnknownKeys(body, ALLOWED_ADMIN_BUG_PATCH_KEYS);
+    if (unknown) {
+      return jsonResponse({ ok: false, error: `Unknown field: ${unknown}` }, 400);
+    }
+    const receiptId = String(body.receipt_id || '').trim();
+    const nextStatus = String(body.status || '').trim().toLowerCase();
+    if (!/^KITE-[A-Z0-9]{6,12}$/.test(receiptId)) {
+      return jsonResponse({ ok: false, error: 'Invalid receipt_id' }, 400);
+    }
+    if (!ALLOWED_BUG_STATUSES.has(nextStatus)) {
+      return jsonResponse({ ok: false, error: 'Invalid status' }, 400);
+    }
+    const res = await env.BUG_DB.prepare('UPDATE bug_reports SET status = ?1 WHERE receipt_id = ?2')
+      .bind(nextStatus, receiptId)
+      .run();
+    if ((res.meta?.changes ?? 0) === 0) {
+      return jsonResponse({ ok: false, error: 'Bug report not found' }, 404);
+    }
+    return jsonResponse({ ok: true, receipt_id: receiptId, status: nextStatus });
+  }
+  if (request.method === 'GET' && url.pathname === '/v1/admin/surveys') {
+    const limit = parseLimitParam(url, 100, 200);
+    const [rowsRes, byCat] = await Promise.all([
+      env.SURVEY_DB.prepare(
+        'SELECT receipt_id, app_version, usage_category, institution, country, primary_workflows_json, created_at FROM survey_responses ORDER BY created_at DESC LIMIT ?1'
+      )
+        .bind(limit)
+        .all(),
+      env.SURVEY_DB.prepare(
+        'SELECT usage_category, COUNT(*) AS count FROM survey_responses GROUP BY usage_category ORDER BY count DESC'
+      ).all(),
+    ]);
+    const surveys = (rowsRes.results || []).map((row) => ({
+      receipt_id: row.receipt_id,
+      app_version: row.app_version,
+      usage_category: row.usage_category,
+      institution: row.institution ?? null,
+      country: row.country ?? null,
+      primary_workflows: safeParseJson(row.primary_workflows_json, []),
+      created_at: row.created_at ?? null,
+    }));
+    return jsonResponse({
+      ok: true,
+      by_category: byCat.results || [],
+      surveys,
+    });
+  }
+  if (request.method === 'GET' && url.pathname === '/v1/admin/labs') {
+    const limit = parseLimitParam(url, 100, 200);
+    let labs = [];
+    try {
+      const labsRes = await env.SURVEY_DB.prepare(
+        'SELECT receipt_id, lab_name, institution, country, sector, team_size, contact_name, contact_email, website_url, publication_doi, primary_workflows_json, consent_contact, consent_public_listing, verified, created_at FROM lab_registrations ORDER BY created_at DESC LIMIT ?1'
+      )
+        .bind(limit)
+        .all();
+      labs = (labsRes.results || []).map((row) => ({
+        receipt_id: row.receipt_id,
+        lab_name: row.lab_name,
+        institution: row.institution,
+        country: row.country,
+        sector: row.sector,
+        team_size: row.team_size,
+        contact_name: row.contact_name ?? null,
+        contact_email: row.contact_email ?? null,
+        website_url: row.website_url ?? null,
+        publication_doi: row.publication_doi ?? null,
+        primary_workflows: safeParseJson(row.primary_workflows_json, []),
+        consent_contact: Boolean(row.consent_contact),
+        consent_public_listing: Boolean(row.consent_public_listing),
+        verified: Boolean(row.verified),
+        created_at: row.created_at ?? null,
+      }));
+    } catch {
+      labs = [];
+    }
+    return jsonResponse({ ok: true, labs });
+  }
+  if (request.method === 'PATCH' && url.pathname === '/v1/admin/lab') {
+    const parsed = await readJsonBodyWithLimit(request, MAX_ADMIN_PATCH_BYTES);
+    if (parsed.error) {
+      return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+    }
+    const body = parsed.data;
+    const unknown = hasUnknownKeys(body, ALLOWED_ADMIN_LAB_PATCH_KEYS);
+    if (unknown) {
+      return jsonResponse({ ok: false, error: `Unknown field: ${unknown}` }, 400);
+    }
+    const receiptId = String(body.receipt_id || '').trim();
+    if (!/^KITE-LAB-[A-Z0-9]{6,12}$/.test(receiptId)) {
+      return jsonResponse({ ok: false, error: 'Invalid receipt_id' }, 400);
+    }
+    if (typeof body.verified !== 'boolean') {
+      return jsonResponse({ ok: false, error: 'verified must be a boolean' }, 400);
+    }
+    const res = await env.SURVEY_DB.prepare(
+      'UPDATE lab_registrations SET verified = ?1 WHERE receipt_id = ?2'
+    )
+      .bind(body.verified ? 1 : 0, receiptId)
+      .run();
+    if ((res.meta?.changes ?? 0) === 0) {
+      return jsonResponse({ ok: false, error: 'Lab registration not found' }, 404);
+    }
+    return jsonResponse({ ok: true, receipt_id: receiptId, verified: body.verified });
   }
   if (request.method === 'DELETE' && url.pathname === '/v1/admin/record') {
     const receiptId = String(url.searchParams.get('receipt_id') || '').trim();
@@ -564,15 +738,24 @@ export default {
         enabled: env.FEEDBACK_ENABLED !== '0',
       });
     }
+    if (request.method === 'GET' && (url.pathname === '/admin' || url.pathname === '/admin/')) {
+      return renderAdminInboxResponse();
+    }
     if (url.pathname.startsWith('/v1/admin/')) {
       return handleAdminRequest(request, env, url);
     }
-    if (env.FEEDBACK_ENABLED === '0') {
-      return jsonResponse({ ok: false, error: 'Feedback intake is temporarily paused.' }, 503);
-    }
-    if (request.method === 'OPTIONS' && url.pathname === '/v1/lab-register') {
+    if (
+      request.method === 'OPTIONS' &&
+      (url.pathname === '/v1/lab-register' ||
+        url.pathname === '/v1/bug' ||
+        url.pathname === '/v1/survey')
+    ) {
       const cors = corsHeadersFor(request);
       return new Response(null, { status: 204, headers: cors });
+    }
+    if (env.FEEDBACK_ENABLED === '0') {
+      const cors = corsHeadersFor(request);
+      return jsonResponse({ ok: false, error: 'Feedback intake is temporarily paused.' }, 503, cors);
     }
     if (request.method === 'POST' && url.pathname === '/v1/survey') {
       return handleSurveyPost(request, env);

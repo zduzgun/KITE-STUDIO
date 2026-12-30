@@ -30,6 +30,7 @@ import {
   buildPublicationMethodsReport,
 } from '../src/methodsCitation.js';
 import feedbackWorker from '../../../services/feedback-worker/src/index.js';
+import { WasmTransport } from '../../bridge/src/transports/wasmTransport.js';
 
 function createMemoryStorage() {
   const map = new Map();
@@ -288,6 +289,131 @@ test('bug reporter renders entry points, inline diagnostics toggle, private send
   assert.equal(mount.map.get('btn-bug-save-zip').disabled, false);
 
   ctrl.dispose();
+});
+
+test('Web App (wasm-local) enables Send Privately and sends strict allowlisted diagnostics accepted by feedback worker', async () => {
+  const modalHtml = renderBugReportModalHtml({ desktopOnly: ' hidden', privateSendOnly: '' });
+  assert.match(modalHtml, /id="btn-bug-send-private" class="kite-btn primary" type="button"/);
+  assert.match(modalHtml, /id="btn-bug-save-zip" class="kite-btn soft" hidden type="button"/);
+
+  const bugRows = [];
+  const surveyRows = [];
+  const mockDb = (rows) => ({
+    prepare(sql) {
+      let params = [];
+      return {
+        bind(...args) {
+          params = args;
+          return this;
+        },
+        async first() {
+          if (sql.includes('idempotency_key')) {
+            const hit = rows.find((r) => r.idempotency_key === params[0]);
+            return hit ? { receipt_id: hit.receipt_id } : null;
+          }
+          if (sql.includes('COUNT(*) AS cnt')) return { cnt: rows.length };
+          return null;
+        },
+        async run() {
+          if (sql.startsWith('INSERT OR IGNORE')) {
+            rows.push({ receipt_id: params[0], idempotency_key: params[1], raw: params });
+            return { meta: { changes: 1 } };
+          }
+          return { meta: { changes: 0 } };
+        },
+        async all() {
+          return { results: rows };
+        },
+      };
+    },
+  });
+  const env = {
+    FEEDBACK_ENABLED: '1',
+    ADMIN_TOKEN: 'test_admin_token_at_least_24_chars',
+    BUG_DB: mockDb(bugRows),
+    SURVEY_DB: mockDb(surveyRows),
+  };
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const req = new Request(String(url), {
+      ...init,
+      headers: {
+        ...(init.headers || {}),
+        Origin: 'https://app.kitestudio.duzgunlab.com',
+      },
+    });
+    return feedbackWorker.fetch(req, env);
+  };
+
+  try {
+    const transport = new WasmTransport();
+    transport._manifestVersion = '1.0.0-alpha.1';
+
+    const policy = await transport.getOfflinePolicyStatus();
+    assert.equal(policy.offline_enforced, false);
+    assert.equal(policy.feedback_endpoint_configured, true);
+    assert.equal(policy.feedback_endpoint_host, 'kite-feedback.duzgunlab.com');
+
+    const mount = createBugMount();
+    const ctrl = bindBugReportModal({
+      mount,
+      transportKind: 'wasm-local',
+      getContextSnapshot: () => ({
+        renderer: 'webgpu',
+        gpuVendor: 'Apple',
+        activeTab: 'studio',
+        operation: 'render',
+        engine: 'vina',
+      }),
+      onPreviewDiagnostics: (req) => transport.previewSanitizedDiagnostics(req),
+      onSubmitBugReport: (req) => transport.submitBugReport(req),
+    });
+    ctrl.setOfflinePolicyStatus(policy);
+
+    assert.equal(mount.map.get('btn-bug-send-private').disabled, false);
+    assert.equal(mount.map.get('btn-bug-save-zip').disabled, true);
+
+    await ctrl.openModal({ activeTab: 'studio' });
+    const diag = ctrl.getState().previewDiagnostics;
+    assert.equal(diag.arch, 'wasm32');
+    assert.equal(diag.os_major, 'browser');
+    assert.equal(diag.app_version, '1.0.0-alpha.1');
+
+    mount.map.get('bug-report-description').value = 'Web App test bug report';
+    mount.map.get('bug-report-email').value = 'user@university.edu';
+    mount.map.get('btn-bug-send-private').click();
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(bugRows.length, 1);
+    assert.match(ctrl.getState().lastReceiptId, /^KITE-[A-Z0-9]{8}$/);
+    assert.match(mount.map.get('bug-report-status-callout').textContent, /Report sent privately/);
+    ctrl.dispose();
+
+    // Static AssayHub edition remains disabled for Send Privately
+    const staticMount = createBugMount();
+    const staticCtrl = bindBugReportModal({
+      mount: staticMount,
+      transportKind: 'vite-static',
+      onSubmitBugReport: (req) => transport.submitBugReport(req),
+    });
+    staticCtrl.setOfflinePolicyStatus(policy);
+    assert.equal(staticMount.map.get('btn-bug-send-private').disabled, true);
+    staticCtrl.dispose();
+
+    // Survey submission over WasmTransport also satisfies strict worker allowlist
+    const survRes = await transport.submitUsageSurvey({
+      usage_category: 'academic',
+      institution: 'Giresun University',
+      country: 'TR',
+      primary_workflows: ['docking', 'studio'],
+      idempotency_key: 'surv_wasm_e2e_001',
+    });
+    assert.equal(survRes.submitted, true);
+    assert.equal(surveyRows.length, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });
 
 test('Chimera-style post-usage survey: local eligibility, Later re-prompts, Send stops permanently, no silent offline retry', async () => {

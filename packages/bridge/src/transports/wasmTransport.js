@@ -36,6 +36,112 @@ import {
 
 const BUILTIN_COMPLEX_IDS = ['2HYY', '3HTB', '4DFR'];
 const FEEDBACK_ENDPOINT = 'https://kite-feedback.duzgunlab.com';
+const FEEDBACK_ENDPOINT_HOST = 'kite-feedback.duzgunlab.com';
+const DEFAULT_WASM_APP_VERSION = '1.0.0-alpha.1';
+
+const ALLOWED_FEEDBACK_RENDERERS = new Set(['webgpu', 'webgl2', 'unknown']);
+const ALLOWED_FEEDBACK_TABS = new Set([
+  'docking',
+  'analyze',
+  'studio',
+  'md',
+  'affinity',
+  'welcome',
+  'unknown',
+]);
+const ALLOWED_FEEDBACK_OPERATIONS = new Set([
+  'startup',
+  'dock',
+  'batch_dock',
+  'analyze',
+  'render',
+  'md',
+  'affinity',
+  'project',
+  'engine_install',
+  'update',
+  'online_fetch',
+  'unknown',
+]);
+const ALLOWED_FEEDBACK_ENGINES = new Set([
+  'vina',
+  'qvina2',
+  'qvina_w',
+  'smina',
+  'gnina',
+  'gnina_standalone',
+  'autodock_gpu',
+  'kite_apex',
+  'kite_apex_plus',
+  'kite_affinity',
+  'boltz2',
+  'boltz2_affinity',
+  'blender',
+]);
+const ALLOWED_FEEDBACK_CATEGORIES = new Set([
+  'academic',
+  'commercial',
+  'both',
+  'education_personal',
+]);
+const ALLOWED_FEEDBACK_WORKFLOWS = new Set(['docking', 'analysis', 'studio', 'md', 'affinity']);
+
+function detectCoarseBrowserOs() {
+  const nav = typeof navigator !== 'undefined' ? navigator : null;
+  const raw = String(nav?.userAgentData?.platform || nav?.platform || nav?.userAgent || '').toLowerCase();
+  if (!raw) return 'Other';
+  if (raw.includes('iphone') || raw.includes('ipad') || raw.includes('ipod') || raw.includes('ios')) {
+    return 'iOS';
+  }
+  if (raw.includes('android')) return 'Android';
+  if (raw.includes('mac') || raw.includes('darwin')) return 'macOS';
+  if (raw.includes('win')) return 'Windows';
+  if (raw.includes('linux') || raw.includes('x11') || raw.includes('cros')) return 'Linux';
+  return 'Other';
+}
+
+function sanitizeFeedbackGpuVendor(raw) {
+  const s = String(raw || '').toLowerCase();
+  if (s.includes('apple')) return 'Apple';
+  if (s.includes('nvidia')) return 'NVIDIA';
+  if (s.includes('amd') || s.includes('radeon')) return 'AMD';
+  if (s.includes('intel')) return 'Intel';
+  if (s.includes('qualcomm') || s.includes('adreno')) return 'Qualcomm';
+  return 'Unknown';
+}
+
+function sanitizeFeedbackSemver(raw) {
+  const s = String(raw || '').trim();
+  if (/^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$/.test(s) && s.length <= 32) return s;
+  return DEFAULT_WASM_APP_VERSION;
+}
+
+function normalizeFeedbackIdempotencyKey(raw, prefix = 'bug') {
+  const s = String(raw || '').trim();
+  if (s.length >= 12 && s.length <= 64 && /^[A-Za-z0-9_-]+$/.test(s)) {
+    return s;
+  }
+  const bytes = new Uint8Array(12);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let hex = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return `${prefix}_${hex}`;
+}
+
+function sanitizeFeedbackErrorCode(raw) {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!s) return null;
+  if (/^[A-Z0-9_]{3,64}$/.test(s)) return s;
+  return 'UNCLASSIFIED';
+}
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -290,6 +396,9 @@ export class WasmTransport {
 
   async getManifest() {
     const { data } = await this._rpc('get_manifest');
+    if (data?.version) {
+      this._manifestVersion = sanitizeFeedbackSemver(data.version);
+    }
     return { ...data, transport: 'wasm-local', browser_only: true };
   }
 
@@ -1155,38 +1264,159 @@ export class WasmTransport {
     return false;
   }
 
+  async _resolveFeedbackAppVersion() {
+    if (this._manifestVersion) return this._manifestVersion;
+    try {
+      const m = await this.getManifest();
+      if (m?.version) {
+        this._manifestVersion = sanitizeFeedbackSemver(m.version);
+        return this._manifestVersion;
+      }
+    } catch {
+      // Fallback to compiled web app version if worker is not initialized yet.
+    }
+    return DEFAULT_WASM_APP_VERSION;
+  }
+
   async getOfflinePolicyStatus() {
-    return { offline_enforced: false, source: 'browser' };
+    return {
+      offline_enforced: false,
+      source: 'browser',
+      policy_path: null,
+      feedback_endpoint_configured: true,
+      feedback_endpoint_host: FEEDBACK_ENDPOINT_HOST,
+      previous_crash_detected: false,
+      previous_crash_version: null,
+    };
+  }
+
+  async previewSanitizedDiagnostics(req = {}) {
+    const appVersion = await this._resolveFeedbackAppVersion();
+    const rawRenderer = String(req?.renderer || 'unknown').trim().toLowerCase();
+    const renderer = ALLOWED_FEEDBACK_RENDERERS.has(rawRenderer) ? rawRenderer : 'unknown';
+    const rawTab = String(req?.active_tab ?? req?.activeTab ?? 'unknown').trim().toLowerCase();
+    const activeTab = ALLOWED_FEEDBACK_TABS.has(rawTab) ? rawTab : 'unknown';
+    const rawOp = String(req?.operation || 'unknown').trim().toLowerCase();
+    const operation = ALLOWED_FEEDBACK_OPERATIONS.has(rawOp) ? rawOp : 'unknown';
+    const rawEngine = req?.engine ? String(req.engine).trim().toLowerCase() : '';
+    const engine = ALLOWED_FEEDBACK_ENGINES.has(rawEngine) ? rawEngine : null;
+    const errorCode = sanitizeFeedbackErrorCode(req?.error_code ?? req?.errorCode ?? null);
+
+    const diag = {
+      schema: 1,
+      app_version: appVersion,
+      os: detectCoarseBrowserOs(),
+      os_major: 'browser',
+      arch: 'wasm32',
+      renderer,
+      gpu_vendor: sanitizeFeedbackGpuVendor(req?.gpu_vendor ?? req?.gpuVendor),
+      active_tab: activeTab,
+      operation,
+      engine,
+      error_code: errorCode,
+    };
+    if (req?.include_installed_engines) {
+      diag.installed_engines = ['vina'];
+    }
+    return diag;
   }
 
   async submitBugReport(req = {}) {
-    const resp = await fetch(`${FEEDBACK_ENDPOINT}/v1/bug`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req),
-    });
-    if (!resp.ok) {
+    const appVersion = await this._resolveFeedbackAppVersion();
+    const includeDiag = req?.include_diagnostics !== false;
+    const diagnostics = includeDiag ? await this.previewSanitizedDiagnostics(req) : null;
+    const description = String(req?.description || '').trim().slice(0, 4000);
+    const contactEmail = String(req?.contact_email || '').trim().slice(0, 160);
+    if (!description && !diagnostics?.error_code) {
       throw new KiteStudioError({
-        code: KiteErrorCode.InternalError,
-        message: `Feedback server returned HTTP ${resp.status}.`,
+        code: KiteErrorCode.InvalidDockingConfig,
+        message: 'Description or structured error code is required.',
       });
     }
-    return resp.json();
+    const wirePayload = {
+      schema: 1,
+      app_version: appVersion,
+      description,
+      idempotency_key: normalizeFeedbackIdempotencyKey(req?.idempotency_key, 'bug'),
+    };
+    if (contactEmail) {
+      wirePayload.contact_email = contactEmail;
+    }
+    if (diagnostics) {
+      wirePayload.diagnostics = diagnostics;
+    }
+
+    const resp = await fetch(`${FEEDBACK_ENDPOINT}/v1/bug`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(wirePayload),
+    });
+    const body = await resp.json().catch(() => null);
+    if (!resp.ok || body?.ok === false) {
+      const detail = body?.error ? `: ${body.error}` : '';
+      throw new KiteStudioError({
+        code: KiteErrorCode.InternalError,
+        message: `Feedback server returned HTTP ${resp.status}${detail}.`,
+      });
+    }
+    return {
+      submitted: true,
+      receipt_id: body?.receipt_id || 'KITE-SUBMITTED',
+      deduplicated: Boolean(body?.deduplicated),
+      endpoint_host: FEEDBACK_ENDPOINT_HOST,
+      diagnostics_included: Boolean(diagnostics),
+    };
   }
 
   async submitUsageSurvey(req = {}) {
-    const resp = await fetch(`${FEEDBACK_ENDPOINT}/v1/survey`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req),
-    });
-    if (!resp.ok) {
+    const appVersion = await this._resolveFeedbackAppVersion();
+    const usageCategory = String(req?.usage_category || '').trim().toLowerCase();
+    if (!ALLOWED_FEEDBACK_CATEGORIES.has(usageCategory)) {
       throw new KiteStudioError({
-        code: KiteErrorCode.InternalError,
-        message: `Survey server returned HTTP ${resp.status}.`,
+        code: KiteErrorCode.InvalidDockingConfig,
+        message: 'Invalid usage survey category.',
       });
     }
-    return resp.json();
+    const institution = String(req?.institution || '').trim().slice(0, 160);
+    const country = String(req?.country || '').trim().slice(0, 80);
+    const workflows = Array.isArray(req?.primary_workflows)
+      ? Array.from(
+          new Set(
+            req.primary_workflows
+              .map((w) => String(w || '').trim().toLowerCase())
+              .filter((w) => ALLOWED_FEEDBACK_WORKFLOWS.has(w))
+          )
+        )
+      : [];
+    const wirePayload = {
+      schema: 1,
+      app_version: appVersion,
+      usage_category: usageCategory,
+      idempotency_key: normalizeFeedbackIdempotencyKey(req?.idempotency_key, 'surv'),
+    };
+    if (institution) wirePayload.institution = institution;
+    if (country) wirePayload.country = country;
+    if (workflows.length > 0) wirePayload.primary_workflows = workflows;
+
+    const resp = await fetch(`${FEEDBACK_ENDPOINT}/v1/survey`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(wirePayload),
+    });
+    const body = await resp.json().catch(() => null);
+    if (!resp.ok || body?.ok === false) {
+      const detail = body?.error ? `: ${body.error}` : '';
+      throw new KiteStudioError({
+        code: KiteErrorCode.InternalError,
+        message: `Survey server returned HTTP ${resp.status}${detail}.`,
+      });
+    }
+    return {
+      submitted: true,
+      receipt_id: body?.receipt_id || 'KITE-SURVEY',
+      deduplicated: Boolean(body?.deduplicated),
+      endpoint_host: FEEDBACK_ENDPOINT_HOST,
+    };
   }
 
   async benchBinaryRoundTrip(sizeBytes = 4194304) {

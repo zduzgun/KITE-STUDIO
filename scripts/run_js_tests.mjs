@@ -39,9 +39,11 @@ const TEST_FILES = [
   'packages/ui/test/studio-freestyle.test.mjs',
   'packages/ui/test/copilot.test.mjs',
   'packages/ui/test/app-updater.test.mjs',
+  'packages/ui/test/feedback-survey-methods.test.mjs',
   'packages/ui/test/mdCharts.test.mjs',
   'packages/viewer-molstar/test/viewer.test.mjs',
   'packages/viewer-molstar/test/xtc-parity.test.mjs',
+  'services/feedback-worker/test/worker.test.mjs',
 ];
 
 let passed = 0;

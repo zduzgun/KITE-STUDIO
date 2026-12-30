@@ -2343,6 +2343,15 @@ async function bootstrap() {
       const wsBase = daemonParam.replace(/^http:/i, 'ws:');
       aiBridgeClient.enabled = true;
       connectAiBridgeWs(`${wsBase.replace(/\/$/, '')}/api/agent/ui-ws`, params.get('token'));
+    } else if (bridge.transportKind === 'wasm-local' && !HIDE_HUD && !isWeek1SelfTest) {
+      bridge
+        .getOfflinePolicyStatus()
+        .then((policyStatus) => {
+          if (policyStatus) {
+            ui.setOfflinePolicyStatus?.(policyStatus);
+          }
+        })
+        .catch(() => {});
     }
 
     // Optional Week-1 automated WebView2 verification when KITE_WEEK1_REPORT_PATH is set

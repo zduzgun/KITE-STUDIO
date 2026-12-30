@@ -2610,7 +2610,7 @@ export function mountWorkbenchShellTemplate($c) {
       </nav>
       ${$c.renderProjectModalHtml({ desktopOnly: $c.desktopOnly })}
       ${$c.renderAppUpdateModalHtml({ desktopOnly: $c.nativeDesktopOnly })}
-      ${$c.renderBugReportModalHtml({ desktopOnly: $c.nativeDesktopOnly })}
+      ${$c.renderBugReportModalHtml({ desktopOnly: $c.nativeDesktopOnly, privateSendOnly: $c.desktopOnly })}
       ${$c.renderUsageSurveyModalHtml({ desktopOnly: $c.nativeDesktopOnly })}
       ${$c.renderStudioPngModalHtml()}
       ${$c.renderPublicationFigureModalHtml()}

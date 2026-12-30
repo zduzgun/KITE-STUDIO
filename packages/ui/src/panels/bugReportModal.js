@@ -191,7 +191,7 @@ export function renderCrashRecoveryBannerHtml() {
   </div>`;
 }
 
-export function renderBugReportModalHtml({ desktopOnly = '' } = {}) {
+export function renderBugReportModalHtml({ desktopOnly = '', privateSendOnly = '' } = {}) {
   return `
       <div id="bug-report-modal" class="kite-modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="bug-report-modal-title">
         <div class="kite-modal-dialog kite-bug-modal-dialog">
@@ -247,7 +247,7 @@ export function renderBugReportModalHtml({ desktopOnly = '' } = {}) {
             <div id="bug-report-status-callout" class="kite-callout" style="display:none;margin-top:8px;"></div>
 
             <div class="kite-bug-actions-row">
-              <button id="btn-bug-send-private" class="kite-btn primary"${desktopOnly} type="button">Send Privately</button>
+              <button id="btn-bug-send-private" class="kite-btn primary"${privateSendOnly} type="button">Send Privately</button>
               <button id="btn-bug-save-zip" class="kite-btn soft"${desktopOnly} type="button">Save Offline .zip</button>
               <button id="btn-bug-reveal-zip" class="kite-btn sm ok" style="display:none;" type="button">Reveal Folder</button>
               <button id="btn-bug-copy-summary" class="kite-btn" type="button">Copy Summary</button>
@@ -302,6 +302,7 @@ export function bindBugReportModal({
   const githubBtn = mount.querySelector('#btn-bug-open-github');
 
   const isDesktop = transportKind === 'tauri-ipc';
+  const supportsPrivateSend = isDesktop || transportKind === 'wasm-local';
 
   let modalOpen = false;
   let submitting = false;
@@ -370,7 +371,8 @@ export function bindBugReportModal({
   function renderButtons() {
     const offline = Boolean(offlineStatus?.offline_enforced);
     const endpointReady = Boolean(offlineStatus?.feedback_endpoint_configured);
-    const canSendPrivate = isDesktop && !offline && endpointReady && typeof onSubmitBugReport === 'function';
+    const canSendPrivate =
+      supportsPrivateSend && !offline && endpointReady && typeof onSubmitBugReport === 'function';
 
     if (modeBadge) {
       if (offline) {
@@ -524,8 +526,11 @@ export function bindBugReportModal({
       if (descInput) descInput.value = '';
       pendingIdempotencyKey = generateRandomKey('bug');
     } catch (err) {
+      const fallbackHint = isDesktop
+        ? 'You can save an offline .zip or copy the summary instead.'
+        : 'You can copy the summary or open a public GitHub issue instead.';
       setStatus(
-        `Could not send report online (${err?.message || String(err)}). You can save an offline .zip or copy the summary instead.`,
+        `Could not send report online (${err?.message || String(err)}). ${fallbackHint}`,
         'warn'
       );
     } finally {

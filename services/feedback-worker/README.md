@@ -6,7 +6,8 @@ Zero-dependency Apache-2.0 Cloudflare Worker storing KITE Studio's **voluntary C
 - **Zero client secrets:** Open-source desktop binaries never embed API keys or GitHub tokens.
 - **Strict schema allowlists:** Unknown fields are rejected (`400`); payload sizes are capped (`4 KiB` survey, `16 KiB` bug); SQL queries are 100% parameterized.
 - **Zero IP persistence:** No client IP addresses are written to D1.
-- **Private-first triage:** Survey responses and bug reports never auto-publish to public GitHub Issues. Maintainers inspect reports via D1 / authenticated admin endpoint and manually create sanitized public issues when appropriate.
+- **Private-first triage:** Survey responses and bug reports never auto-publish to public GitHub Issues. Maintainers inspect reports via the built-in private Admin Inbox (`GET /admin`, protected by `ADMIN_TOKEN` in `sessionStorage` with per-request CSP nonce and zero-`innerHTML` rendering) or authenticated JSON endpoints (`GET /v1/admin/bugs`, `PATCH /v1/admin/bug`, `GET /v1/admin/surveys`, `GET /v1/admin/labs`, `PATCH /v1/admin/lab`, `GET /v1/admin/summary`) and manually copy sanitized drafts (omitting private contact email) into public GitHub issues when appropriate.
+- **CORS allowlist:** `POST /v1/bug`, `POST /v1/survey`, and `POST /v1/lab-register` accept browser CORS requests strictly from `https://app.kitestudio.duzgunlab.com`, `https://kitestudio.duzgunlab.com`, `https://duzgunlab.com`, and `https://www.duzgunlab.com`.
 - **Instant kill switch:** Set `FEEDBACK_ENABLED = "0"` in `wrangler.toml` (or Cloudflare dashboard) to pause ingestion cleanly (`503`).
 - **Deletion & retention (KVKK / GDPR):** Delete any record by `receipt_id` using `DELETE /v1/admin/record?receipt_id=KITE-XXXXXXXX` with `Authorization: Bearer <ADMIN_TOKEN>`, and schedule periodic SQL retention pruning (recommended: 12–24 months for identifiable survey institution entries).
 
