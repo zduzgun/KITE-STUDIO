@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kitestudio"
-version = "1.0.0"
+version = "1.0.0a1"
 description = "Official protocol-first Python client and kite-recipe-v1 builder for KITE Studio"
 readme = "README.md"
 license = { text = "Apache-2.0" }

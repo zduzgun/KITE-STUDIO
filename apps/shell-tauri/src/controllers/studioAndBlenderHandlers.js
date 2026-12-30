@@ -669,6 +669,7 @@ export function createStudioAndBlenderHandlers($c) {
         dpi: opts.dpi ?? 300,
         background: opts.background || 'current',
         samples: opts.samples ?? null,
+        timeoutMs: opts.timeoutMs ?? 240000,
         requireWebGPU: opts.requireWebGPU === true,
         onProgress,
         signal: abortCtrl.signal,

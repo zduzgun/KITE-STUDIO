@@ -3,7 +3,7 @@
 
 export function mountWorkbenchShellTemplate($c) {
   $c.mount.innerHTML = `
-    <div class="kite-shell ${$c.hideHud ? 'hud-hidden' : ''}${$c.isWebEdition ? ' kite-web-edition' : ''}">
+    <div class="kite-shell ${$c.hideHud ? 'hud-hidden' : ''}${$c.isWebEdition ? ' kite-web-edition' : ''}${$c.isWasmWeb ? ' kite-wasm-web' : ''}">
       <header class="kite-topbar">
         <div class="kite-brand">
           <span class="kite-logo" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="24" height="24"><defs><linearGradient id="ks-topbar-tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#16325F"/><stop offset="1" stop-color="#0B1A36"/></linearGradient></defs><rect width="1024" height="1024" rx="241.73" fill="url(#ks-topbar-tile)"/><path d="M385.51 597.47A106.68 106.68 0 0 0 354.27 672.9A172.61 172.61 0 0 1 181.66 845.51" fill="none" stroke="#9DB2D6" stroke-width="21.8" stroke-linecap="round"/><circle cx="303.71" cy="794.95" r="46.17" fill="#FF9A6E"/><circle cx="181.66" cy="845.51" r="28.53" fill="#FFFFFF"/><path d="M399.42 583.56A21.8 21.8 0 0 1 393.62 563.14L487.19 166.75A21.8 21.8 0 0 1 508.4 149.96L811.22 149.96A21.8 21.8 0 0 1 826.63 156.35L828.05 157.76L400.83 584.98Z" fill="#FFFFFF"/><path d="M826.63 156.35A21.8 21.8 0 0 1 833.02 171.76L833.02 247.11A92.33 92.33 0 0 0 833.02 431.78L833.02 474.57A21.8 21.8 0 0 1 816.23 495.79L419.84 589.36A21.8 21.8 0 0 1 399.42 583.56Z" fill="#18A595"/><path d="M849.08 296.78L790.35 339.45L849.08 382.11" fill="none" stroke="#FF9A6E" stroke-width="13.47" stroke-linecap="round" stroke-linejoin="round"/><circle cx="790.35" cy="339.45" r="21.8" fill="#FF9A6E"/><circle cx="849.08" cy="296.78" r="21.8" fill="#FF9A6E"/><circle cx="849.08" cy="382.11" r="21.8" fill="#FF9A6E"/></svg></span>
@@ -984,7 +984,7 @@ export function mountWorkbenchShellTemplate($c) {
                   Single-ligand <strong>AutoDock Vina / Vinardo</strong> docking runs 100% locally in your browser above. For multi-core Batch Screening, KITE Apex+, GNINA 3-CNN, AutoDock-GPU, or Boltz-2 GPU affinity, use KITE Studio Desktop or connect a local <code>kite-cli serve</code> engine:
                 </p>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-                  <a id="btn-web-download-desktop" class="kite-btn soft sm" data-web-ext-link="1" href="https://github.com/zduzgun/KITE-STUDIO/releases/tag/v1.0.0" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v1.0.0 &rarr;</a>
+                  <a id="btn-web-download-desktop" class="kite-btn soft sm" data-web-ext-link="1" href="https://github.com/zduzgun/KITE-STUDIO/releases/tag/v1.0.0-alpha.1" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v1.0 Alpha &rarr;</a>
                   <a id="btn-web-open-portal" class="kite-btn sm" data-web-ext-link="1" href="https://kitestudio.duzgunlab.com/#download" target="_blank" rel="noopener" style="text-decoration:none;">Portal &amp; Docs</a>
                 </div>
                 <details class="kite-details" style="margin-top:8px;">

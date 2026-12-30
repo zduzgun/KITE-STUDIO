@@ -351,6 +351,9 @@ fn parse_raw_call(args: &[String]) -> Result<(&'static str, Value), String> {
         "kite_project_save" => "kite_project_save",
         "kite_project_inspect" => "kite_project_inspect",
         "kite_project_load" => "kite_project_load",
+        "kite_conformer" => "kite_conformer",
+        "kite_script" => "kite_script",
+        "kite_campaign" => "kite_campaign",
         other => return Err(format!("unknown tool name '{other}'")),
     };
 
@@ -1811,5 +1814,24 @@ mod tests {
         let parsed = parse_export_args(&args).expect("parse export with --md-session");
         assert_eq!(parsed["kind"], json!("md_timeseries_csv"));
         assert_eq!(parsed["session_id"], json!("md_demo_1"));
+    }
+
+    #[test]
+    fn parse_raw_call_covers_every_registered_agent_tool() {
+        let defs = agent_tool_definitions();
+        let arr = defs
+            .as_array()
+            .expect("agent_tool_definitions must return JSON array");
+        assert_eq!(arr.len(), 27, "expected all 27 canonical MCP tools");
+        for def in arr {
+            let name = def["name"]
+                .as_str()
+                .expect("tool definition must have string name");
+            let args = vec![name.to_string(), "--json".to_string(), "{}".to_string()];
+            let (resolved, payload) = parse_raw_call(&args)
+                .unwrap_or_else(|err| panic!("ctl call rejected registered tool '{name}': {err}"));
+            assert_eq!(resolved, name);
+            assert_eq!(payload, json!({}));
+        }
     }
 }

@@ -190,8 +190,25 @@ export function createAiBridgeController($c) {
           $c.inAppRelay.unlisten = await listen('kite-in-app-ui-cmd', (evt) => {
             const msg = evt?.payload;
             if (msg && msg.type === 'command') {
+              const isWebGpuRender =
+                msg.action === 'render_figure' &&
+                String(msg.payload?.backend || 'studio_webgpu') === 'studio_webgpu';
+              const queueTimeoutMs = isWebGpuRender ? 195000 : 35000;
               $c.aiCommandQueue = $c.aiCommandQueue
-                .then(() => handleAiServerCommand(msg, 'direct'))
+                .then(() => {
+                  let timerId = null;
+                  const timeoutPromise = new Promise((_, reject) => {
+                    timerId = setTimeout(() => {
+                      if (isWebGpuRender) {
+                        $c.cancelHighResStudioPng?.();
+                      }
+                      reject(new Error(`Direct AI UI command '${msg.action || 'unknown'}' timed out after ${queueTimeoutMs} ms`));
+                    }, queueTimeoutMs);
+                  });
+                  return Promise.race([handleAiServerCommand(msg, 'direct'), timeoutPromise]).finally(() => {
+                    if (timerId) clearTimeout(timerId);
+                  });
+                })
                 .catch((err) => console.warn('[KiteStudio] Direct UI command error:', err));
             }
           });
@@ -485,8 +502,15 @@ export function createAiBridgeController($c) {
             await $c.selectPreset(String(payload.preset));
           }
           if (backend === 'studio_webgpu') {
+            const renderTimeoutMs = Math.min(180000, Math.max(45000, samples * 1500));
             const rendered = await $c.renderHighResStudioPng({
-              width, height, samples, requireWebGPU: true, skipDownload: true, returnBytes: true,
+              width,
+              height,
+              samples,
+              timeoutMs: renderTimeoutMs,
+              requireWebGPU: true,
+              skipDownload: true,
+              returnBytes: true,
             });
             if (rendered.backend !== 'webgpu' || rendered.width !== width || rendered.height !== height ||
                 rendered.sampleCounts?.min !== samples || rendered.sampleCounts?.max !== samples) {
@@ -499,7 +523,10 @@ export function createAiBridgeController($c) {
             });
             return;
           }
-          // A workbench capture is intentionally an immediate image of the viewport.
+          // A workbench capture is an immediate viewport snapshot; if WebGPU shaders are still
+          // compiling on an occluded WKWebView window, wait briefly for >=1 traced sample so we
+          // never return an empty solid clear buffer.
+          await $c.engine.waitForFirstSample?.({ minSamples: 1, timeoutMs: 12000 }).catch(() => {});
           dataUrl = $c.engine.exportPngDataUrl?.();
           outW = $c.ui.canvas?.width || width;
           outH = $c.ui.canvas?.height || height;
@@ -724,8 +751,25 @@ export function createAiBridgeController($c) {
         $c.aiBridgeClient.connected = true;
         $c.ui.setAiBridgeBadge?.({ enabled: true, connected: true });
       } else if (msg.type === 'command') {
+        const isWebGpuRender =
+          msg.action === 'render_figure' &&
+          String(msg.payload?.backend || 'studio_webgpu') === 'studio_webgpu';
+        const queueTimeoutMs = isWebGpuRender ? 195000 : 35000;
         $c.aiCommandQueue = $c.aiCommandQueue
-          .then(() => handleAiServerCommand(msg, 'ws'))
+          .then(() => {
+            let timerId = null;
+            const timeoutPromise = new Promise((_, reject) => {
+              timerId = setTimeout(() => {
+                if (isWebGpuRender) {
+                  $c.cancelHighResStudioPng?.();
+                }
+                reject(new Error(`AI UI command '${msg.action || 'unknown'}' timed out after ${queueTimeoutMs} ms`));
+              }, queueTimeoutMs);
+            });
+            return Promise.race([handleAiServerCommand(msg, 'ws'), timeoutPromise]).finally(() => {
+              if (timerId) clearTimeout(timerId);
+            });
+          })
           .catch((err) => console.warn('[KiteStudio] AI command queue error:', err));
       }
     });

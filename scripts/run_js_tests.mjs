@@ -12,6 +12,7 @@ const TEST_FILES = [
   'packages/studio-pathtracer/test/overlayLabels.test.mjs',
   'packages/studio-pathtracer/test/blenderStudio.test.mjs',
   'packages/studio-pathtracer/test/mdMovie.test.mjs',
+  'packages/studio-pathtracer/test/renderWait.test.mjs',
   'packages/ui/test/diagram2d.test.mjs',
   'packages/ui/test/publication-figure.test.mjs',
   'packages/ui/test/docking-report-table.test.mjs',

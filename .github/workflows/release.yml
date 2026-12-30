@@ -121,7 +121,7 @@ jobs:
 
             See `CHANGELOG.md` for full release notes. All packages include bundled AutoDock Vina `v1.2.7` (`Apache-2.0`) with zero bundled GPL/LGPL/AGPL dependencies, plus one-click SHA-256 verified direct upstream installation of **QuickVina 2.1**, **QuickVina-W 1.2**, **smina**, **GNINA v1.3.3**, and **AutoDock-GPU v1.6** from their official author repositories (`Tab 1 → Docking Engine → Advanced → Managed Engines`), alongside optional first-party Apple Silicon (`macos-aarch64`) Metal 3.1 / M5 Metal 4 MPP and CUDA packages for **KITE Apex+** ([`zduzgun/kite-apex`](https://github.com/zduzgun/kite-apex)) and **Boltz-2 GPU Affinity** ([`zduzgun/kite-affinity-fast`](https://github.com/zduzgun/kite-affinity-fast)).
           releaseDraft: true
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') || contains(inputs.tag_name, '-') }}
           args: ${{ matrix.args }}
 
       - name: Package & upload Windows Portable ZIP (no admin required)
@@ -239,6 +239,7 @@ jobs:
               *.deb)            LABEL="Linux (x64 · Debian / Ubuntu .deb) - ${ANAME}" ;;
               *.rpm)            LABEL="Linux (x64 · Fedora / RHEL .rpm) - ${ANAME}" ;;
               engine-registry.v1.json) LABEL="Engine Registry (Pinned Upstream SHA-256 Catalog) - engine-registry.v1.json" ;;
+              *.cdx.json)       LABEL="SBOM (CycloneDX 1.5) - ${ANAME}" ;;
               SHA256SUMS.txt)   LABEL="Checksums (SHA-256 · All Platforms) - SHA256SUMS.txt" ;;
               *)                LABEL="${ANAME}" ;;
             esac
@@ -247,8 +248,12 @@ jobs:
           done
 
           if [ "${IS_TAG_PUSH}" = "true" ]; then
-            echo "Publishing release ${TAG_NAME} (ID ${REL_ID})..."
-            gh api -X PATCH "repos/${REPO}/releases/${REL_ID}" -F draft=false >/dev/null
+            IS_PRE="false"
+            case "${TAG_NAME}" in
+              *-*) IS_PRE="true" ;;
+            esac
+            echo "Publishing release ${TAG_NAME} (ID ${REL_ID}, prerelease=${IS_PRE})..."
+            gh api -X PATCH "repos/${REPO}/releases/${REL_ID}" -F draft=false -F prerelease="${IS_PRE}" >/dev/null
           else
             echo "Manual dispatch complete; leaving ${TAG_NAME} as draft."
           fi

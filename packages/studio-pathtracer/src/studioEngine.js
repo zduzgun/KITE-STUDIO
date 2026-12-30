@@ -5283,7 +5283,10 @@ export class StudioEngine {
         this._emitUpdate();
         return this._enqueueSceneOp(async () => {
           if (this._disposed || this._deviceLost || !this.pathTracer) return false;
+          this._pendingCameraSettle = false;
+          this._ptRenderEpoch = this._cameraEpoch;
           await this.pathTracer.setScene(this.scene, this.camera);
+          this._ptRenderEpoch = this._cameraEpoch;
           this._emitUpdate();
           return true;
         });
@@ -6896,7 +6899,10 @@ export class StudioEngine {
         this.stage = 'building-bvh';
         this._emitUpdate();
         try {
+          this._pendingCameraSettle = false;
+          this._ptRenderEpoch = this._cameraEpoch;
           await this.pathTracer.setScene(this.scene, this.camera);
+          this._ptRenderEpoch = this._cameraEpoch;
         } catch (err) {
           this.stage = 'error';
           this._onError?.(err);
@@ -7761,7 +7767,10 @@ export class StudioEngine {
         if (this.renderBackend === 'webgl2') {
           this._renderWebGLNow();
         } else {
+          this._pendingCameraSettle = false;
+          this._ptRenderEpoch = this._cameraEpoch;
           await this.pathTracer.setScene(this.scene, this.camera);
+          this._ptRenderEpoch = this._cameraEpoch;
         }
       }
     } finally {
@@ -8014,7 +8023,10 @@ export class StudioEngine {
           if (this.renderBackend === 'webgl2') {
             this._renderWebGLNow();
           } else {
+            this._pendingCameraSettle = false;
+            this._ptRenderEpoch = this._cameraEpoch;
             await this.pathTracer.setScene(this.scene, this.camera);
+            this._ptRenderEpoch = this._cameraEpoch;
           }
         }
       } finally {
@@ -8091,7 +8103,10 @@ export class StudioEngine {
         if (this.renderBackend === 'webgl2') {
           this._renderWebGLNow();
         } else {
+          this._pendingCameraSettle = false;
+          this._ptRenderEpoch = this._cameraEpoch;
           await this.pathTracer.setScene(this.scene, this.camera);
+          this._ptRenderEpoch = this._cameraEpoch;
         }
       }
       this._emitUpdate();
@@ -8130,7 +8145,8 @@ export class StudioEngine {
     this.controls?.handleResize?.();
     if (this.renderBackend === 'webgl2') {
       this._renderWebGLNow();
-    } else if (this.triangles > 0 && !this._sceneBusy && this.pathTracer.scene && this.pathTracer._cameraRayFnHandle) {
+    } else if (this.triangles > 0 && !this._sceneBusy && this.pathTracer.scene) {
+      this._pendingCameraSettle = false;
       this._ptRenderEpoch = this._cameraEpoch;
       this.complete = false;
       this.oidnComplete = false;
@@ -8138,7 +8154,9 @@ export class StudioEngine {
       this.latestSamples = null;
       this.renderCompletedMs = null;
       this.renderStartMs = performance.now();
-      this.pathTracer.updateCamera();
+      if (this.pathTracer._cameraRayFnHandle) {
+        this.pathTracer.updateCamera();
+      }
       this.pathTracer.reset?.();
     }
     this._renderStudioOverlayLabels();
@@ -9650,6 +9668,8 @@ export class StudioEngine {
           throw new Error(`Failed to allocate ${plan.width}×${plan.height} Studio render target`);
         }
       } else if (this.renderBackend === 'webgpu' && this.maxSamples !== prevMaxSamples && this.pathTracer) {
+        this._pendingCameraSettle = false;
+        this._ptRenderEpoch = this._cameraEpoch;
         this.complete = false;
         this.oidnComplete = false;
         this.oidnProgress = 0;
@@ -9659,6 +9679,8 @@ export class StudioEngine {
         this.pathTracer.reset?.();
       } else if (this.renderBackend === 'webgpu' && (!this.complete || (this.useOidn && this.denoiser && !this.oidnComplete))) {
         // Wait for current viewport render to finish converging + denoising
+        this._pendingCameraSettle = false;
+        this._ptRenderEpoch = this._cameraEpoch;
       }
 
       if (signal?.aborted) {
@@ -9797,9 +9819,28 @@ export class StudioEngine {
       if (this.activeSceneGroup) this._renderWebGLNow();
       return Promise.resolve(this.getState());
     }
+    if (!this._pointerDragging && !this._wheelActive) {
+      if (this._pendingCameraSettle) {
+        this._flushInteractionSettle();
+      }
+      this._ptRenderEpoch = this._cameraEpoch;
+    }
     const isDone = () => {
-      if (!this.complete || this._sceneBusy) return false;
-      if (this.useOidn && this.denoiser && !this.oidnComplete && !this.oidnError) return false;
+      if (this._sceneBusy) return false;
+      // Reconcile against authoritative pathTracer.complete so a missed one-shot 'complete' event
+      // (e.g. during epoch/camera sync) can never cause a 240s spin-wait.
+      if (!this.complete && this.pathTracer?.complete && this.triangles > 0) {
+        this.complete = true;
+        this.stage = 'complete';
+        if (this.denoiser?.complete) {
+          this.oidnComplete = true;
+        }
+      }
+      if (!this.complete) return false;
+      if (this.useOidn && this.denoiser) {
+        if (this.denoiser.complete) this.oidnComplete = true;
+        if (!this.oidnComplete && !this.oidnError) return false;
+      }
       return true;
     };
     if (isDone()) {
@@ -9882,6 +9923,113 @@ export class StudioEngine {
           finish(reject, new Error(`Timed out waiting for Studio frame render (${timeoutMs} ms)`));
         }
       }, 60);
+    });
+  }
+
+  /**
+   * Ensures at least `minSamples` path-traced samples have rendered (pumping `_stepRenderFrame`
+   * when rAF is paused on an occluded WKWebView/tab) so `workbench_capture` never returns an
+   * empty 0-sample clear framebuffer while WGSL shaders are compiling.
+   */
+  waitForFirstSample({
+    minSamples = 1,
+    timeoutMs = 12000,
+    signal = null,
+    rafFallbackThresholdMs = 80,
+    fallbackPumpIntervalMs = 20,
+  } = {}) {
+    if (this._disposed) {
+      return Promise.reject(new Error('StudioEngine disposed'));
+    }
+    if (this._deviceLost) {
+      return Promise.reject(
+        new Error(`WebGPU device lost (${this.lastDeviceLostReason || 'device lost'})`)
+      );
+    }
+    if (signal?.aborted) {
+      return Promise.reject(new Error('Viewport sample wait cancelled'));
+    }
+    if (this.renderBackend === 'webgl2') {
+      if (this.activeSceneGroup) this._renderWebGLNow();
+      return Promise.resolve(this.getState());
+    }
+    if (this.triangles === 0 || !this.pathTracer?.scene) {
+      return Promise.resolve(this.getState());
+    }
+    if (!this._pointerDragging && !this._wheelActive) {
+      if (this._pendingCameraSettle) {
+        this._flushInteractionSettle();
+      }
+      this._ptRenderEpoch = this._cameraEpoch;
+    }
+    const targetMin = Math.max(1, Number(minSamples) || 1);
+    const hasSample = () => {
+      if (this._sceneBusy) return false;
+      if (this.complete || this.pathTracer?.complete) return true;
+      const ptAvg = Number(this.pathTracer?._lastSampleCounts?.avg ?? 0);
+      const localAvg = Number(this.latestSamples?.avg ?? 0);
+      return Math.max(ptAvg, localAvg) >= targetMin;
+    };
+    if (hasSample()) {
+      return Promise.resolve(this.getState());
+    }
+    return new Promise((resolve, reject) => {
+      const started = performance.now();
+      let settled = false;
+      let fallbackTimer = null;
+      const finish = (fn, val) => {
+        if (settled) return;
+        settled = true;
+        if (fallbackTimer) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+        this._activeRenderWaiters.delete(failOnDeviceLoss);
+        fn(val);
+      };
+      const failOnDeviceLoss = (err) => finish(reject, err);
+      const onAbort = () => finish(reject, new Error('Viewport sample wait cancelled'));
+      const pump = () => {
+        if (settled) return;
+        if (this._disposed) {
+          finish(reject, new Error('StudioEngine disposed'));
+          return;
+        }
+        if (this._deviceLost) {
+          finish(reject, new Error(`WebGPU device lost (${this.lastDeviceLostReason || 'device lost'})`));
+          return;
+        }
+        if (signal?.aborted) {
+          finish(reject, new Error('Viewport sample wait cancelled'));
+          return;
+        }
+        if (hasSample()) {
+          finish(resolve, this.getState());
+          return;
+        }
+        if (performance.now() - started > timeoutMs) {
+          finish(resolve, this.getState());
+          return;
+        }
+        const rafStalled =
+          (typeof document !== 'undefined' && Boolean(document.hidden)) ||
+          performance.now() - (this._lastRafTickAt || 0) >= rafFallbackThresholdMs;
+        if (rafStalled) {
+          try {
+            this._stepRenderFrame();
+          } catch (err) {
+            finish(reject, err);
+            return;
+          }
+        }
+        if (!settled) {
+          fallbackTimer = setTimeout(pump, fallbackPumpIntervalMs);
+        }
+      };
+      this._activeRenderWaiters.add(failOnDeviceLoss);
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      pump();
     });
   }
 
