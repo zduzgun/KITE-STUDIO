@@ -40,6 +40,7 @@ const TEST_FILES = [
   'packages/ui/test/copilot.test.mjs',
   'packages/ui/test/app-updater.test.mjs',
   'packages/ui/test/feedback-survey-methods.test.mjs',
+  'packages/ui/test/tutorial-engine.test.mjs',
   'packages/ui/test/mdCharts.test.mjs',
   'packages/viewer-molstar/test/viewer.test.mjs',
   'packages/viewer-molstar/test/xtc-parity.test.mjs',

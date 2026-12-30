@@ -30,6 +30,7 @@ export const CURATED_SAMPLE_STUDIES = Object.freeze([
     workflowMode: 'single',
     openPrepInspector: false,
     seedShowcaseBatch: false,
+    guidedTourId: 't0-quick-tour',
   },
   {
     id: 'antifolate-prep-4dfr',

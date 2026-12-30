@@ -1505,6 +1505,23 @@ export function createSequenceDiagramController($c) {
   $c.btnWelcomeOpenReceptor?.addEventListener('click', () => $c.inputReceptorFile.click());
   $c.btnWelcomeAddLigands?.addEventListener('click', () => $c.inputLigandFiles.click());
   $c.btnWelcomeOpenProject?.addEventListener('click', () => $c.onOpenProject?.());
+  $c.mount.querySelectorAll('[data-welcome-tour]').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation?.();
+      const parentMenu = btn.closest?.('.kite-topbar-menu');
+      if (parentMenu) {
+        parentMenu.hidden = true;
+        const trigger = parentMenu.id
+          ? $c.mount.querySelector(`[data-topbar-menu-trigger="${parentMenu.id}"]`)
+          : null;
+        trigger?.setAttribute?.('aria-expanded', 'false');
+      }
+      const tourId = btn.dataset.welcomeTour;
+      if (tourId) {
+        Promise.resolve($c.onStartTutorial?.(tourId)).catch(() => {});
+      }
+    });
+  });
   $c.mount.querySelectorAll('[data-welcome-study]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const study = $c.getSampleStudyById(btn.dataset.welcomeStudy);
@@ -1548,6 +1565,10 @@ export function createSequenceDiagramController($c) {
               const drawer = $c.mount.querySelector('#prep-atom-inspector-drawer');
               if (drawer) drawer.open = true;
             }, 350);
+          }
+          if (study.starterScript && $c.scriptConsole) {
+            $c.scriptConsole.setScript?.(study.starterScript);
+            $c.scriptConsole.open?.();
           }
         }
       }).catch(() => {});

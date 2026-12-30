@@ -1063,7 +1063,7 @@ export function buildWorkbenchPublicApi($c) {
       const initialStage = $c.isWasmWeb ? 'Starting Pure-Rust Vina WASM worker...' : $c.dockInitialStageLabel($c.dockPipeline);
       $c.syncRunDockingButtonLabel();
       if ($c.btnCancelDocking) {
-        $c.btnCancelDocking.style.display = busy && $c.isWasmWeb && typeof $c.onCancelDocking === 'function' ? '' : 'none';
+        $c.btnCancelDocking.style.display = busy && typeof $c.onCancelDocking === 'function' ? '' : 'none';
         $c.btnCancelDocking.disabled = false;
         $c.btnCancelDocking.textContent = 'Cancel';
       }

@@ -14,30 +14,30 @@ export function mountWorkbenchShellTemplate($c) {
         </div>
 
         <nav class="kite-tabbar" role="tablist" aria-label="Workbench Modes">
-          <button class="kite-tab" role="tab" data-tab="docking" id="tab-btn-docking">
+          <button class="kite-tab" role="tab" data-tab="docking" id="tab-btn-docking" data-tour-id="topbar.tabDocking">
             <span class="kite-tab-num">1</span>
             <span>Docking</span>
           </button>
-          <button class="kite-tab" role="tab" data-tab="analyze" id="tab-btn-analyze">
+          <button class="kite-tab" role="tab" data-tab="analyze" id="tab-btn-analyze" data-tour-id="topbar.tabAnalyze">
             <span class="kite-tab-num">2</span>
             <span>Analyze &amp; 3D</span>
           </button>
-          <button class="kite-tab" role="tab" data-tab="studio" id="tab-btn-studio">
+          <button class="kite-tab" role="tab" data-tab="studio" id="tab-btn-studio" data-tour-id="topbar.tabStudio">
             <span class="kite-tab-num">3</span>
             <span>Studio Render</span>
           </button>
-          <button class="kite-tab" role="tab" data-tab="md" id="tab-btn-md">
+          <button class="kite-tab" role="tab" data-tab="md" id="tab-btn-md" data-tour-id="topbar.tabMd">
             <span class="kite-tab-num">4</span>
             <span>MD Analysis</span>
           </button>
-          <button class="kite-tab" role="tab" data-tab="affinity" id="tab-btn-affinity">
+          <button class="kite-tab" role="tab" data-tab="affinity" id="tab-btn-affinity" data-tour-id="topbar.tabAffinity">
             <span class="kite-tab-num">5</span>
             <span>Affinity</span>
           </button>
         </nav>
 
         <div class="kite-toolbar-controls">
-          <select id="complex-select" class="kite-select" aria-label="Protein-Ligand Complex">
+          <select id="complex-select" data-tour-id="topbar.complexSelect" class="kite-select" aria-label="Protein-Ligand Complex">
             ${$c.complexes
               .map(
                 (c) =>
@@ -64,7 +64,7 @@ export function mountWorkbenchShellTemplate($c) {
             </div>
           </div>
           <div class="kite-topbar-menu-wrap">
-            <button id="btn-export-menu" data-topbar-menu-trigger="export-menu-pop" class="kite-btn primary kite-topbar-menu-trigger" type="button" aria-haspopup="menu" aria-expanded="false" title="Export high-resolution Studio PNG or 3D .glb scene">Export <span class="kite-caret" aria-hidden="true">▾</span></button>
+            <button id="btn-export-menu" data-tour-id="topbar.exportMenu" data-topbar-menu-trigger="export-menu-pop" class="kite-btn primary kite-topbar-menu-trigger" type="button" aria-haspopup="menu" aria-expanded="false" title="Export high-resolution Studio PNG or 3D .glb scene">Export <span class="kite-caret" aria-hidden="true">▾</span></button>
             <div id="export-menu-pop" class="kite-topbar-menu align-right" role="menu" hidden>
               <button id="btn-png" class="kite-topbar-menu-item" role="menuitem" type="button" title="Configure &amp; export true high-resolution Studio PNG (1080p, 4K, 300/600 DPI)">
                 <span class="kite-menu-item-title">PNG Export…</span>
@@ -176,7 +176,7 @@ export function mountWorkbenchShellTemplate($c) {
               </div>
             </section>
 
-            <section class="kite-card" id="card-dock-prep" data-prep-collapsed="0">
+            <section class="kite-card" id="card-dock-prep" data-tour-id="docking.prepCard" data-prep-collapsed="0">
               <div class="kite-card-header">
                 <span class="kite-card-title">Receptor &amp; Ligand Prep</span>
                 <div class="kite-header-actions">
@@ -293,7 +293,7 @@ export function mountWorkbenchShellTemplate($c) {
                 <button id="btn-gridbox-toggle" class="kite-btn sm active" type="button">Box: Visible</button>
               </div>
               <div class="kite-action-row">
-                <button id="btn-autobox" class="kite-btn soft sm" type="button">Auto-Box Ligand</button>
+                <button id="btn-autobox" data-tour-id="docking.autoBox" class="kite-btn soft sm" type="button">Auto-Box Ligand</button>
                 <button id="btn-blindbox" class="kite-btn soft sm" type="button" title="Enclose whole receptor for blind docking">Whole-Receptor (Blind)</button>
                 <input id="gridbox-padding" class="kite-num-input" type="number" step="0.5" min="1" max="40" value="4.0" title="Padding (&Aring;) around ligand/receptor" />
               </div>
@@ -351,7 +351,7 @@ export function mountWorkbenchShellTemplate($c) {
               </section>
             ` : ''}
             <div id="card-dock-engine-home" style="display:none;" aria-hidden="true"></div>
-            <section class="kite-card" id="card-dock-engine"${$c.desktopOnly}>
+            <section class="kite-card" id="card-dock-engine" data-tour-id="docking.engineCard"${$c.desktopOnly}>
               <div class="kite-card-header">
                 <span class="kite-card-title-group"><span class="kite-step-num" aria-hidden="true">3</span><span class="kite-card-title" id="dock-engine-title">${$c.isWasmWeb ? 'Browser Docking (Rust WASM)' : 'Docking Engine'}</span></span>
                 <div class="kite-header-actions">
@@ -428,7 +428,7 @@ export function mountWorkbenchShellTemplate($c) {
                   </div>
                   <div class="kite-field">
                     <label for="dock-exhaustiveness-input">Exhaustiveness</label>
-                    <input id="dock-exhaustiveness-input" type="number" min="1" max="64" value="8" />
+                    <input id="dock-exhaustiveness-input" data-tour-id="docking.exhaustiveness" type="number" min="1" max="64" value="8" />
                   </div>
                   <div class="kite-field"${$c.nativeDesktopOnly}>
                     <label for="dock-threads-select">CPUs / Job</label>
@@ -724,7 +724,7 @@ export function mountWorkbenchShellTemplate($c) {
 
               <div id="dock-single-run-wrap">
                 <div style="display:flex;gap:6px;align-items:center;">
-                  <button id="btn-run-docking" class="kite-btn primary lg" style="flex:1 1 auto;" type="button">${$c.isWasmWeb ? 'Run AutoDock Vina (WASM)' : 'Run KITE Apex Docking'}</button>
+                  <button id="btn-run-docking" data-tour-id="docking.runButton" class="kite-btn primary lg" style="flex:1 1 auto;" type="button">${$c.isWasmWeb ? 'Run AutoDock Vina (WASM)' : 'Run KITE Apex Docking'}</button>
                   <button id="btn-cancel-docking" class="kite-btn lg" type="button" style="display:none;" title="Cancel running docking job">Cancel</button>
                 </div>
                 <div class="kite-dock-progress" id="dock-progress-panel" style="display:none">
@@ -910,7 +910,7 @@ export function mountWorkbenchShellTemplate($c) {
               </div>
             </section>
 
-            <section class="kite-card" id="card-dock-results"${$c.desktopOnly}>
+            <section class="kite-card" id="card-dock-results" data-tour-id="docking.resultsCard"${$c.desktopOnly}>
               <div class="kite-card-header">
                 <span class="kite-card-title">Docking Results (Ranked)</span>
                 <div class="kite-header-actions">
@@ -941,11 +941,11 @@ export function mountWorkbenchShellTemplate($c) {
                         `<option value="${$c.escapeHtml(opt.id)}" ${opt.id === $c.sceneAppearanceState.ligandStyle ? 'selected' : ''}>${$c.escapeHtml(opt.label)}</option>`
                     ).join('')}
                   </select>
-                  <button type="button" class="kite-chip sm active" id="btn-toggle-crystal-overlay" aria-pressed="true" title="Show crystal reference ligand alongside redocked pose">Crystal Overlay</button>
+                  <button type="button" class="kite-chip sm active" id="btn-toggle-crystal-overlay" data-tour-id="docking.crystalOverlay" aria-pressed="true" title="Show crystal reference ligand alongside redocked pose">Crystal Overlay</button>
                 </div>
               </div>
               <div class="kite-table-wrap">
-                <table class="kite-table" id="dock-poses-table">
+                <table class="kite-table" id="dock-poses-table" data-tour-id="docking.posesTable">
                   <thead>
                     <tr>
                       <th>#</th>
@@ -963,13 +963,13 @@ export function mountWorkbenchShellTemplate($c) {
                   </tbody>
                 </table>
               </div>
-              <div class="kite-breakdown-row" id="dock-pose-breakdown"></div>
+              <div class="kite-breakdown-row" id="dock-pose-breakdown" data-tour-id="docking.poseBreakdown"></div>
               ${$c.renderDockingAffinityResultsHtml()}
               <div class="kite-artifacts-bar" id="dock-artifacts-bar"></div>
               <div id="dock-next-step-bar" class="kite-next-step-bar" style="display:none;">
                 <span class="kite-next-step-label">Next step</span>
                 <div class="kite-next-step-actions">
-                  <button id="btn-dock-next-contacts" class="kite-btn soft sm" type="button">Inspect Contacts &amp; 2D &rarr;</button>
+                  <button id="btn-dock-next-contacts" data-tour-id="docking.nextContacts" class="kite-btn soft sm" type="button">Inspect Contacts &amp; 2D &rarr;</button>
                   <button id="btn-dock-next-studio" class="kite-btn primary sm" type="button">Studio Render &rarr;</button>
                 </div>
               </div>
@@ -1018,7 +1018,7 @@ export function mountWorkbenchShellTemplate($c) {
             ` : ''}
             <div class="kite-subtab-bar" id="analyze-section-bar" role="tablist" aria-label="Analyze Sections">
               <button type="button" class="kite-subtab-btn active" role="tab" aria-selected="true" data-analyze-tab="view">View</button>
-              <button type="button" class="kite-subtab-btn" role="tab" aria-selected="false" data-analyze-tab="contacts">Contacts <span class="kite-subtab-pill" id="analyze-contacts-tab-pill">0</span></button>
+              <button type="button" class="kite-subtab-btn" role="tab" aria-selected="false" data-analyze-tab="contacts" data-tour-id="analyze.contactsSubtab">Contacts <span class="kite-subtab-pill" id="analyze-contacts-tab-pill">0</span></button>
               <button type="button" class="kite-subtab-btn" role="tab" aria-selected="false" data-analyze-tab="validate"${$c.desktopOnly}>Validate</button>
               <button type="button" class="kite-subtab-btn" role="tab" aria-selected="false" data-analyze-tab="explore"${$c.isWebEdition ? ' hidden' : ''}>Explore</button>
             </div>
@@ -1048,7 +1048,7 @@ export function mountWorkbenchShellTemplate($c) {
             <section class="kite-card" data-analyze-group="view">
               <div class="kite-card-header">
                 <span class="kite-card-title">3D Representation</span>
-                <button id="btn-focus-ligand" class="kite-btn sm" type="button">Focus Ligand</button>
+                <button id="btn-focus-ligand" data-tour-id="analyze.focusLigand" class="kite-btn sm" type="button">Focus Ligand</button>
               </div>
               <div class="kite-chip-row compact">
                 <button class="kite-btn sm soft" id="btn-view-pocket-focus" data-view-shortcut="pocket-focus" type="button">Pocket Focus</button>
@@ -1156,7 +1156,7 @@ export function mountWorkbenchShellTemplate($c) {
               <div class="kite-surface-row">
                 <div class="kite-field">
                   <label for="surface-mode-select">Surface Model</label>
-                  <select id="surface-mode-select" class="kite-select-sm">
+                  <select id="surface-mode-select" data-tour-id="analyze.surfaceMode" class="kite-select-sm">
                     ${$c.SURFACE_MODE_OPTIONS.map(
                       (m) =>
                         `<option value="${$c.escapeHtml(m.id)}" ${m.id === $c.sceneAppearanceState.surfaceMode ? 'selected' : ''}>${$c.escapeHtml(m.label)}</option>`
@@ -1429,7 +1429,7 @@ export function mountWorkbenchShellTemplate($c) {
                 <button class="kite-chip" data-ifilter="MetalCoordination" type="button">Metal</button>
               </div>
               <div class="kite-table-wrap tall">
-                <table class="kite-table" id="interactions-table">
+                <table class="kite-table" id="interactions-table" data-tour-id="analyze.interactionsTable">
                   <thead>
                     <tr>
                       <th>Type</th>
@@ -1447,7 +1447,7 @@ export function mountWorkbenchShellTemplate($c) {
               <p class="kite-hint">Click any row to focus in 3D · Use pin or ruler icons to add publication labels &amp; 3D dashed distances.</p>
             </section>
 
-            <section class="kite-card" id="diagram-2d-card" data-analyze-group="contacts">
+            <section class="kite-card" id="diagram-2d-card" data-tour-id="analyze.diagram2dCard" data-analyze-group="contacts">
               <div class="kite-card-header">
                 <span class="kite-card-title">2D Pocket Interaction Diagram</span>
                 <span class="kite-badge" id="diagram-2d-badge">Standby</span>
@@ -1500,7 +1500,7 @@ export function mountWorkbenchShellTemplate($c) {
             ${$c.renderStudioModeSwitcherHtml({ escapeHtml: $c.escapeHtml, initialMode: $c.sceneAppearanceState.studioMode })}
             ${$c.renderStudioModeCardsHtml({ escapeHtml: $c.escapeHtml, initialAppearance: $c.sceneAppearanceState })}
 
-            <section class="kite-card" id="studio-style-presets-card">
+            <section class="kite-card" id="studio-style-presets-card" data-tour-id="studio.presetsCard">
               <div class="kite-card-header">
                 <span class="kite-card-title" id="studio-presets-card-title">Scientific Figure Presets</span>
                 <span class="kite-badge accent" id="preset-badge">${$c.escapeHtml($c.initialPreset)}</span>
@@ -2198,7 +2198,7 @@ export function mountWorkbenchShellTemplate($c) {
 
         <main class="kite-viewport-wrap">
           <!-- Shared Mol* Viewport (Tab 1 Docking + Tab 2 Analyze & 3D — single WebGL2 context!) -->
-          <div class="kite-viewport-pane" id="pane-molstar">
+          <div class="kite-viewport-pane" id="pane-molstar" data-tour-id="analyze.viewport3d">
             <div id="sequence-strip-bar" class="kite-seq-bar">
               <div class="kite-seq-header">
                 <div class="kite-seq-controls">
@@ -2380,7 +2380,7 @@ export function mountWorkbenchShellTemplate($c) {
           </div>
 
           <!-- WebGPU Studio Render Viewport (Tab 3 Studio Render) -->
-          <div class="kite-viewport-pane" id="pane-studio">
+          <div class="kite-viewport-pane" id="pane-studio" data-tour-id="studio.viewport">
             <canvas id="viewport"></canvas>
             <div id="studio-ab-overlay" class="kite-studio-ab-overlay" style="display:none">
               <img id="studio-ab-img-a" class="kite-studio-ab-img" alt="Compare snapshot A" />
@@ -2429,19 +2429,32 @@ export function mountWorkbenchShellTemplate($c) {
               </div>
               ${$c.renderUsageSurveyWelcomeCardHtml()}
               <div class="kite-welcome-samples" id="kite-welcome-study-gallery">
+                <div class="kite-welcome-tour-banner" id="kite-welcome-tour-banner"${$c.desktopOnly}>
+                  <div class="kite-welcome-tour-copy">
+                    <span class="kite-welcome-tour-eyebrow">Guided Virtual-Cursor Tours · Zero Setup · Offline &amp; WASM</span>
+                    <strong>New to KITE Studio? Click Next &rarr; while the guided cursor runs real workflows.</strong>
+                  </div>
+                  <div class="kite-welcome-tour-actions">
+                    <button type="button" class="kite-btn primary sm" id="btn-welcome-tour-t0" data-testid="btn-welcome-tour-t0" data-welcome-tour="t0-quick-tour">&#9654; 90s Quick Tour (T0)</button>
+                    <button type="button" class="kite-btn soft sm" id="btn-welcome-tour-t1" data-testid="btn-welcome-tour-t1" data-welcome-tour="t1-live-docking">&#9654; Live Vina Docking (T1)</button>
+                  </div>
+                </div>
                 <div class="kite-welcome-samples-head">Zero-Install Sample Studies (1-Click · Offline &amp; Browser WASM):</div>
                 <div class="kite-welcome-study-grid">
                   ${$c.CURATED_SAMPLE_STUDIES.map((st) => {
                     const sampleAttr = !st.seedShowcaseBatch ? ` data-welcome-sample="${$c.escapeHtml(st.complexId)}"` : '';
-                    return `<button type="button" class="kite-study-card" data-welcome-study="${$c.escapeHtml(st.id)}"${sampleAttr}>
-                      <span class="kite-study-badge">${$c.escapeHtml(st.badge)}</span>
-                      <strong class="kite-study-title">${$c.escapeHtml(st.title)}</strong>
-                      <span class="kite-study-sub">${$c.escapeHtml(st.subtitle)}</span>
-                    </button>`;
+                    return `<div class="kite-study-card-wrap">
+                      <button type="button" class="kite-study-card" data-welcome-study="${$c.escapeHtml(st.id)}"${sampleAttr}>
+                        <span class="kite-study-badge">${$c.escapeHtml(st.badge)}</span>
+                        <strong class="kite-study-title">${$c.escapeHtml(st.title)}</strong>
+                        <span class="kite-study-sub">${$c.escapeHtml(st.subtitle)}</span>
+                      </button>
+                      ${st.guidedTourId ? `<button type="button" class="kite-study-guide-pill" data-welcome-tour="${$c.escapeHtml(st.guidedTourId)}" title="Run guided virtual-cursor walkthrough on this study">&#9654; Guide</button>` : ''}
+                    </div>`;
                   }).join('')}
                 </div>
                 <details class="kite-welcome-labs" id="kite-welcome-teaching-labs" style="margin-top:10px;">
-                  <summary style="cursor:pointer;font-size:12px;font-weight:600;color:#1b4f9c;">Zero-Install Classroom Teaching Labs (5 Guided Modules · 1-Click Launch)</summary>
+                  <summary style="cursor:pointer;font-size:12px;font-weight:600;color:#1b4f9c;">Zero-Install Classroom Teaching Labs (5 Extended Exercises · Loads Starter KITE Script)</summary>
                   <div class="kite-welcome-study-grid" style="margin-top:8px;">
                     ${$c.CURATED_TEACHING_LABS.map((lab) => `<button type="button" class="kite-study-card" data-welcome-study="${$c.escapeHtml(lab.id)}">
                       <span class="kite-study-badge">${$c.escapeHtml(lab.badge)} · ${lab.durationMins} min</span>

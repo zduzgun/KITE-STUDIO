@@ -292,6 +292,9 @@ export function bindScriptConsole({
     close: () => setOpen(false),
     toggle: () => setOpen(!open),
     isOpen: () => open,
+    setScript: (script) => {
+      if (inputEl) inputEl.value = String(script || '');
+    },
     run: (script) => executeScript(script),
     dispose: () => keyCleanup?.(),
   };

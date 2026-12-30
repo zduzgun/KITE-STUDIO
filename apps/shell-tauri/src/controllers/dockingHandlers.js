@@ -320,7 +320,7 @@ export function createDockingHandlers($c) {
         if ($c.dockingGuard.isCurrent(dockRev) && $c.isWorkContextCurrent(dockCtx, 'complex')) {
           const errCode = dockErr?.code || dockErr?.error?.code || '';
           const errMsg = dockErr?.message || String(dockErr);
-          if (errCode === 'CANCELLED' || /cancelled/i.test(errMsg)) {
+          if (errCode === 'CANCELLED' || errCode === 'BATCH_CANCELLED' || /cancelled/i.test(errMsg)) {
             return null;
           }
           $c.reportError(dockErr);

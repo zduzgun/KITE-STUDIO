@@ -2489,6 +2489,11 @@ async fn run_batch_rescore_top(
 }
 
 #[tauri::command]
+fn cancel_docking_job(state: tauri::State<'_, AppState>) -> bool {
+    state.core.cancel_docking_job()
+}
+
+#[tauri::command]
 fn cancel_batch_docking(batch_id: Option<String>, state: tauri::State<'_, AppState>) -> bool {
     state.core.cancel_batch_docking(batch_id.as_deref())
 }
@@ -3356,6 +3361,7 @@ pub fn run() {
             md_snapshot_to_complex,
             get_interaction_diagram_2d,
             run_docking_job,
+            cancel_docking_job,
             upload_receptor,
             upload_ligands,
             list_ligands,

@@ -106,6 +106,7 @@ import { createDockingHandlers } from './controllers/dockingHandlers.js';
 import { createStudioAndBlenderHandlers } from './controllers/studioAndBlenderHandlers.js';
 import { createMdController } from './controllers/mdController.js';
 import { createProjectAndNavController } from './controllers/projectAndNavController.js';
+import { createTutorialController } from './controllers/tutorialController.js';
 
 const params = new URLSearchParams(window.location.search);
 const HAS_PRESET_PARAM = params.has('preset');
@@ -1616,6 +1617,7 @@ async function bootstrap() {
     onSaveProject: (opts) => saveProject(opts),
     onOpenProject: (file) => openProject(file),
     onClearWorkspace: () => clearWorkspace(),
+    onStartTutorial: (id, opts) => startTutorial(id, opts),
     getMethodsSessionSnapshot: () => buildMethodsSessionSnapshot(),
     onOpenExternalUrl: (url) => bridge.openExternalUrl(url),
     onClearError: () => {
@@ -1678,6 +1680,7 @@ async function bootstrap() {
   const { mdCacheKey, cacheMdFrame, currentMdAlignMode, fetchMdFrameCached, prefetchMdFrames, ensureMdIntoMolstar, stopMdPlayback, scheduleNextMdTick, setMdPlaying, updateMdPlaybackSettings, seekMdFrame, finishOpenMdSession, openMdSession, uploadMdSession, closeMdSession, analyzeMdTrajectory, computeMdGeometrySeries, setMdRmsfHeatmap, refreshMd2dOccupancyDiagram, scoreMdBindingEnergy, loadMdThermodynamics, compareMdRuns, exportMdCsv, syncActiveMdFrameToWorkspace, snapshotMdFrameToComplex, cancelMdMovie, captureMolstarThumbnailDataUrl, buildShotAppearanceFromEval, syncMolstarStoryboardShotAppearance, syncMdStoryboardToUi, applyMdStoryboardTemplate, captureMdStoryboardShot, focusMdStoryboardShot, updateMdStoryboardShot, recaptureMdStoryboardShotCamera, moveMdStoryboardShot, duplicateMdStoryboardShot, deleteMdStoryboardShot, clearMdStoryboard, saveMdStoryboardJson, loadMdStoryboardJson, stopMdStoryboardPreview, previewMdStoryboard, toggleMdStoryboardPreview, buildMdMovieRmsdSeries, formatMovieEta, renderMdMovie } = createMdController(__ctrlCtx);
 
   const { refreshProjectAudit, collectProjectBookmark, applyLoadedProjectResponse, saveProject, openProject, clearWorkspace, switchTab, loadComplexIntoMolstar, resetDocumentStudioSession, selectComplex, selectPreset, runIpcBench, stopPoseStream, startPoseStream, togglePoseStream } = createProjectAndNavController(__ctrlCtx);
+  const { startTutorial } = createTutorialController(__ctrlCtx, { runDocking, clearWorkspace, saveProject, runAutoBox, refreshReceptorPrep, setCrystalOverlayVisible, mount });
 
   try {
     await logStage('calling getManifest + listComplexes + getDockingCapabilities');

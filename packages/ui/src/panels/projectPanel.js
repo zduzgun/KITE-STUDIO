@@ -52,6 +52,15 @@ export function renderProjectTopbarControlsHtml({ desktopOnly = '' } = {}) {
                 <span class="kite-menu-item-sub">Inspect SHA-256 provenance audit</span>
               </button>
               <div class="kite-topbar-menu-sep" role="separator"></div>
+              <button id="btn-menu-tour-t0" class="kite-topbar-menu-item" role="menuitem" type="button" data-welcome-tour="t0-quick-tour" title="Start 90-second Guided Virtual-Cursor Tour on 3HTB">
+                <span class="kite-menu-item-title">&#9654; Guided Tour: 90s Quick Tour (T0)</span>
+                <span class="kite-menu-item-sub">Hands-free cursor tour on 3HTB + JZ4</span>
+              </button>
+              <button id="btn-menu-tour-t1" class="kite-topbar-menu-item" role="menuitem" type="button" data-welcome-tour="t1-live-docking" title="Start Live AutoDock Vina Redocking &amp; Pose Trust Guided Tutorial">
+                <span class="kite-menu-item-title">&#9654; Guided Tour: Live Vina Docking (T1)</span>
+                <span class="kite-menu-item-sub">Run real Vina redocking + 7-check Pose Trust</span>
+              </button>
+              <div class="kite-topbar-menu-sep" role="separator"></div>
               <button id="btn-clear-workspace" class="kite-topbar-menu-item kite-topbar-menu-danger" role="menuitem" type="button" title="Clear Scene — remove all loaded PDBs, ligands, docking poses, MD sessions &amp; overlays">
                 <span class="kite-menu-item-title">Clear Scene</span>
                 <span class="kite-menu-item-sub">Remove all PDBs, ligands, poses &amp; reset view</span>

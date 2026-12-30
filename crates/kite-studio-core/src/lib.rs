@@ -925,6 +925,22 @@ impl ProjectSessionToken {
     }
 }
 
+/// RAII scope guard that removes a per-run single-docking cancellation flag on exit.
+pub(crate) struct SingleDockCancelGuard {
+    list: Arc<RwLock<Vec<Arc<AtomicBool>>>>,
+    flag: Arc<AtomicBool>,
+}
+
+impl Drop for SingleDockCancelGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.list.write() {
+            if let Some(pos) = guard.iter().position(|f| Arc::ptr_eq(f, &self.flag)) {
+                guard.remove(pos);
+            }
+        }
+    }
+}
+
 /// Main engine coordinating PDB/mmCIF fixtures, session registry, batch docking, binary frames, and manifest reporting.
 #[derive(Debug, Clone)]
 pub struct StudioCore {
@@ -935,6 +951,7 @@ pub struct StudioCore {
     pub(crate) project_session: Arc<RwLock<ProjectSessionState>>,
     registry: Arc<RwLock<registry::SessionRegistry>>,
     batch_state: Arc<apex::batch::BatchRuntimeState>,
+    active_dock_cancels: Arc<RwLock<Vec<Arc<AtomicBool>>>>,
     engine_manager: Arc<engine_manager::EngineManager>,
     blender_state: Arc<blender::BlenderBridgeState>,
     md_sessions: Arc<RwLock<BTreeMap<String, Arc<MdSession>>>>,
@@ -962,6 +979,7 @@ impl StudioCore {
             })),
             registry: Arc::new(RwLock::new(registry::SessionRegistry::new())),
             batch_state: Arc::new(apex::batch::BatchRuntimeState::new()),
+            active_dock_cancels: Arc::new(RwLock::new(Vec::new())),
             engine_manager: Arc::new(engine_manager::EngineManager::new()),
             blender_state: Arc::new(blender::BlenderBridgeState::new()),
             md_sessions: Arc::new(RwLock::new(BTreeMap::new())),
@@ -1041,6 +1059,7 @@ impl StudioCore {
             CoreError::InvalidProjectArchive("session registry lock poisoned".to_string())
         })?;
         self.batch_state.replace_reports(Vec::new())?;
+        self.cancel_docking_job();
         session_guard.cancel_flag.store(true, Ordering::SeqCst);
         session_guard.epoch = session_guard.epoch.wrapping_add(1).max(1);
         session_guard.cancel_flag = Arc::new(AtomicBool::new(false));
@@ -2165,13 +2184,19 @@ impl StudioCore {
         F: FnMut(DockingProgressEvent),
     {
         self.ensure_project_session_current(&session, "run_docking_job")?;
+        let (cancel_flag, _cancel_guard) = self.begin_single_dock_cancel_scope();
         let raw = apex::run_docking_job_with_progress_impl(self, spec.clone(), |ev| {
             if self.is_project_session_current(&session) {
                 on_progress(ev);
             }
         });
         match raw {
-            Ok(res) => self.store_docking_run_for_session(&session, spec, res),
+            Ok(res) => {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    return Err(CoreError::BatchCancelled("single_docking".to_string()));
+                }
+                self.store_docking_run_for_session(&session, spec, res)
+            }
             Err(err) => {
                 if !self.is_project_session_current(&session) {
                     return Err(CoreError::StaleProjectSession {
@@ -2179,6 +2204,9 @@ impl StudioCore {
                         current_epoch: self.project_session_epoch(),
                         operation: "run_docking_job".to_string(),
                     });
+                }
+                if cancel_flag.load(Ordering::SeqCst) {
+                    return Err(CoreError::BatchCancelled("single_docking".to_string()));
                 }
                 Err(err)
             }
@@ -2978,6 +3006,42 @@ impl StudioCore {
         F: FnMut(BatchProgressEvent) + Send,
     {
         apex::batch::run_batch_rescore_top_for_session_impl(self, req, session, on_progress)
+    }
+
+    /// Registers a per-run single-docking cancellation flag with RAII cleanup.
+    pub(crate) fn begin_single_dock_cancel_scope(&self) -> (Arc<AtomicBool>, SingleDockCancelGuard) {
+        let flag = Arc::new(AtomicBool::new(false));
+        if let Ok(mut guard) = self.active_dock_cancels.write() {
+            guard.push(Arc::clone(&flag));
+        }
+        let scope = SingleDockCancelGuard {
+            list: Arc::clone(&self.active_dock_cancels),
+            flag: Arc::clone(&flag),
+        };
+        (flag, scope)
+    }
+
+    /// Returns the most recently registered active single-docking cancellation flag, if any.
+    pub(crate) fn current_single_dock_cancel_flag(&self) -> Option<Arc<AtomicBool>> {
+        self.active_dock_cancels
+            .read()
+            .ok()
+            .and_then(|guard| guard.last().cloned())
+    }
+
+    /// Signals cancellation for any actively running single-ligand native docking subprocess.
+    /// Returns `true` if at least one active single-docking job was flagged for termination.
+    pub fn cancel_docking_job(&self) -> bool {
+        let Ok(guard) = self.active_dock_cancels.read() else {
+            return false;
+        };
+        if guard.is_empty() {
+            return false;
+        }
+        for flag in guard.iter() {
+            flag.store(true, Ordering::SeqCst);
+        }
+        true
     }
 
     /// Signals cancellation for a running batch job (or all active batches if `batch_id` is `None`).
@@ -7185,5 +7249,79 @@ NO_CHARGES
         let mol2_err = formats::mol2::parse_mol2_library("inf_lig.mol2", inf_mol2)
             .expect_err("MOL2 with Inf coordinates must be rejected");
         assert!(matches!(mol2_err, CoreError::Parse { .. }), "got {mol2_err:?}");
+    }
+
+    #[test]
+    fn single_docking_cancel_flag_terminates_active_scope_and_resets_cleanly() {
+        let core = StudioCore::new(workspace_fixtures_dir());
+        assert!(
+            !core.cancel_docking_job(),
+            "cancel_docking_job must return false when no single docking job is running"
+        );
+        assert!(core.current_single_dock_cancel_flag().is_none());
+
+        {
+            let (flag, _guard) = core.begin_single_dock_cancel_scope();
+            assert!(!flag.load(Ordering::SeqCst));
+            assert!(core.current_single_dock_cancel_flag().is_some());
+
+            // Cancel via direct cancel_docking_job()
+            assert!(core.cancel_docking_job());
+            assert!(flag.load(Ordering::SeqCst));
+        }
+
+        // Guard dropped: active list is clean again
+        assert!(core.current_single_dock_cancel_flag().is_none());
+        assert!(!core.cancel_docking_job());
+
+        // Workspace reset also flips active single-docking cancel flags
+        {
+            let (flag, _guard) = core.begin_single_dock_cancel_scope();
+            let _ = core.reset_project_workspace().expect("reset succeeds");
+            assert!(
+                flag.load(Ordering::SeqCst),
+                "reset_project_workspace must cancel in-flight single docking jobs"
+            );
+        }
+
+        // Real subprocess termination check via supervise_child
+        let (flag, _guard) = core.begin_single_dock_cancel_scope();
+        let flag_clone = Arc::clone(&flag);
+        let killer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            flag_clone.store(true, Ordering::SeqCst);
+        });
+        let started = std::time::Instant::now();
+        #[cfg(unix)]
+        let child = std::process::Command::new("/bin/sleep")
+            .arg("10")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn sleep");
+        #[cfg(windows)]
+        let child = std::process::Command::new("cmd")
+            .args(["/C", "ping -n 10 127.0.0.1 >nul"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn ping");
+        let res = crate::runtime::process::supervise_child(
+            child,
+            "cancel-test-bin",
+            10,
+            Some(flag.as_ref()),
+            |_| {},
+        );
+        let _ = killer.join();
+        assert!(
+            matches!(res, Err(CoreError::ExternalBinaryFailed { ref message, .. }) if message.contains("cancelled by user")),
+            "expected user-cancelled error from supervise_child when single-dock cancel flag fires, got {res:?}"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "cancelled subprocess must terminate promptly, took {:?}",
+            started.elapsed()
+        );
     }
 }

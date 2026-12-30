@@ -287,6 +287,7 @@ fn emit_stderr_progress_line<F>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_command_with_timeout_and_progress<F>(
     bin: &Path,
     args: &[String],
@@ -294,6 +295,7 @@ pub(crate) fn run_command_with_timeout_and_progress<F>(
     timeout_secs: u64,
     started_at: Instant,
     scale_for_affinity: bool,
+    cancel_flag: Option<&std::sync::atomic::AtomicBool>,
     mut on_progress: F,
 ) -> Result<SubprocessOutput, CoreError>
 where
@@ -307,7 +309,7 @@ where
         child,
         &bin_label,
         timeout_secs,
-        None,
+        cancel_flag,
         |line| {
             emit_stderr_progress_line(
                 line,
@@ -318,7 +320,14 @@ where
                 &mut on_progress,
             )
         },
-    )?;
+    )
+    .map_err(|err| {
+        if cancel_flag.is_some_and(|f| f.load(std::sync::atomic::Ordering::SeqCst)) {
+            CoreError::BatchCancelled("single_docking".to_string())
+        } else {
+            err
+        }
+    })?;
     Ok(SubprocessOutput {
         exit_code: out.exit_code,
         success: out.success,
@@ -401,6 +410,7 @@ pub(crate) fn run_command_with_timeout(
         timeout_secs,
         Instant::now(),
         false,
+        None,
         |_| {},
     )
 }
@@ -948,6 +958,7 @@ where
         });
     }
 
+    let cancel_flag = core.current_single_dock_cancel_flag();
     let out = run_command_with_timeout_and_progress(
         &bin.path,
         &args,
@@ -955,6 +966,7 @@ where
         spec.execution.timeout_secs,
         start,
         wants_affinity,
+        cancel_flag.as_deref(),
         |mut evt| {
             if !wants_affinity {
                 evt.percent = ((evt.percent as u16 * 95) / 100) as u8;

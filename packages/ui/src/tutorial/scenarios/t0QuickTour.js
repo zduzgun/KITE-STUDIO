@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0
+// T0: Your First Molecular Complex (90-second Quick Tour on 3HTB · T4 Lysozyme + JZ4).
+// 100% LIVE on both Desktop (Tauri v2) and Browser Rust WASM (`app.kitestudio.duzgunlab.com`).
+
+export const T0_QUICK_TOUR = Object.freeze({
+  id: 't0-quick-tour',
+  code: 'T0',
+  complexId: '3HTB',
+  durationSec: 90,
+  localeKey: 't0',
+  provenance: 'LIVE',
+  nextScenarioId: 't1-live-docking',
+  steps: [
+    {
+      id: 'load',
+      targetId: 'topbar.complexSelect',
+      provenance: 'LIVE',
+      action: { type: 'loadComplex', complexId: '3HTB' },
+      expect: { type: 'complexLoaded', complexId: '3HTB' },
+      checkpoint: { tab: 'analyze', complexId: '3HTB', analyzeSection: 'view', surfaceMode: 'off' },
+    },
+    {
+      id: 'analyzeTab',
+      targetId: 'topbar.tabAnalyze',
+      provenance: 'LIVE',
+      action: { type: 'switchTab', tab: 'analyze' },
+      expect: { type: 'tabActive', tab: 'analyze' },
+      checkpoint: { tab: 'analyze', complexId: '3HTB', analyzeSection: 'view', surfaceMode: 'off' },
+    },
+    {
+      id: 'focusPocket',
+      targetId: 'analyze.focusLigand',
+      tab: 'analyze',
+      analyzeSection: 'view',
+      provenance: 'LIVE',
+      action: { type: 'focusLigand' },
+      expect: { type: 'tabActive', tab: 'analyze' },
+      checkpoint: { tab: 'analyze', complexId: '3HTB', analyzeSection: 'view', surfaceMode: 'off' },
+    },
+    {
+      id: 'contacts',
+      targetId: 'analyze.contactsSubtab',
+      tab: 'analyze',
+      provenance: 'LIVE',
+      action: { type: 'openContactsAndRefresh' },
+      expect: { type: 'hasInteractions' },
+      checkpoint: { tab: 'analyze', complexId: '3HTB', analyzeSection: 'contacts', surfaceMode: 'off' },
+    },
+    {
+      id: 'diagram2d',
+      targetId: 'analyze.diagram2dCard',
+      tab: 'analyze',
+      analyzeSection: 'contacts',
+      provenance: 'LIVE',
+      action: { type: 'noop' },
+      expect: { type: 'hasInteractions' },
+      checkpoint: { tab: 'analyze', complexId: '3HTB', analyzeSection: 'contacts', surfaceMode: 'off' },
+    },
+    {
+      id: 'surface',
+      targetId: 'analyze.surfaceMode',
+      tab: 'analyze',
+      analyzeSection: 'view',
+      provenance: 'LIVE',
+      action: { type: 'setSurfaceMode', mode: 'ses' },
+      expect: { type: 'tabActive', tab: 'analyze' },
+      checkpoint: { tab: 'analyze', complexId: '3HTB', analyzeSection: 'view', surfaceMode: 'ses' },
+    },
+    {
+      id: 'studio',
+      targetId: 'topbar.tabStudio',
+      provenance: 'LIVE',
+      action: { type: 'openStudioPreview', preset: 'publication-clean' },
+      expect: { type: 'tabActive', tab: 'studio' },
+      checkpoint: { tab: 'studio', complexId: '3HTB' },
+    },
+  ],
+});

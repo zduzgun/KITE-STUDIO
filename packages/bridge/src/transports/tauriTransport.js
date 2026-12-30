@@ -802,6 +802,10 @@ export class TauriTransport {
     }
   }
 
+  async cancelDockingJob() {
+    return this._invoke('cancel_docking_job');
+  }
+
   async cancelBatchDocking(batchId = null) {
     return this._invoke('cancel_batch_docking', { batchId: batchId ?? null });
   }

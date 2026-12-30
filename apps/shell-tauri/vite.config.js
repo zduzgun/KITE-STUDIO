@@ -36,6 +36,9 @@ export default defineConfig({
           ) {
             return 'vendor-studio';
           }
+          if (norm.includes('/packages/ui/src/tutorial/')) {
+            return 'kite-tutorial';
+          }
           if (
             norm.includes('/packages/ui/') ||
             norm.includes('/packages/studio-pathtracer/src/helpers.js') ||

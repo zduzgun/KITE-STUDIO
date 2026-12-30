@@ -7,6 +7,8 @@
   "main": "./src/index.js",
   "exports": {
     ".": "./src/index.js",
+    "./tutorial": "./src/tutorial/index.js",
+    "./tutorial.css": "./src/tutorial/tutorial.css",
     "./theme.css": "./src/styles/theme.css"
   }
 }

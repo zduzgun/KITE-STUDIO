@@ -1732,6 +1732,7 @@ fn run_vina_subprocess_with_progress<F>(
     args: &[String],
     timeout_secs: u64,
     started_at: Instant,
+    cancel_flag: Option<&std::sync::atomic::AtomicBool>,
     mut on_progress: F,
 ) -> Result<(), CoreError>
 where
@@ -1805,6 +1806,13 @@ where
         match child.try_wait() {
             Ok(Some(st)) => break st,
             Ok(None) => {
+                if cancel_flag.is_some_and(|f| f.load(Ordering::SeqCst)) {
+                    crate::runtime::process::kill_and_reap_child(&mut child);
+                    drop(job.take());
+                    let _ = out_handle.join();
+                    let _ = err_handle.join();
+                    return Err(CoreError::BatchCancelled("single_docking".to_string()));
+                }
                 if Instant::now() >= deadline {
                     crate::runtime::process::kill_and_reap_child(&mut child);
                     drop(job.take());
@@ -2359,7 +2367,15 @@ where
         args.push("--flex".to_string());
         args.push(flex_pdbqt.display().to_string());
     }
-    run_vina_subprocess_with_progress(&bin.path, &args, spec.execution.timeout_secs, start, &mut on_progress)?;
+    let cancel_flag = core.current_single_dock_cancel_flag();
+    run_vina_subprocess_with_progress(
+        &bin.path,
+        &args,
+        spec.execution.timeout_secs,
+        start,
+        cancel_flag.as_deref(),
+        &mut on_progress,
+    )?;
 
     on_progress(DockingProgressEvent {
         percent: 95,
@@ -2886,6 +2902,7 @@ where
                         &args,
                         rem_timeout,
                         item_t0,
+                        None,
                         |_| {},
                     );
                     let item_ms = item_t0.elapsed().as_millis() as u64;

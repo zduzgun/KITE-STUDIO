@@ -437,6 +437,7 @@ fn run_family_subprocess_with_progress<F>(
     raw_args: &[String],
     timeout_secs: u64,
     started_at: Instant,
+    cancel_flag: Option<&std::sync::atomic::AtomicBool>,
     mut on_progress: F,
 ) -> Result<(), CoreError>
 where
@@ -531,6 +532,13 @@ where
         match child.try_wait() {
             Ok(Some(st)) => break st,
             Ok(None) => {
+                if cancel_flag.is_some_and(|f| f.load(Ordering::SeqCst)) {
+                    crate::runtime::process::kill_and_reap_child(&mut child);
+                    drop(job.take());
+                    let _ = out_handle.join();
+                    let _ = err_handle.join();
+                    return Err(CoreError::BatchCancelled("single_docking".to_string()));
+                }
                 if Instant::now() >= deadline {
                     crate::runtime::process::kill_and_reap_child(&mut child);
                     drop(job.take());
@@ -758,12 +766,14 @@ where
                 spec.runtime.compute_device,
                 resolved.execution_mode,
             )?;
+            let cancel_flag = core.current_single_dock_cancel_flag();
             run_family_subprocess_with_progress(
                 &resolved,
                 label,
                 &args,
                 spec.execution.timeout_secs,
                 start,
+                cancel_flag.as_deref(),
                 &mut on_progress,
             )?;
 
@@ -880,12 +890,14 @@ where
                 "--out".to_string(),
                 format_path_for_exec(&out_pdbqt, resolved.execution_mode)?,
             ];
+            let cancel_flag = core.current_single_dock_cancel_flag();
             run_family_subprocess_with_progress(
                 &resolved,
                 label,
                 &args,
                 spec.execution.timeout_secs,
                 start,
+                cancel_flag.as_deref(),
                 &mut on_progress,
             )?;
 
@@ -1563,6 +1575,7 @@ where
                         &args,
                         rem_timeout,
                         item_t0,
+                        None,
                         |_| {},
                     )
                 });
