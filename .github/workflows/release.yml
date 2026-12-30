@@ -110,7 +110,7 @@ jobs:
 
             | Operating System | Architecture | Installer / Package |
             | --- | --- | --- |
-            | **Windows 10 / 11** | `x64` | `*-setup.exe` *(Installer, Recommended)* · `*_x64_portable.zip` *(Portable ZIP, No Admin Required)* · `*_en-US.msi` |
+            | **Windows 10 / 11** | `x64` | `*-setup.exe` *(NSIS Installer, Recommended)* · `*_x64_portable.zip` *(Portable ZIP, No Admin Required)* · `*_en-US.msi` *(stable releases only; Windows MSI requires numeric-only versions)* |
             | **macOS** | `Universal` (`Apple Silicon` + `Intel`) | `*_universal.dmg` *(Recommended)* · `*_universal.app.tar.gz` |
             | **Linux** | `x64` (`amd64` / `x86_64`) | `*_amd64.AppImage` *(Portable)* · `*_amd64.deb` *(Debian/Ubuntu)* · `*.x86_64.rpm` *(Fedora/RHEL)* |
             | **Verification** | All platforms | `SHA256SUMS.txt` |
@@ -121,8 +121,8 @@ jobs:
 
             See `CHANGELOG.md` for full release notes. All packages include bundled AutoDock Vina `v1.2.7` (`Apache-2.0`) with zero bundled GPL/LGPL/AGPL dependencies, plus one-click SHA-256 verified direct upstream installation of **QuickVina 2.1**, **QuickVina-W 1.2**, **smina**, **GNINA v1.3.3**, and **AutoDock-GPU v1.6** from their official author repositories (`Tab 1 → Docking Engine → Advanced → Managed Engines`), alongside optional first-party Apple Silicon (`macos-aarch64`) Metal 3.1 / M5 Metal 4 MPP and CUDA packages for **KITE Apex+** ([`zduzgun/kite-apex`](https://github.com/zduzgun/kite-apex)) and **Boltz-2 GPU Affinity** ([`zduzgun/kite-affinity-fast`](https://github.com/zduzgun/kite-affinity-fast)).
           releaseDraft: true
-          prerelease: ${{ contains(github.ref_name, '-') || contains(inputs.tag_name, '-') }}
-          args: ${{ matrix.args }}
+          prerelease: ${{ contains(github.ref_type == 'tag' && github.ref_name || inputs.tag_name, '-') }}
+          args: ${{ matrix.platform == 'windows-latest' && contains(github.ref_type == 'tag' && github.ref_name || inputs.tag_name, '-') && '--bundles nsis' || matrix.args }}
 
       - name: Package & upload Windows Portable ZIP (no admin required)
         if: matrix.platform == 'windows-latest'

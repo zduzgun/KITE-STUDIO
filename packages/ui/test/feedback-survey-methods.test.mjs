@@ -348,7 +348,7 @@ test('Web App (wasm-local) enables Send Privately and sends strict allowlisted d
 
   try {
     const transport = new WasmTransport();
-    transport._manifestVersion = '1.0.0-alpha.1';
+    transport._manifestVersion = '1.0.0-alpha.2';
 
     const policy = await transport.getOfflinePolicyStatus();
     assert.equal(policy.offline_enforced, false);
@@ -378,7 +378,7 @@ test('Web App (wasm-local) enables Send Privately and sends strict allowlisted d
     const diag = ctrl.getState().previewDiagnostics;
     assert.equal(diag.arch, 'wasm32');
     assert.equal(diag.os_major, 'browser');
-    assert.equal(diag.app_version, '1.0.0-alpha.1');
+    assert.equal(diag.app_version, '1.0.0-alpha.2');
 
     mount.map.get('bug-report-description').value = 'Web App test bug report';
     mount.map.get('bug-report-email').value = 'user@university.edu';

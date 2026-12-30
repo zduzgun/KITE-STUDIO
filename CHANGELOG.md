@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.0.0-alpha.2] - 2026-12-30
+
+### 1.0 Alpha · Blok 2 (Web App Private Bug Reporting, Hardened `/admin` Feedback Inbox & Windows Prerelease Packaging Fix)
+- **Web App Direct `Send Privately` Bug Reporting (`packages/bridge/src/transports/wasmTransport.js`, `packages/ui/src/{panels/bugReportModal.js,controllers/workbenchTemplate.js}`, `apps/shell-tauri/src/main.js`):** Added strict allowlisted browser diagnostics (`previewSanitizedDiagnostics()` reporting coarse OS family, `os_major: "browser"`, `arch: "wasm32"`, renderer, active tab, and engine), closed-schema wire serialization for `submitBugReport()` and `submitUsageSurvey()`, and startup `getOfflinePolicyStatus()` sync on `wasm-local`, enabling direct HTTPS **Send Privately** submission from `https://app.kitestudio.duzgunlab.com` while keeping **Save Offline .zip** Desktop-only.
+- **First-Party Feedback Worker CORS & Private Admin Inbox (`services/feedback-worker/src/{index.js,adminHtml.js}`, `services/feedback-worker/test/worker.test.mjs`):** Added strict origin CORS (`https://app.kitestudio.duzgunlab.com`) on `/v1/bug` and `/v1/survey`, authenticated `ADMIN_TOKEN` management routes (`GET /v1/admin/bugs`, `PATCH /v1/admin/bug`, `GET /v1/admin/surveys`, `GET /v1/admin/labs`, `PATCH /v1/admin/lab`), and a zero-dependency light-theme private Admin Inbox at `GET /admin` protected by per-request CSP nonces, `X-Frame-Options: DENY`, `sessionStorage`-only token handling, zero `innerHTML` DOM rendering, 1-click bug triage (`new`/`triaged`/`resolved`), email-stripped GitHub Issue draft copy, and confirmed KVKK deletion.
+- **Windows SemVer Prerelease Release Pipeline Fix (`.github/workflows/release.yml`):** Automatically pass `--bundles nsis` on `windows-latest` for hyphenated prerelease tags (`-alpha`, `-beta`, `-rc`) so Windows Installer WiX `.msi` numeric-version restrictions never block prerelease builds (shipping Windows x64 NSIS `*-setup.exe` + Portable `.zip` alongside macOS Universal and Linux bundles, while preserving `.msi` on GA releases).
+
 ## [1.0.0-alpha.1] - 2026-12-30
 
 ### 1.0 Alpha · Blok 1 (Live Desktop & Web App Stabilization + Full `v0.5.1 → v1.0` Architecture)
