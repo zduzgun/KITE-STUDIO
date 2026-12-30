@@ -1898,7 +1898,7 @@ pub fn enumerate_ligand_microstates(smiles: &str, max_states: usize) -> Vec<Micr
         (n, m.bonds.len(), colors)
     };
 
-    // Validate heavy-atom valence & formal-charge sanity on every candidate atom.
+    // Validate heavy-atom valence & formal-charge sanity INCLUDING explicit bracket hydrogens.
     let has_valid_valences = |m: &crate::conformer3d::ParsedSmilesMol| -> bool {
         let n = m.atoms.len();
         let mut deg = vec![0usize; n];
@@ -1911,7 +1911,7 @@ pub fn enumerate_ligand_microstates(smiles: &str, max_states: usize) -> Vec<Micr
                     1 => 1,
                     2 => 2,
                     3 => 3,
-                    4 => 1, // aromatic (conservative lower bound +1 handled by upper check)
+                    4 => 1,
                     _ => 1,
                 };
                 bo_sum[b.u] += w;
@@ -1921,30 +1921,33 @@ pub fn enumerate_ligand_microstates(smiles: &str, max_states: usize) -> Vec<Micr
         for (i, a) in m.atoms.iter().enumerate() {
             let elem = a.elem.to_ascii_uppercase();
             let fc = a.formal_charge;
+            let exp_h = u32::from(a.explicit_h.unwrap_or(0));
+            let total_bo = bo_sum[i] + exp_h;
+            let total_deg = deg[i] + (exp_h as usize);
             let ok = match elem.as_str() {
-                "C" => deg[i] <= 4 && bo_sum[i] <= 4,
+                "C" => total_deg <= 4 && total_bo <= 4,
                 "N" => {
                     if fc > 0 {
-                        deg[i] <= 4 && bo_sum[i] <= 4
+                        total_deg <= 4 && total_bo <= 4
                     } else if fc < 0 {
-                        deg[i] <= 2 && bo_sum[i] <= 2
+                        total_deg <= 2 && total_bo <= 2
                     } else {
-                        deg[i] <= 3 && bo_sum[i] <= 4
+                        total_deg <= 3 && total_bo <= 4
                     }
                 }
                 "O" => {
                     if fc < 0 {
-                        // Deprotonated alkoxide/carboxylate [O-] MUST be terminal (heavy degree == 1, single bond)
-                        deg[i] <= 1 && bo_sum[i] <= 1
+                        // Deprotonated alkoxide/carboxylate [O-] MUST be terminal with zero explicit H
+                        deg[i] <= 1 && exp_h == 0 && total_bo <= 1
                     } else if fc > 0 {
-                        deg[i] <= 3 && bo_sum[i] <= 3
+                        total_deg <= 3 && total_bo <= 3
                     } else {
-                        deg[i] <= 2 && bo_sum[i] <= 2
+                        total_deg <= 2 && total_bo <= 2
                     }
                 }
-                "S" => deg[i] <= 6 && bo_sum[i] <= 6,
-                "P" => deg[i] <= 5 && bo_sum[i] <= 5,
-                "F" | "CL" | "BR" | "I" => deg[i] <= 1 && bo_sum[i] <= 1,
+                "S" => total_deg <= 6 && total_bo <= 6,
+                "P" => total_deg <= 5 && total_bo <= 5,
+                "F" | "CL" | "BR" | "I" => total_deg <= 1 && total_bo <= 1,
                 _ => true,
             };
             if !ok {
@@ -1953,6 +1956,125 @@ pub fn enumerate_ligand_microstates(smiles: &str, max_states: usize) -> Vec<Micr
         }
         true
     };
+
+    // Exact bond-order-agnostic mapped heavy-atom adjacency isomorphism check (for n <= 24)
+    // backed by WL-color partitioning so candidates preserve exact heavy-atom connectivity.
+    let exact_heavy_graph_isomorphic = |a: &crate::conformer3d::ParsedSmilesMol,
+                                        b: &crate::conformer3d::ParsedSmilesMol|
+     -> bool {
+        let n = a.atoms.len();
+        if n != b.atoms.len() || a.bonds.len() != b.bonds.len() {
+            return false;
+        }
+        if n > 24 {
+            return connectivity_sig(a) == connectivity_sig(b);
+        }
+        let mut adj_a = vec![vec![false; n]; n];
+        let mut adj_b = vec![vec![false; n]; n];
+        let mut deg_a = vec![0usize; n];
+        let mut deg_b = vec![0usize; n];
+        for bond in &a.bonds {
+            if bond.u < n && bond.v < n && bond.u != bond.v && !adj_a[bond.u][bond.v] {
+                adj_a[bond.u][bond.v] = true;
+                adj_a[bond.v][bond.u] = true;
+                deg_a[bond.u] += 1;
+                deg_a[bond.v] += 1;
+            }
+        }
+        for bond in &b.bonds {
+            if bond.u < n && bond.v < n && bond.u != bond.v && !adj_b[bond.u][bond.v] {
+                adj_b[bond.u][bond.v] = true;
+                adj_b[bond.v][bond.u] = true;
+                deg_b[bond.u] += 1;
+                deg_b[bond.v] += 1;
+            }
+        }
+        let elems_a: Vec<String> = a.atoms.iter().map(|x| x.elem.to_ascii_uppercase()).collect();
+        let elems_b: Vec<String> = b.atoms.iter().map(|x| x.elem.to_ascii_uppercase()).collect();
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(deg_a[i]));
+
+        let mut map_a_to_b = vec![None; n];
+        let mut used_b = vec![false; n];
+        let mut calls = 0usize;
+        #[allow(clippy::too_many_arguments)]
+        fn dfs(
+            step: usize,
+            order: &[usize],
+            elems_a: &[String],
+            elems_b: &[String],
+            deg_a: &[usize],
+            deg_b: &[usize],
+            adj_a: &[Vec<bool>],
+            adj_b: &[Vec<bool>],
+            map_a_to_b: &mut [Option<usize>],
+            used_b: &mut [bool],
+            calls: &mut usize,
+        ) -> bool {
+            if step == order.len() {
+                return true;
+            }
+            if *calls > 10_000 {
+                return false;
+            }
+            *calls += 1;
+            let u = order[step];
+            for v in 0..elems_b.len() {
+                if used_b[v] || deg_b[v] != deg_a[u] || elems_b[v] != elems_a[u] {
+                    continue;
+                }
+                let mut ok = true;
+                for &prev_u in &order[..step] {
+                    if let Some(prev_v) = map_a_to_b[prev_u] {
+                        if adj_a[u][prev_u] != adj_b[v][prev_v] {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok {
+                    map_a_to_b[u] = Some(v);
+                    used_b[v] = true;
+                    if dfs(
+                        step + 1,
+                        order,
+                        elems_a,
+                        elems_b,
+                        deg_a,
+                        deg_b,
+                        adj_a,
+                        adj_b,
+                        map_a_to_b,
+                        used_b,
+                        calls,
+                    ) {
+                        return true;
+                    }
+                    used_b[v] = false;
+                    map_a_to_b[u] = None;
+                }
+            }
+            false
+        }
+        dfs(
+            0,
+            &order,
+            &elems_a,
+            &elems_b,
+            &deg_a,
+            &deg_b,
+            &adj_a,
+            &adj_b,
+            &mut map_a_to_b,
+            &mut used_b,
+            &mut calls,
+        )
+    };
+
+    // Validate the original parsed graph BEFORE emitting any microstate (rejects hypervalent inputs!)
+    if !has_valid_valences(&base_mol) {
+        return Vec::new();
+    }
 
     // Graph-based detection of genuine terminal carboxylic acid `-C(=O)OH` (rejects esters like `CC(=O)OC`).
     let has_terminal_carboxylic_acid = |m: &crate::conformer3d::ParsedSmilesMol| -> bool {
@@ -2038,7 +2160,10 @@ pub fn enumerate_ligand_microstates(smiles: &str, max_states: usize) -> Vec<Micr
             let Ok(cand_mol) = crate::conformer3d::parse_smiles(&smi) else {
                 return;
             };
-            if connectivity_sig(&cand_mol) != base_sig || !has_valid_valences(&cand_mol) {
+            if connectivity_sig(&cand_mol) != base_sig
+                || !has_valid_valences(&cand_mol)
+                || !exact_heavy_graph_isomorphic(&base_mol, &cand_mol)
+            {
                 return;
             }
             cand_mol

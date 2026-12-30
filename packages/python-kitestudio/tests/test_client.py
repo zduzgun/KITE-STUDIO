@@ -76,6 +76,18 @@ class TestKiteStudioPythonClient(unittest.TestCase):
             .set_box("2HYY", mode="auto", padding_angstrom=3.7)
             .analyze_interactions("2HYY")
             .export("interactions_json", output_name="abl1_ifp.json"),
+            RecipeBuilder("explicit_box_int_parity", seed=42)
+            .load_structure("2HYY")
+            .set_box("2HYY", mode="manual", grid_box={"center": [10, 20, 30], "size": [20, 20, 20]}),
+            RecipeBuilder("explicit_box_float_omitted_pad", seed=42)
+            .load_structure("2HYY")
+            .set_box("2HYY", mode="manual", grid_box={"center": [1.5, -2.25, 3.75], "size": [18.5, 19.0, 21.25]}),
+            RecipeBuilder("tiny_padding_scientific_parity", seed=42)
+            .load_structure("2HYY")
+            .set_box("2HYY", mode="auto", padding_angstrom=0.00001),
+            RecipeBuilder("ultratiny_padding_exp_parity", seed=42)
+            .load_structure("2HYY")
+            .set_box("2HYY", mode="auto", padding_angstrom=1e-7),
         ]
         for idx, rc in enumerate(edge_cases):
             edge_rep = client.run_recipe(rc, verify=True)

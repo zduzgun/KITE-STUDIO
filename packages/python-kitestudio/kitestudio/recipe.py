@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -29,6 +31,70 @@ _DEFAULT_PREP_CONFIG: Dict[str, Any] = {
         "allow_lossy_stereo_h_strip": False,
     },
 }
+
+
+def _format_canonical_float(val: float) -> str:
+    """Formats IEEE-754 float identically to Rust `kite_proto::recipe::format_canonical_f64`."""
+    if not math.isfinite(val):
+        raise ValueError(f"Non-finite float not allowed in canonical kite-recipe-v1: {val!r}")
+    if val == 0.0:
+        return "0.0"
+    sign = "-" if math.copysign(1.0, val) < 0 else ""
+    d = Decimal(repr(abs(val))).normalize()
+    tup = d.as_tuple()
+    sig = "".join(str(x) for x in tup.digits).rstrip("0")
+    if not sig:
+        return "0.0"
+    trailing_stripped = len(tup.digits) - len(sig)
+    exp10 = int(tup.exponent) + trailing_stripped
+    lead_exp = exp10 + len(sig) - 1
+    if -6 <= lead_exp < 15:
+        int_digits = lead_exp + 1
+        if int_digits <= 0:
+            return f"{sign}0.{'0' * (-int_digits)}{sig}"
+        if int_digits >= len(sig):
+            return f"{sign}{sig}{'0' * (int_digits - len(sig))}.0"
+        return f"{sign}{sig[:int_digits]}.{sig[int_digits:]}"
+    if len(sig) == 1:
+        return f"{sign}{sig}e{lead_exp}"
+    return f"{sign}{sig[0]}.{sig[1:]}e{lead_exp}"
+
+
+def _write_canonical_json(obj: Any) -> str:
+    if obj is None:
+        return "null"
+    if isinstance(obj, bool):
+        return "true" if obj else "false"
+    if isinstance(obj, int):
+        return str(obj)
+    if isinstance(obj, float):
+        return _format_canonical_float(obj)
+    if isinstance(obj, str):
+        return json.dumps(obj, ensure_ascii=False)
+    if isinstance(obj, (list, tuple)):
+        return "[" + ",".join(_write_canonical_json(x) for x in obj) + "]"
+    if isinstance(obj, dict):
+        items = sorted(obj.items(), key=lambda kv: str(kv[0]))
+        return "{" + ",".join(
+            f"{json.dumps(str(k), ensure_ascii=False)}:{_write_canonical_json(v)}" for k, v in items
+        ) + "}"
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _normalize_grid_box(grid_box: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalizes explicit `grid_box` matching Rust `kite_proto::GridBox` typed defaults & f32->f64 floats."""
+    center = grid_box.get("center")
+    size = grid_box.get("size")
+    if not (isinstance(center, (list, tuple)) and len(center) == 3):
+        raise ValueError("grid_box.center must be a 3-element sequence")
+    if not (isinstance(size, (list, tuple)) and len(size) == 3):
+        raise ValueError("grid_box.size must be a 3-element sequence")
+    pad = grid_box.get("padding_angstrom", 4.0)
+    return {
+        "center": [float(center[0]), float(center[1]), float(center[2])],
+        "size": [float(size[0]), float(size[1]), float(size[2])],
+        "padding_angstrom": float(4.0 if pad is None else pad),
+    }
 
 
 def _prune_default_fields(value: Any, default_val: Any) -> Any:
@@ -117,7 +183,7 @@ class RecipeBuilder:
             "padding_angstrom": float(padding_angstrom),
         }
         if grid_box is not None:
-            step["grid_box"] = grid_box
+            step["grid_box"] = _normalize_grid_box(grid_box)
         self.steps.append(step)
         return self
 
@@ -191,8 +257,9 @@ class RecipeBuilder:
         return doc
 
     def to_canonical_json(self) -> str:
-        # `ensure_ascii=False` matches Rust `serde_json::to_string` UTF-8 canonicalization.
-        return json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        # Matches Rust `kite_proto::KiteRecipeV1::canonical_json_string` across UTF-8, sorted keys,
+        # default-pruned prep, normalized GridBox floats/defaults, and canonical float formatting.
+        return _write_canonical_json(self.to_dict())
 
     def sha256(self) -> str:
         return hashlib.sha256(self.to_canonical_json().encode("utf-8")).hexdigest()

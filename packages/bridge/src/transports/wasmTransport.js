@@ -354,6 +354,11 @@ export class WasmTransport {
             content,
             format: format ?? null,
             itemIndex: idx,
+            expectedFnv1aHex: item.fnv1a_hex ?? null,
+            expectedFormula: item.formula ?? null,
+            expectedHeavyAtomCount: Number.isInteger(item.heavy_atom_count)
+              ? item.heavy_atom_count
+              : null,
           });
         }
       });
@@ -1502,6 +1507,10 @@ export class WasmTransport {
         filename: `${data.name || data.added_ligand_id}.sdf`,
         content: data.sdf,
         format: 'sdf',
+        itemIndex: 0,
+        expectedHeavyAtomCount: Number.isInteger(data.heavy_atom_count)
+          ? data.heavy_atom_count
+          : null,
         preferred_ligand_res: null,
       });
     }

@@ -247,11 +247,76 @@ impl RecipeExecutionReport {
     }
 }
 
+fn format_canonical_f64(val: f64) -> String {
+    if !val.is_finite() || val == 0.0 {
+        return "0.0".to_string();
+    }
+    let sign = if val.is_sign_negative() { "-" } else { "" };
+    let abs = val.abs();
+    // Exact shortest-roundtrip representation via serde_json (ryu), normalized identically across
+    // Rust and Python (`Decimal(repr(x))`): plain decimal for [1e-6, 1e15) with `.0` for integral
+    // floats, and normalized lowercase `e` without leading exponent zeros or `+` outside that range.
+    let raw = serde_json::to_string(&abs).unwrap_or_else(|_| format!("{abs}"));
+    // Split `raw` into `(digits, exp10)` where `abs == int(digits) * 10^exp10`
+    let (mant, exp_str) = match raw.find(['e', 'E']) {
+        Some(idx) => (&raw[..idx], Some(&raw[idx + 1..])),
+        None => (raw.as_str(), None),
+    };
+    let mut exp10: i32 = exp_str.and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
+    let mut digits = String::with_capacity(mant.len());
+    if let Some(dot) = mant.find('.') {
+        digits.push_str(&mant[..dot]);
+        let frac = &mant[dot + 1..];
+        digits.push_str(frac);
+        exp10 -= frac.len() as i32;
+    } else {
+        digits.push_str(mant);
+    }
+    let trimmed_leading = digits.trim_start_matches('0');
+    if trimmed_leading.is_empty() {
+        return "0.0".to_string();
+    }
+    let mut sig = trimmed_leading.to_string();
+    while sig.len() > 1 && sig.ends_with('0') {
+        sig.pop();
+        exp10 += 1;
+    }
+    // Scientific exponent of leading digit: `lead_exp = exp10 + sig.len() - 1`
+    let lead_exp = exp10 + (sig.len() as i32) - 1;
+    if (-6..15).contains(&lead_exp) {
+        let int_digits = lead_exp + 1;
+        if int_digits <= 0 {
+            let zeros = (-int_digits) as usize;
+            format!("{sign}0.{}{sig}", "0".repeat(zeros))
+        } else if (int_digits as usize) >= sig.len() {
+            let zeros = (int_digits as usize) - sig.len();
+            format!("{sign}{sig}{}.0", "0".repeat(zeros))
+        } else {
+            let split = int_digits as usize;
+            format!("{sign}{}.{}", &sig[..split], &sig[split..])
+        }
+    } else if sig.len() == 1 {
+        format!("{sign}{sig}e{lead_exp}")
+    } else {
+        format!("{sign}{}.{}e{lead_exp}", &sig[..1], &sig[1..])
+    }
+}
+
 fn write_sorted_json(out: &mut String, val: &serde_json::Value) {
     match val {
         serde_json::Value::Null => out.push_str("null"),
         serde_json::Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        serde_json::Value::Number(n) => out.push_str(&n.to_string()),
+        serde_json::Value::Number(n) => {
+            if let Some(u) = n.as_u64() {
+                out.push_str(&u.to_string());
+            } else if let Some(i) = n.as_i64() {
+                out.push_str(&i.to_string());
+            } else if let Some(f) = n.as_f64() {
+                out.push_str(&format_canonical_f64(f));
+            } else {
+                out.push_str(&n.to_string());
+            }
+        }
         serde_json::Value::String(s) => {
             if let Ok(enc) = serde_json::to_string(s) {
                 out.push_str(&enc);

@@ -81,42 +81,45 @@ pub fn resolve_checkpoint_dir(raw: &str, create_if_missing: bool) -> Result<Path
     Ok(dir)
 }
 
+fn norm_f32_bits(v: f32) -> u32 {
+    if v == 0.0 {
+        0.0_f32.to_bits()
+    } else {
+        v.to_bits()
+    }
+}
+
 fn fmt_box(gb: &GridBox) -> String {
+    // Exact IEEE-754 bit encoding (zero rounding loss) so sub-millimeter GridBox edits never collide
     format!(
-        "{:.3},{:.3},{:.3}|{:.3},{:.3},{:.3}|{:.2}",
-        gb.center[0],
-        gb.center[1],
-        gb.center[2],
-        gb.size[0],
-        gb.size[1],
-        gb.size[2],
-        gb.padding_angstrom
+        "{:08x},{:08x},{:08x}|{:08x},{:08x},{:08x}|{:08x}",
+        norm_f32_bits(gb.center[0]),
+        norm_f32_bits(gb.center[1]),
+        norm_f32_bits(gb.center[2]),
+        norm_f32_bits(gb.size[0]),
+        norm_f32_bits(gb.size[1]),
+        norm_f32_bits(gb.size[2]),
+        norm_f32_bits(gb.padding_angstrom),
     )
 }
 
 fn fmt_prep(prep: &PrepConfig) -> String {
-    let ov_sig = prep
-        .ligand
-        .atom_charge_overrides
-        .iter()
-        .map(|(idx, fc)| format!("{idx}:{fc}"))
-        .collect::<Vec<_>>()
-        .join(",");
-    let flex_res = prep.flexible_side_chains.residues.join(",");
-    let explicit_waters = prep.explicit_water_ids.join(",");
+    let serialized = serde_json::to_string(prep).unwrap_or_default();
+    format!("{PREP_PROTOCOL_VERSION}|{serialized}")
+}
+
+fn fmt_scientific_runtime(rt: &kite_proto::RuntimeConfig) -> String {
+    // Exclude non-scientific CPU thread count / resource %, bind EVERY scientific runtime setting
     format!(
-        "{PREP_PROTOCOL_VERSION}|{:?}|waters=[{explicit_waters}]|{:?}|{:?}|{:?}|stripH={}|lossyH={}|chg={}|tor={}|coord={:?}|ov=[{ov_sig}]|flex={:?}:[{flex_res}]:{}",
-        prep.water_retention,
-        prep.cofactor_retention,
-        prep.metal_retention,
-        prep.protonation_mode,
-        prep.ligand.strip_explicit_h,
-        prep.ligand.allow_lossy_stereo_h_strip,
-        prep.ligand.assign_partial_charges,
-        prep.ligand.allow_torsion_sampling,
-        prep.ligand.coordinate_mode,
-        prep.flexible_side_chains.mode,
-        prep.flexible_side_chains.max_residues,
+        "dev={:?}|cal={}:{}|cnn={}|mmff={}|gpu={:?}|ag={}|nrun={:?}",
+        rt.compute_device,
+        rt.use_calibration,
+        rt.calibration_file.as_deref().unwrap_or(""),
+        rt.cnn_model_dir.as_deref().unwrap_or(""),
+        rt.mmff94_data_path.as_deref().unwrap_or(""),
+        rt.gpu_device_index,
+        rt.autogrid_bin_path.as_deref().unwrap_or(""),
+        rt.autodock_nrun,
     )
 }
 
@@ -126,26 +129,25 @@ pub fn single_batch_protocol_fingerprint(spec: &BatchDockingSpec) -> String {
     single_batch_protocol_fingerprint_with_digests(spec, "", "")
 }
 
-/// Computes a deterministic SHA-256 protocol fingerprint binding receptor content SHA-256 and
-/// engine binary SHA-256 in addition to all docking, GridBox, prep, and seed parameters.
+/// Computes a deterministic v4 SHA-256 protocol fingerprint binding receptor content SHA-256,
+/// complete resolved engine/auxiliary executable & resource digests, exact bit-level GridBox,
+/// full scoring/search/runtime/affinity/prep configs, and seed parameters.
 pub fn single_batch_protocol_fingerprint_with_digests(
     spec: &BatchDockingSpec,
     receptor_sha256: &str,
     engine_binary_sha256: &str,
 ) -> String {
+    let search_json = serde_json::to_string(&spec.search).unwrap_or_default();
+    let scoring_json = serde_json::to_string(&spec.scoring).unwrap_or_default();
+    let affinity_json = serde_json::to_string(&spec.affinity).unwrap_or_default();
     let payload = format!(
-        "v3|single|complex={}|rec_sha={}|eng_sha={}|pipeline={:?}|profile={:?}|search={}{}{}{}{}|scoring={:?}|seed={}|exh={}|modes={}|box={}|prep={}",
+        "v4|single|complex={}|rec_sha={}|eng_sha={}|pipeline={:?}|profile={:?}|search={search_json}|scoring={scoring_json}|runtime={}|affinity={affinity_json}|seed={}|exh={}|modes={}|box={}|prep={}",
         spec.complex_id.trim().to_ascii_uppercase(),
         receptor_sha256.trim(),
         engine_binary_sha256.trim(),
         spec.pipeline,
         spec.profile,
-        u8::from(spec.search.kite3_grid_lbfgs),
-        u8::from(spec.search.qvina_mc_bfgs),
-        u8::from(spec.search.gnina_physics_search),
-        u8::from(spec.search.kite_ga_chemplp),
-        u8::from(spec.search.kite2_diffusion),
-        spec.scoring.scoring_function,
+        fmt_scientific_runtime(&spec.runtime),
         spec.seed,
         spec.exhaustiveness,
         spec.num_modes,
@@ -163,8 +165,8 @@ pub fn multi_protein_protocol_fingerprint(
     multi_protein_protocol_fingerprint_with_digests(spec, complex_ids, &[], "")
 }
 
-/// Computes a deterministic SHA-256 protocol fingerprint for a multi-protein campaign including
-/// per-receptor content digests and engine binary digest.
+/// Computes a deterministic v4 SHA-256 protocol fingerprint for a multi-protein campaign including
+/// per-receptor content digests, resolved engine/auxiliary digests, and complete scientific settings.
 pub fn multi_protein_protocol_fingerprint_with_digests(
     spec: &MultiProteinBatchSpec,
     complex_ids: &[String],
@@ -177,12 +179,15 @@ pub fn multi_protein_protocol_fingerprint_with_digests(
         .collect::<Vec<_>>()
         .join(",");
     let joined_digests = receptor_digests.join(",");
+    let search_json = serde_json::to_string(&spec.search).unwrap_or_default();
+    let scoring_json = serde_json::to_string(&spec.scoring).unwrap_or_default();
+    let affinity_json = serde_json::to_string(&spec.affinity).unwrap_or_default();
     let payload = format!(
-        "v3|multi|complexes={joined}|rec_shas={joined_digests}|eng_sha={}|pipeline={:?}|profile={:?}|scoring={:?}|seed={}|exh={}|modes={}|prep={}",
+        "v4|multi|complexes={joined}|rec_shas={joined_digests}|eng_sha={}|pipeline={:?}|profile={:?}|search={search_json}|scoring={scoring_json}|runtime={}|affinity={affinity_json}|seed={}|exh={}|modes={}|prep={}",
         engine_binary_sha256.trim(),
         spec.pipeline,
         spec.profile,
-        spec.scoring.scoring_function,
+        fmt_scientific_runtime(&spec.runtime),
         spec.seed,
         spec.exhaustiveness,
         spec.num_modes,
@@ -402,25 +407,56 @@ pub fn prepare_single_batch_checkpoint_with_digests(
 
     if spec.resume_from_checkpoint {
         // 1. Recover durable append-only JSONL records first (covers items written before a crash!)
+        //    Strictly validate inner BatchLigandResult payload, ligand_id, and status consistency.
         for s in stored_ligands {
             if let Some(CheckpointLogEntry::Item {
+                item_key,
                 fnv1a_hex,
+                status,
                 payload_json,
                 ..
             }) = recovered_jsonl.completed.get(&s.item.ligand_id)
             {
-                if fnv1a_hex == &s.item.fnv1a_hex {
-                    if let Ok(parsed_res) = serde_json::from_str::<BatchLigandResult>(payload_json) {
-                        let rec = CheckpointLigandRecord {
-                            ligand_id: s.item.ligand_id.clone(),
-                            fnv1a_hex: fnv1a_hex.clone(),
-                            result: parsed_res.clone(),
-                        };
-                        seeded_items.insert(s.item.ligand_id.clone(), rec);
-                        if parsed_res.status == BatchItemStatus::Completed {
-                            resumed_results.push(parsed_res);
-                            resumed_ids.insert(s.item.ligand_id.clone());
+                let parsed_res: BatchLigandResult =
+                    serde_json::from_str(payload_json).map_err(|e| {
+                        CoreError::InvalidDockingConfig {
+                            field: "checkpoint".to_string(),
+                            reason: format!(
+                                "Corrupted committed checkpoint payload for ligand '{item_key}': {e}"
+                            ),
                         }
+                    })?;
+                if parsed_res.ligand_id != s.item.ligand_id {
+                    return Err(CoreError::InvalidDockingConfig {
+                        field: "checkpoint".to_string(),
+                        reason: format!(
+                            "Committed checkpoint payload ligand_id '{}' disagrees with outer item_key '{}'",
+                            parsed_res.ligand_id, s.item.ligand_id
+                        ),
+                    });
+                }
+                let status_matches = (status == "completed"
+                    && parsed_res.status == BatchItemStatus::Completed)
+                    || (status == "failed" && parsed_res.status == BatchItemStatus::Failed);
+                if !status_matches {
+                    return Err(CoreError::InvalidDockingConfig {
+                        field: "checkpoint".to_string(),
+                        reason: format!(
+                            "Committed checkpoint status '{status}' disagrees with payload status '{:?}' for ligand '{}'",
+                            parsed_res.status, s.item.ligand_id
+                        ),
+                    });
+                }
+                if fnv1a_hex == &s.item.fnv1a_hex {
+                    let rec = CheckpointLigandRecord {
+                        ligand_id: s.item.ligand_id.clone(),
+                        fnv1a_hex: fnv1a_hex.clone(),
+                        result: parsed_res.clone(),
+                    };
+                    seeded_items.insert(s.item.ligand_id.clone(), rec);
+                    if parsed_res.status == BatchItemStatus::Completed {
+                        resumed_results.push(parsed_res);
+                        resumed_ids.insert(s.item.ligand_id.clone());
                     }
                 }
             }
@@ -844,16 +880,22 @@ impl AppendOnlyCheckpointLog {
                             total_items = *ti;
                         }
                         CheckpointLogEntry::Item {
-                            item_key, status, ..
+                            item_key,
+                            status,
+                            payload_json,
+                            ..
                         } => {
+                            let inner_val = serde_json::from_str::<serde_json::Value>(payload_json);
                             if item_key.trim().is_empty()
                                 || !matches!(status.as_str(), "completed" | "failed")
+                                || !matches!(inner_val, Ok(serde_json::Value::Object(_)))
                             {
                                 return Err(CoreError::InvalidDockingConfig {
                                     field: "checkpoint".to_string(),
                                     reason: format!(
-                                        "Invalid checkpoint item record at byte offset {valid_bytes} in '{}' (item_key={item_key:?}, status={status:?})",
-                                        path.display()
+                                        "Invalid checkpoint item record at byte offset {valid_bytes} in '{}' (item_key={item_key:?}, status={status:?}, valid_payload_object={})",
+                                        path.display(),
+                                        matches!(inner_val, Ok(serde_json::Value::Object(_)))
                                     ),
                                 });
                             }

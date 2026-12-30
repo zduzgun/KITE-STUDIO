@@ -66,10 +66,13 @@ pub fn compute_boltzmann_ensemble_energy(
     (e_boltz, weights)
 }
 
-/// Computes a canonical heavy-atom chemical graph signature for a co-crystallized ligand
-/// (element multiset + covalent distance-inferred connectivity + 3-round Weisfeiler-Lehman
-/// bond-order-aware invariant) so distinct molecules sharing a residue name (e.g. `LIG`) and
-/// atom count are never silently aggregated as the same ligand.
+/// Computes a distance-derived 3D chemical-graph and tetrahedral stereochemical-parity
+/// consistency signature for a co-crystallized ligand (element multiset + covalent distance-inferred
+/// connectivity + 3-round Weisfeiler-Lehman refinement + signed-volume parity over non-degenerate
+/// tetrahedral centers so enantiomers with identical pairwise distances receive opposite tags).
+///
+/// Note: For authoritative bond-order and stereochemical ligand identity across conformations,
+/// callers should supply an explicit shared `ligand_id` (SDF/MOL2).
 fn canonical_crystal_ligand_graph_signature(atoms: &[crate::ParsedAtom]) -> String {
     let n = atoms.len();
     let cov_rad = |elem: &str| -> f64 {
@@ -98,7 +101,6 @@ fn canonical_crystal_ligand_graph_signature(atoms: &[crate::ParsedAtom]) -> Stri
             let dz = f64::from(atoms[i].z - atoms[j].z);
             let d = (dx * dx + dy * dy + dz * dz).sqrt();
             if d >= 0.45 && d <= ri + rj + 0.42 {
-                // Classify coarse bond order class (triple <= 1.24, double <= 1.36, aromatic/single)
                 let bo = if d <= 1.24 {
                     3u8
                 } else if d <= 1.36 {
@@ -135,12 +137,60 @@ fn canonical_crystal_ligand_graph_signature(atoms: &[crate::ParsedAtom]) -> Stri
         }
         colors = next;
     }
+    // Encode 3D tetrahedral stereochemical parity for every 3- or 4-neighbor center with distinct
+    // WL-colored neighbors so mirror-image enantiomers receive opposite parity signs.
+    let mut stereo_tags: Vec<(u64, i8)> = Vec::new();
+    for i in 0..n {
+        let deg = adj[i].len();
+        if deg == 3 || deg == 4 {
+            let mut nbs: Vec<(u64, usize)> = adj[i].iter().map(|&(nb, _)| (colors[nb], nb)).collect();
+            nbs.sort_unstable();
+            let all_distinct = nbs.windows(2).all(|w| w[0].0 != w[1].0);
+            if all_distinct {
+                let p0 = [f64::from(atoms[i].x), f64::from(atoms[i].y), f64::from(atoms[i].z)];
+                let vec_to = |k: usize| -> [f64; 3] {
+                    [
+                        f64::from(atoms[k].x) - p0[0],
+                        f64::from(atoms[k].y) - p0[1],
+                        f64::from(atoms[k].z) - p0[2],
+                    ]
+                };
+                let (v1, v2, v3) = if deg == 4 {
+                    let a = vec_to(nbs[0].1);
+                    let b = vec_to(nbs[1].1);
+                    let c = vec_to(nbs[2].1);
+                    let d = vec_to(nbs[3].1);
+                    (
+                        [a[0] - d[0], a[1] - d[1], a[2] - d[2]],
+                        [b[0] - d[0], b[1] - d[1], b[2] - d[2]],
+                        [c[0] - d[0], c[1] - d[1], c[2] - d[2]],
+                    )
+                } else {
+                    (vec_to(nbs[0].1), vec_to(nbs[1].1), vec_to(nbs[2].1))
+                };
+                let cross = [
+                    v1[1] * v2[2] - v1[2] * v2[1],
+                    v1[2] * v2[0] - v1[0] * v2[2],
+                    v1[0] * v2[1] - v1[1] * v2[0],
+                ];
+                let det = cross[0] * v3[0] + cross[1] * v3[1] + cross[2] * v3[2];
+                if det.abs() > 0.25 {
+                    stereo_tags.push((colors[i], if det > 0.0 { 1 } else { -1 }));
+                }
+            }
+        }
+    }
+    stereo_tags.sort_unstable();
     colors.sort_unstable();
     let mut elems: Vec<String> = atoms.iter().map(|a| a.elem.to_ascii_uppercase()).collect();
     elems.sort();
     let mut out = format!("n={n}|e={}|wl=", elems.join(","));
     for c in colors {
         out.push_str(&format!("{c:016x},"));
+    }
+    out.push_str("|chiral=");
+    for (c, s) in stereo_tags {
+        out.push_str(&format!("{c:016x}:{s},"));
     }
     crate::sha256::sha256_hex(out.as_bytes())
 }

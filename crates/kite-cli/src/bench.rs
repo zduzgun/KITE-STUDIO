@@ -527,6 +527,22 @@ pub fn validate_bench_report(report: &BenchReport) -> Result<(), String> {
                         c.complex_id
                     ));
                 }
+                let expected_top5_ok = c.top5_best_rmsd_angstrom.map(|r5| r5 <= 2.0).unwrap_or(false);
+                if c.top5_success_le_2a != expected_top5_ok {
+                    return Err(format!(
+                        "{}: top5_success_le_2a flag ({}) inconsistent with top5_best_rmsd_angstrom={:?}",
+                        c.complex_id, c.top5_success_le_2a, c.top5_best_rmsd_angstrom
+                    ));
+                }
+                if let Some(pb) = c.top1_pb_valid {
+                    let expected_joint = Some(pb && c.top1_success_le_2a);
+                    if c.top1_pb_valid_and_le_2a != expected_joint {
+                        return Err(format!(
+                            "{}: top1_pb_valid_and_le_2a ({:?}) inconsistent with top1_pb_valid={pb} and top1_success_le_2a={}",
+                            c.complex_id, c.top1_pb_valid_and_le_2a, c.top1_success_le_2a
+                        ));
+                    }
+                }
             }
             "failed" => {
                 if c.error.as_deref().map(str::trim).unwrap_or("").is_empty() {
@@ -535,9 +551,13 @@ pub fn validate_bench_report(report: &BenchReport) -> Result<(), String> {
                         c.complex_id
                     ));
                 }
-                if c.top1_success_le_2a || c.top5_success_le_2a {
+                if c.top1_success_le_2a
+                    || c.top5_success_le_2a
+                    || c.top1_pb_valid == Some(true)
+                    || c.top1_pb_valid_and_le_2a == Some(true)
+                {
                     return Err(format!(
-                        "{}: failed complex cannot be marked as a redocking success",
+                        "{}: failed complex cannot be marked as a redocking or Pose Trust success",
                         c.complex_id
                     ));
                 }
@@ -548,12 +568,34 @@ pub fn validate_bench_report(report: &BenchReport) -> Result<(), String> {
         }
     }
     let expected = summarize_bench_results(&report.complexes);
+    let opt_close = |a: Option<f64>, b: Option<f64>, tol: f64| -> bool {
+        match (a, b) {
+            (Some(x), Some(y)) => (x - y).abs() <= tol,
+            (None, None) => true,
+            _ => false,
+        }
+    };
     if report.aggregate.completed_count != expected.completed_count
         || report.aggregate.failed_count != expected.failed_count
         || report.aggregate.top1_success_count != expected.top1_success_count
         || report.aggregate.top5_success_count != expected.top5_success_count
         || (report.aggregate.top1_success_rate - expected.top1_success_rate).abs() > 1e-6
         || (report.aggregate.top5_success_rate - expected.top5_success_rate).abs() > 1e-6
+        || !opt_close(
+            report.aggregate.pb_valid_top1_rate,
+            expected.pb_valid_top1_rate,
+            1e-4,
+        )
+        || !opt_close(
+            report.aggregate.pb_valid_and_le_2a_rate,
+            expected.pb_valid_and_le_2a_rate,
+            1e-4,
+        )
+        || !opt_close(
+            report.aggregate.median_top1_rmsd_angstrom,
+            expected.median_top1_rmsd_angstrom,
+            2e-3,
+        )
     {
         return Err("aggregate summary does not match per-complex results".to_string());
     }
@@ -588,13 +630,16 @@ pub fn validate_multiseed_report(report: &MultiSeedBenchReport) -> Result<(), St
             ));
         }
         if sr.suite != report.suite
+            || sr.engine != report.engine
+            || sr.engine_version != report.engine_version
             || sr.prep_protocol_version != report.prep_protocol_version
+            || sr.protonation_mode != report.protonation_mode
             || sr.scoring_function != report.scoring_function
             || sr.exhaustiveness != report.exhaustiveness
             || (sr.padding_angstrom - report.padding_angstrom).abs() > 1e-4
         {
             return Err(format!(
-                "seed_reports[{idx}] protocol metadata disagrees with multiseed report header"
+                "seed_reports[{idx}] scientific protocol metadata disagrees with multiseed report header"
             ));
         }
         validate_bench_report(sr)?;
@@ -613,6 +658,13 @@ pub fn validate_multiseed_report(report: &MultiSeedBenchReport) -> Result<(), St
     }
     let (expected_agg, expected_per_seed, expected_per_complex) =
         summarize_multiseed_reports(&report.seed_reports);
+    let opt_close = |a: Option<f64>, b: Option<f64>, tol: f64| -> bool {
+        match (a, b) {
+            (Some(x), Some(y)) => (x - y).abs() <= tol,
+            (None, None) => true,
+            _ => false,
+        }
+    };
     if report.aggregate.total_complexes != expected_agg.total_complexes
         || report.aggregate.seed_count != expected_agg.seed_count
         || report.aggregate.total_runs != expected_agg.total_runs
@@ -622,6 +674,16 @@ pub fn validate_multiseed_report(report: &MultiSeedBenchReport) -> Result<(), St
             > 1e-4
         || (report.aggregate.mean_top5_success_rate - expected_agg.mean_top5_success_rate).abs()
             > 1e-4
+        || !opt_close(
+            report.aggregate.mean_pb_valid_top1_rate,
+            expected_agg.mean_pb_valid_top1_rate,
+            1e-4,
+        )
+        || !opt_close(
+            report.aggregate.mean_pb_valid_and_le_2a_rate,
+            expected_agg.mean_pb_valid_and_le_2a_rate,
+            1e-4,
+        )
     {
         return Err("multiseed aggregate summary does not match seed_reports".to_string());
     }
@@ -640,6 +702,18 @@ pub fn validate_multiseed_report(report: &MultiSeedBenchReport) -> Result<(), St
             || actual.top1_success_count != exp.top1_success_count
             || actual.top5_success_count != exp.top5_success_count
             || (actual.top1_success_rate - exp.top1_success_rate).abs() > 1e-6
+            || (actual.top5_success_rate - exp.top5_success_rate).abs() > 1e-6
+            || !opt_close(actual.pb_valid_top1_rate, exp.pb_valid_top1_rate, 1e-4)
+            || !opt_close(
+                actual.pb_valid_and_le_2a_rate,
+                exp.pb_valid_and_le_2a_rate,
+                1e-4,
+            )
+            || !opt_close(
+                actual.median_top1_rmsd_angstrom,
+                exp.median_top1_rmsd_angstrom,
+                2e-3,
+            )
         {
             return Err(format!(
                 "per_seed_summaries entry for seed {} does not match raw seed_report",
@@ -668,23 +742,38 @@ pub fn validate_multiseed_report(report: &MultiSeedBenchReport) -> Result<(), St
                 actual.complex_id
             ));
         };
-        let rmsd_ok = match (actual.mean_top1_rmsd_angstrom, exp.mean_top1_rmsd_angstrom) {
-            (Some(a), Some(b)) => (a - b).abs() <= 2e-3,
-            (None, None) => true,
-            _ => false,
-        };
         if actual.top1_pass_seeds != exp.top1_pass_seeds
             || actual.top5_pass_seeds != exp.top5_pass_seeds
+            || actual.pb_valid_seeds != exp.pb_valid_seeds
+            || actual.pb_valid_and_le_2a_seeds != exp.pb_valid_and_le_2a_seeds
             || actual.failed_seeds != exp.failed_seeds
             || actual.total_seeds != exp.total_seeds
-            || !rmsd_ok
+            || !opt_close(
+                actual.mean_top1_rmsd_angstrom,
+                exp.mean_top1_rmsd_angstrom,
+                2e-3,
+            )
+            || !opt_close(
+                actual.min_top1_rmsd_angstrom,
+                exp.min_top1_rmsd_angstrom,
+                2e-3,
+            )
+            || !opt_close(
+                actual.max_top1_rmsd_angstrom,
+                exp.max_top1_rmsd_angstrom,
+                2e-3,
+            )
         {
             return Err(format!(
-                "per_complex_summary for '{}' does not match raw seed_reports (reported {}/{}, raw {}/{})",
+                "per_complex_summary for '{}' does not match raw seed_reports (reported top1={}/{}, pb={}/{}, raw top1={}/{}, pb={}/{})",
                 actual.complex_id,
                 actual.top1_pass_seeds,
                 actual.total_seeds,
+                actual.pb_valid_seeds,
+                actual.total_seeds,
                 exp.top1_pass_seeds,
+                exp.total_seeds,
+                exp.pb_valid_seeds,
                 exp.total_seeds
             ));
         }

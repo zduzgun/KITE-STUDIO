@@ -53,39 +53,71 @@ pub fn run_water_sensitivity_analysis(
     base_spec: &DockingJobSpec,
     explicit_water_ids: &[String],
 ) -> Result<WaterSensitivityReport, CoreError> {
-    // Deduplicate water IDs while preserving caller order; inherit `base_spec.prep.explicit_water_ids`
-    // when the direct argument slice is empty so configured explicit waters are never silently cleared.
+    // Resolve water tokens strictly to unique canonical receptor water identities
+    // `(model, chain, res_seq, ins_code)`: reject missing OR ambiguous multi-chain matches,
+    // deduplicate aliases (`A:701` == `A:HOH:701`), and verify exact retained sets on both arms.
     let source_water_ids: &[String] = if explicit_water_ids.is_empty() {
         &base_spec.prep.explicit_water_ids
     } else {
         explicit_water_ids
     };
-    let mut seen_upper = BTreeSet::new();
-    let mut unique_explicit: Vec<String> = Vec::new();
+    let bundle = core.load_receptor_bundle(&base_spec.complex_id)?;
+    let mut seen_canon_keys: BTreeSet<(u16, String, i32, char)> = BTreeSet::new();
+    let mut canonical_explicit: Vec<String> = Vec::new();
     for raw in source_water_ids {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             continue;
         }
         let up = trimmed.to_ascii_uppercase();
-        if seen_upper.insert(up) {
-            unique_explicit.push(trimmed.to_string());
+        let mut matched_keys: Vec<(u16, String, i32, char)> = Vec::new();
+        for w in &bundle.aux.waters {
+            if water_matches_token(w, &up) {
+                let key = (w.model, w.chain.trim().to_ascii_uppercase(), w.res_seq, w.ins_code);
+                if !matched_keys.contains(&key) {
+                    matched_keys.push(key);
+                }
+            }
         }
-    }
-
-    let bundle = core.load_receptor_bundle(&base_spec.complex_id)?;
-    // Fail closed if caller explicitly requested any water ID absent from this receptor
-    for wid in &unique_explicit {
-        let up = wid.to_ascii_uppercase();
-        if !bundle.aux.waters.iter().any(|w| water_matches_token(w, &up)) {
+        if matched_keys.is_empty() {
             return Err(CoreError::InvalidDockingConfig {
                 field: "explicit_water_ids".to_string(),
                 reason: format!(
-                    "Requested explicit water '{wid}' was not found in receptor '{}' ({} waters detected)",
+                    "Requested explicit water '{trimmed}' was not found in receptor '{}' ({} waters detected)",
                     base_spec.complex_id,
                     bundle.aux.waters.len()
                 ),
             });
+        }
+        if matched_keys.len() > 1 {
+            let labels: Vec<String> = matched_keys
+                .iter()
+                .map(|(_, ch, seq, ins)| {
+                    if *ins == ' ' {
+                        format!("{ch}:HOH:{seq}")
+                    } else {
+                        format!("{ch}:HOH:{seq}{ins}")
+                    }
+                })
+                .collect();
+            return Err(CoreError::InvalidDockingConfig {
+                field: "explicit_water_ids".to_string(),
+                reason: format!(
+                    "Ambiguous explicit water token '{trimmed}' matches {} waters in '{}' ({}); specify explicit chain ID (e.g. 'A:HOH:701')",
+                    matched_keys.len(),
+                    base_spec.complex_id,
+                    labels.join(", ")
+                ),
+            });
+        }
+        let key = matched_keys.remove(0);
+        if seen_canon_keys.insert(key.clone()) {
+            let ins_s = if key.3 == ' ' {
+                String::new()
+            } else {
+                key.3.to_string()
+            };
+            canonical_explicit.push(format!("{}:HOH:{}{ins_s}", key.1, key.2));
         }
     }
 
@@ -95,20 +127,34 @@ pub fn run_water_sensitivity_analysis(
 
     let mut spec_retained = base_spec.clone();
     spec_retained.prep.water_retention = WaterRetention::RetainBridging;
-    spec_retained.prep.explicit_water_ids = unique_explicit.clone();
+    spec_retained.prep.explicit_water_ids = canonical_explicit.clone();
 
-    let prep_info = core.inspect_receptor_prep_with_config(&base_spec.complex_id, &spec_retained.prep)?;
-    if !unique_explicit.is_empty() && prep_info.retained_waters < unique_explicit.len() {
+    let stripped_prep_info =
+        core.inspect_receptor_prep_with_config(&base_spec.complex_id, &spec_stripped.prep)?;
+    if stripped_prep_info.retained_waters != 0 {
+        return Err(CoreError::InvalidDockingConfig {
+            field: "water_retention".to_string(),
+            reason: format!(
+                "Stripped control arm on '{}' unexpectedly retained {} water(s)",
+                base_spec.complex_id, stripped_prep_info.retained_waters
+            ),
+        });
+    }
+    let prep_info =
+        core.inspect_receptor_prep_with_config(&base_spec.complex_id, &spec_retained.prep)?;
+    if !canonical_explicit.is_empty() && prep_info.retained_waters != canonical_explicit.len() {
         return Err(CoreError::InvalidDockingConfig {
             field: "explicit_water_ids".to_string(),
             reason: format!(
-                "Explicit water retention verification failed on '{}': requested {} water(s), but receptor preparation retained only {}",
+                "Explicit water retention verification failed on '{}': requested exact set of {} canonical water(s) ({}), but receptor preparation retained {}",
                 base_spec.complex_id,
-                unique_explicit.len(),
+                canonical_explicit.len(),
+                canonical_explicit.join(", "),
                 prep_info.retained_waters
             ),
         });
     }
+    let unique_explicit = canonical_explicit;
     let res_stripped = core.run_docking_job(spec_stripped)?;
     let res_retained = core.run_docking_job(spec_retained)?;
 

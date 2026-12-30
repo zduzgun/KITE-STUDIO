@@ -32,7 +32,7 @@ pub(crate) struct SmilesAtom {
     pub(crate) elem: String,
     pub(crate) aromatic: bool,
     pub(crate) formal_charge: i8,
-    explicit_h: Option<u8>,
+    pub(crate) explicit_h: Option<u8>,
     chiral: i8, // -1 = '@', +1 = '@@', 0 = none
     /// Exact SMILES neighbor ordering for tetrahedral chirality (`usize::MAX` marks bracket H slot).
     smiles_order: Vec<usize>,

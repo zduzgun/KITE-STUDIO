@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 
 import {
@@ -8,6 +10,7 @@ import {
   deterministicItemSeed,
   selectAdaptiveWorkerCount,
 } from '../src/transports/wasmWorkerPool.js';
+import { resolveWorkerLigandMatch } from '../src/transports/wasmLigandMatch.js';
 
 function createDeterministicMockWorker(delayFn, { emitProgress = false } = {}) {
   let terminated = false;
@@ -219,4 +222,105 @@ test('browser WASM dock pool adapter enforces wasmDockWorker wire contract (spec
     workerFactory: () => createDockContractWorker({ wrongJobSeq: true }),
   });
   await assert.rejects(() => badPool.runDockBatch([items[0]], { baseSeed: 42 }), /unexpected jobSeq/);
+});
+
+test('WASM worker ligand resolver prevents collision-suffix molecule swap on actual kite_wasm.wasm registry', async () => {
+  const wasmPath = path.resolve(import.meta.dirname, '../../../services/web-app/public/wasm/kite_wasm.wasm');
+  if (!fs.existsSync(wasmPath)) {
+    // Still verify unit contract even if web-app WASM has not been staged yet
+    const added = [
+      { ligand_id: 'dup', formula: 'CO', fnv1a_hex: 'aaaa1111', heavy_atom_count: 2 },
+      { ligand_id: 'dup_2', formula: 'CN', fnv1a_hex: 'bbbb2222', heavy_atom_count: 2 },
+    ];
+    assert.equal(
+      resolveWorkerLigandMatch(
+        added,
+        { itemIndex: 0, expectedFnv1aHex: 'aaaa1111', expectedFormula: 'CO', expectedHeavyAtomCount: 2 },
+        'dup_2'
+      ),
+      'dup'
+    );
+    return;
+  }
+
+  const bytes = fs.readFileSync(wasmPath);
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  const ex = instance.exports;
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  function rpc(cmd, reqObj = {}) {
+    ex.kite_set_epoch_ms(Date.now());
+    const cmdBytes = enc.encode(cmd);
+    const jsonBytes = enc.encode(JSON.stringify(reqObj));
+    const cmdPtr = ex.kite_alloc(cmdBytes.length);
+    const jsonPtr = ex.kite_alloc(jsonBytes.length);
+    try {
+      new Uint8Array(ex.memory.buffer).set(cmdBytes, cmdPtr);
+      new Uint8Array(ex.memory.buffer).set(jsonBytes, jsonPtr);
+      const rc = ex.kite_rpc(cmdPtr, cmdBytes.length, jsonPtr, jsonBytes.length, 0, 0);
+      const out = new Uint8Array(ex.memory.buffer).subarray(
+        ex.kite_res_json_ptr(),
+        ex.kite_res_json_ptr() + ex.kite_res_json_len()
+      );
+      const parsed = JSON.parse(dec.decode(out) || '{}');
+      assert.equal(rc, 0, `WASM RPC ${cmd} failed: ${JSON.stringify(parsed)}`);
+      return parsed;
+    } finally {
+      ex.kite_dealloc(cmdPtr, cmdBytes.length);
+      ex.kite_dealloc(jsonPtr, jsonBytes.length);
+    }
+  }
+
+  const makeDiatomicSdf = (title, e1, e2) =>
+    `${title}\n  KITE\n\n  2  1  0  0  0  0  0  0  0  0999 V2000\n` +
+    `    0.0000    0.0000    0.0000 ${e1.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0\n` +
+    `    1.3000    0.0000    0.0000 ${e2.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0\n` +
+    `  1  2  1  0  0  0  0\nM  END\n$$$$\n`;
+
+  // Replicate exact Codex P0-A collision:
+  // 1. Main thread uploads 'dup' (C2), then uploads multi-record [CO, CN] -> main IDs: dup_2 (CO, idx 0), dup_3 (CN, idx 1)
+  rpc('clear_ligands', {});
+  const up1 = rpc('upload_ligands', { filename: 'first.sdf', content: makeDiatomicSdf('dup', 'C', 'C'), format: 'sdf' });
+  assert.equal(up1.added[0].ligand_id, 'dup');
+  const secondSdf = makeDiatomicSdf('dup', 'C', 'O') + makeDiatomicSdf('dup', 'C', 'N');
+  const up2 = rpc('upload_ligands', { filename: 'second.sdf', content: secondSdf, format: 'sdf' });
+  const mainCo = up2.added[0];
+  assert.equal(mainCo.ligand_id, 'dup_2');
+  assert.equal(mainCo.formula, 'CO');
+
+  // 2. Worker clears registry and uploads only second.sdf -> worker IDs: dup (CO, idx 0), dup_2 (CN, idx 1)!
+  rpc('clear_ligands', {});
+  const workerUp = rpc('upload_ligands', { filename: 'second.sdf', content: secondSdf, format: 'sdf' });
+  assert.equal(workerUp.added[0].ligand_id, 'dup');
+  assert.equal(workerUp.added[0].formula, 'CO');
+  assert.equal(workerUp.added[1].ligand_id, 'dup_2');
+  assert.equal(workerUp.added[1].formula, 'CN');
+
+  // 3. Authoritative itemIndex + digest check MUST select worker 'dup' (CO), NEVER 'dup_2' (CN)!
+  const chosenId = resolveWorkerLigandMatch(
+    workerUp.added,
+    {
+      itemIndex: 0,
+      expectedFnv1aHex: mainCo.fnv1a_hex,
+      expectedFormula: mainCo.formula,
+      expectedHeavyAtomCount: mainCo.heavy_atom_count,
+    },
+    mainCo.ligand_id
+  );
+  assert.equal(chosenId, 'dup', 'must select worker record 0 (CO), not collision-shifted dup_2 (CN)');
+
+  // 4. Negative checks: tampered digest and ambiguous multi-record upload without itemIndex MUST fail closed!
+  assert.throws(
+    () =>
+      resolveWorkerLigandMatch(
+        workerUp.added,
+        { itemIndex: 0, expectedFnv1aHex: 'deadbeef', expectedFormula: 'CO', expectedHeavyAtomCount: 2 },
+        'dup_2'
+      ),
+    /digest mismatch/
+  );
+  assert.throws(
+    () => resolveWorkerLigandMatch(workerUp.added, {}, 'dup_2'),
+    /Ambiguous multi-record WASM ligand upload/
+  );
 });

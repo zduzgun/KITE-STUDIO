@@ -647,14 +647,40 @@ fn cmd_recipe(args: &[String]) -> Result<(), String> {
         if !rep.all_ok {
             return Err("recipe verification failed: first execution had failing steps".to_string());
         }
-        // Replay inside a completely isolated fresh StudioCore session (and separate temp export
-        // directory when `--export-dir` is used) so cached registry/box/prep state cannot mask
-        // non-determinism or hidden state leakage between runs.
+        // Replay inside a completely isolated fresh StudioCore session (and an exclusively created
+        // temporary export directory under OS temp_dir when `--export-dir` is used, so we NEVER
+        // collide with or remove any user-owned directory).
         let core2 = StudioCore::new(fixtures_dir);
-        let verify_export_dir = export_dir.as_ref().map(|d| {
+        let verify_export_dir: Option<PathBuf> = if export_dir.is_some() {
             let pid = std::process::id();
-            d.join(format!(".kite_verify_replay_{pid}"))
-        });
+            let base_tmp = std::env::temp_dir();
+            let mut created: Option<PathBuf> = None;
+            let now_ns = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            for attempt in 0..64u32 {
+                let cand = base_tmp.join(format!("kite_recipe_verify_{pid}_{now_ns}_{attempt}"));
+                match fs::create_dir(&cand) {
+                    Ok(()) => {
+                        created = Some(cand);
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => {
+                        return Err(format!(
+                            "failed to create isolated verification export directory '{}': {e}",
+                            cand.display()
+                        ));
+                    }
+                }
+            }
+            Some(created.ok_or_else(|| {
+                "failed to allocate unique temporary directory for recipe verification".to_string()
+            })?)
+        } else {
+            None
+        };
         let rep2_res = kite_studio_core::recipe_runner::execute_kite_recipe_v1_with_output(
             &core2,
             &recipe,

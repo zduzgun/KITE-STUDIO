@@ -3,6 +3,8 @@
 // AutoDock Vina / Vinardo docking engine. Keeps Mol* 3D at 60-120 FPS and streams
 // per-run progress updates with instant termination-based cancel and zero SharedArrayBuffer.
 
+import { resolveWorkerLigandMatch } from './wasmLigandMatch.js';
+
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
@@ -111,14 +113,7 @@ self.onmessage = async (event) => {
         format: ligandPayload.format ?? null,
       });
       const added = Array.isArray(up?.added) ? up.added : [];
-      if (added.length > 0) {
-        const exact = added.find((it) => it.ligand_id === spec.ligand_id);
-        const byIdx =
-          Number.isInteger(ligandPayload.itemIndex) && added[ligandPayload.itemIndex]
-            ? added[ligandPayload.itemIndex]
-            : null;
-        effectiveSpec.ligand_id = (exact || byIdx || added[0]).ligand_id;
-      }
+      effectiveSpec.ligand_id = resolveWorkerLigandMatch(added, ligandPayload, spec?.ligand_id);
     }
 
     self.postMessage({

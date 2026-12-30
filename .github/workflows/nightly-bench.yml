@@ -15,18 +15,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: 'npm'
       - name: Install JS dependencies
         run: npm ci
-      - name: Build web bundle & enforce architectural budgets
+      - name: Stage pinned Vina & build web/WASM bundles + enforce architectural, license & strict SBOM gates
         run: |
+          node scripts/fetch_vina.mjs
+          npm run build:web
           npm run build
           node scripts/check_arch_budgets.mjs --require-dist
           node scripts/audit_licenses.mjs
-          node scripts/generate_sbom.mjs sbom.cdx.json
+          node scripts/generate_sbom.mjs sbom.cdx.json --require-artifacts
       - name: Run Stages 6-12 Rust Scientific Validation Suites
         run: |
           cargo test -p kite-studio-core --test prep_pdbqt_integrity

@@ -11,6 +11,7 @@ import path from 'node:path';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const rawArgs = process.argv.slice(2);
 const requireArtifacts = rawArgs.includes('--require-artifacts');
+const requireAllPlatforms = rawArgs.includes('--require-all-platforms');
 const positionalArgs = rawArgs.filter((a) => !a.startsWith('--'));
 const outPath = positionalArgs[0]
   ? path.resolve(positionalArgs[0])
@@ -94,6 +95,7 @@ for (const [pkgKey, meta] of Object.entries(lock.packages || {})) {
 // 3. Staged bundled binary, WebAssembly, and resource-script artifacts with SHA-256 digests.
 // Paths match `apps/shell-tauri/src-tauri/tauri.conf.json` (`resources/bin/`, `resources/scripts/`)
 // and `scripts/build_web_app.mjs` (`services/web-app/public/wasm/kite_wasm.wasm`).
+const isWindowsHost = process.platform === 'win32';
 const artifactCandidates = [
   {
     name: 'kite-wasm-binary',
@@ -104,28 +106,32 @@ const artifactCandidates = [
       'apps/shell-tauri/dist/wasm/kite_wasm.wasm',
       'packages/wasm-core/pkg/kite_wasm_bg.wasm',
     ],
-    requiredInRelease: true,
+    requiredOnHost: true,
+    requiredInAllPlatforms: true,
   },
   {
     name: 'autodock-vina-bundled-unix',
     version: '1.2.7',
     license: 'Apache-2.0',
     relPaths: ['apps/shell-tauri/src-tauri/resources/bin/vina'],
-    requiredInRelease: true,
+    requiredOnHost: !isWindowsHost,
+    requiredInAllPlatforms: true,
   },
   {
     name: 'autodock-vina-bundled-win',
     version: '1.2.7',
     license: 'Apache-2.0',
     relPaths: ['apps/shell-tauri/src-tauri/resources/bin/vina.exe'],
-    requiredInRelease: true,
+    requiredOnHost: isWindowsHost,
+    requiredInAllPlatforms: true,
   },
   {
     name: 'kite-blender-bridge-script',
     version: rootPkg.version,
     license: 'Apache-2.0 OR MIT',
     relPaths: ['crates/kite-studio-core/scripts/kite_blender_bridge.py'],
-    requiredInRelease: true,
+    requiredOnHost: true,
+    requiredInAllPlatforms: true,
     alwaysRequired: true,
   },
 ];
@@ -156,7 +162,11 @@ for (const art of artifactCandidates) {
     foundArtifacts.push({ name: art.name, path: matchedRel, sha256 });
   } else {
     missingArtifacts.push({ name: art.name, expectedPaths: art.relPaths });
-    if (art.alwaysRequired || (requireArtifacts && art.requiredInRelease)) {
+    const mustExist =
+      art.alwaysRequired ||
+      (requireAllPlatforms && art.requiredInAllPlatforms) ||
+      (requireArtifacts && art.requiredOnHost);
+    if (mustExist) {
       console.error(
         `[SBOM][FAIL] Required bundled artifact '${art.name}' missing (checked: ${art.relPaths.join(', ')}).`
       );

@@ -441,7 +441,8 @@ fn stage11_gate_g3_50_of_50_canonical_recipe_byte_identical_replays_and_script_v
         "Export(interactions_json) must fail closed when AnalyzeInteractions has not run"
     );
 
-    // P1-10 regression: ester CC(=O)OC must NOT be deprotonated to invalid [O-], and invalid SMILES must return empty!
+    // P1-10 regression: ester CC(=O)OC must NOT be deprotonated to invalid [O-], invalid SMILES
+    // AND hypervalent input SMILES ([CH5]) must both be rejected cleanly!
     let ester_states = kite_studio_core::chem_graph::enumerate_ligand_microstates("CC(=O)OC", 4);
     assert_eq!(
         ester_states.len(),
@@ -452,6 +453,66 @@ fn stage11_gate_g3_50_of_50_canonical_recipe_byte_identical_replays_and_script_v
         kite_studio_core::chem_graph::enumerate_ligand_microstates("NOT_A_VALID(((SMILES", 4)
             .is_empty(),
         "invalid SMILES must be rejected cleanly"
+    );
+    assert!(
+        kite_studio_core::chem_graph::enumerate_ligand_microstates("[CH5]", 4).is_empty(),
+        "hypervalent input SMILES [CH5] must be rejected by input valence validation"
+    );
+
+    // P0-B regression: v4 checkpoint fingerprint MUST change for every scientific execution change:
+    // AutoDock-GPU nrun, AutoGrid4 path/digest, calibration config, affinity config, custom search
+    // components, explicit waters, and sub-millimeter GridBox coordinates!
+    let mut base_batch = kite_proto::BatchDockingSpec {
+        complex_id: "2HYY".to_string(),
+        pipeline: kite_proto::ApexPipeline::AutoDockGpu,
+        ..Default::default()
+    };
+    let fp_base = kite_studio_core::apex::checkpoint::single_batch_protocol_fingerprint_with_digests(
+        &base_batch,
+        "r1",
+        "e1",
+    );
+    // 1) AutoDock-GPU nrun 10 -> 100
+    let mut mod_nrun = base_batch.clone();
+    mod_nrun.runtime.autodock_nrun = Some(100);
+    assert_ne!(
+        fp_base,
+        kite_studio_core::apex::checkpoint::single_batch_protocol_fingerprint_with_digests(&mod_nrun, "r1", "e1")
+    );
+    // 2) AutoGrid4 / resolved engine digest change
+    assert_ne!(
+        fp_base,
+        kite_studio_core::apex::checkpoint::single_batch_protocol_fingerprint_with_digests(&base_batch, "r1", "e2_autogrid_changed")
+    );
+    // 3) Calibration configuration change
+    let mut mod_cal = base_batch.clone();
+    mod_cal.runtime.use_calibration = true;
+    assert_ne!(
+        fp_base,
+        kite_studio_core::apex::checkpoint::single_batch_protocol_fingerprint_with_digests(&mod_cal, "r1", "e1")
+    );
+    // 4) Affinity configuration change
+    let mut mod_aff = base_batch.clone();
+    mod_aff.affinity = Some(kite_proto::AffinityConfig {
+        enabled: true,
+        ..Default::default()
+    });
+    assert_ne!(
+        fp_base,
+        kite_studio_core::apex::checkpoint::single_batch_protocol_fingerprint_with_digests(&mod_aff, "r1", "e1")
+    );
+    // 5) Custom search engine toggle change
+    let mut mod_search = base_batch.clone();
+    mod_search.search.kite2_diffusion = !mod_search.search.kite2_diffusion;
+    assert_ne!(
+        fp_base,
+        kite_studio_core::apex::checkpoint::single_batch_protocol_fingerprint_with_digests(&mod_search, "r1", "e1")
+    );
+    // 6) Sub-millimeter GridBox center shift (exact bit-level encoding)
+    base_batch.grid_box.center[0] += 0.0001;
+    assert_ne!(
+        fp_base,
+        kite_studio_core::apex::checkpoint::single_batch_protocol_fingerprint_with_digests(&base_batch, "r1", "e1")
     );
 }
 

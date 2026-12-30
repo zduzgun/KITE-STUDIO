@@ -1116,41 +1116,123 @@ where
                 ),
             });
         }
-        let resolved_bin_path: std::path::PathBuf = match spec.pipeline {
+        let hash_file_required = |path: &std::path::Path| -> Result<String, CoreError> {
+            let bytes = std::fs::read(path).map_err(|source| CoreError::Io {
+                path: path.display().to_string(),
+                source,
+            })?;
+            Ok(crate::sha256::sha256_hex(&bytes))
+        };
+        let mut digest_parts: Vec<String> = Vec::new();
+        match spec.pipeline {
             ApexPipeline::AutoDockVina => {
-                crate::apex::vina::resolve_vina_binary(
+                let b = crate::apex::vina::resolve_vina_binary(
                     spec.execution.vina_bin_path.as_deref(),
                     core.bundled_bin_dir(),
-                )?
-                .path
+                )?;
+                digest_parts.push(format!("vina={}", hash_file_required(&b.path)?));
             }
             ApexPipeline::QuickVina2
             | ApexPipeline::QuickVinaW
             | ApexPipeline::Smina
-            | ApexPipeline::GninaStandalone
-            | ApexPipeline::GninaOriginal => {
-                crate::apex::vina_family::resolve_family_binary(core, spec.pipeline, &spec.execution)?
-                    .binary_path
+            | ApexPipeline::GninaStandalone => {
+                let b = crate::apex::vina_family::resolve_family_binary(
+                    core,
+                    spec.pipeline,
+                    &spec.execution,
+                )?;
+                digest_parts.push(format!("family={}", hash_file_required(&b.binary_path)?));
             }
             ApexPipeline::AutoDockGpu => {
-                crate::apex::autodock_gpu::resolve_autodock_gpu_binary(core, &spec.execution)?
-                    .binary_path
+                let b = crate::apex::autodock_gpu::resolve_autodock_gpu_binary(
+                    core,
+                    &spec.execution,
+                )?;
+                digest_parts.push(format!(
+                    "autodock_gpu={}",
+                    hash_file_required(&b.binary_path)?
+                ));
+                let ag = crate::apex::autodock_gpu::resolve_autogrid4_binary(
+                    spec.runtime.autogrid_bin_path.as_deref(),
+                    &b.binary_path,
+                    core.bundled_bin_dir(),
+                    b.execution_mode,
+                )?;
+                digest_parts.push(format!("autogrid4={}", hash_file_required(&ag)?));
             }
-            ApexPipeline::Dock | ApexPipeline::DockNative => {
+            ApexPipeline::Dock | ApexPipeline::DockNative | ApexPipeline::GninaOriginal => {
+                // Uses the exact same KITE binary resolver as execution (`resolve_kite_binary_for_job`).
                 let wants_aff = spec.affinity.as_ref().is_some_and(|a| a.enabled);
-                crate::apex::discovery::resolve_kite_binary_for_job(
+                let b = crate::apex::discovery::resolve_kite_binary_for_job(
                     spec.execution.kite_bin_path.as_deref(),
                     spec.profile,
                     wants_aff,
-                )?
-                .path
+                )?;
+                digest_parts.push(format!("kite={}", hash_file_required(&b.path)?));
+                if spec.pipeline == ApexPipeline::Dock && spec.runtime.use_calibration {
+                    let cal_path = spec
+                        .runtime
+                        .calibration_file
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(std::path::PathBuf::from)
+                        .unwrap_or_else(default_calibration_cache_path);
+                    digest_parts.push(format!("calibration={}", hash_file_required(&cal_path)?));
+                }
             }
-        };
-        let bin_bytes = std::fs::read(&resolved_bin_path).map_err(|source| CoreError::Io {
-            path: resolved_bin_path.display().to_string(),
-            source,
-        })?;
-        crate::sha256::sha256_hex(&bin_bytes)
+        }
+        if spec.affinity.as_ref().is_some_and(|a| a.enabled) {
+            let aff_bin = resolve_affinity_binary_with_fallback(
+                spec.execution.kite_bin_path.as_deref(),
+                core.bundled_bin_dir(),
+            )?;
+            digest_parts.push(format!("affinity_bin={}", hash_file_required(&aff_bin.path)?));
+        }
+        if let Some(cnn_dir) = spec
+            .runtime
+            .cnn_model_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let p = std::path::Path::new(cnn_dir);
+            if p.is_file() {
+                digest_parts.push(format!("cnn_model={}", hash_file_required(p)?));
+            } else if p.is_dir() {
+                let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(p)
+                    .map_err(|source| CoreError::Io {
+                        path: p.display().to_string(),
+                        source,
+                    })?
+                    .filter_map(|e| e.ok().map(|de| de.path()))
+                    .filter(|ep| ep.is_file())
+                    .collect();
+                entries.sort();
+                for ep in entries {
+                    let fname = ep.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    digest_parts.push(format!("cnn:{fname}={}", hash_file_required(&ep)?));
+                }
+            } else {
+                return Err(CoreError::InvalidDockingConfig {
+                    field: "runtime.cnn_model_dir".to_string(),
+                    reason: format!("Configured cnn_model_dir '{cnn_dir}' does not exist"),
+                });
+            }
+        }
+        if let Some(mmff_path) = spec
+            .runtime
+            .mmff94_data_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            digest_parts.push(format!(
+                "mmff94={}",
+                hash_file_required(std::path::Path::new(mmff_path))?
+            ));
+        }
+        crate::sha256::sha256_hex(digest_parts.join("|").as_bytes())
     } else {
         String::new()
     };
