@@ -244,6 +244,78 @@ fn stage11_gate_g2_100_of_100_forced_interruption_checkpoint_recoveries() {
         "interior corrupted record followed by later lines must fail closed instead of silently truncating"
     );
     let _ = fs::remove_dir_all(&corrupt_dir);
+
+    // Newline-terminated malformed EOF record MUST fail closed (NOT silently truncated as torn write!)
+    let nl_corrupt_dir =
+        std::env::temp_dir().join(format!("kite_stage11_nlcorrupt_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&nl_corrupt_dir);
+    let (log_nl, _) =
+        AppendOnlyCheckpointLog::open_or_create(&nl_corrupt_dir, &fp, &rec_sha, &bin_sha, 2)
+            .expect("create nl corrupt log");
+    drop(log_nl);
+    {
+        let mut f = OpenOptions::new()
+            .append(true)
+            .open(nl_corrupt_dir.join(CHECKPOINT_JSONL_FILENAME))
+            .unwrap();
+        f.write_all(b"CORRUPT_COMMITTED_EOF_LINE\n").unwrap();
+    }
+    assert!(
+        AppendOnlyCheckpointLog::open_or_create(&nl_corrupt_dir, &fp, &rec_sha, &bin_sha, 2)
+            .is_err(),
+        "newline-terminated malformed EOF line must fail closed instead of being silently truncated"
+    );
+    let _ = fs::remove_dir_all(&nl_corrupt_dir);
+
+    // Failed -> Completed retry transition MUST append and supersede the prior failure on resume!
+    let retry_dir =
+        std::env::temp_dir().join(format!("kite_stage11_retry_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&retry_dir);
+    let (mut log_r, _) =
+        AppendOnlyCheckpointLog::open_or_create(&retry_dir, &fp, &rec_sha, &bin_sha, 1)
+            .expect("create retry log");
+    assert!(log_r
+        .append_item(CheckpointLogEntry::Item {
+            item_key: "LIG_RETRY".to_string(),
+            fnv1a_hex: "12345678".to_string(),
+            status: "failed".to_string(),
+            top1_kcal: None,
+            pose_trust_status: None,
+            payload_json: r#"{"ligand_id":"LIG_RETRY","status":"failed"}"#.to_string(),
+        })
+        .unwrap());
+    assert!(!log_r.is_completed("LIG_RETRY"));
+    drop(log_r);
+    let (mut log_r2, rec_r2) =
+        AppendOnlyCheckpointLog::open_or_create(&retry_dir, &fp, &rec_sha, &bin_sha, 1)
+            .expect("reopen retry log");
+    assert!(!log_r2.is_completed("LIG_RETRY"));
+    assert!(matches!(
+        rec_r2.completed.get("LIG_RETRY"),
+        Some(CheckpointLogEntry::Item { status, .. }) if status == "failed"
+    ));
+    let retried_ok = log_r2
+        .append_item(CheckpointLogEntry::Item {
+            item_key: "LIG_RETRY".to_string(),
+            fnv1a_hex: "12345678".to_string(),
+            status: "completed".to_string(),
+            top1_kcal: Some("-8.10".to_string()),
+            pose_trust_status: Some("valid".to_string()),
+            payload_json: r#"{"ligand_id":"LIG_RETRY","status":"completed"}"#.to_string(),
+        })
+        .unwrap();
+    assert!(retried_ok, "successful retry after failure must be appended");
+    assert!(log_r2.is_completed("LIG_RETRY"));
+    drop(log_r2);
+    let (log_r3, rec_r3) =
+        AppendOnlyCheckpointLog::open_or_create(&retry_dir, &fp, &rec_sha, &bin_sha, 1)
+            .expect("final reopen retry log");
+    assert!(log_r3.is_completed("LIG_RETRY"));
+    assert!(matches!(
+        rec_r3.completed.get("LIG_RETRY"),
+        Some(CheckpointLogEntry::Item { status, .. }) if status == "completed"
+    ));
+    let _ = fs::remove_dir_all(&retry_dir);
 }
 
 #[test]
@@ -314,6 +386,73 @@ fn stage11_gate_g3_50_of_50_canonical_recipe_byte_identical_replays_and_script_v
     });
     assert!(direct_rep.ok, "direct Script v2 execution failed: {:?}", direct_rep.lines);
     assert_eq!(direct_rep.statements_executed, 2);
+
+    // P0-01 regression: two different molecules sharing the same conformer name ("dup") MUST
+    // allocate distinct registered_ligand_ids with distinct sdf_sha256 digests!
+    let dup_recipe = kite_proto::KiteRecipeV1 {
+        name: "dup_name_distinct_molecules".to_string(),
+        steps: vec![
+            kite_proto::RecipeStep::GenerateConformer {
+                smiles: "CCO".to_string(),
+                name: Some("dup".to_string()),
+                conformers: 1,
+                seed: 42,
+            },
+            kite_proto::RecipeStep::GenerateConformer {
+                smiles: "CCCC".to_string(),
+                name: Some("dup".to_string()),
+                conformers: 1,
+                seed: 42,
+            },
+        ],
+        ..Default::default()
+    };
+    let dup_rep = execute_kite_recipe_v1(&core, &dup_recipe, None).expect("dup conformer recipe");
+    assert!(dup_rep.all_ok);
+    let id1 = dup_rep.outcomes[0].metrics.get("registered_ligand_id").unwrap();
+    let id2 = dup_rep.outcomes[1].metrics.get("registered_ligand_id").unwrap();
+    let sha1 = dup_rep.outcomes[0].metrics.get("sdf_sha256").unwrap();
+    let sha2 = dup_rep.outcomes[1].metrics.get("sdf_sha256").unwrap();
+    assert_ne!(sha1, sha2, "CCO and CCCC must have different SDF digests");
+    assert_ne!(
+        id1, id2,
+        "different molecules sharing name 'dup' must NEVER reuse the same ligand_id"
+    );
+
+    // P1-04 regression: Export("interactions_json") without prior AnalyzeInteractions MUST fail!
+    let missing_ifp_recipe = kite_proto::KiteRecipeV1 {
+        name: "missing_interactions_export".to_string(),
+        steps: vec![
+            kite_proto::RecipeStep::LoadStructure {
+                complex_id: "2HYY".to_string(),
+                expected_sha256: None,
+            },
+            kite_proto::RecipeStep::Export {
+                kind: "interactions_json".to_string(),
+                output_name: None,
+            },
+        ],
+        ..Default::default()
+    };
+    let miss_rep = execute_kite_recipe_v1(&core, &missing_ifp_recipe, None).expect("missing export");
+    assert!(!miss_rep.all_ok);
+    assert!(
+        !miss_rep.outcomes[1].ok,
+        "Export(interactions_json) must fail closed when AnalyzeInteractions has not run"
+    );
+
+    // P1-10 regression: ester CC(=O)OC must NOT be deprotonated to invalid [O-], and invalid SMILES must return empty!
+    let ester_states = kite_studio_core::chem_graph::enumerate_ligand_microstates("CC(=O)OC", 4);
+    assert_eq!(
+        ester_states.len(),
+        1,
+        "ester CC(=O)OC must NOT trigger carboxylic acid deprotonation: {ester_states:?}"
+    );
+    assert!(
+        kite_studio_core::chem_graph::enumerate_ligand_microstates("NOT_A_VALID(((SMILES", 4)
+            .is_empty(),
+        "invalid SMILES must be rejected cleanly"
+    );
 }
 
 #[test]

@@ -396,7 +396,7 @@ pub fn evaluate_tool_policy(
             }
             Ok(PolicyDecision::AllowImmediate)
         }
-        // Explicit policy allowlist for the remaining 18 read-only, visualization, preparation,
+        // Explicit policy allowlist for the remaining 19 read-only, visualization, preparation,
         // and session-scoped MCP tools (every filesystem path is also enforced inside each handler).
         "kite_status"
         | "kite_ui_state"

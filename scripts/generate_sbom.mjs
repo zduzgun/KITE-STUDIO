@@ -9,8 +9,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const outPath = process.argv[2]
-  ? path.resolve(process.argv[2])
+const rawArgs = process.argv.slice(2);
+const requireArtifacts = rawArgs.includes('--require-artifacts');
+const positionalArgs = rawArgs.filter((a) => !a.startsWith('--'));
+const outPath = positionalArgs[0]
+  ? path.resolve(positionalArgs[0])
   : path.join(ROOT, 'sbom.cdx.json');
 
 const rootPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
@@ -88,31 +91,60 @@ for (const [pkgKey, meta] of Object.entries(lock.packages || {})) {
   });
 }
 
-// 3. Bundled binary & WebAssembly artifacts with SHA-256 digests when present
+// 3. Staged bundled binary, WebAssembly, and resource-script artifacts with SHA-256 digests.
+// Paths match `apps/shell-tauri/src-tauri/tauri.conf.json` (`resources/bin/`, `resources/scripts/`)
+// and `scripts/build_web_app.mjs` (`services/web-app/public/wasm/kite_wasm.wasm`).
 const artifactCandidates = [
   {
     name: 'kite-wasm-binary',
     version: rootPkg.version,
     license: 'Apache-2.0',
-    relPath: 'packages/wasm-core/pkg/kite_wasm_bg.wasm',
+    relPaths: [
+      'services/web-app/public/wasm/kite_wasm.wasm',
+      'apps/shell-tauri/dist/wasm/kite_wasm.wasm',
+      'packages/wasm-core/pkg/kite_wasm_bg.wasm',
+    ],
+    requiredInRelease: true,
   },
   {
-    name: 'autodock-vina-bundled',
+    name: 'autodock-vina-bundled-unix',
     version: '1.2.7',
     license: 'Apache-2.0',
-    relPath: 'apps/shell-tauri/src-tauri/binaries/vina-aarch64-apple-darwin',
+    relPaths: ['apps/shell-tauri/src-tauri/resources/bin/vina'],
+    requiredInRelease: true,
   },
   {
     name: 'autodock-vina-bundled-win',
     version: '1.2.7',
     license: 'Apache-2.0',
-    relPath: 'apps/shell-tauri/src-tauri/binaries/vina-x86_64-pc-windows-msvc.exe',
+    relPaths: ['apps/shell-tauri/src-tauri/resources/bin/vina.exe'],
+    requiredInRelease: true,
+  },
+  {
+    name: 'kite-blender-bridge-script',
+    version: rootPkg.version,
+    license: 'Apache-2.0 OR MIT',
+    relPaths: ['crates/kite-studio-core/scripts/kite_blender_bridge.py'],
+    requiredInRelease: true,
+    alwaysRequired: true,
   },
 ];
+
+const foundArtifacts = [];
+const missingArtifacts = [];
 for (const art of artifactCandidates) {
-  const abs = path.join(ROOT, art.relPath);
-  if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
-    const sha256 = crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
+  let matchedRel = null;
+  let matchedAbs = null;
+  for (const rel of art.relPaths) {
+    const abs = path.join(ROOT, rel);
+    if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+      matchedRel = rel;
+      matchedAbs = abs;
+      break;
+    }
+  }
+  if (matchedAbs) {
+    const sha256 = crypto.createHash('sha256').update(fs.readFileSync(matchedAbs)).digest('hex');
     addComponent({
       type: 'file',
       name: art.name,
@@ -121,6 +153,15 @@ for (const art of artifactCandidates) {
       purl: `pkg:generic/${art.name}@${art.version}`,
       sha256,
     });
+    foundArtifacts.push({ name: art.name, path: matchedRel, sha256 });
+  } else {
+    missingArtifacts.push({ name: art.name, expectedPaths: art.relPaths });
+    if (art.alwaysRequired || (requireArtifacts && art.requiredInRelease)) {
+      console.error(
+        `[SBOM][FAIL] Required bundled artifact '${art.name}' missing (checked: ${art.relPaths.join(', ')}).`
+      );
+      process.exit(1);
+    }
   }
 }
 
@@ -138,9 +179,19 @@ const bom = {
       version: rootPkg.version,
       licenses: [{ expression: 'Apache-2.0' }],
     },
+    properties: [
+      { name: 'kite:bundled-artifacts-hashed', value: String(foundArtifacts.length) },
+      { name: 'kite:bundled-artifacts-missing', value: String(missingArtifacts.length) },
+      ...foundArtifacts.map((a) => ({
+        name: `kite:artifact:${a.name}`,
+        value: `${a.path} (sha256:${a.sha256})`,
+      })),
+    ],
   },
   components,
 };
 
 fs.writeFileSync(outPath, JSON.stringify(bom, null, 2) + '\n', 'utf8');
-console.log(`[SBOM] Wrote CycloneDX 1.5 SBOM (${components.length} components: Cargo root + Tauri + npm + artifacts) -> ${outPath}`);
+console.log(
+  `[SBOM] Wrote CycloneDX 1.5 SBOM (${components.length} components: Cargo root + Tauri + npm + ${foundArtifacts.length} bundled file artifact(s), missing=${missingArtifacts.length}) -> ${outPath}`
+);

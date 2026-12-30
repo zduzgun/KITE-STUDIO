@@ -61,6 +61,31 @@ class TestKiteStudioPythonClient(unittest.TestCase):
         # Cross-language golden vector parity: Python RecipeBuilder.sha256() MUST match Rust kite-cli!
         self.assertEqual(recipe.sha256(), rep["recipe_sha256"])
 
+        # Additional canonicalization edge-case golden vectors:
+        # 1) explicit empty dict `prep={}`, 2) non-default `prep` override,
+        # 3) Unicode name `Δ_abl1_αβ`, 4) decimal `padding_angstrom=3.7`, 5) strict `interactions_json` export.
+        edge_cases = [
+            RecipeBuilder("prep_empty_dict_parity", seed=42)
+            .load_structure("2HYY")
+            .prep_receptor("2HYY", {}),
+            RecipeBuilder("prep_override_parity", seed=42)
+            .load_structure("2HYY")
+            .prep_receptor("2HYY", {"water_retention": "retain_all"}),
+            RecipeBuilder("Δ_abl1_αβ_unicode_parity", seed=42)
+            .load_structure("2HYY")
+            .set_box("2HYY", mode="auto", padding_angstrom=3.7)
+            .analyze_interactions("2HYY")
+            .export("interactions_json", output_name="abl1_ifp.json"),
+        ]
+        for idx, rc in enumerate(edge_cases):
+            edge_rep = client.run_recipe(rc, verify=True)
+            self.assertTrue(edge_rep["all_ok"], f"edge case {idx} failed: {edge_rep}")
+            self.assertEqual(
+                rc.sha256(),
+                edge_rep["recipe_sha256"],
+                f"Python vs Rust canonical SHA-256 mismatch on edge case {idx} ({rc.name})",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

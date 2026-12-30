@@ -456,8 +456,16 @@ fn build_typed_receptor_atoms(
                 }
             }
         }
+        // When authoritative receptor typing (`ad4_type`) is populated, `polar_h_count > 0` is
+        // the sole donor authority (matching serialized native PDBQT HD emission, including acidic
+        // ASP/GLU OD1 vs OD2). Legacy `is_donor` inference is reserved strictly for untyped atoms.
         let has_polar_h = !a.is_metal
-            && (a.polar_h_count > 0 || (a.is_donor && matches!(a.elem.as_str(), "N" | "O" | "S")));
+            && if !a.ad4_type.is_empty() {
+                a.polar_h_count > 0
+            } else {
+                a.polar_h_count > 0
+                    || (a.is_donor && matches!(a.elem.as_str(), "N" | "O" | "S"))
+            };
         let xs = ad4_to_xs(ad, is_polar_c, has_polar_h, a.is_metal)?;
         out.push(ReceptorAtomTyped {
             xyz: [wx, wy, wz],

@@ -522,6 +522,71 @@ test('Publication Methods & Citations Writer generates inline refs, full verifie
   assert.ok(!soloIds.includes('autodock_gpu'));
   assert.ok(!soloIds.includes('gromacs'));
   assert.ok(Object.keys(REFERENCE_CATALOG).length >= 20);
+
+  // 5) Native AutoDock Vina, WASM Vina, Vinardo, disabled partial charges, and executed --flex residues
+  const nativeVinaRep = buildPublicationMethodsReport({
+    appVersion: '1.0.0',
+    complexId: '2HYY',
+    transportMode: 'tauri-ipc',
+    prepConfig: {
+      protonation_mode: 'physiological_ph74',
+      ligand: { assign_partial_charges: false },
+      flexible_side_chains: { mode: 'explicit', residues: ['A:315'] },
+    },
+    dockingResult: {
+      pipeline: 'auto_dock_vina',
+      scoring_function: 'vina',
+      binary_version: 'AutoDock Vina v1.2.7',
+      artifacts: {
+        run_json: JSON.stringify({ executed_flex_residues: ['A:315'] }),
+      },
+      poses: [{ pose_id: 1 }],
+    },
+  });
+  assert.match(nativeVinaRep.methodsText, /using AutoDock Vina \[2, 3\]\./);
+  assert.doesNotMatch(nativeVinaRep.methodsText, /clean-room pure-Rust WebAssembly/);
+  assert.match(nativeVinaRep.methodsText, /partial charges disabled/);
+  assert.doesNotMatch(nativeVinaRep.methodsText, /Gasteiger-Marsili PEOE/);
+  assert.match(nativeVinaRep.methodsText, /AutoDock Vina --flex \(A:315\)/);
+
+  const wasmVinaRep = buildPublicationMethodsReport({
+    appVersion: '1.0.0',
+    complexId: '2HYY',
+    transportMode: 'wasm',
+    dockingResult: {
+      pipeline: 'vina',
+      scoring_function: 'vina',
+      poses: [{ pose_id: 1 }],
+    },
+  });
+  assert.match(wasmVinaRep.methodsText, /clean-room pure-Rust WebAssembly implementation of the AutoDock Vina/);
+
+  const vinardoRep = buildPublicationMethodsReport({
+    appVersion: '1.0.0',
+    complexId: '2HYY',
+    transportMode: 'tauri-ipc',
+    dockingResult: {
+      pipeline: 'vina',
+      scoring_function: 'vinardo',
+      binary_version: 'AutoDock Vina v1.2.7',
+      poses: [{ pose_id: 1 }],
+    },
+  });
+  assert.match(vinardoRep.methodsText, /Vinardo empirical scoring function/);
+  assert.doesNotMatch(vinardoRep.methodsText, /clean-room pure-Rust WebAssembly/);
+
+  const wasmVinardoRep = buildPublicationMethodsReport({
+    appVersion: '1.0.0',
+    complexId: '2HYY',
+    transportMode: 'wasm',
+    dockingResult: {
+      pipeline: 'vinardo',
+      scoring_function: 'vinardo',
+      poses: [{ pose_id: 1 }],
+    },
+  });
+  assert.match(wasmVinardoRep.methodsText, /clean-room pure-Rust WebAssembly implementation/);
+  assert.match(wasmVinardoRep.methodsText, /Vinardo empirical scoring function/);
 });
 
 test('Cloudflare Feedback Worker validates strict allowlists, deduplicates idempotency keys, supports admin delete & kill switch', async () => {

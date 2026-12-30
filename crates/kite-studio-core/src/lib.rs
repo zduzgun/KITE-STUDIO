@@ -1802,8 +1802,33 @@ impl StudioCore {
         centered_ligand_coords: Option<&[f32]>,
         target_mode: Option<LigandTargetMode>,
     ) -> Result<Vec<InteractionRow>, CoreError> {
+        self.analyze_ligand_interactions_with_flex(
+            id,
+            ligand_id,
+            centered_ligand_coords,
+            target_mode,
+            &[],
+        )
+    }
+
+    /// Analyzes non-covalent interactions using effective per-pose receptor coordinates (overlaying
+    /// any moved Vina `--flex` side-chain coordinates onto receptor atoms before IFP profiling).
+    pub fn analyze_ligand_interactions_with_flex(
+        &self,
+        id: &str,
+        ligand_id: Option<&str>,
+        centered_ligand_coords: Option<&[f32]>,
+        target_mode: Option<LigandTargetMode>,
+        flex_receptor_coords: &[kite_proto::FlexReceptorAtomCoord],
+    ) -> Result<Vec<InteractionRow>, CoreError> {
         let bundle = self.load_receptor_bundle(id)?;
-        let mut complex = bundle.complex;
+        let mut complex = if !flex_receptor_coords.is_empty() {
+            let (moved, _) =
+                apex::vina::overlay_flex_receptor_coords(&bundle.complex, &[], flex_receptor_coords);
+            moved
+        } else {
+            bundle.complex
+        };
         let metals = formats::aux_metals_to_parsed_atoms(&bundle.aux);
 
         let resolved = analysis::resolve_active_ligand_with_mode(
@@ -2836,6 +2861,27 @@ impl StudioCore {
             .read()
             .map(|r| r.list_ligands())
             .unwrap_or_default()
+    }
+
+    /// Computes the cryptographic SHA-256 digest of a registered ligand's raw source text
+    /// (trimmed for trailing newline consistency), or `None` if the ligand ID is unknown.
+    pub fn ligand_content_sha256(&self, ligand_id: &str) -> Option<String> {
+        let reg = self.registry.read().ok()?;
+        let stored = reg.get_ligand(ligand_id)?;
+        let trimmed = stored.parsed.raw_source_text.trim();
+        if !trimmed.is_empty() {
+            Some(sha256::sha256_hex(trimmed.as_bytes()))
+        } else {
+            // Fallback deterministic hash over canonical formula + FNV-1a + atom coordinates
+            let mut buf = format!("{}|{}|", stored.item.formula, stored.item.fnv1a_hex);
+            for a in &stored.parsed.atoms {
+                buf.push_str(&format!(
+                    "{}:{:.4},{:.4},{:.4};",
+                    a.elem, a.x, a.y, a.z
+                ));
+            }
+            Some(sha256::sha256_hex(buf.as_bytes()))
+        }
     }
 
     /// Generates an offline pure-Rust 3D conformer directly from a SMILES string

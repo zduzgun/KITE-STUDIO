@@ -1911,9 +1911,115 @@ pub(crate) fn build_vina_multi_pose_sdf(
 }
 
 /// Overlays Vina `--flex` moved side-chain heavy-atom coordinates onto a cloned receptor
+/// Validates a caller-supplied pre-staged ligand PDBQT against the canonical ligand heavy atoms:
+/// enforces identical heavy-atom count, identical element sequence, and rigid-translation-invariant
+/// per-atom coordinate correspondence (`<= 0.35 Å` after centroid alignment) so same-element
+/// permutations or mismatched molecules fail closed across all docking engines.
+pub(crate) fn validate_prestaged_ligand_pdbqt(
+    pdbqt_content: &str,
+    canonical_atoms: &[crate::ParsedAtom],
+    centroid: [f64; 3],
+    field: &str,
+) -> Result<(), CoreError> {
+    let mut staged: Vec<(String, [f64; 3])> = Vec::new();
+    for line in pdbqt_content.lines() {
+        let t = line.trim_start();
+        if (t.starts_with("ATOM") || t.starts_with("HETATM")) && !is_pdbqt_hydrogen_line(line) {
+            let ad_tok = line.split_whitespace().last().unwrap_or("");
+            let elem = match ad_tok {
+                "A" | "C" => "C",
+                "NA" | "NS" | "N" => "N",
+                "OA" | "OS" | "O" => "O",
+                "SA" | "S" => "S",
+                other => other,
+            };
+            let x = line
+                .get(30..38)
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .ok_or_else(|| CoreError::InvalidDockingConfig {
+                    field: field.to_string(),
+                    reason: format!("Pre-staged ligand PDBQT contains invalid X coordinate: {line}"),
+                })?;
+            let y = line
+                .get(38..46)
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .ok_or_else(|| CoreError::InvalidDockingConfig {
+                    field: field.to_string(),
+                    reason: format!("Pre-staged ligand PDBQT contains invalid Y coordinate: {line}"),
+                })?;
+            let z = line
+                .get(46..54)
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .ok_or_else(|| CoreError::InvalidDockingConfig {
+                    field: field.to_string(),
+                    reason: format!("Pre-staged ligand PDBQT contains invalid Z coordinate: {line}"),
+                })?;
+            if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+                return Err(CoreError::InvalidDockingConfig {
+                    field: field.to_string(),
+                    reason: "Pre-staged ligand PDBQT contains non-finite coordinates".to_string(),
+                });
+            }
+            staged.push((elem.to_ascii_uppercase(), [x, y, z]));
+        }
+    }
+    if staged.len() != canonical_atoms.len() {
+        return Err(CoreError::InvalidDockingConfig {
+            field: field.to_string(),
+            reason: format!(
+                "Pre-staged ligand PDBQT heavy atom count ({}) does not match active ligand ({})",
+                staged.len(),
+                canonical_atoms.len()
+            ),
+        });
+    }
+    if staged.is_empty() {
+        return Ok(());
+    }
+    // Compute mean coordinate shift between staged PDBQT and canonical world coordinates so a
+    // single rigid recentering translation is allowed while any per-atom permutation is rejected.
+    let mut shift = [0.0_f64; 3];
+    for ((se, sc), la) in staged.iter().zip(canonical_atoms.iter()) {
+        if se != &la.elem.to_ascii_uppercase() {
+            return Err(CoreError::InvalidDockingConfig {
+                field: field.to_string(),
+                reason: format!(
+                    "Pre-staged ligand PDBQT atom ordering differs from canonical ligand (staged '{se}' vs canonical '{}')",
+                    la.elem
+                ),
+            });
+        }
+        shift[0] += sc[0] - (f64::from(la.x) + centroid[0]);
+        shift[1] += sc[1] - (f64::from(la.y) + centroid[1]);
+        shift[2] += sc[2] - (f64::from(la.z) + centroid[2]);
+    }
+    let n = staged.len() as f64;
+    shift[0] /= n;
+    shift[1] /= n;
+    shift[2] /= n;
+
+    for (i, ((_, sc), la)) in staged.iter().zip(canonical_atoms.iter()).enumerate() {
+        let ex = f64::from(la.x) + centroid[0] + shift[0];
+        let ey = f64::from(la.y) + centroid[1] + shift[1];
+        let ez = f64::from(la.z) + centroid[2] + shift[2];
+        let dist = ((sc[0] - ex).powi(2) + (sc[1] - ey).powi(2) + (sc[2] - ez).powi(2)).sqrt();
+        if dist > 0.35 {
+            return Err(CoreError::InvalidDockingConfig {
+                field: field.to_string(),
+                reason: format!(
+                    "Pre-staged ligand PDBQT atom #{i} ({}) coordinate mismatch ({dist:.2} Å > 0.35 Å after rigid alignment; likely atom permutation or different conformer/molecule); let KITE Studio generate PDBQT or supply canonical atom order",
+                    la.elem
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Overlays moved flexible receptor side-chain atom coordinates from a Vina `--flex` pose onto a
 /// complex and prepped receptor atom array so H-bonds, Pose Trust, and exported complexes reflect
 /// the actual docked receptor conformation.
-fn overlay_flex_receptor_coords(
+pub(crate) fn overlay_flex_receptor_coords(
     complex: &ParsedComplex,
     receptor_atoms: &[PreppedAtom],
     flex_coords: &[FlexReceptorAtomCoord],
@@ -2082,6 +2188,12 @@ where
 
     let executed_flex_residues: Vec<String> =
         if let Some(ref payload) = spec.prepared_inputs.vina_receptor_pdbqt {
+            if spec.prep.flexible_side_chains.mode != kite_proto::FlexibleSideChainMode::Rigid {
+                return Err(CoreError::InvalidDockingConfig {
+                    field: "prepared_inputs.vina_receptor_pdbqt".to_string(),
+                    reason: "Flexible receptor side chains cannot be executed with a pre-staged single rigid receptor PDBQT; omit prepared_inputs.vina_receptor_pdbqt so KITE Studio emits split rigid+flex PDBQTs or set flexible_side_chains.mode = rigid".to_string(),
+                });
+            }
             fs::write(&rec_pdbqt, &payload.content).map_err(|source| {
                 working_dir_io_error("Write staged receptor PDBQT", &rec_pdbqt, source)
             })?;
@@ -2109,47 +2221,12 @@ where
 
     let heavy_order_opt: Option<Vec<usize>> =
         if let Some(ref payload) = spec.prepared_inputs.vina_ligand_pdbqt {
-            // Validate caller-supplied ligand PDBQT heavy atom count & element order to prevent silent coordinate misassignment
-            let mut staged_elems: Vec<String> = Vec::new();
-            for line in payload.content.lines() {
-                let t = line.trim_start();
-                if (t.starts_with("ATOM") || t.starts_with("HETATM")) && !is_pdbqt_hydrogen_line(line) {
-                    let ad_tok = line.split_whitespace().last().unwrap_or("");
-                    let elem = match ad_tok {
-                        "A" | "C" => "C",
-                        "NA" | "NS" | "N" => "N",
-                        "OA" | "OS" | "O" => "O",
-                        "SA" | "S" => "S",
-                        other => other,
-                    };
-                    staged_elems.push(elem.to_ascii_uppercase());
-                }
-            }
-            if staged_elems.len() != target.complex.ligand_atoms.len() {
-                return Err(CoreError::InvalidDockingConfig {
-                    field: "prepared_inputs.vina_ligand_pdbqt".to_string(),
-                    reason: format!(
-                        "Pre-staged ligand PDBQT heavy atom count ({}) does not match active ligand ({})",
-                        staged_elems.len(),
-                        target.complex.ligand_atoms.len()
-                    ),
-                });
-            }
-            for (i, (se, la)) in staged_elems
-                .iter()
-                .zip(target.complex.ligand_atoms.iter())
-                .enumerate()
-            {
-                if se != &la.elem.to_ascii_uppercase() {
-                    return Err(CoreError::InvalidDockingConfig {
-                        field: "prepared_inputs.vina_ligand_pdbqt".to_string(),
-                        reason: format!(
-                            "Pre-staged ligand PDBQT atom ordering differs from canonical ligand at heavy atom #{i} (staged '{se}' vs canonical '{}'); let KITE Studio generate PDBQT or supply matching atom order",
-                            la.elem
-                        ),
-                    });
-                }
-            }
+            validate_prestaged_ligand_pdbqt(
+                &payload.content,
+                &target.complex.ligand_atoms,
+                target.complex.centroid,
+                "prepared_inputs.vina_ligand_pdbqt",
+            )?;
             fs::write(&lig_pdbqt, &payload.content).map_err(|source| {
                 working_dir_io_error("Write staged ligand PDBQT", &lig_pdbqt, source)
             })?;

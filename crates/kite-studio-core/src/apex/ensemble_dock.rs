@@ -66,12 +66,91 @@ pub fn compute_boltzmann_ensemble_energy(
     (e_boltz, weights)
 }
 
+/// Computes a canonical heavy-atom chemical graph signature for a co-crystallized ligand
+/// (element multiset + covalent distance-inferred connectivity + 3-round Weisfeiler-Lehman
+/// bond-order-aware invariant) so distinct molecules sharing a residue name (e.g. `LIG`) and
+/// atom count are never silently aggregated as the same ligand.
+fn canonical_crystal_ligand_graph_signature(atoms: &[crate::ParsedAtom]) -> String {
+    let n = atoms.len();
+    let cov_rad = |elem: &str| -> f64 {
+        match elem.to_ascii_uppercase().as_str() {
+            "C" => 0.77,
+            "N" => 0.71,
+            "O" => 0.66,
+            "S" => 1.05,
+            "P" => 1.07,
+            "F" => 0.57,
+            "CL" => 1.02,
+            "BR" => 1.20,
+            "I" => 1.39,
+            "B" => 0.84,
+            "SI" => 1.11,
+            _ => 0.90,
+        }
+    };
+    let mut adj: Vec<Vec<(usize, u8)>> = vec![Vec::new(); n];
+    for i in 0..n {
+        let ri = cov_rad(&atoms[i].elem);
+        for j in (i + 1)..n {
+            let rj = cov_rad(&atoms[j].elem);
+            let dx = f64::from(atoms[i].x - atoms[j].x);
+            let dy = f64::from(atoms[i].y - atoms[j].y);
+            let dz = f64::from(atoms[i].z - atoms[j].z);
+            let d = (dx * dx + dy * dy + dz * dz).sqrt();
+            if d >= 0.45 && d <= ri + rj + 0.42 {
+                // Classify coarse bond order class (triple <= 1.24, double <= 1.36, aromatic/single)
+                let bo = if d <= 1.24 {
+                    3u8
+                } else if d <= 1.36 {
+                    2u8
+                } else {
+                    1u8
+                };
+                adj[i].push((j, bo));
+                adj[j].push((i, bo));
+            }
+        }
+    }
+    let fnv64 = |bytes: &[u8]| -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    };
+    let mut colors: Vec<u64> = (0..n)
+        .map(|i| fnv64(format!("{}:{}", atoms[i].elem.to_ascii_uppercase(), adj[i].len()).as_bytes()))
+        .collect();
+    for _ in 0..3 {
+        let mut next = vec![0u64; n];
+        for i in 0..n {
+            let mut nbs: Vec<(u64, u8)> = adj[i].iter().map(|&(nb, bo)| (colors[nb], bo)).collect();
+            nbs.sort_unstable();
+            let mut buf = format!("{:016x}|", colors[i]);
+            for (c, bo) in nbs {
+                buf.push_str(&format!("{c:016x}:{bo},"));
+            }
+            next[i] = fnv64(buf.as_bytes());
+        }
+        colors = next;
+    }
+    colors.sort_unstable();
+    let mut elems: Vec<String> = atoms.iter().map(|a| a.elem.to_ascii_uppercase()).collect();
+    elems.sort();
+    let mut out = format!("n={n}|e={}|wl=", elems.join(","));
+    for c in colors {
+        out.push_str(&format!("{c:016x},"));
+    }
+    crate::sha256::sha256_hex(out.as_bytes())
+}
+
 /// Executes deterministic receptor ensemble docking across `complex_ids` and aggregates via
 /// Boltzmann-weighted docking-score consensus.
 ///
 /// Requires an identical ligand across all ensemble conformations: if `base_spec.ligand_id` is
-/// `None` and multiple conformations carry distinct co-crystallized ligands, fails closed and
-/// requires an explicit `ligand_id`.
+/// `None` and multiple conformations carry distinct co-crystallized ligand chemical graphs, fails
+/// closed and requires an explicit `ligand_id`.
 pub fn run_receptor_ensemble_docking(
     core: &StudioCore,
     complex_ids: &[String],
@@ -86,8 +165,9 @@ pub fn run_receptor_ensemble_docking(
     }
 
     // Prevent silently aggregating scores of different crystal ligands across different PDBs
+    // (compares canonical heavy-atom chemical graph signatures, not just residue name + count).
     if complex_ids.len() > 1 && base_spec.ligand_id.is_none() {
-        let mut expected_lig: Option<(String, usize)> = None;
+        let mut expected_lig: Option<(String, usize, String)> = None;
         for cid in complex_ids {
             let bundle = core.load_receptor_bundle(cid)?;
             let res_name = bundle
@@ -105,17 +185,20 @@ pub fn run_receptor_ensemble_docking(
                     ),
                 });
             }
-            if let Some((ref exp_res, exp_cnt)) = expected_lig {
-                if *exp_res != res_name || exp_cnt != atom_cnt {
+            let graph_sig = canonical_crystal_ligand_graph_signature(&bundle.complex.ligand_atoms);
+            if let Some((ref exp_res, exp_cnt, ref exp_sig)) = expected_lig {
+                if *exp_res != res_name || exp_cnt != atom_cnt || *exp_sig != graph_sig {
                     return Err(CoreError::InvalidDockingConfig {
                         field: "ligand_id".to_string(),
                         reason: format!(
-                            "Ensemble conformations carry different crystal ligands ('{exp_res}'/{exp_cnt} atoms vs '{cid}':'{res_name}'/{atom_cnt} atoms); supply an explicit ligand_id to dock one shared ligand across all conformations"
+                            "Ensemble conformations carry different crystal ligand chemical graphs ('{exp_res}'/{exp_cnt} atoms [{}] vs '{cid}':'{res_name}'/{atom_cnt} atoms [{}]); supply an explicit ligand_id to dock one shared ligand across all conformations",
+                            &exp_sig[..12],
+                            &graph_sig[..12]
                         ),
                     });
                 }
             } else {
-                expected_lig = Some((res_name, atom_cnt));
+                expected_lig = Some((res_name, atom_cnt, graph_sig));
             }
         }
     }

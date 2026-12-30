@@ -67,16 +67,54 @@ pub fn index_sdf_file_streaming(path: &Path) -> Result<SdfStreamIndex, CoreError
 
     loop {
         line_buf.clear();
-        let n = reader
-            .read_until(b'\n', &mut line_buf)
-            .map_err(|source| CoreError::Io {
+        // Strictly bounded incremental line read: enforces MAX_SINGLE_SDF_RECORD_BYTES BEFORE
+        // appending each buffered chunk so a huge newline-free record can never allocate unbounded RAM.
+        let mut line_bytes: usize = 0;
+        loop {
+            let chunk = reader.fill_buf().map_err(|source| CoreError::Io {
                 path: path.display().to_string(),
                 source,
             })?;
-        if n == 0 {
+            if chunk.is_empty() {
+                break;
+            }
+            let (take, found_nl) = match chunk.iter().position(|&b| b == b'\n') {
+                Some(nl_idx) => (nl_idx + 1, true),
+                None => (chunk.len(), false),
+            };
+            let next_pending = cur_offset
+                .saturating_sub(rec_start)
+                .saturating_add(line_bytes as u64)
+                .saturating_add(take as u64);
+            if next_pending > MAX_SINGLE_SDF_RECORD_BYTES {
+                return Err(CoreError::Parse {
+                    id: path.display().to_string(),
+                    reason: format!(
+                        "SDF record #{} exceeds maximum allowed single-record size ({} bytes > {} bytes)",
+                        spans.len() + 1,
+                        next_pending,
+                        MAX_SINGLE_SDF_RECORD_BYTES
+                    ),
+                });
+            }
+            let slice = &chunk[..take];
+            hasher.update(slice);
+            // We only need line contents to detect title (line 0) and `$$$$` terminator; cap line_buf
+            // cleanly at 8 KiB while still hashing and advancing exact byte offsets for very long lines.
+            if line_buf.len() < 8192 {
+                let keep = (8192 - line_buf.len()).min(slice.len());
+                line_buf.extend_from_slice(&slice[..keep]);
+            }
+            line_bytes += take;
+            reader.consume(take);
+            if found_nl {
+                break;
+            }
+        }
+        if line_bytes == 0 {
             break;
         }
-        hasher.update(&line_buf);
+        let n = line_bytes;
 
         let trimmed = trim_ascii_line(&line_buf);
         if rec_line_count == 0 {
@@ -90,19 +128,6 @@ pub fn index_sdf_file_streaming(path: &Path) -> Result<SdfStreamIndex, CoreError
         }
         rec_line_count += 1;
         cur_offset += n as u64;
-
-        let pending_len = cur_offset.saturating_sub(rec_start);
-        if pending_len > MAX_SINGLE_SDF_RECORD_BYTES {
-            return Err(CoreError::Parse {
-                id: path.display().to_string(),
-                reason: format!(
-                    "SDF record #{} exceeds maximum allowed single-record size ({} bytes > {} bytes)",
-                    spans.len() + 1,
-                    pending_len,
-                    MAX_SINGLE_SDF_RECORD_BYTES
-                ),
-            });
-        }
 
         if trimmed == b"$$$$" {
             let rec_len = cur_offset.saturating_sub(rec_start);

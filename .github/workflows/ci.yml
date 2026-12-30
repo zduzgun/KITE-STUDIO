@@ -45,6 +45,14 @@ jobs:
           cargo run --bin kite-cli -- bench --verify-report fixtures/bench_astex85/astex85_v0.3.24_prep_v1_3seed.json
           cargo run --bin kite-cli -- bench --verify-report fixtures/bench_astex85/astex85_v0.4.0_prep_v2_3seed.json
 
+      - name: Verify Official Python Client (live Rust SHA-256 parity)
+        shell: bash
+        run: |
+          cargo build --bin kite-cli
+          EXT=""
+          if [[ "${RUNNER_OS:-}" == "Windows" ]]; then EXT=".exe"; fi
+          KITE_CLI_BIN="$(pwd)/target/debug/kite-cli${EXT}" python3 -m unittest discover -s packages/python-kitestudio/tests -v
+
   frontend-and-licenses:
     name: Frontend Tests, Build & Zero-GPL Audit
     runs-on: ubuntu-latest

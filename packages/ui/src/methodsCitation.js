@@ -631,6 +631,7 @@ function fmtNum(val, digits = 2) {
 function normalizeEngineKey(rawEngine, scoring) {
   const s = String(rawEngine || '').trim().toLowerCase();
   const sc = String(scoring || '').trim().toLowerCase();
+  if (s === 'vinardo') return 'vinardo';
   if (s === 'auto_dock_vina' || s === 'autodock_vina' || s === 'vina') {
     return sc === 'vinardo' ? 'vinardo' : 'vina';
   }
@@ -746,7 +747,6 @@ export function formatRisEntry(ref, { appVersion = null } = {}) {
 function formatPrepClauses(prepConfig, citeFn = null, dockRes = null) {
   const prepBits = [];
   if (!prepConfig || typeof prepConfig !== 'object') return prepBits;
-  const citeGasteiger = typeof citeFn === 'function' ? citeFn('gasteiger1980') : ' (Gasteiger & Marsili, 1980)';
   const isLegacyV1 = String(prepConfig.prep_protocol_version || '').trim() === 'prep-v1-heuristic';
   if (typeof prepConfig.water_retention === 'string') {
     const wMap = {
@@ -784,8 +784,18 @@ function formatPrepClauses(prepConfig, citeFn = null, dockRes = null) {
   } else if (prepConfig.keep_cofactors !== undefined) {
     prepBits.push(prepConfig.keep_cofactors !== false ? 'cofactors preserved' : 'cofactors removed');
   }
+  const assignCharges = prepConfig?.ligand?.assign_partial_charges;
   const chargeModel = String(prepConfig?.ligand?.charge_model || '').toLowerCase();
-  const usesGasteiger = chargeModel !== 'none' && chargeModel !== 'disabled' && chargeModel !== 'zero';
+  const usesGasteiger =
+    assignCharges !== false &&
+    chargeModel !== 'none' &&
+    chargeModel !== 'disabled' &&
+    chargeModel !== 'zero';
+  const citeGasteiger = usesGasteiger
+    ? typeof citeFn === 'function'
+      ? citeFn('gasteiger1980')
+      : ' (Gasteiger & Marsili, 1980)'
+    : '';
   const chargeClause = usesGasteiger
     ? `AutoDock4 atom typing, and 6-iteration Gasteiger-Marsili PEOE partial charges${citeGasteiger}`
     : 'AutoDock4 atom typing (partial charges disabled)';
@@ -1202,7 +1212,7 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
       );
     } else if (key === 'vinardo') {
       const isWasmVina = /wasm|pure-rust|in-browser/i.test(
-        `${dockRes?.binary_version || ''} ${dockRes?.binary_path || ''} ${dockRes?.source_engine || ''} ${ctx?.transportMode || ''}`
+        `${dockRes?.binary_version || ''} ${dockRes?.binary_path || ''} ${dockRes?.source_engine || ''} ${snapshot?.transportMode || ''}`
       );
       sents.push(
         isWasmVina
@@ -1211,7 +1221,7 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
       );
     } else if (key === 'vina') {
       const isWasmVina = /wasm|pure-rust|in-browser/i.test(
-        `${dockRes?.binary_version || ''} ${dockRes?.binary_path || ''} ${dockRes?.source_engine || ''} ${ctx?.transportMode || ''}`
+        `${dockRes?.binary_version || ''} ${dockRes?.binary_path || ''} ${dockRes?.source_engine || ''} ${snapshot?.transportMode || ''}`
       );
       sents.push(
         isWasmVina

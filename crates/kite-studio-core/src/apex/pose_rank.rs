@@ -71,8 +71,28 @@ pub fn rerank_docking_poses(
 
         if let Some(coords) = pose_coords.get(idx) {
             if coords.len() == complex.ligand_atoms.len() * 3 {
-                let interactions =
-                    analyze_interactions_on_parsed(complex, &complex.metal_atoms, Some(coords));
+                let moved_overlay = if !pose.flex_receptor_coords.is_empty() {
+                    Some(crate::apex::vina::overlay_flex_receptor_coords(
+                        complex,
+                        receptor_atoms,
+                        &pose.flex_receptor_coords,
+                    ))
+                } else {
+                    None
+                };
+                let eff_complex: &ParsedComplex = moved_overlay
+                    .as_ref()
+                    .map(|(c, _)| c)
+                    .unwrap_or(complex);
+                let eff_receptor_atoms: &[PreppedAtom] = moved_overlay
+                    .as_ref()
+                    .map(|(_, r)| r.as_slice())
+                    .unwrap_or(receptor_atoms);
+                let interactions = analyze_interactions_on_parsed(
+                    eff_complex,
+                    &eff_complex.metal_atoms,
+                    Some(coords),
+                );
                 hbond_count = interactions
                     .iter()
                     .filter(|r| r.kind == InteractionKind::HydrogenBond)
@@ -91,12 +111,12 @@ pub fn rerank_docking_poses(
                     .count();
 
                 // Pocket burial complementarity: fraction of ligand heavy atoms making clean
-                // 2.8..=4.5 Å non-clashing contact with receptor heavy atoms
+                // 2.8..=4.5 Å non-clashing contact with effective (moved flex if present) receptor heavy atoms
                 for ai in 0..complex.ligand_atoms.len() {
                     let ax = f64::from(coords[ai * 3]);
                     let ay = f64::from(coords[ai * 3 + 1]);
                     let az = f64::from(coords[ai * 3 + 2]);
-                    let in_pocket = receptor_atoms.iter().any(|r| {
+                    let in_pocket = eff_receptor_atoms.iter().any(|r| {
                         let dx = r.x - ax;
                         let dy = r.y - ay;
                         let dz = r.z - az;

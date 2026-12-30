@@ -103,13 +103,15 @@ fn fmt_prep(prep: &PrepConfig) -> String {
         .collect::<Vec<_>>()
         .join(",");
     let flex_res = prep.flexible_side_chains.residues.join(",");
+    let explicit_waters = prep.explicit_water_ids.join(",");
     format!(
-        "{PREP_PROTOCOL_VERSION}|{:?}|{:?}|{:?}|{:?}|stripH={}|chg={}|tor={}|coord={:?}|ov=[{ov_sig}]|flex={:?}:[{flex_res}]:{}",
+        "{PREP_PROTOCOL_VERSION}|{:?}|waters=[{explicit_waters}]|{:?}|{:?}|{:?}|stripH={}|lossyH={}|chg={}|tor={}|coord={:?}|ov=[{ov_sig}]|flex={:?}:[{flex_res}]:{}",
         prep.water_retention,
         prep.cofactor_retention,
         prep.metal_retention,
         prep.protonation_mode,
         prep.ligand.strip_explicit_h,
+        prep.ligand.allow_lossy_stereo_h_strip,
         prep.ligand.assign_partial_charges,
         prep.ligand.allow_torsion_sampling,
         prep.ligand.coordinate_mode,
@@ -132,7 +134,7 @@ pub fn single_batch_protocol_fingerprint_with_digests(
     engine_binary_sha256: &str,
 ) -> String {
     let payload = format!(
-        "v2|single|complex={}|rec_sha={}|eng_sha={}|pipeline={:?}|profile={:?}|search={}{}{}{}{}|scoring={:?}|seed={}|exh={}|modes={}|box={}|prep={}",
+        "v3|single|complex={}|rec_sha={}|eng_sha={}|pipeline={:?}|profile={:?}|search={}{}{}{}{}|scoring={:?}|seed={}|exh={}|modes={}|box={}|prep={}",
         spec.complex_id.trim().to_ascii_uppercase(),
         receptor_sha256.trim(),
         engine_binary_sha256.trim(),
@@ -176,7 +178,7 @@ pub fn multi_protein_protocol_fingerprint_with_digests(
         .join(",");
     let joined_digests = receptor_digests.join(",");
     let payload = format!(
-        "v2|multi|complexes={joined}|rec_shas={joined_digests}|eng_sha={}|pipeline={:?}|profile={:?}|scoring={:?}|seed={}|exh={}|modes={}|prep={}",
+        "v3|multi|complexes={joined}|rec_shas={joined_digests}|eng_sha={}|pipeline={:?}|profile={:?}|scoring={:?}|seed={}|exh={}|modes={}|prep={}",
         engine_binary_sha256.trim(),
         spec.pipeline,
         spec.profile,
@@ -681,7 +683,16 @@ impl AppendOnlyCheckpointLog {
                 receptor_sha256,
                 engine_binary_sha256,
             )?;
-            let completed_keys = recovered.completed.keys().cloned().collect();
+            let completed_keys = recovered
+                .completed
+                .iter()
+                .filter_map(|(k, entry)| match entry {
+                    CheckpointLogEntry::Item { status, .. } if status == "completed" => {
+                        Some(k.clone())
+                    }
+                    _ => None,
+                })
+                .collect();
             return Ok((
                 Self {
                     path,
@@ -832,25 +843,49 @@ impl AppendOnlyCheckpointLog {
                             header_bin = engine_binary_sha256.clone();
                             total_items = *ti;
                         }
-                        CheckpointLogEntry::Item { item_key, .. } => {
-                            completed.insert(item_key.clone(), entry);
+                        CheckpointLogEntry::Item {
+                            item_key, status, ..
+                        } => {
+                            if item_key.trim().is_empty()
+                                || !matches!(status.as_str(), "completed" | "failed")
+                            {
+                                return Err(CoreError::InvalidDockingConfig {
+                                    field: "checkpoint".to_string(),
+                                    reason: format!(
+                                        "Invalid checkpoint item record at byte offset {valid_bytes} in '{}' (item_key={item_key:?}, status={status:?})",
+                                        path.display()
+                                    ),
+                                });
+                            }
+                            // Preserve an already-completed state if a stale retry somehow re-emits
+                            // a failure, while allowing a successful retry (`failed -> completed`)
+                            // to supersede an earlier failed record.
+                            let keep_existing = matches!(
+                                completed.get(item_key),
+                                Some(CheckpointLogEntry::Item { status: prev, .. })
+                                    if prev == "completed" && status != "completed"
+                            );
+                            if !keep_existing {
+                                completed.insert(item_key.clone(), entry);
+                            }
                         }
                     }
                     valid_bytes += n as u64;
                 }
                 _ => {
-                    // Only truncate when this malformed/incomplete line is strictly the FINAL record
-                    // (at EOF). If additional bytes follow, this is an interior corruption and we
-                    // must fail closed rather than silently discarding subsequent committed records!
+                    // Only truncate an INCOMPLETE, UNTERMINATED partial record strictly at EOF
+                    // (a torn crash write that never finished flushing '\n'). Any newline-terminated
+                    // malformed line OR interior malformed line followed by later bytes is a
+                    // committed corruption and MUST fail closed!
                     let more_bytes = reader
                         .fill_buf()
                         .map(|b| !b.is_empty())
                         .unwrap_or(true);
-                    if more_bytes {
+                    if more_bytes || has_newline {
                         return Err(CoreError::InvalidDockingConfig {
                             field: "checkpoint".to_string(),
                             reason: format!(
-                                "Corrupted interior record at byte offset {valid_bytes} in '{}' (followed by subsequent records); refusing to silently truncate committed progress",
+                                "Corrupted committed record at byte offset {valid_bytes} in '{}' (newline_terminated={has_newline}, trailing_bytes={more_bytes}); refusing to silently truncate committed progress",
                                 path.display()
                             ),
                         });
@@ -905,12 +940,15 @@ impl AppendOnlyCheckpointLog {
     }
 
     /// Durably appends a single completed/failed item record and calls `sync_data()`.
-    /// Deduplicates already-committed keys so retries never emit duplicate lines.
+    /// Deduplicates already-completed terminal keys while permitting `failed -> completed` retry
+    /// transitions so a recovered retry durably supersedes an earlier failure.
     pub fn append_item(&mut self, entry: CheckpointLogEntry) -> Result<bool, CoreError> {
         use std::io::Write;
 
-        let key = match &entry {
-            CheckpointLogEntry::Item { item_key, .. } => item_key.clone(),
+        let (key, is_completed) = match &entry {
+            CheckpointLogEntry::Item {
+                item_key, status, ..
+            } => (item_key.clone(), status == "completed"),
             CheckpointLogEntry::Header { .. } => {
                 return Err(CoreError::InvalidDockingConfig {
                     field: "checkpoint".to_string(),
@@ -942,7 +980,9 @@ impl AppendOnlyCheckpointLog {
             path: self.path.display().to_string(),
             source,
         })?;
-        self.completed_keys.insert(key);
+        if is_completed {
+            self.completed_keys.insert(key);
+        }
         Ok(true)
     }
 }

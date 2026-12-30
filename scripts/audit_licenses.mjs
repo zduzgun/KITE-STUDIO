@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -34,6 +35,10 @@ const ALLOW_SPDX_EXCEPTIONS = new Set([
   'llvm-exception',
   'unicode-dfs-2016',
 ]);
+
+// Explicitly reviewed non-SPDX license_file entries pinned by SHA-256 of the actual license file.
+// Empty by default so unreviewed `FILE:` entries (including `FILE:LICENSE` or `FILE:GPL-3.0`) ALWAYS fail closed.
+const REVIEWED_LICENSE_FILE_SHA256 = new Map();
 
 const COPYLEFT_RE = /^(?:A?GPL|LGPL|EUPL|SSPL|BUSL|OSL|CC-BY-NC|CC-BY-SA)(?:-[0-9.+]+)?(?:-or-later|-only)?$/i;
 
@@ -130,7 +135,7 @@ export function isPermissiveSatisfiable(licenseExpr) {
       }
     }
     if (COPYLEFT_RE.test(id)) return false;
-    if (id.startsWith('FILE:')) return true;
+    if (id.startsWith('FILE:')) return false;
     return ALLOW_DISJUNCT_TERMS.has(id.toLowerCase());
   }
 
@@ -139,6 +144,14 @@ export function isPermissiveSatisfiable(licenseExpr) {
   return ok;
 }
 
+export function isNonPermissiveLicense(licenseExpr) {
+  if (!licenseExpr || typeof licenseExpr !== 'string') return true;
+  const trimmed = licenseExpr.trim();
+  if (!trimmed) return true;
+  return !isPermissiveSatisfiable(trimmed);
+}
+
+// Backwards-compatible alias kept for callers importing `isCopyleftOnly`.
 export function isCopyleftOnly(licenseExpr) {
   if (!licenseExpr || typeof licenseExpr !== 'string') return false;
   const trimmed = licenseExpr.trim();
@@ -146,45 +159,43 @@ export function isCopyleftOnly(licenseExpr) {
   return !isPermissiveSatisfiable(trimmed);
 }
 
-function getHostTriple() {
-  const res = spawnSync('rustc', ['-vV'], { cwd: ROOT, encoding: 'utf8' });
-  if (res.status !== 0) return null;
-  const m = String(res.stdout || '').match(/^host:\s*(.+)$/m);
-  return m ? m[1].trim() : null;
+function isReviewedLicenseFile(pkg) {
+  if (!pkg?.license_file || !pkg?.manifest_path) return false;
+  const key = `${pkg.name}@${pkg.version}:${pkg.license_file}`;
+  const expectedSha = REVIEWED_LICENSE_FILE_SHA256.get(key);
+  if (!expectedSha) return false;
+  const filePath = path.resolve(path.dirname(pkg.manifest_path), pkg.license_file);
+  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) return false;
+  const actualSha = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+  return actualSha === expectedSha;
 }
 
 function runCargoMetadata(extraArgs = []) {
-  let res = spawnSync('cargo', ['metadata', '--format-version', '1', ...extraArgs], {
+  // Always request complete multi-target dependency metadata (never silently narrow via `--filter-platform`).
+  const offlineRes = spawnSync('cargo', ['metadata', '--format-version', '1', '--offline', ...extraArgs], {
     cwd: ROOT,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
   });
-  if (res.status === 0) {
-    return { data: JSON.parse(res.stdout), mode: 'online' };
+  if (offlineRes.status === 0 && offlineRes.stdout) {
+    return { data: JSON.parse(offlineRes.stdout), mode: 'offline-all-targets' };
   }
-  const host = getHostTriple();
-  const fallbackArgs = ['metadata', '--format-version', '1', '--offline'];
-  if (host) fallbackArgs.push('--filter-platform', host);
-  fallbackArgs.push(...extraArgs);
-  const resOffline = spawnSync('cargo', fallbackArgs, {
+  const onlineRes = spawnSync('cargo', ['metadata', '--format-version', '1', ...extraArgs], {
     cwd: ROOT,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
   });
-  if (resOffline.status !== 0) {
-    throw new Error(
-      `cargo metadata failed (${extraArgs.join(' ')}):\n${res.stderr || ''}\n${resOffline.stderr || ''}`
-    );
+  if (onlineRes.status === 0 && onlineRes.stdout) {
+    return { data: JSON.parse(onlineRes.stdout), mode: 'online-all-targets' };
   }
-  return {
-    data: JSON.parse(resOffline.stdout),
-    mode: `offline (${host || 'default'})`,
-  };
+  throw new Error(
+    `cargo metadata failed for complete all-target dependency resolution (${extraArgs.join(' ')}):\n${offlineRes.stderr || ''}\n${onlineRes.stderr || ''}`
+  );
 }
 
 function auditCargo(label, extraArgs = []) {
   const { data, mode } = runCargoMetadata(extraArgs);
-  const gplViolations = [];
+  const nonPermissiveViolations = [];
   const missingLicenses = [];
 
   for (const pkg of data.packages || []) {
@@ -193,21 +204,24 @@ function auditCargo(label, extraArgs = []) {
       missingLicenses.push(`${pkg.name}@${pkg.version}`);
       continue;
     }
-    if (isCopyleftOnly(lic)) {
-      gplViolations.push({ name: `${pkg.name}@${pkg.version}`, license: lic });
+    if (!pkg.license && pkg.license_file && isReviewedLicenseFile(pkg)) {
+      continue;
+    }
+    if (isNonPermissiveLicense(lic)) {
+      nonPermissiveViolations.push({ name: `${pkg.name}@${pkg.version}`, license: lic });
     }
   }
 
   console.log(
-    `[Cargo: ${label}] packages=${(data.packages || []).length}, mode=${mode}, gplOnly=${gplViolations.length}, missing=${missingLicenses.length}`
+    `[Cargo: ${label}] packages=${(data.packages || []).length}, mode=${mode}, nonPermissive=${nonPermissiveViolations.length}, missing=${missingLicenses.length}`
   );
-  if (gplViolations.length > 0) {
-    console.error('  GPL-only violations:', gplViolations);
+  if (nonPermissiveViolations.length > 0) {
+    console.error('  Non-permissive / unreviewed license violations:', nonPermissiveViolations);
   }
   if (missingLicenses.length > 0) {
     console.error('  Missing licenses:', missingLicenses);
   }
-  return { gplViolations, missingLicenses };
+  return { gplViolations: nonPermissiveViolations, missingLicenses };
 }
 
 function auditNpm() {
@@ -243,10 +257,10 @@ function auditNpm() {
   }
 
   console.log(
-    `[npm: package-lock.json] packages=${checked}, gplOnly=${gplViolations.length}, missing=${missingLicenses.length}`
+    `[npm: package-lock.json] packages=${checked}, nonPermissive=${gplViolations.length}, missing=${missingLicenses.length}`
   );
   if (gplViolations.length > 0) {
-    console.error('  GPL-only violations:', gplViolations);
+    console.error('  Non-permissive / unreviewed license violations:', gplViolations);
   }
   if (missingLicenses.length > 0) {
     console.error('  Missing licenses:', missingLicenses);
@@ -382,12 +396,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.met
 
   if (totalGpl > 0 || totalMissing > 0 || blenderViolations.length > 0) {
     console.error(
-      `\n[FAIL] License & Blender boundary audit failed (gplOnly=${totalGpl}, missing=${totalMissing}, blenderViolations=${blenderViolations.length}).`
+      `\n[FAIL] Permissive-only SPDX & Blender boundary audit failed (nonPermissive=${totalGpl}, missing=${totalMissing}, blenderViolations=${blenderViolations.length}).`
     );
     process.exit(1);
   }
 
   console.log(
-    '\n[PASS] Zero-GPL license audit and Blender R1-R7 boundary audit passed cleanly across Cargo workspace, Tauri desktop, npm, and bridge script.'
+    '\n[PASS] Strict permissive-only SPDX (zero-GPL, no unreviewed FILE:/unknown licenses) and Blender R1-R7 boundary audit passed across Cargo workspace, Tauri desktop, npm, and bridge script.'
   );
 }

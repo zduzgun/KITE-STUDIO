@@ -642,7 +642,7 @@ pub fn agent_tool_definitions() -> Value {
         }),
         json!({
             "name": "kite_campaign",
-            "description": "Inspect or stream-index a large multi-record SDF screening library (O(1) memory) or execute/verify a canonical kite-recipe-v1 JSON workflow with strict execution budgets.",
+            "description": "Inspect or stream-index a large multi-record SDF screening library (O(1) 64 KiB read buffer, O(N) compact byte-offset span index) or execute/verify a canonical kite-recipe-v1 JSON workflow with strict execution budgets.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

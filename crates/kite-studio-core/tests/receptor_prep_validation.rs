@@ -608,9 +608,14 @@ fn stage9_gate_g2_and_g3_real_receptors_and_500_fixture_inspector_writer_consist
         10_000,
         42,
         "protein_family",
-    );
+    )
+    .expect("valid clustered bootstrap inputs");
     assert!(ci.excludes_zero);
     assert!(ci.lower_95 > 0.0);
+    assert!(
+        paired_bootstrap_ci_clustered(&[f64::NAN], &[0.0], None, 100, 42, "x").is_err(),
+        "non-finite clustered bootstrap input must return Err instead of silent default interval"
+    );
 
     let (u, tot, ratio) = compute_scaffold_diversity(&[
         "c1ccccc1".to_string(),
@@ -697,6 +702,85 @@ fn stage9_receptor_pdbqt_matches_prepared_polar_h_counts_and_charges() {
         lys_nz_hd,
         expected_lys_nz * 3,
         "Physiological LYS NZ must emit 3 HD atoms per residue"
+    );
+
+    // Acidic pH 5.5 ASP/GLU OD1 vs OD2 parity: ONLY OD2/OE2 gets 1 polar H (OD1/OE1 must stay 0!)
+    let prep_acidic = PrepConfig {
+        protonation_mode: ProtonationMode::AcidicPh55,
+        ..Default::default()
+    };
+    let acidic_inputs =
+        kite_studio_core::apex::prep::prepare_docking_inputs(&complex, &pdb_text, &gb, &prep_acidic)
+            .expect("acidic prep");
+    let asp_od1: Vec<_> = acidic_inputs
+        .receptor_atoms
+        .iter()
+        .filter(|a| (a.res_name == "ASP" && a.atom_name == "OD1") || (a.res_name == "GLU" && a.atom_name == "OE1"))
+        .collect();
+    let asp_od2: Vec<_> = acidic_inputs
+        .receptor_atoms
+        .iter()
+        .filter(|a| (a.res_name == "ASP" && a.atom_name == "OD2") || (a.res_name == "GLU" && a.atom_name == "OE2"))
+        .collect();
+    assert!(!asp_od1.is_empty() && !asp_od2.is_empty());
+    assert!(
+        asp_od1.iter().all(|a| a.polar_h_count == 0 && !a.is_donor),
+        "Acidic pH 5.5 ASP/GLU OD1/OE1 carbonyl oxygens must NOT be marked donors or carry polar H"
+    );
+    assert!(
+        asp_od2.iter().all(|a| a.polar_h_count == 1 && a.is_donor),
+        "Acidic pH 5.5 ASP/GLU OD2/OE2 protonated hydroxyls must carry exactly 1 polar H"
+    );
+
+    // Retained organic cofactor (NDP/NADPH fragment) polar-H & PDBQT HD parity:
+    // amide N7N (-NH2) -> 2 HD, hydroxyl O2D (-OH) -> 1 HD, carbonyl O7N (=O) -> 0 HD!
+    let ndp_cofactor_pdb = format!(
+        "{}\n\
+HETATM 9901  C3N NDP A 900      10.000  10.000  10.000  1.00 20.00           C\n\
+HETATM 9902  C7N NDP A 900      11.500  10.000  10.000  1.00 20.00           C\n\
+HETATM 9903  O7N NDP A 900      12.115  11.065  10.000  1.00 20.00           O\n\
+HETATM 9904  N7N NDP A 900      12.165   8.848  10.000  1.00 20.00           N\n\
+HETATM 9905  C2D NDP A 900      15.000  10.000  10.000  1.00 20.00           C\n\
+HETATM 9906  O2D NDP A 900      16.420  10.000  10.000  1.00 20.00           O\n\
+END\n",
+        pdb_text.trim_end_matches("END").trim_end()
+    );
+    let cof_complex = kite_studio_core::parse_pdb_text("2HYY_NDP", &ndp_cofactor_pdb, "test".to_string())
+        .expect("parse 2HYY + NDP cofactor");
+    let cof_inputs = kite_studio_core::apex::prep::prepare_docking_inputs(
+        &cof_complex,
+        &ndp_cofactor_pdb,
+        &gb,
+        &PrepConfig::default(),
+    )
+    .expect("prep 2HYY + NDP");
+    let ndp_atoms: Vec<_> = cof_inputs
+        .receptor_atoms
+        .iter()
+        .filter(|a| a.is_hetatm && a.res_name == "NDP")
+        .collect();
+    assert_eq!(ndp_atoms.len(), 6, "all 6 NDP cofactor heavy atoms must be retained");
+    assert!(ndp_atoms.iter().all(|a| !a.ad4_type.is_empty()));
+    let n7n = ndp_atoms.iter().find(|a| a.atom_name == "N7N").expect("N7N");
+    let o7n = ndp_atoms.iter().find(|a| a.atom_name == "O7N").expect("O7N");
+    let o2d = ndp_atoms.iter().find(|a| a.atom_name == "O2D").expect("O2D");
+    assert_eq!(n7n.polar_h_count, 2, "NDP amide N7N must carry 2 polar H");
+    assert_eq!(o7n.polar_h_count, 0, "NDP carbonyl O7N must carry 0 polar H");
+    assert_eq!(o2d.polar_h_count, 1, "NDP ribose hydroxyl O2D must carry 1 polar H");
+
+    let tmp_cof = std::env::temp_dir().join(format!("kite_rec_cof_parity_{}.pdbqt", std::process::id()));
+    kite_studio_core::apex::vina::write_vina_receptor_pdbqt(&tmp_cof, &cof_inputs, cof_complex.centroid)
+        .expect("write cofactor receptor pdbqt");
+    let cof_pdbqt = std::fs::read_to_string(&tmp_cof).expect("read cofactor pdbqt");
+    let _ = std::fs::remove_file(&tmp_cof);
+    let cof_hd_written = cof_pdbqt
+        .lines()
+        .filter(|ln| (ln.starts_with("ATOM  ") || ln.starts_with("HETATM")) && ln[77..].trim() == "HD")
+        .count();
+    let cof_hd_expected: usize = cof_inputs.receptor_atoms.iter().map(|a| a.polar_h_count).sum();
+    assert_eq!(
+        cof_hd_written, cof_hd_expected,
+        "Written receptor+NDP PDBQT HD count ({cof_hd_written}) must equal total polar_h_count ({cof_hd_expected})"
     );
     assert!(lys_nz_q_ok, "LYS NZ HD must carry prepared charge +0.330");
     let expected_asn_nd2 = inputs

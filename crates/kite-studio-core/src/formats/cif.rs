@@ -370,7 +370,17 @@ fn parse_atom_site_row(
     let alt_raw = cif_value_opt(row, cols.label_alt_id);
     let alt_loc = match alt_raw {
         None => ' ',
-        Some(s) => s.chars().next().unwrap_or(' '),
+        Some(s) => {
+            if s.chars().count() > 1 {
+                return Err(CoreError::Parse {
+                    id: canonical_id.to_string(),
+                    reason: format!(
+                        "mmCIF row {row_num}: unsupported multi-character label_alt_id '{s}' (single-character altloc required to avoid ambiguous conformer collapse)"
+                    ),
+                });
+            }
+            s.chars().next().unwrap_or(' ')
+        }
     };
 
     let group = cif_value_opt(row, cols.group_pdb).unwrap_or("ATOM");

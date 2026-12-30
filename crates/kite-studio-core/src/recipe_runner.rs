@@ -25,6 +25,41 @@ use crate::project::manifest::receptor_sha256_for_complex;
 use crate::sha256::sha256_hex;
 use crate::{CoreError, StudioCore};
 
+fn canonicalize_deterministic_run_json(raw: &str) -> String {
+    let Ok(mut val) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return raw.to_string();
+    };
+    fn strip_nondeterministic(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::Object(map) => {
+                for key in [
+                    "elapsed_ms",
+                    "elapsed_seconds",
+                    "search_seconds",
+                    "timestamp",
+                    "timestamp_ms",
+                    "started_at",
+                    "finished_at",
+                    "updated_at_ms",
+                ] {
+                    map.remove(key);
+                }
+                for child in map.values_mut() {
+                    strip_nondeterministic(child);
+                }
+            }
+            serde_json::Value::Array(arr) => {
+                for item in arr.iter_mut() {
+                    strip_nondeterministic(item);
+                }
+            }
+            _ => {}
+        }
+    }
+    strip_nondeterministic(&mut val);
+    serde_json::to_string_pretty(&val).unwrap_or_else(|_| raw.to_string())
+}
+
 fn resolve_ligand_reference(
     raw_ref: Option<&str>,
     last_generated: Option<&(String, String)>,
@@ -133,6 +168,7 @@ pub fn execute_kite_recipe_v1_with_output(
 
     let mut box_cache: BTreeMap<String, kite_proto::GridBox> = BTreeMap::new();
     let mut prep_cache: BTreeMap<String, kite_proto::PrepConfig> = BTreeMap::new();
+    let mut last_dock_spec_by_complex: BTreeMap<String, DockingJobSpec> = BTreeMap::new();
     let mut last_generated_ligand: Option<(String, String)> = None;
     let mut named_ligands: BTreeMap<String, String> = BTreeMap::new();
     let mut last_dock_by_complex: BTreeMap<String, DockingJobResult> = BTreeMap::new();
@@ -239,17 +275,23 @@ pub fn execute_kite_recipe_v1_with_output(
                     add_to_library: true,
                 };
                 let resp = generate_3d_conformer(&req)?;
-                let sdf_sha = sha256_hex(resp.sdf.as_bytes());
-                // Register into session ligand library idempotently (reusing exact name+hash if present)
-                let filename = format!("{}.sdf", resp.name);
+                let sdf_sha = sha256_hex(resp.sdf.trim().as_bytes());
+                // Reuse an already-registered ligand ONLY when its actual SDF content SHA-256
+                // matches `sdf_sha`. Different molecules sharing a name MUST allocate a distinct
+                // ligand_id so subsequent `Dock` steps never silently consume the wrong molecule.
                 let existing_id = core
                     .list_ligands()
                     .into_iter()
-                    .find(|item| item.name == resp.name && item.source_file == filename)
+                    .find(|item| {
+                        item.name == resp.name
+                            && core.ligand_content_sha256(&item.ligand_id).as_deref()
+                                == Some(sdf_sha.as_str())
+                    })
                     .map(|item| item.ligand_id);
                 let registered_id = if let Some(id) = existing_id {
                     id
                 } else {
+                    let filename = format!("{}_{}.sdf", resp.name, &sdf_sha[..12]);
                     let up = core.register_ligands(UploadLigandsRequest {
                         filename,
                         content: resp.sdf.clone(),
@@ -269,10 +311,11 @@ pub fn execute_kite_recipe_v1_with_output(
                 last_generated_ligand = Some((registered_id.clone(), resp.sdf.clone()));
                 named_ligands.insert(resp.name.clone(), registered_id.clone());
                 if let Some(ref alias) = name {
-                    named_ligands.insert(alias.clone(), registered_id);
+                    named_ligands.insert(alias.clone(), registered_id.clone());
                 }
                 let mut metrics = BTreeMap::new();
                 metrics.insert("name".to_string(), resp.name.clone());
+                metrics.insert("registered_ligand_id".to_string(), registered_id);
                 metrics.insert("heavy_atoms".to_string(), resp.heavy_atom_count.to_string());
                 metrics.insert("pose_trust".to_string(), resp.pose_trust.status.clone());
                 metrics.insert("sdf_sha256".to_string(), sdf_sha);
@@ -296,9 +339,9 @@ pub fn execute_kite_recipe_v1_with_output(
                 let gb = if let Some(explicit) = grid_box {
                     explicit.clone()
                 } else if mode.eq_ignore_ascii_case("blind") {
-                    core.whole_receptor_grid_box(complex_id, *padding_angstrom)?
+                    core.whole_receptor_grid_box(complex_id, *padding_angstrom as f32)?
                 } else {
-                    core.auto_grid_box(complex_id, *padding_angstrom)?
+                    core.auto_grid_box(complex_id, *padding_angstrom as f32)?
                 };
                 box_cache.insert(complex_id.clone(), gb.clone());
                 let mut metrics = BTreeMap::new();
@@ -353,11 +396,21 @@ pub fn execute_kite_recipe_v1_with_output(
                 if let Some(bin) = vina_bin_override {
                     spec.execution.vina_bin_path = Some(bin.to_string());
                 }
+                last_dock_spec_by_complex.insert(complex_id.clone(), spec.clone());
+                let consumed_ligand_sha = resolved_lig
+                    .as_deref()
+                    .and_then(|id| core.ligand_content_sha256(id));
                 let res = core.run_docking_job(spec)?;
                 let top1 = res.poses.first().map(|p| p.affinity_kcal).unwrap_or(0.0);
                 let mut metrics = BTreeMap::new();
                 metrics.insert("poses".to_string(), res.poses.len().to_string());
                 metrics.insert("top1_kcal".to_string(), format!("{top1:.3}"));
+                if let Some(ref lid) = resolved_lig {
+                    metrics.insert("consumed_ligand_id".to_string(), lid.clone());
+                }
+                if let Some(ref lsha) = consumed_ligand_sha {
+                    metrics.insert("consumed_ligand_sha256".to_string(), lsha.clone());
+                }
                 metrics.insert(
                     "ligand_source".to_string(),
                     if resolved_lig.is_some() {
@@ -396,20 +449,35 @@ pub fn execute_kite_recipe_v1_with_output(
                     last_generated_ligand.as_ref(),
                     &named_ligands,
                 )?;
-                let gb = match box_cache.get(complex_id) {
-                    Some(b) => b.clone(),
-                    None => core.auto_grid_box(complex_id, 4.0)?,
-                };
-                let prep = prep_cache.get(complex_id).cloned().unwrap_or_default();
-                let mut spec = DockingJobSpec {
-                    complex_id: complex_id.clone(),
-                    ligand_id: resolved_lig,
-                    grid_box: gb,
-                    prep,
-                    exhaustiveness: 2,
-                    num_modes: 3,
-                    seed: *seed,
-                    ..Default::default()
+                let mut spec = if let Some(prior) = last_dock_spec_by_complex.get(complex_id) {
+                    let mut inherited = prior.clone();
+                    if resolved_lig.is_some() {
+                        inherited.ligand_id = resolved_lig;
+                    }
+                    if let Some(gb) = box_cache.get(complex_id) {
+                        inherited.grid_box = gb.clone();
+                    }
+                    if let Some(prep) = prep_cache.get(complex_id) {
+                        inherited.prep = prep.clone();
+                    }
+                    inherited.seed = *seed;
+                    inherited
+                } else {
+                    let gb = match box_cache.get(complex_id) {
+                        Some(b) => b.clone(),
+                        None => core.auto_grid_box(complex_id, 4.0)?,
+                    };
+                    let prep = prep_cache.get(complex_id).cloned().unwrap_or_default();
+                    DockingJobSpec {
+                        complex_id: complex_id.clone(),
+                        ligand_id: resolved_lig,
+                        grid_box: gb,
+                        prep,
+                        exhaustiveness: 4,
+                        num_modes: 5,
+                        seed: *seed,
+                        ..Default::default()
+                    }
                 };
                 if let Some(bin) = vina_bin_override {
                     spec.execution.vina_bin_path = Some(bin.to_string());
@@ -455,10 +523,12 @@ pub fn execute_kite_recipe_v1_with_output(
                             ),
                         }
                     })?;
-                    let r = core.analyze_ligand_interactions(
+                    let r = core.analyze_ligand_interactions_with_flex(
                         complex_id,
                         dock_res.ligand_id.as_deref(),
                         Some(&pose.coords_centered),
+                        None,
+                        &pose.flex_receptor_coords,
                     )?;
                     (r, format!("docked_pose_{}", p_idx + 1))
                 } else {
@@ -575,7 +645,39 @@ pub fn execute_kite_recipe_v1_with_output(
                             Err("Cannot export 'csv': no docking run exists yet".to_string())
                         }
                     }
-                    "json" | "report" | "interactions_json" => {
+                    "interactions_json" => {
+                        if let Some((ref icid, ref rows)) = last_interactions {
+                            match serde_json::to_string_pretty(&serde_json::json!({
+                                "complex_id": icid,
+                                "interaction_count": rows.len(),
+                                "interactions": rows,
+                            })) {
+                                Ok(body) => Ok((format!("{icid}_interactions.json"), body)),
+                                Err(e) => Err(e.to_string()),
+                            }
+                        } else {
+                            Err("Cannot export 'interactions_json': no analyze_interactions step has run yet".to_string())
+                        }
+                    }
+                    "run_json" => {
+                        if let Some(ref dcid) = last_dock_complex_id {
+                            if let Some(rj) = last_dock_by_complex
+                                .get(dcid)
+                                .and_then(|r| r.artifacts.as_ref())
+                                .and_then(|a| a.run_json.clone())
+                            {
+                                Ok((
+                                    format!("{dcid}_run.json"),
+                                    canonicalize_deterministic_run_json(&rj),
+                                ))
+                            } else {
+                                Err("Last docking run produced no run_json artifact".to_string())
+                            }
+                        } else {
+                            Err("Cannot export 'run_json': no docking run exists yet".to_string())
+                        }
+                    }
+                    "json" | "report" => {
                         if let Some((ref icid, ref rows)) = last_interactions {
                             match serde_json::to_string_pretty(&serde_json::json!({
                                 "complex_id": icid,
@@ -591,7 +693,10 @@ pub fn execute_kite_recipe_v1_with_output(
                                 .and_then(|r| r.artifacts.as_ref())
                                 .and_then(|a| a.run_json.clone())
                             {
-                                Ok((format!("{dcid}_run.json"), rj))
+                                Ok((
+                                    format!("{dcid}_run.json"),
+                                    canonicalize_deterministic_run_json(&rj),
+                                ))
                             } else {
                                 Err("No run_json or interaction results available to export".to_string())
                             }
@@ -609,7 +714,7 @@ pub fn execute_kite_recipe_v1_with_output(
                         }
                     }
                     other => Err(format!(
-                        "Unsupported export kind '{other}' (supported: sdf, pdb, csv, json)"
+                        "Unsupported export kind '{other}' (supported: sdf, pdb, csv, interactions_json, run_json, json)"
                     )),
                 };
 
@@ -662,16 +767,25 @@ pub fn execute_kite_recipe_v1_with_output(
                                 });
                             }
                             metrics.insert("written_to_disk".to_string(), "true".to_string());
+                            metrics.insert("delivery_mode".to_string(), "persisted".to_string());
+                        } else {
+                            metrics.insert("written_to_disk".to_string(), "false".to_string());
+                            metrics.insert("delivery_mode".to_string(), "digest_only".to_string());
                         }
                         metrics.insert("output_name".to_string(), chosen_name.clone());
                         metrics.insert("artifact_bytes".to_string(), content.len().to_string());
                         metrics.insert("artifact_sha256".to_string(), digest.clone());
+                        let verb = if export_dir.is_some() {
+                            "Exported and persisted"
+                        } else {
+                            "Generated digest-only"
+                        };
                         RecipeStepOutcome {
                             step_index: idx,
                             op: "export".to_string(),
                             ok: true,
                             summary: format!(
-                                "Exported {norm_kind} artifact '{chosen_name}' ({} bytes, sha256={}...)",
+                                "{verb} {norm_kind} artifact '{chosen_name}' ({} bytes, sha256={}...)",
                                 content.len(),
                                 &digest[..12]
                             ),

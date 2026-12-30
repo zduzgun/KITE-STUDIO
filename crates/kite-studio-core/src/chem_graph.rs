@@ -1839,63 +1839,207 @@ pub struct MicrostateCandidate {
 
 /// Enumerates bounded rule-based tautomers & coupled microstates (max `max_states`, default 3)
 /// covering 2-pyridone/2-hydroxypyridine, beta-diketone keto-enol, 1,2,4-triazole/imidazole
-/// prototropism, and amidine/carboxylate ionization microstates.
+/// prototropism, and graph-verified amidine/carboxylic-acid ionization microstates.
+///
+/// Rejects syntactically invalid input SMILES (returning an empty vector) and verifies that every
+/// emitted candidate preserves the exact heavy-atom connectivity graph (3-round Weisfeiler-Lehman
+/// adjacency invariant over bond-order-agnostic connectivity) and chemically valid atom valences.
 pub fn enumerate_ligand_microstates(smiles: &str, max_states: usize) -> Vec<MicrostateCandidate> {
     let cap = max_states.clamp(1, 8);
     let trimmed = smiles.trim();
     if trimmed.is_empty() {
         return Vec::new();
     }
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut out: Vec<MicrostateCandidate> = Vec::new();
+    let Ok(base_mol) = crate::conformer3d::parse_smiles(trimmed) else {
+        return Vec::new();
+    };
+    if base_mol.atoms.is_empty() {
+        return Vec::new();
+    }
 
-    let base_mol = crate::conformer3d::parse_smiles(trimmed).ok();
-    let skeleton_sig =
-        |m: &crate::conformer3d::ParsedSmilesMol| -> (usize, usize, Vec<(String, usize)>) {
-            let mut deg = vec![0usize; m.atoms.len()];
-            for b in &m.bonds {
-                if b.u < deg.len() && b.v < deg.len() {
-                    deg[b.u] += 1;
-                    deg[b.v] += 1;
+    let fnv64 = |bytes: &[u8]| -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    };
+
+    // Bond-order-agnostic heavy-atom graph connectivity signature (3-round Weisfeiler-Lehman over
+    // element + degree + adjacency) so tautomer bond-order shifts preserve identity while any
+    // skeleton mutation (e.g. 1,2,4-triazole -> 1,2,3-triazole) fails immediately.
+    let connectivity_sig = |m: &crate::conformer3d::ParsedSmilesMol| -> (usize, usize, Vec<u64>) {
+        let n = m.atoms.len();
+        let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for b in &m.bonds {
+            if b.u < n && b.v < n && b.u != b.v {
+                adj[b.u].push(b.v);
+                adj[b.v].push(b.u);
+            }
+        }
+        let mut colors: Vec<u64> = (0..n)
+            .map(|i| fnv64(format!("{}:{}", m.atoms[i].elem.to_ascii_uppercase(), adj[i].len()).as_bytes()))
+            .collect();
+        for _ in 0..3 {
+            let mut next_colors = vec![0u64; n];
+            for i in 0..n {
+                let mut nb_cols: Vec<u64> = adj[i].iter().map(|&nb| colors[nb]).collect();
+                nb_cols.sort_unstable();
+                let mut buf = format!("{:016x}|", colors[i]);
+                for c in nb_cols {
+                    buf.push_str(&format!("{c:016x},"));
+                }
+                next_colors[i] = fnv64(buf.as_bytes());
+            }
+            colors = next_colors;
+        }
+        colors.sort_unstable();
+        (n, m.bonds.len(), colors)
+    };
+
+    // Validate heavy-atom valence & formal-charge sanity on every candidate atom.
+    let has_valid_valences = |m: &crate::conformer3d::ParsedSmilesMol| -> bool {
+        let n = m.atoms.len();
+        let mut deg = vec![0usize; n];
+        let mut bo_sum = vec![0u32; n];
+        for b in &m.bonds {
+            if b.u < n && b.v < n && b.u != b.v {
+                deg[b.u] += 1;
+                deg[b.v] += 1;
+                let w = match b.order {
+                    1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    4 => 1, // aromatic (conservative lower bound +1 handled by upper check)
+                    _ => 1,
+                };
+                bo_sum[b.u] += w;
+                bo_sum[b.v] += w;
+            }
+        }
+        for (i, a) in m.atoms.iter().enumerate() {
+            let elem = a.elem.to_ascii_uppercase();
+            let fc = a.formal_charge;
+            let ok = match elem.as_str() {
+                "C" => deg[i] <= 4 && bo_sum[i] <= 4,
+                "N" => {
+                    if fc > 0 {
+                        deg[i] <= 4 && bo_sum[i] <= 4
+                    } else if fc < 0 {
+                        deg[i] <= 2 && bo_sum[i] <= 2
+                    } else {
+                        deg[i] <= 3 && bo_sum[i] <= 4
+                    }
+                }
+                "O" => {
+                    if fc < 0 {
+                        // Deprotonated alkoxide/carboxylate [O-] MUST be terminal (heavy degree == 1, single bond)
+                        deg[i] <= 1 && bo_sum[i] <= 1
+                    } else if fc > 0 {
+                        deg[i] <= 3 && bo_sum[i] <= 3
+                    } else {
+                        deg[i] <= 2 && bo_sum[i] <= 2
+                    }
+                }
+                "S" => deg[i] <= 6 && bo_sum[i] <= 6,
+                "P" => deg[i] <= 5 && bo_sum[i] <= 5,
+                "F" | "CL" | "BR" | "I" => deg[i] <= 1 && bo_sum[i] <= 1,
+                _ => true,
+            };
+            if !ok {
+                return false;
+            }
+        }
+        true
+    };
+
+    // Graph-based detection of genuine terminal carboxylic acid `-C(=O)OH` (rejects esters like `CC(=O)OC`).
+    let has_terminal_carboxylic_acid = |m: &crate::conformer3d::ParsedSmilesMol| -> bool {
+        let n = m.atoms.len();
+        let mut adj: Vec<Vec<(usize, u8)>> = vec![Vec::new(); n];
+        for b in &m.bonds {
+            if b.u < n && b.v < n && b.u != b.v {
+                adj[b.u].push((b.v, b.order));
+                adj[b.v].push((b.u, b.order));
+            }
+        }
+        for i in 0..n {
+            if m.atoms[i].elem.eq_ignore_ascii_case("C") {
+                let has_carbonyl_o = adj[i].iter().any(|&(nb, ord)| {
+                    ord == 2
+                        && m.atoms[nb].elem.eq_ignore_ascii_case("O")
+                        && adj[nb].len() == 1
+                        && m.atoms[nb].formal_charge == 0
+                });
+                let has_hydroxyl_o = adj[i].iter().any(|&(nb, ord)| {
+                    ord == 1
+                        && m.atoms[nb].elem.eq_ignore_ascii_case("O")
+                        && adj[nb].len() == 1
+                        && m.atoms[nb].formal_charge == 0
+                });
+                if has_carbonyl_o && has_hydroxyl_o {
+                    return true;
                 }
             }
-            let mut atoms_sig: Vec<(String, usize)> = m
-                .atoms
-                .iter()
-                .enumerate()
-                .map(|(i, a)| (a.elem.to_ascii_uppercase(), deg[i]))
-                .collect();
-            atoms_sig.sort();
-            (m.atoms.len(), m.bonds.len(), atoms_sig)
-        };
-    let base_sig = base_mol.as_ref().map(skeleton_sig);
+        }
+        false
+    };
+
+    // Graph-based detection of genuine terminal amidine `C(=NH)N`.
+    let has_terminal_amidine = |m: &crate::conformer3d::ParsedSmilesMol| -> bool {
+        let n = m.atoms.len();
+        let mut adj: Vec<Vec<(usize, u8)>> = vec![Vec::new(); n];
+        for b in &m.bonds {
+            if b.u < n && b.v < n && b.u != b.v {
+                adj[b.u].push((b.v, b.order));
+                adj[b.v].push((b.u, b.order));
+            }
+        }
+        for i in 0..n {
+            if m.atoms[i].elem.eq_ignore_ascii_case("C") {
+                let has_imine_n = adj[i].iter().any(|&(nb, ord)| {
+                    ord == 2
+                        && m.atoms[nb].elem.eq_ignore_ascii_case("N")
+                        && adj[nb].len() == 1
+                        && m.atoms[nb].formal_charge == 0
+                });
+                let has_amine_n = adj[i].iter().any(|&(nb, ord)| {
+                    ord == 1
+                        && m.atoms[nb].elem.eq_ignore_ascii_case("N")
+                        && m.atoms[nb].formal_charge == 0
+                });
+                if has_imine_n && has_amine_n {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+
+    let base_sig = connectivity_sig(&base_mol);
     let base_fc: i8 = base_mol
-        .as_ref()
-        .map(|m| {
-            m.atoms
-                .iter()
-                .map(|a| i32::from(a.formal_charge))
-                .sum::<i32>()
-                .clamp(-128, 127) as i8
-        })
-        .unwrap_or(0);
+        .atoms
+        .iter()
+        .map(|a| i32::from(a.formal_charge))
+        .sum::<i32>()
+        .clamp(-128, 127) as i8;
+
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut out: Vec<MicrostateCandidate> = Vec::new();
 
     let mut push_state = |smi: String, rule: &str, is_input: bool| {
         if out.len() >= cap || seen.contains(&smi) {
             return;
         }
-        let parsed = crate::conformer3d::parse_smiles(&smi).ok();
         let computed_fc: i8 = if is_input {
             base_fc
         } else {
-            let Some(ref cand_mol) = parsed else {
-                return; // Reject syntactically invalid candidate
+            let Ok(cand_mol) = crate::conformer3d::parse_smiles(&smi) else {
+                return;
             };
-            // Enforce strict heavy-atom connectivity & molecular skeleton preservation
-            if let Some(ref bsig) = base_sig {
-                if skeleton_sig(cand_mol) != *bsig {
-                    return;
-                }
+            if connectivity_sig(&cand_mol) != base_sig || !has_valid_valences(&cand_mol) {
+                return;
             }
             cand_mol
                 .atoms
@@ -1975,8 +2119,8 @@ pub fn enumerate_ligand_microstates(smiles: &str, max_states: usize) -> Vec<Micr
         );
     }
 
-    // 5. Amidine neutral <-> protonated (+1) microstate
-    if trimmed.contains("C(=N)N") {
+    // 5. Graph-verified Amidine neutral <-> protonated (+1) microstate
+    if has_terminal_amidine(&base_mol) && trimmed.contains("C(=N)N") {
         push_state(
             trimmed.replacen("C(=N)N", "C(=[NH2+])N", 1),
             "amidine_ph74_protonated_microstate",
@@ -1984,13 +2128,25 @@ pub fn enumerate_ligand_microstates(smiles: &str, max_states: usize) -> Vec<Micr
         );
     }
 
-    // 6. Carboxylic acid neutral <-> carboxylate (-1) microstate
-    if trimmed.contains("C(=O)O") && !trimmed.contains("C(=O)[O-]") {
-        push_state(
-            trimmed.replacen("C(=O)O", "C(=O)[O-]", 1),
-            "carboxylic_acid_ph74_deprotonated_microstate",
-            false,
-        );
+    // 6. Graph-verified Carboxylic acid neutral <-> carboxylate (-1) microstate (never matches esters!)
+    if has_terminal_carboxylic_acid(&base_mol) && !trimmed.contains("C(=O)[O-]") {
+        // Match only a terminal `C(=O)O` (followed by end-of-string, `)`, or `.`) so esters like `CC(=O)OC` are untouched.
+        let mut search_from = 0usize;
+        while let Some(rel) = trimmed[search_from..].find("C(=O)O") {
+            let start = search_from + rel;
+            let after = start + "C(=O)O".len();
+            let next_ch = trimmed[after..].chars().next();
+            let is_terminal = matches!(next_ch, None | Some(')') | Some('.'));
+            if is_terminal {
+                let mut cand = String::with_capacity(trimmed.len() + 3);
+                cand.push_str(&trimmed[..start]);
+                cand.push_str("C(=O)[O-]");
+                cand.push_str(&trimmed[after..]);
+                push_state(cand, "carboxylic_acid_ph74_deprotonated_microstate", false);
+                break;
+            }
+            search_from = after;
+        }
     }
 
     out

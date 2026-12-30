@@ -281,7 +281,8 @@ pub fn try_paired_bootstrap_ci_clustered(
 }
 
 /// Deterministic paired bootstrap 95% CI with optional family-cluster grouping.
-/// Returns a zero-resample empty CI if inputs fail strict validation (`try_paired_bootstrap_ci_clustered`).
+/// Fails closed (`Err`) on invalid, empty, length-mismatched, or non-finite inputs rather than
+/// silently returning a default zero numeric interval.
 pub fn paired_bootstrap_ci_clustered(
     candidate: &[f64],
     baseline: &[f64],
@@ -289,14 +290,8 @@ pub fn paired_bootstrap_ci_clustered(
     n_resamples: usize,
     seed: u64,
     unit: &str,
-) -> BootstrapConfidenceInterval {
+) -> Result<BootstrapConfidenceInterval, String> {
     try_paired_bootstrap_ci_clustered(candidate, baseline, cluster_ids, n_resamples, seed, unit)
-        .unwrap_or_else(|_| BootstrapConfidenceInterval {
-            resamples: 0,
-            seed,
-            unit: unit.to_string(),
-            ..Default::default()
-        })
 }
 
 fn fnv1a64(bytes: &[u8]) -> u64 {
@@ -311,7 +306,9 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 /// Extracts an atom-order-invariant Bemis-Murcko molecular framework signature from a SMILES
 /// string: parses the molecular heavy-atom graph, iteratively prunes all acyclic terminal
 /// side-chain atoms (degree <= 1), retains ring systems + inter-ring linkers, and computes a
-/// 3-iteration Weisfeiler-Lehman canonical graph invariant.
+/// 3-iteration Weisfeiler-Lehman graph invariant (fast graph signature suitable for scaffold
+/// diversity ratios; note that 3-round WL is an invariant rather than a complete canonical form
+/// and non-isomorphic graphs can theoretically collide).
 pub fn extract_bemis_murcko_scaffold_signature(smiles: &str) -> Option<String> {
     let mol = parse_smiles(smiles).ok()?;
     let n = mol.atoms.len();

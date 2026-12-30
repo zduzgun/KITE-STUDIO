@@ -628,7 +628,7 @@ fn cmd_recipe(args: &[String]) -> Result<(), String> {
     let recipe: kite_proto::KiteRecipeV1 = serde_json::from_str(&raw)
         .map_err(|e| format!("failed to parse kite-recipe-v1 JSON '{}': {e}", path.display()))?;
     let fixtures_dir = fixtures_override.unwrap_or_else(|| resolve_fixtures_dir(None));
-    let core = StudioCore::new(fixtures_dir);
+    let core = StudioCore::new(fixtures_dir.clone());
     let rep = kite_studio_core::recipe_runner::execute_kite_recipe_v1_with_output(
         &core,
         &recipe,
@@ -647,18 +647,29 @@ fn cmd_recipe(args: &[String]) -> Result<(), String> {
         if !rep.all_ok {
             return Err("recipe verification failed: first execution had failing steps".to_string());
         }
-        let rep2 = kite_studio_core::recipe_runner::execute_kite_recipe_v1_with_output(
-            &core,
+        // Replay inside a completely isolated fresh StudioCore session (and separate temp export
+        // directory when `--export-dir` is used) so cached registry/box/prep state cannot mask
+        // non-determinism or hidden state leakage between runs.
+        let core2 = StudioCore::new(fixtures_dir);
+        let verify_export_dir = export_dir.as_ref().map(|d| {
+            let pid = std::process::id();
+            d.join(format!(".kite_verify_replay_{pid}"))
+        });
+        let rep2_res = kite_studio_core::recipe_runner::execute_kite_recipe_v1_with_output(
+            &core2,
             &recipe,
             None,
-            export_dir.as_deref(),
-        )
-        .map_err(|e| format!("recipe verification replay failed: {e}"))?;
+            verify_export_dir.as_deref(),
+        );
+        if let Some(ref vd) = verify_export_dir {
+            let _ = fs::remove_dir_all(vd);
+        }
+        let rep2 = rep2_res.map_err(|e| format!("recipe verification replay failed: {e}"))?;
         let canon2 = rep2
             .canonical_json_string()
             .map_err(|e| format!("failed to serialize verification report: {e}"))?;
         if canon != canon2 {
-            return Err("non-deterministic recipe replay: second execution differed".to_string());
+            return Err("non-deterministic recipe replay: isolated second execution differed".to_string());
         }
     }
     println!(

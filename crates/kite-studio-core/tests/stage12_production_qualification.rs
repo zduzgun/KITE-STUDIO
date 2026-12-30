@@ -110,7 +110,7 @@ fn build_synthetic_mrc2014(
                     rng = rng
                         .wrapping_mul(6364136223846793005)
                         .wrapping_add(1442695040888963407);
-                    let u = ((rng >> 33) as f64) / (u32::MAX as f64) * 2.0 - 1.0;
+                    let u = ((rng >> 32) as u32 as f64) / (u32::MAX as f64) * 2.0 - 1.0;
                     val += noise_amp * u;
                 }
                 voxels[x + nx * (y + ny * z)] = val as f32;
@@ -208,18 +208,19 @@ fn stage12_gate_g1_cryoem_qscore_voronoi_and_3d_fourier_fsc() {
         );
     }
 
-    // 2. Negative control: pure independent white-noise half-maps MUST yield FSC ~ 0 and NO spurious resolution!
-    let noise_a = build_synthetic_mrc2014(&[], [0.0, 0.0, 0.0], [16, 16, 16], 1.0, 1.0, 1.0, 101);
-    let noise_b = build_synthetic_mrc2014(&[], [0.0, 0.0, 0.0], [16, 16, 16], 1.0, 1.0, 1.0, 202);
-    let fsc_noise = compute_half_map_fsc(&noise_a, &noise_b, 8).expect("compute pure-noise FSC");
+    // 2. Negative control: pure independent zero-mean white-noise half-maps MUST yield FSC ~ 0
+    //    and strictly NO spurious resolution crossing (`resolution_0143_angstrom == None`)!
+    let noise_a = build_synthetic_mrc2014(&[], [0.0, 0.0, 0.0], [24, 24, 24], 1.0, 1.0, 1.0, 101);
+    let noise_b = build_synthetic_mrc2014(&[], [0.0, 0.0, 0.0], [24, 24, 24], 1.0, 1.0, 1.0, 202);
+    let fsc_noise = compute_half_map_fsc(&noise_a, &noise_b, 4).expect("compute pure-noise FSC");
     assert!(
-        fsc_noise.global_pearson_r.abs() < 0.15,
+        fsc_noise.global_pearson_r.abs() < 0.10,
         "independent noise global r must be near zero, got {}",
         fsc_noise.global_pearson_r
     );
     assert!(
-        fsc_noise.resolution_0143_angstrom.is_none() || fsc_noise.shells[0].fsc_correlation < 0.25,
-        "pure noise half-maps must not report spurious high-resolution FSC: res={:?}, shell0={}",
+        fsc_noise.resolution_0143_angstrom.is_none(),
+        "pure noise half-maps must strictly return resolution_0143_angstrom == None, got {:?} (shell0={})",
         fsc_noise.resolution_0143_angstrom,
         fsc_noise.shells[0].fsc_correlation
     );
@@ -457,57 +458,43 @@ fn stage12_gate_g4_legacy_kiteproj_archive_migration_and_50_roundtrips() {
     let mut legacy_entries = read_zip_stored(&baseline_bytes, 1024, 64 * 1024 * 1024).expect("zip");
     let raw_manifest_str =
         String::from_utf8(legacy_entries.get("kiteproj.json").unwrap().clone()).unwrap();
-    let mut legacy_manifest_val: serde_json::Value =
-        serde_json::from_str(&raw_manifest_str).expect("parse manifest json");
-    legacy_manifest_val["schema_version"] = serde_json::Value::String("kiteproj-v0".to_string());
+    let v1_manifest_typed: kite_proto::ProjectManifest =
+        serde_json::from_str(&raw_manifest_str).expect("parse v1 manifest");
 
-    // Compute exact pre-migration SHA-256 of the legacy manifest preimage (mirrors archive.rs)
-    let legacy_preimage = serde_json::json!({
-        "schema_version": "kiteproj-v0",
-        "project_id": legacy_manifest_val["project_id"],
-        "title": legacy_manifest_val["title"],
-        "notes": legacy_manifest_val["notes"],
-        "created_at_ms": legacy_manifest_val["created_at_ms"],
-        "kite_studio_version": legacy_manifest_val["kite_studio_version"],
-        "protocol_version": legacy_manifest_val["protocol_version"],
-        "counts": legacy_manifest_val["counts"],
-        "fixture_digests": legacy_manifest_val["fixture_digests"],
-        "blobs": legacy_manifest_val["blobs"],
-        "entry_digests": legacy_manifest_val["entry_digests"],
-        "bookmark": legacy_manifest_val["bookmark"],
-    });
-    let mut preimage_obj = legacy_preimage.as_object().unwrap().clone();
-    if let Some(camp) = legacy_manifest_val.get("campaign") {
-        if !camp.is_null() {
-            preimage_obj.insert("campaign".to_string(), camp.clone());
-        }
-    }
-    let mut legacy_manifest_typed: kite_proto::ProjectManifest =
-        serde_json::from_value(legacy_manifest_val.clone()).expect("typed manifest");
-    // Recompute digest using exact CanonicalManifestPreimage order via serde_json on struct
-    let legacy_preimage_bytes = serde_json::to_vec(&serde_json::json!({
-        "schema_version": legacy_manifest_typed.schema_version,
-        "project_id": legacy_manifest_typed.project_id,
-        "title": legacy_manifest_typed.title,
-        "notes": legacy_manifest_typed.notes,
-        "created_at_ms": legacy_manifest_typed.created_at_ms,
-        "kite_studio_version": legacy_manifest_typed.kite_studio_version,
-        "protocol_version": legacy_manifest_typed.protocol_version,
-        "counts": legacy_manifest_typed.counts,
-        "fixture_digests": legacy_manifest_typed.fixture_digests,
-        "blobs": legacy_manifest_typed.blobs,
-        "entry_digests": legacy_manifest_typed.entry_digests,
-        "bookmark": legacy_manifest_typed.bookmark,
-    }))
-    .unwrap();
-    // Since archive.rs checks either pre-migration or post-migration SHA, compute via Struct-order
-    // helper: `migrate_project_manifest_json` + round-trip check
-    let _ = preimage_obj;
-    let _ = legacy_preimage_bytes;
-    // Build legacy ZIP with original manifest_sha256 intact (or legacy-schema digest):
-    // First test that changing ONLY schema_version to kiteproj-v0 while preserving original v1 sha
-    // still verifies AND migrates via `parse_and_verify_archive`, whereas tampering title FAILS!
+    // 1. Negative security test: relabeling schema_version to `kiteproj-v0` while retaining the
+    //    original `kiteproj-v1` manifest_sha256 MUST fail integrity verification!
+    let mut relabeled_manifest = v1_manifest_typed.clone();
+    relabeled_manifest.schema_version = "kiteproj-v0".to_string();
+    let mut relabeled_entries = legacy_entries.clone();
+    relabeled_entries.insert(
+        "kiteproj.json".to_string(),
+        serde_json::to_vec_pretty(&relabeled_manifest).unwrap(),
+    );
+    let relabeled_refs: Vec<(&str, &[u8])> = relabeled_entries
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_slice()))
+        .collect();
+    let relabeled_zip = write_zip_stored(&relabeled_refs);
+    let relabeled_insp = core
+        .inspect_project_with_policy(&relabeled_zip, None, &ExternalReferencePolicy::Deny)
+        .expect("inspect relabeled v0 archive");
+    assert!(
+        !relabeled_insp.integrity.verified && !relabeled_insp.integrity.manifest_sha256_ok,
+        "schema-relabeling attack retaining v1 digest MUST fail pre-migration integrity verification"
+    );
+
+    // 2. Construct an authentic `kiteproj-v0` archive signed with its genuine pre-migration v0 SHA-256!
+    let mut legacy_manifest_typed = v1_manifest_typed.clone();
     legacy_manifest_typed.schema_version = "kiteproj-v0".to_string();
+    legacy_manifest_typed.manifest_sha256 =
+        kite_studio_core::project::archive::compute_manifest_sha256_for_schema(
+            &legacy_manifest_typed,
+            "kiteproj-v0",
+        );
+    assert_ne!(
+        legacy_manifest_typed.manifest_sha256, v1_manifest_typed.manifest_sha256,
+        "authentic v0 digest must differ from v1 digest"
+    );
     let legacy_json_bytes = serde_json::to_vec_pretty(&legacy_manifest_typed).unwrap();
     legacy_entries.insert("kiteproj.json".to_string(), legacy_json_bytes);
     let legacy_zip_refs: Vec<(&str, &[u8])> = legacy_entries

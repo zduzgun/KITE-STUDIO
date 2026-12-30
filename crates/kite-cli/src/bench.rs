@@ -500,7 +500,11 @@ pub fn validate_bench_report(report: &BenchReport) -> Result<(), String> {
     {
         return Err("completed_count + failed_count != total_complexes".to_string());
     }
+    let mut seen_complexes = std::collections::BTreeSet::new();
     for c in &report.complexes {
+        if !seen_complexes.insert(c.complex_id.clone()) {
+            return Err(format!("duplicate complex_id '{}' in bench report", c.complex_id));
+        }
         match c.status.as_str() {
             "ok" => {
                 let Some(r1) = c.top1_rmsd_angstrom else {
@@ -566,18 +570,124 @@ pub fn validate_multiseed_report(report: &MultiSeedBenchReport) -> Result<(), St
     if report.seed_reports.is_empty() || report.seed_reports.len() != report.seeds.len() {
         return Err("seed_reports length must match seeds length and be non-empty".to_string());
     }
-    for sr in &report.seed_reports {
+    let mut seen_seeds = std::collections::BTreeSet::new();
+    let mut expected_complex_set: Option<std::collections::BTreeSet<String>> = None;
+    for (idx, (declared_seed, sr)) in report
+        .seeds
+        .iter()
+        .zip(report.seed_reports.iter())
+        .enumerate()
+    {
+        if !seen_seeds.insert(*declared_seed) {
+            return Err(format!("duplicate seed {declared_seed} in multiseed report"));
+        }
+        if sr.seed != *declared_seed {
+            return Err(format!(
+                "seed_reports[{idx}].seed ({}) does not match declared seeds[{idx}] ({declared_seed})",
+                sr.seed
+            ));
+        }
+        if sr.suite != report.suite
+            || sr.prep_protocol_version != report.prep_protocol_version
+            || sr.scoring_function != report.scoring_function
+            || sr.exhaustiveness != report.exhaustiveness
+            || (sr.padding_angstrom - report.padding_angstrom).abs() > 1e-4
+        {
+            return Err(format!(
+                "seed_reports[{idx}] protocol metadata disagrees with multiseed report header"
+            ));
+        }
         validate_bench_report(sr)?;
+        let cset: std::collections::BTreeSet<String> =
+            sr.complexes.iter().map(|c| c.complex_id.clone()).collect();
+        if let Some(ref first_set) = expected_complex_set {
+            if &cset != first_set {
+                return Err(format!(
+                    "seed_reports[{idx}] (seed {}) complex set differs from seed_reports[0]",
+                    sr.seed
+                ));
+            }
+        } else {
+            expected_complex_set = Some(cset);
+        }
     }
-    let (expected_agg, _, _) = summarize_multiseed_reports(&report.seed_reports);
+    let (expected_agg, expected_per_seed, expected_per_complex) =
+        summarize_multiseed_reports(&report.seed_reports);
     if report.aggregate.total_complexes != expected_agg.total_complexes
+        || report.aggregate.seed_count != expected_agg.seed_count
         || report.aggregate.total_runs != expected_agg.total_runs
         || report.aggregate.total_completed_runs != expected_agg.total_completed_runs
         || report.aggregate.total_failed_runs != expected_agg.total_failed_runs
         || (report.aggregate.mean_top1_success_rate - expected_agg.mean_top1_success_rate).abs()
             > 1e-4
+        || (report.aggregate.mean_top5_success_rate - expected_agg.mean_top5_success_rate).abs()
+            > 1e-4
     {
         return Err("multiseed aggregate summary does not match seed_reports".to_string());
+    }
+    if report.per_seed_summaries.len() != expected_per_seed.len() {
+        return Err("per_seed_summaries length does not match seed_reports".to_string());
+    }
+    for (actual, exp) in report
+        .per_seed_summaries
+        .iter()
+        .zip(expected_per_seed.iter())
+    {
+        if actual.seed != exp.seed
+            || actual.total_complexes != exp.total_complexes
+            || actual.completed_count != exp.completed_count
+            || actual.failed_count != exp.failed_count
+            || actual.top1_success_count != exp.top1_success_count
+            || actual.top5_success_count != exp.top5_success_count
+            || (actual.top1_success_rate - exp.top1_success_rate).abs() > 1e-6
+        {
+            return Err(format!(
+                "per_seed_summaries entry for seed {} does not match raw seed_report",
+                actual.seed
+            ));
+        }
+    }
+    if report.per_complex_summary.len() != expected_per_complex.len() {
+        return Err("per_complex_summary length does not match raw seed_reports".to_string());
+    }
+    let exp_pc_map: BTreeMap<&str, &PerComplexMultiSeedSummary> = expected_per_complex
+        .iter()
+        .map(|c| (c.complex_id.as_str(), c))
+        .collect();
+    let mut seen_pc = std::collections::BTreeSet::new();
+    for actual in &report.per_complex_summary {
+        if !seen_pc.insert(actual.complex_id.as_str()) {
+            return Err(format!(
+                "duplicate complex '{}' in per_complex_summary",
+                actual.complex_id
+            ));
+        }
+        let Some(exp) = exp_pc_map.get(actual.complex_id.as_str()) else {
+            return Err(format!(
+                "per_complex_summary contains unknown complex '{}'",
+                actual.complex_id
+            ));
+        };
+        let rmsd_ok = match (actual.mean_top1_rmsd_angstrom, exp.mean_top1_rmsd_angstrom) {
+            (Some(a), Some(b)) => (a - b).abs() <= 2e-3,
+            (None, None) => true,
+            _ => false,
+        };
+        if actual.top1_pass_seeds != exp.top1_pass_seeds
+            || actual.top5_pass_seeds != exp.top5_pass_seeds
+            || actual.failed_seeds != exp.failed_seeds
+            || actual.total_seeds != exp.total_seeds
+            || !rmsd_ok
+        {
+            return Err(format!(
+                "per_complex_summary for '{}' does not match raw seed_reports (reported {}/{}, raw {}/{})",
+                actual.complex_id,
+                actual.top1_pass_seeds,
+                actual.total_seeds,
+                exp.top1_pass_seeds,
+                exp.total_seeds
+            ));
+        }
     }
     Ok(())
 }
@@ -1045,6 +1155,7 @@ struct CompareComplexEntry {
     pass_top1: bool,
     top1_success_fraction: f64,
     total_seeds: usize,
+    seed_ids: Vec<u64>,
 }
 
 struct LoadedCompareReport {
@@ -1052,6 +1163,7 @@ struct LoadedCompareReport {
     prep_protocol_version: String,
     top1_success_rate: f64,
     top5_success_rate: f64,
+    seed_ids: Vec<u64>,
     per_complex: BTreeMap<String, CompareComplexEntry>,
 }
 
@@ -1068,8 +1180,13 @@ fn load_any_report_per_complex(path: &Path) -> Result<LoadedCompareReport, Strin
         let rep: MultiSeedBenchReport =
             serde_json::from_value(val).map_err(|e| format!("invalid multiseed report: {e}"))?;
         validate_multiseed_report(&rep)?;
+        // Reconstruct all per-complex statistics strictly from raw seed_reports rather than
+        // trusting cached summary fields.
+        let (recomputed_agg, _, recomputed_pc) = summarize_multiseed_reports(&rep.seed_reports);
+        let mut seed_ids: Vec<u64> = rep.seed_reports.iter().map(|sr| sr.seed).collect();
+        seed_ids.sort_unstable();
         let mut map = BTreeMap::new();
-        for c in &rep.per_complex_summary {
+        for c in &recomputed_pc {
             let denom = c.total_seeds.max(1);
             let frac = (c.top1_pass_seeds as f64) / (denom as f64);
             let pass_t1 = c.top1_pass_seeds * 2 >= denom;
@@ -1080,20 +1197,24 @@ fn load_any_report_per_complex(path: &Path) -> Result<LoadedCompareReport, Strin
                     pass_top1: pass_t1,
                     top1_success_fraction: frac,
                     total_seeds: denom,
+                    seed_ids: seed_ids.clone(),
                 },
             );
         }
         Ok(LoadedCompareReport {
             suite: rep.suite,
             prep_protocol_version: rep.prep_protocol_version,
-            top1_success_rate: rep.aggregate.mean_top1_success_rate,
-            top5_success_rate: rep.aggregate.mean_top5_success_rate,
+            top1_success_rate: recomputed_agg.mean_top1_success_rate,
+            top5_success_rate: recomputed_agg.mean_top5_success_rate,
+            seed_ids,
             per_complex: map,
         })
     } else {
         let rep: BenchReport =
             serde_json::from_value(val).map_err(|e| format!("invalid bench report: {e}"))?;
         validate_bench_report(&rep)?;
+        let expected_agg = summarize_bench_results(&rep.complexes);
+        let seed_ids = vec![rep.seed];
         let mut map = BTreeMap::new();
         for c in &rep.complexes {
             map.insert(
@@ -1103,14 +1224,16 @@ fn load_any_report_per_complex(path: &Path) -> Result<LoadedCompareReport, Strin
                     pass_top1: c.top1_success_le_2a,
                     top1_success_fraction: if c.top1_success_le_2a { 1.0 } else { 0.0 },
                     total_seeds: 1,
+                    seed_ids: seed_ids.clone(),
                 },
             );
         }
         Ok(LoadedCompareReport {
             suite: rep.suite,
             prep_protocol_version: rep.prep_protocol_version,
-            top1_success_rate: rep.aggregate.top1_success_rate,
-            top5_success_rate: rep.aggregate.top5_success_rate,
+            top1_success_rate: expected_agg.top1_success_rate,
+            top5_success_rate: expected_agg.top5_success_rate,
+            seed_ids,
             per_complex: map,
         })
     }
@@ -1119,21 +1242,33 @@ fn load_any_report_per_complex(path: &Path) -> Result<LoadedCompareReport, Strin
 fn compare_bench_reports(base_path: &Path, cand_path: &Path) -> Result<(), String> {
     let base = load_any_report_per_complex(base_path)?;
     let cand = load_any_report_per_complex(cand_path)?;
-    let (suite_a, prep_a, t1_a, t5_a, map_a) = (
+    let (suite_a, prep_a, t1_a, t5_a, seeds_a, map_a) = (
         base.suite,
         base.prep_protocol_version,
         base.top1_success_rate,
         base.top5_success_rate,
+        base.seed_ids,
         base.per_complex,
     );
-    let (suite_b, prep_b, t1_b, t5_b, map_b) = (
+    let (suite_b, prep_b, t1_b, t5_b, seeds_b, map_b) = (
         cand.suite,
         cand.prep_protocol_version,
         cand.top1_success_rate,
         cand.top5_success_rate,
+        cand.seed_ids,
         cand.per_complex,
     );
 
+    if suite_a != suite_b {
+        return Err(format!(
+            "cannot compare benchmark reports from different suites ('{suite_a}' vs '{suite_b}')"
+        ));
+    }
+    if seeds_a != seeds_b {
+        return Err(format!(
+            "cannot run paired comparison on mismatched seed sets (baseline={seeds_a:?} vs candidate={seeds_b:?})"
+        ));
+    }
     if map_a.len() != map_b.len() || map_a.keys().any(|k| !map_b.contains_key(k)) {
         return Err(format!(
             "cannot compare benchmark reports with mismatched complex sets ({} vs {} complexes)",
@@ -1153,10 +1288,10 @@ fn compare_bench_reports(base_path: &Path, cand_path: &Path) -> Result<(), Strin
 
     for (cid, entry_a) in &map_a {
         let entry_b = &map_b[cid];
-        if entry_a.total_seeds != entry_b.total_seeds {
+        if entry_a.total_seeds != entry_b.total_seeds || entry_a.seed_ids != entry_b.seed_ids {
             return Err(format!(
-                "complex '{cid}' seed count mismatch between baseline ({}) and candidate ({})",
-                entry_a.total_seeds, entry_b.total_seeds
+                "complex '{cid}' seed identity mismatch between baseline ({:?}) and candidate ({:?})",
+                entry_a.seed_ids, entry_b.seed_ids
             ));
         }
         let (pa1, pb1) = (&entry_a.pass_top1, &entry_b.pass_top1);

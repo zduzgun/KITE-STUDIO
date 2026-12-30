@@ -100,14 +100,27 @@ export function createWasmWorkerPool({
       const list = Array.isArray(tasks) ? tasks : [];
       if (list.length === 0) return [];
 
-      // Pre-validate every task payload before spawning workers
+      // Pre-validate every task payload before spawning workers (supports both generic tasks and
+      // production `wasmDockWorker.js` `{ type: 'run', spec: {...} }` tasks).
       for (let i = 0; i < list.length; i += 1) {
         const raw = list[i]?.payload || list[i];
         const expectedSeed = deterministicItemSeed(baseSeed, i);
-        if (raw && typeof raw === 'object' && raw.seed != null && Number(raw.seed) !== expectedSeed) {
-          throw new Error(
-            `WASM pool task[${i}] supplied conflicting seed (${raw.seed}); scheduler enforces deterministic seed ${expectedSeed}`
-          );
+        if (raw && typeof raw === 'object') {
+          if (raw.seed != null && Number(raw.seed) !== expectedSeed) {
+            throw new Error(
+              `WASM pool task[${i}] supplied conflicting seed (${raw.seed}); scheduler enforces deterministic seed ${expectedSeed}`
+            );
+          }
+          if (
+            raw.spec &&
+            typeof raw.spec === 'object' &&
+            raw.spec.seed != null &&
+            Number(raw.spec.seed) !== expectedSeed
+          ) {
+            throw new Error(
+              `WASM pool task[${i}] supplied conflicting spec.seed (${raw.spec.seed}); scheduler enforces deterministic seed ${expectedSeed}`
+            );
+          }
         }
       }
 
@@ -147,12 +160,28 @@ export function createWasmWorkerPool({
                     : task && typeof task === 'object'
                       ? task
                       : {};
-                  const payload = {
-                    ...userPayload,
-                    taskIndex: idx,
-                    workerIndex: wIdx,
-                    seed: itemSeed,
-                  };
+                  const isDockWorkerContract =
+                    userPayload.type === 'run' || (userPayload.spec && typeof userPayload.spec === 'object');
+                  const expectedJobSeq = idx + 1;
+                  const payload = isDockWorkerContract
+                    ? {
+                        ...userPayload,
+                        type: 'run',
+                        jobSeq: expectedJobSeq,
+                        taskIndex: idx,
+                        workerIndex: wIdx,
+                        seed: itemSeed,
+                        spec: {
+                          ...(userPayload.spec && typeof userPayload.spec === 'object' ? userPayload.spec : {}),
+                          seed: itemSeed,
+                        },
+                      }
+                    : {
+                        ...userPayload,
+                        taskIndex: idx,
+                        workerIndex: wIdx,
+                        seed: itemSeed,
+                      };
 
                   worker.onmessage = (ev) => {
                     if (cancelled) {
@@ -177,10 +206,51 @@ export function createWasmWorkerPool({
                       );
                       return;
                     }
-                    if (data && data.error) {
-                      results[idx] = { ok: false, taskIndex: idx, seed: itemSeed, error: String(data.error) };
+                    if (
+                      isDockWorkerContract &&
+                      data &&
+                      typeof data === 'object' &&
+                      (data.jobSeq == null || Number(data.jobSeq) !== expectedJobSeq)
+                    ) {
+                      reject(
+                        new Error(
+                          `WASM pool worker ${wIdx} replied for unexpected jobSeq=${data.jobSeq} (expected ${expectedJobSeq})`
+                        )
+                      );
+                      return;
+                    }
+                    if (data && (data.type === 'error' || data.error)) {
+                      const errObj = data.error && typeof data.error === 'object' ? data.error : null;
+                      results[idx] = {
+                        ok: false,
+                        taskIndex: idx,
+                        jobSeq: isDockWorkerContract ? expectedJobSeq : undefined,
+                        seed: itemSeed,
+                        error: errObj?.message ? String(errObj.message) : String(data.error || 'Worker error'),
+                        errorDetail: errObj
+                          ? {
+                              code: errObj.code || 'INTERNAL_ERROR',
+                              message: errObj.message || 'Worker error',
+                              field: errObj.field ?? null,
+                              detail: errObj.detail ?? null,
+                            }
+                          : null,
+                      };
+                    } else if (isDockWorkerContract && data && data.type !== 'result') {
+                      reject(
+                        new Error(
+                          `WASM pool worker ${wIdx} sent unexpected message type=${String(data.type)} for jobSeq=${expectedJobSeq}`
+                        )
+                      );
+                      return;
                     } else {
-                      results[idx] = { ok: true, taskIndex: idx, seed: itemSeed, result: data?.result ?? data };
+                      results[idx] = {
+                        ok: true,
+                        taskIndex: idx,
+                        jobSeq: isDockWorkerContract ? expectedJobSeq : undefined,
+                        seed: itemSeed,
+                        result: data?.result ?? data,
+                      };
                     }
                     completedCount += 1;
                     if (typeof onItemComplete === 'function') {
@@ -221,6 +291,53 @@ export function createWasmWorkerPool({
         return results.filter(Boolean);
       }
       return results;
+    },
+  };
+}
+
+/**
+ * Production adapter binding `createWasmWorkerPool` directly to the `wasmDockWorker.js` wire
+ * contract (`{ type: 'run', jobSeq, wasmUrl, receptorPayload, ligandPayload, spec: { ..., seed } }`).
+ * Accepts an optional `workerFactory` override for deterministic testing without a browser DOM.
+ */
+export function createBrowserWasmDockPool({
+  workerUrl = null,
+  workerFactory = null,
+  wasmUrl,
+  receptorPayload,
+  workerCount = 2,
+} = {}) {
+  const factory =
+    typeof workerFactory === 'function'
+      ? workerFactory
+      : () => {
+          if (typeof Worker !== 'function') {
+            throw new Error('Web Worker API unavailable in this environment');
+          }
+          const url = workerUrl || new URL('./wasmDockWorker.js', import.meta.url);
+          return new Worker(url, { type: 'module' });
+        };
+
+  const pool = createWasmWorkerPool({ workerFactory: factory, workerCount });
+  return {
+    get workerCount() {
+      return pool.workerCount;
+    },
+    cancel() {
+      pool.cancel();
+    },
+    async runDockBatch(items, { baseSeed = 42, onItemComplete = null } = {}) {
+      const tasks = (Array.isArray(items) ? items : []).map((item) => ({
+        payload: {
+          type: 'run',
+          wasmUrl,
+          receptorPayload,
+          ligandPayload: item.ligandPayload,
+          spec: item.spec || {},
+        },
+        transfer: item.transfer || [],
+      }));
+      return pool.runBatch(tasks, { baseSeed, onItemComplete });
     },
   };
 }

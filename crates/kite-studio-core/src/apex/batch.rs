@@ -1100,27 +1100,59 @@ where
         .collect();
 
     let receptor_sha256 = crate::project::manifest::receptor_sha256_for_complex(core, &spec.complex_id);
-    let engine_binary_sha256 = {
-        let candidate_bin = spec
-            .execution
-            .vina_bin_path
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| {
-                spec.execution
-                    .kite_bin_path
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
+    let engine_binary_sha256 = if spec
+        .checkpoint_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some()
+    {
+        if receptor_sha256.is_empty() {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "checkpoint_dir".to_string(),
+                reason: format!(
+                    "Cannot initialize checkpoint: failed to compute SHA-256 digest for receptor '{}'",
+                    spec.complex_id
+                ),
             });
-        if let Some(p) = candidate_bin {
-            std::fs::read(p)
-                .map(|bytes| crate::sha256::sha256_hex(&bytes))
-                .unwrap_or_else(|_| crate::sha256::sha256_hex(p.as_bytes()))
-        } else {
-            crate::sha256::sha256_hex(
-                format!("{:?}:{:?}", spec.pipeline, spec.scoring.scoring_function).as_bytes(),
-            )
         }
+        let resolved_bin_path: std::path::PathBuf = match spec.pipeline {
+            ApexPipeline::AutoDockVina => {
+                crate::apex::vina::resolve_vina_binary(
+                    spec.execution.vina_bin_path.as_deref(),
+                    core.bundled_bin_dir(),
+                )?
+                .path
+            }
+            ApexPipeline::QuickVina2
+            | ApexPipeline::QuickVinaW
+            | ApexPipeline::Smina
+            | ApexPipeline::GninaStandalone
+            | ApexPipeline::GninaOriginal => {
+                crate::apex::vina_family::resolve_family_binary(core, spec.pipeline, &spec.execution)?
+                    .binary_path
+            }
+            ApexPipeline::AutoDockGpu => {
+                crate::apex::autodock_gpu::resolve_autodock_gpu_binary(core, &spec.execution)?
+                    .binary_path
+            }
+            ApexPipeline::Dock | ApexPipeline::DockNative => {
+                let wants_aff = spec.affinity.as_ref().is_some_and(|a| a.enabled);
+                crate::apex::discovery::resolve_kite_binary_for_job(
+                    spec.execution.kite_bin_path.as_deref(),
+                    spec.profile,
+                    wants_aff,
+                )?
+                .path
+            }
+        };
+        let bin_bytes = std::fs::read(&resolved_bin_path).map_err(|source| CoreError::Io {
+            path: resolved_bin_path.display().to_string(),
+            source,
+        })?;
+        crate::sha256::sha256_hex(&bin_bytes)
+    } else {
+        String::new()
     };
     let prepared = crate::apex::checkpoint::prepare_single_batch_checkpoint_with_digests(
         &spec,

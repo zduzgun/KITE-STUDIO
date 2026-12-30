@@ -185,8 +185,12 @@ fn type_protein_atom(atom: &ParsedAtom, mode: ProtonationMode) -> PreppedAtom {
                     ProtonationMode::PhysiologicalPh74 => charge = -0.5,
                     ProtonationMode::BasicPh85 => charge = -0.55,
                     ProtonationMode::AcidicPh55 => {
-                        charge = -0.15;
-                        is_donor = true;
+                        if matches!(name, "OD2" | "OE2") {
+                            charge = -0.15;
+                            is_donor = true;
+                        } else {
+                            charge = -0.35;
+                        }
                     }
                     ProtonationMode::CrystalAsIs => charge = -0.4,
                 }
@@ -787,7 +791,64 @@ pub fn prepare_receptor_snapshot(
                 c.ins_code.to_string()
             };
             retained_cofactors_set.insert(format!("{} {}:{}{ins_s}", c.res_name, c.chain, c.res_seq));
-            let is_polar = matches!(c.elem.as_str(), "N" | "O" | "S");
+            // Infer heavy-atom covalent degree within the same cofactor residue so polar H counts
+            // (e.g., NADPH amide NH2 = 2 HD, hydroxyl OH = 1 HD, carbonyl =O = 0 HD) and AD4 types
+            // match authoritative receptor typing rather than falling back to legacy 1-HD heuristics.
+            let mut heavy_neighbors = 0usize;
+            let mut min_nb_dist = f64::INFINITY;
+            for other in &aux.cofactor_atoms {
+                if other.model == c.model
+                    && other.chain == c.chain
+                    && other.res_seq == c.res_seq
+                    && other.ins_code == c.ins_code
+                    && other.atom_name != c.atom_name
+                {
+                    let dx = other.x - c.x;
+                    let dy = other.y - c.y;
+                    let dz = other.z - c.z;
+                    let d = (dx * dx + dy * dy + dz * dz).sqrt();
+                    if (0.4..=1.92).contains(&d) {
+                        heavy_neighbors += 1;
+                        if d < min_nb_dist {
+                            min_nb_dist = d;
+                        }
+                    }
+                }
+            }
+            let (ad4_type, polar_h_count, polar_h_charge, is_donor_atom, is_acc_atom) =
+                match c.elem.as_str() {
+                    "N" => {
+                        if heavy_neighbors <= 1 {
+                            ("N", 2usize, 0.24_f64, true, false)
+                        } else if heavy_neighbors == 2 {
+                            ("NA", 1usize, 0.22_f64, true, true)
+                        } else {
+                            ("NA", 0usize, 0.0_f64, false, true)
+                        }
+                    }
+                    "O" => {
+                        // Terminal single-bonded hydroxyl (-OH, C-O ~1.36-1.45 Å) vs carbonyl (=O, <=1.29 Å) or phosphate (=O/O-)
+                        if heavy_neighbors == 1 && min_nb_dist > 1.32 {
+                            ("OA", 1usize, 0.32_f64, true, true)
+                        } else {
+                            ("OA", 0usize, 0.0_f64, false, true)
+                        }
+                    }
+                    "S" => {
+                        if heavy_neighbors == 1 {
+                            ("SA", 1usize, 0.16_f64, true, true)
+                        } else {
+                            ("SA", 0usize, 0.0_f64, false, true)
+                        }
+                    }
+                    "C" => ("C", 0usize, 0.0_f64, false, false),
+                    "P" => ("P", 0usize, 0.0_f64, false, false),
+                    "F" => ("F", 0usize, 0.0_f64, false, false),
+                    "CL" => ("Cl", 0usize, 0.0_f64, false, false),
+                    "BR" => ("Br", 0usize, 0.0_f64, false, false),
+                    "I" => ("I", 0usize, 0.0_f64, false, false),
+                    _ => ("", 0usize, 0.0_f64, false, false),
+                };
             receptor_atoms.push(PreppedAtom {
                 x: c.x,
                 y: c.y,
@@ -795,15 +856,15 @@ pub fn prepare_receptor_snapshot(
                 elem: c.elem.clone(),
                 charge: if c.elem == "O" { -0.3 } else { 0.05 },
                 formal_charge: 0,
-                ad4_type: String::new(),
-                polar_h_count: 0,
-                polar_h_charge: 0.0,
+                ad4_type: ad4_type.to_string(),
+                polar_h_count,
+                polar_h_charge,
                 is_aromatic: false,
                 is_carbonyl_c: false,
                 protonation_mode: prep.protonation_mode,
                 vdw_radius: vdw_radius(&c.elem),
-                is_donor: c.elem == "N",
-                is_acceptor: is_polar,
+                is_donor: is_donor_atom,
+                is_acceptor: is_acc_atom,
                 is_hydrophobic: c.elem == "C",
                 is_metal: false,
                 is_hetatm: true,

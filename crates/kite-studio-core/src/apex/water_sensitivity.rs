@@ -53,10 +53,16 @@ pub fn run_water_sensitivity_analysis(
     base_spec: &DockingJobSpec,
     explicit_water_ids: &[String],
 ) -> Result<WaterSensitivityReport, CoreError> {
-    // Deduplicate user-supplied water IDs while strictly preserving caller order
+    // Deduplicate water IDs while preserving caller order; inherit `base_spec.prep.explicit_water_ids`
+    // when the direct argument slice is empty so configured explicit waters are never silently cleared.
+    let source_water_ids: &[String] = if explicit_water_ids.is_empty() {
+        &base_spec.prep.explicit_water_ids
+    } else {
+        explicit_water_ids
+    };
     let mut seen_upper = BTreeSet::new();
     let mut unique_explicit: Vec<String> = Vec::new();
-    for raw in explicit_water_ids {
+    for raw in source_water_ids {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             continue;
@@ -88,15 +94,21 @@ pub fn run_water_sensitivity_analysis(
     spec_stripped.prep.explicit_water_ids.clear();
 
     let mut spec_retained = base_spec.clone();
-    if unique_explicit.is_empty() {
-        spec_retained.prep.water_retention = WaterRetention::RetainBridging;
-        spec_retained.prep.explicit_water_ids.clear();
-    } else {
-        spec_retained.prep.water_retention = WaterRetention::RetainBridging;
-        spec_retained.prep.explicit_water_ids = unique_explicit.clone();
-    }
+    spec_retained.prep.water_retention = WaterRetention::RetainBridging;
+    spec_retained.prep.explicit_water_ids = unique_explicit.clone();
 
     let prep_info = core.inspect_receptor_prep_with_config(&base_spec.complex_id, &spec_retained.prep)?;
+    if !unique_explicit.is_empty() && prep_info.retained_waters < unique_explicit.len() {
+        return Err(CoreError::InvalidDockingConfig {
+            field: "explicit_water_ids".to_string(),
+            reason: format!(
+                "Explicit water retention verification failed on '{}': requested {} water(s), but receptor preparation retained only {}",
+                base_spec.complex_id,
+                unique_explicit.len(),
+                prep_info.retained_waters
+            ),
+        });
+    }
     let res_stripped = core.run_docking_job(spec_stripped)?;
     let res_retained = core.run_docking_job(spec_retained)?;
 

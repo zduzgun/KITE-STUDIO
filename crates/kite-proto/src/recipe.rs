@@ -44,7 +44,7 @@ pub enum RecipeStep {
         #[serde(default = "default_box_mode")]
         mode: String, // "auto" | "blind" | "manual"
         #[serde(default = "default_padding")]
-        padding_angstrom: f32,
+        padding_angstrom: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         grid_box: Option<GridBox>,
     },
@@ -96,7 +96,7 @@ fn default_seed() -> u64 {
 fn default_box_mode() -> String {
     "auto".to_string()
 }
-fn default_padding() -> f32 {
+fn default_padding() -> f64 {
     4.0
 }
 fn default_exhaustiveness() -> u32 {
@@ -144,13 +144,72 @@ impl Default for KiteRecipeV1 {
 }
 
 impl KiteRecipeV1 {
-    /// Serializes the recipe into deterministic canonical JSON bytes (sorted object keys, no
-    /// timestamps or host paths) so two equivalent recipes hash identically across platforms.
+    /// Serializes the recipe into deterministic canonical JSON bytes (sorted object keys,
+    /// shortest exact IEEE decimal formatting, default-pruned `prep_receptor.prep` overrides,
+    /// raw UTF-8 strings matching Python `ensure_ascii=False`, and zero timestamps/host paths)
+    /// so equivalent recipes hash identically across Rust, Python, CLI, and GUI.
     pub fn canonical_json_string(&self) -> Result<String, serde_json::Error> {
-        let val = serde_json::to_value(self)?;
+        // Round-trip through `to_string` first so any nested `f32` fields (e.g., `GridBox`)
+        // use shortest exact decimal formatting (`3.7` instead of `3.700000047683716`).
+        let raw = serde_json::to_string(self)?;
+        let mut val: serde_json::Value = serde_json::from_str(&raw)?;
+        let default_prep_raw = serde_json::to_string(&PrepConfig::default())?;
+        let default_prep_val: serde_json::Value = serde_json::from_str(&default_prep_raw)?;
+        if let Some(steps) = val.get_mut("steps").and_then(|s| s.as_array_mut()) {
+            for step in steps.iter_mut() {
+                let is_prep = step
+                    .get("op")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s == "prep_receptor")
+                    .unwrap_or(false);
+                if is_prep {
+                    if let Some(obj) = step.as_object_mut() {
+                        if let Some(mut prep_val) = obj.remove("prep") {
+                            prune_default_json_fields(&mut prep_val, &default_prep_val);
+                            let keep = match &prep_val {
+                                serde_json::Value::Object(m) => !m.is_empty(),
+                                serde_json::Value::Null => false,
+                                _ => true,
+                            };
+                            if keep {
+                                obj.insert("prep".to_string(), prep_val);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let mut out = String::new();
         write_sorted_json(&mut out, &val);
         Ok(out)
+    }
+}
+
+fn prune_default_json_fields(val: &mut serde_json::Value, default_val: &serde_json::Value) {
+    if let (serde_json::Value::Object(map), serde_json::Value::Object(def_map)) =
+        (val, default_val)
+    {
+        let keys: Vec<String> = map.keys().cloned().collect();
+        for k in keys {
+            if let (Some(child), Some(def_child)) = (map.get_mut(&k), def_map.get(&k)) {
+                prune_default_json_fields(child, def_child);
+                if child == def_child {
+                    map.remove(&k);
+                } else if let serde_json::Value::Object(cm) = child {
+                    if cm.is_empty() && def_child.is_object() {
+                        map.remove(&k);
+                    }
+                }
+            } else if let Some(serde_json::Value::Array(arr)) = map.get(&k) {
+                if arr.is_empty() && def_map.get(&k).is_none() {
+                    map.remove(&k);
+                }
+            } else if let Some(serde_json::Value::Object(cm)) = map.get(&k) {
+                if cm.is_empty() && def_map.get(&k).is_none() {
+                    map.remove(&k);
+                }
+            }
+        }
     }
 }
 

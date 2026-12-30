@@ -182,6 +182,11 @@ fn compute_manifest_sha256_with_schema(manifest: &ProjectManifest, schema_versio
         .unwrap_or_default()
 }
 
+/// Computes the canonical preimage SHA-256 of a `ProjectManifest` bound strictly to `schema_version`.
+pub fn compute_manifest_sha256_for_schema(manifest: &ProjectManifest, schema_version: &str) -> String {
+    compute_manifest_sha256_with_schema(manifest, schema_version)
+}
+
 fn compute_manifest_sha256(manifest: &ProjectManifest) -> String {
     compute_manifest_sha256_with_schema(manifest, &manifest.schema_version)
 }
@@ -234,12 +239,15 @@ pub fn migrate_project_manifest_json(
         CoreError::InvalidProjectArchive("kiteproj.json root must be a JSON object".to_string())
     })?;
 
-    let raw_schema = obj
-        .get("schema_version")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .unwrap_or("")
-        .to_string();
+    let raw_schema = match obj.get("schema_version") {
+        None | Some(serde_json::Value::Null) => String::new(),
+        Some(serde_json::Value::String(s)) => s.trim().to_string(),
+        Some(other) => {
+            return Err(CoreError::InvalidProjectArchive(format!(
+                "invalid non-string schema_version {other} (expected string)"
+            )));
+        }
+    };
 
     match raw_schema.as_str() {
         "" => {
@@ -290,31 +298,29 @@ fn parse_and_verify_archive(
     let manifest_raw = std::str::from_utf8(manifest_bytes).map_err(|_| {
         CoreError::InvalidProjectArchive("kiteproj.json is not valid UTF-8".to_string())
     })?;
-    let pre_migration_schema = serde_json::from_str::<serde_json::Value>(manifest_raw)
-        .ok()
-        .and_then(|v| {
-            v.get("schema_version")
-                .and_then(|s| s.as_str())
-                .map(str::to_string)
-        })
-        .unwrap_or_default();
+    let raw_val: serde_json::Value = serde_json::from_str(manifest_raw).map_err(|err| {
+        CoreError::InvalidProjectArchive(format!("malformed kiteproj.json: {err}"))
+    })?;
+    let pre_migration_schema = match raw_val.get("schema_version") {
+        None | Some(serde_json::Value::Null) => String::new(),
+        Some(serde_json::Value::String(s)) => s.trim().to_string(),
+        Some(other) => {
+            return Err(CoreError::InvalidProjectArchive(format!(
+                "invalid non-string schema_version {other} (expected string)"
+            )));
+        }
+    };
     let (manifest, migration_notes) = migrate_project_manifest_json(manifest_raw)?;
 
-    let expected_manifest_sha = compute_manifest_sha256(&manifest);
-    let legacy_manifest_sha = if pre_migration_schema != KITEPROJ_SCHEMA_VERSION {
-        Some(compute_manifest_sha256_with_schema(
-            &manifest,
-            &pre_migration_schema,
-        ))
+    // Strictly verify the manifest digest against its ORIGINAL pre-migration schema version only.
+    // A relabeled `kiteproj-v0` manifest retaining a `kiteproj-v1` digest MUST fail verification!
+    let expected_original_sha = if pre_migration_schema == KITEPROJ_SCHEMA_VERSION {
+        compute_manifest_sha256(&manifest)
     } else {
-        None
+        compute_manifest_sha256_with_schema(&manifest, &pre_migration_schema)
     };
-    let manifest_sha256_ok = !manifest.manifest_sha256.is_empty()
-        && (expected_manifest_sha == manifest.manifest_sha256
-            || legacy_manifest_sha
-                .as_deref()
-                .map(|s| s == manifest.manifest_sha256)
-                .unwrap_or(false));
+    let manifest_sha256_ok =
+        !manifest.manifest_sha256.is_empty() && expected_original_sha == manifest.manifest_sha256;
 
     let mut tampered_blobs = Vec::new();
     let mut verified_blob_count = 0usize;

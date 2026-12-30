@@ -10,6 +10,45 @@ from typing import Any, Dict, List, Optional
 
 KITE_RECIPE_SCHEMA_VERSION = "kite-recipe-v1"
 
+# Exact mirror of Rust `kite_proto::PrepConfig::default()` for canonical default pruning.
+_DEFAULT_PREP_CONFIG: Dict[str, Any] = {
+    "water_retention": "strip_bulk",
+    "cofactor_retention": "retain_all",
+    "metal_retention": "retain_and_coordinate",
+    "protonation_mode": "physiological_ph74",
+    "flexible_side_chains": {
+        "mode": "rigid",
+        "residues": [],
+        "max_residues": 4,
+    },
+    "ligand": {
+        "strip_explicit_h": True,
+        "assign_partial_charges": True,
+        "allow_torsion_sampling": True,
+        "coordinate_mode": "preserve_original",
+        "allow_lossy_stereo_h_strip": False,
+    },
+}
+
+
+def _prune_default_fields(value: Any, default_val: Any) -> Any:
+    if isinstance(value, dict) and isinstance(default_val, dict):
+        pruned: Dict[str, Any] = {}
+        for k, v in value.items():
+            if k in default_val:
+                sub = _prune_default_fields(v, default_val[k])
+                if sub == default_val[k]:
+                    continue
+                if isinstance(sub, dict) and not sub and isinstance(default_val[k], dict):
+                    continue
+                pruned[k] = sub
+            else:
+                if (isinstance(v, list) and not v) or (isinstance(v, dict) and not v):
+                    continue
+                pruned[k] = v
+        return pruned
+    return value
+
 
 class RecipeBuilder:
     """Fluently builds a canonical, self-contained `kite-recipe-v1` JSON workflow."""
@@ -40,7 +79,9 @@ class RecipeBuilder:
     ) -> "RecipeBuilder":
         step: Dict[str, Any] = {"op": "prep_receptor", "complex_id": str(complex_id)}
         if prep is not None:
-            step["prep"] = prep
+            pruned = _prune_default_fields(prep, _DEFAULT_PREP_CONFIG)
+            if isinstance(pruned, dict) and pruned:
+                step["prep"] = pruned
         self.steps.append(step)
         return self
 
@@ -150,7 +191,8 @@ class RecipeBuilder:
         return doc
 
     def to_canonical_json(self) -> str:
-        return json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
+        # `ensure_ascii=False` matches Rust `serde_json::to_string` UTF-8 canonicalization.
+        return json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
     def sha256(self) -> str:
         return hashlib.sha256(self.to_canonical_json().encode("utf-8")).hexdigest()
@@ -158,5 +200,8 @@ class RecipeBuilder:
     def write_json(self, path: str | Path) -> Path:
         out = Path(path)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(self.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        out.write_text(
+            json.dumps(self.to_dict(), indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
         return out

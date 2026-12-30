@@ -1333,18 +1333,75 @@ pub(crate) fn add_generated_conformer_to_library(
 // KITE Script v2 Variable Expansion, Bounded Loops & `kite-recipe-v1` Compiler (v0.8.0)
 // ===========================================================================
 
-fn expand_script_variables(text: &str, vars: &BTreeMap<String, String>) -> String {
-    let mut out = text.to_string();
-    // Longer variable names first so `$seed_id` isn't partially replaced by `$seed`
-    let mut keys: Vec<&String> = vars.keys().collect();
-    keys.sort_by_key(|a| std::cmp::Reverse(a.len()));
-    for k in keys {
-        if let Some(v) = vars.get(k) {
-            out = out.replace(&format!("${{{k}}}"), v);
-            out = out.replace(&format!("${k}"), v);
+/// Single-pass, incrementally bounded variable expander (`${var}` and `$var`).
+/// Checks `max_bytes` BEFORE appending every slice so crafted self-expanding variables cannot
+/// trigger an unbounded intermediate allocation before limit enforcement.
+fn expand_script_variables_bounded(
+    text: &str,
+    vars: &BTreeMap<String, String>,
+    max_bytes: usize,
+) -> Result<String, String> {
+    if vars.is_empty() {
+        if text.len() > max_bytes {
+            return Err(format!(
+                "expanded script text exceeds maximum {max_bytes} bytes"
+            ));
         }
+        return Ok(text.to_string());
     }
-    out
+    let mut out = String::with_capacity(text.len().min(max_bytes));
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'$' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+                if let Some(rel_end) = text[i + 2..].find('}') {
+                    let key = &text[i + 2..i + 2 + rel_end];
+                    if let Some(val) = vars.get(key) {
+                        if out.len().saturating_add(val.len()) > max_bytes {
+                            return Err(format!(
+                                "expanded script text exceeds maximum {max_bytes} bytes"
+                            ));
+                        }
+                        out.push_str(val);
+                        i = i + 2 + rel_end + 1;
+                        continue;
+                    }
+                }
+            } else {
+                // Match longest identifier `[A-Za-z0-9_]+` immediately after `$`
+                let mut end = i + 1;
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
+                {
+                    end += 1;
+                }
+                if end > i + 1 {
+                    let key = &text[i + 1..end];
+                    if let Some(val) = vars.get(key) {
+                        if out.len().saturating_add(val.len()) > max_bytes {
+                            return Err(format!(
+                                "expanded script text exceeds maximum {max_bytes} bytes"
+                            ));
+                        }
+                        out.push_str(val);
+                        i = end;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = text[i..].chars().next().unwrap();
+        let ch_len = ch.len_utf8();
+        if out.len().saturating_add(ch_len) > max_bytes {
+            return Err(format!(
+                "expanded script text exceeds maximum {max_bytes} bytes"
+            ));
+        }
+        out.push(ch);
+        i += ch_len;
+    }
+    Ok(out)
 }
 
 /// Expands `set <var> = <value>` declarations and bounded `for <var> in <a,b,c> do <stmt>`
@@ -1359,14 +1416,18 @@ pub fn expand_kite_script_v2(
     let mut expanded: Vec<String> = Vec::new();
     let mut expanded_bytes: usize = 0;
 
-    let mut push_stmt = |stmt: String, line_no: usize| -> Result<(), String> {
+    let push_stmt = |expanded: &mut Vec<String>,
+                     expanded_bytes: &mut usize,
+                     stmt: String,
+                     line_no: usize|
+     -> Result<(), String> {
         if expanded.len() >= MAX_EXPANDED_STATEMENTS {
             return Err(format!(
                 "line {line_no}: expanded script exceeds maximum {MAX_EXPANDED_STATEMENTS} statements"
             ));
         }
-        expanded_bytes = expanded_bytes.saturating_add(stmt.len());
-        if expanded_bytes > MAX_EXPANDED_BYTES {
+        *expanded_bytes = expanded_bytes.saturating_add(stmt.len());
+        if *expanded_bytes > MAX_EXPANDED_BYTES {
             return Err(format!(
                 "line {line_no}: expanded script exceeds maximum {MAX_EXPANDED_BYTES} bytes"
             ));
@@ -1417,12 +1478,10 @@ pub fn expand_kite_script_v2(
                 {
                     return Err(format!("line {line_no}: invalid variable name '{key}'"));
                 }
-                let val = expand_script_variables(v.trim().trim_matches('"'), &vars);
-                if val.len() > 4096 {
-                    return Err(format!(
-                        "line {line_no}: variable '{key}' value exceeds 4096 bytes"
-                    ));
-                }
+                let val = expand_script_variables_bounded(v.trim().trim_matches('"'), &vars, 4096)
+                    .map_err(|_| {
+                        format!("line {line_no}: variable '{key}' value exceeds 4096 bytes")
+                    })?;
                 vars.insert(key, val);
             } else if lower.starts_with("for ") {
                 // Syntax: for <var> in <v1,v2,...> do <body statement>
@@ -1434,7 +1493,9 @@ pub fn expand_kite_script_v2(
                 let (list_part, body_part) = after_in.split_once(" do ").ok_or_else(|| {
                     format!("line {line_no}: expected 'do <statement>' in for-loop")
                 })?;
-                let expanded_list = expand_script_variables(list_part.trim(), &vars);
+                let expanded_list =
+                    expand_script_variables_bounded(list_part.trim(), &vars, MAX_EXPANDED_BYTES)
+                        .map_err(|e| format!("line {line_no}: {e}"))?;
                 let items: Vec<&str> = expanded_list
                     .split(',')
                     .map(str::trim)
@@ -1449,10 +1510,20 @@ pub fn expand_kite_script_v2(
                 for item in items {
                     let mut loop_vars = vars.clone();
                     loop_vars.insert(var_name.to_string(), item.to_string());
-                    push_stmt(expand_script_variables(body_part.trim(), &loop_vars), line_no)?;
+                    let remaining_budget = MAX_EXPANDED_BYTES.saturating_sub(expanded_bytes);
+                    let stmt = expand_script_variables_bounded(
+                        body_part.trim(),
+                        &loop_vars,
+                        remaining_budget,
+                    )
+                    .map_err(|e| format!("line {line_no}: {e}"))?;
+                    push_stmt(&mut expanded, &mut expanded_bytes, stmt, line_no)?;
                 }
             } else {
-                push_stmt(expand_script_variables(part, &vars), line_no)?;
+                let remaining_budget = MAX_EXPANDED_BYTES.saturating_sub(expanded_bytes);
+                let stmt = expand_script_variables_bounded(part, &vars, remaining_budget)
+                    .map_err(|e| format!("line {line_no}: {e}"))?;
+                push_stmt(&mut expanded, &mut expanded_bytes, stmt, line_no)?;
             }
         }
     }
@@ -1514,9 +1585,9 @@ pub fn compile_script_to_recipe(
                 } else {
                     "auto".to_string()
                 };
-                let pad: f32 = rest
+                let pad: f64 = rest
                     .split_whitespace()
-                    .find_map(|tok| tok.parse::<f32>().ok())
+                    .find_map(|tok| tok.parse::<f64>().ok())
                     .unwrap_or(4.0);
                 steps.push(RecipeStep::SetBox {
                     complex_id: active_complex.clone(),

@@ -631,7 +631,7 @@ fn autodock_gpu_citations() -> Vec<ApexCitation> {
     ]
 }
 
-fn resolve_autodock_gpu_binary(
+pub(crate) fn resolve_autodock_gpu_binary(
     core: &StudioCore,
     spec_exec: &kite_proto::ExecutionConfig,
 ) -> Result<ResolvedManagedEngine, CoreError> {
@@ -708,6 +708,12 @@ where
         target.explicit_h.as_slice()
     };
     let heavy_order_opt = if let Some(ref payload) = spec.prepared_inputs.vina_ligand_pdbqt {
+        crate::apex::vina::validate_prestaged_ligand_pdbqt(
+            &payload.content,
+            &target.complex.ligand_atoms,
+            target.complex.centroid,
+            "prepared_inputs.vina_ligand_pdbqt",
+        )?;
         fs::write(&lig_pdbqt, &payload.content).map_err(|source| {
             working_dir_io_error("Write staged ligand PDBQT", &lig_pdbqt, source)
         })?;

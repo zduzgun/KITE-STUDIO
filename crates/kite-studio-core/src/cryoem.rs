@@ -67,8 +67,14 @@ pub struct HalfMapFscReport {
     pub shells_above_0500: usize,
     /// Gold-standard FSC=0.143 resolution via first downward crossing linear interpolation (`Å`).
     pub resolution_0143_angstrom: Option<f32>,
+    /// True when FSC remained >= 0.143 through the highest populated shell (Nyquist-limited, censored).
+    #[serde(default)]
+    pub nyquist_limited_0143: bool,
     /// Conservative FSC=0.500 resolution via first downward crossing linear interpolation (`Å`).
     pub resolution_0500_angstrom: Option<f32>,
+    /// True when FSC remained >= 0.500 through the highest populated shell (Nyquist-limited, censored).
+    #[serde(default)]
+    pub nyquist_limited_0500: bool,
     pub shells: Vec<HalfMapShellPoint>,
 }
 
@@ -419,19 +425,21 @@ pub fn compute_cryoem_qscore(
 }
 
 /// Interpolates the first downward threshold crossing across populated Fourier shells (`Å`).
+/// Returns `(resolution_angstrom, nyquist_limited)` where `nyquist_limited = true` indicates the
+/// curve stayed `>= threshold` all the way to the highest populated shell (censored at Nyquist).
 fn first_crossing_resolution_angstrom(
     shells: &[HalfMapShellPoint],
     threshold: f32,
-) -> Option<f32> {
+) -> (Option<f32>, bool) {
     let populated: Vec<&HalfMapShellPoint> = shells
         .iter()
         .filter(|s| s.fourier_pairs > 0 && s.spatial_freq_inv_angstrom > 0.0)
         .collect();
     if populated.is_empty() {
-        return None;
+        return (None, false);
     }
     if populated[0].fsc_correlation < threshold {
-        return None;
+        return (None, false);
     }
     for w in populated.windows(2) {
         let prev = w[0];
@@ -442,19 +450,22 @@ fn first_crossing_resolution_angstrom(
             let s_cross = prev.spatial_freq_inv_angstrom
                 + frac * (cur.spatial_freq_inv_angstrom - prev.spatial_freq_inv_angstrom);
             if s_cross > 1e-9 {
-                return Some(1.0 / s_cross);
+                return (Some(1.0 / s_cross), false);
             }
         }
     }
-    // Never dropped below threshold up to Nyquist -> Nyquist-limited
-    populated
+    // Never dropped below threshold up to Nyquist -> Nyquist-limited (explicitly flagged!)
+    let res = populated
         .last()
         .filter(|s| s.spatial_freq_inv_angstrom > 1e-9)
-        .map(|s| 1.0 / s.spatial_freq_inv_angstrom)
+        .map(|s| 1.0 / s.spatial_freq_inv_angstrom);
+    (res, res.is_some())
 }
 
 /// Computes genuine 3D reciprocal-space Fourier Shell Correlation (FSC) between two compatible
-/// half-maps (`half_a`, `half_b`) with voxel-spacing-aware spatial frequency bins and gold-standard
+/// orthogonal XYZ half-maps (`half_a`, `half_b`) with strict CCP4 header validation (dimensions,
+/// axis mapping `MAPC/MAPR/MAPS == 1/2/3`, grid starts, orthogonal unit-cell geometry, finite
+/// origins, and voxel spacing), voxel-spacing-aware spatial frequency bins, and gold-standard
 /// `0.143` / `0.500` first-crossing resolution interpolation.
 pub fn compute_half_map_fsc(
     half_a: &ParsedCcp4Map,
@@ -464,6 +475,18 @@ pub fn compute_half_map_fsc(
     if half_a.nx != half_b.nx
         || half_a.ny != half_b.ny
         || half_a.nz != half_b.nz
+        || half_a.ncstart != half_b.ncstart
+        || half_a.nrstart != half_b.nrstart
+        || half_a.nsstart != half_b.nsstart
+        || half_a.mx != half_b.mx
+        || half_a.my != half_b.my
+        || half_a.mz != half_b.mz
+        || half_a.mapc != half_b.mapc
+        || half_a.mapr != half_b.mapr
+        || half_a.maps != half_b.maps
+        || half_a.mapc != 1
+        || half_a.mapr != 2
+        || half_a.maps != 3
         || half_a.data.len() != half_b.data.len()
         || half_a.data.is_empty()
         || half_a.nx < 2
@@ -472,17 +495,39 @@ pub fn compute_half_map_fsc(
     {
         return None;
     }
+    // Validate orthogonal unit cell lengths & angles (90 deg +/- 0.5 deg) and agreement
+    for k in 0..3 {
+        let la = half_a.unit_cell[k];
+        let lb = half_b.unit_cell[k];
+        if !la.is_finite() || !lb.is_finite() || la <= 1e-5 || lb <= 1e-5 || (la - lb).abs() > 1e-3 {
+            return None;
+        }
+        let ang_a = half_a.unit_cell[k + 3];
+        let ang_b = half_b.unit_cell[k + 3];
+        if !ang_a.is_finite()
+            || !ang_b.is_finite()
+            || (ang_a - 90.0).abs() > 0.5
+            || (ang_b - 90.0).abs() > 0.5
+            || (ang_a - ang_b).abs() > 1e-2
+        {
+            return None;
+        }
+    }
     let sp_a = half_a.voxel_spacing_angstrom();
     let sp_b = half_b.voxel_spacing_angstrom();
     for k in 0..3 {
         if !sp_a[k].is_finite()
             || !sp_b[k].is_finite()
             || sp_a[k] <= 1e-5
+            || sp_b[k] <= 1e-5
             || (sp_a[k] - sp_b[k]).abs() > 1e-4
         {
             return None;
         }
-        if (half_a.origin[k] - half_b.origin[k]).abs() > 1e-3 {
+        if !half_a.origin[k].is_finite()
+            || !half_b.origin[k].is_finite()
+            || (half_a.origin[k] - half_b.origin[k]).abs() > 1e-3
+        {
             return None;
         }
     }
@@ -581,8 +626,10 @@ pub fn compute_half_map_fsc(
         });
     }
 
-    let resolution_0143_angstrom = first_crossing_resolution_angstrom(&shells, 0.143);
-    let resolution_0500_angstrom = first_crossing_resolution_angstrom(&shells, 0.500);
+    let (resolution_0143_angstrom, nyquist_limited_0143) =
+        first_crossing_resolution_angstrom(&shells, 0.143);
+    let (resolution_0500_angstrom, nyquist_limited_0500) =
+        first_crossing_resolution_angstrom(&shells, 0.500);
 
     Some(HalfMapFscReport {
         global_pearson_r: global_r,
@@ -591,7 +638,9 @@ pub fn compute_half_map_fsc(
         shells_above_0143: above_0143,
         shells_above_0500: above_0500,
         resolution_0143_angstrom,
+        nyquist_limited_0143,
         resolution_0500_angstrom,
+        nyquist_limited_0500,
         shells,
     })
 }
