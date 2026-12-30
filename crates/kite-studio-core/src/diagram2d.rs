@@ -4365,10 +4365,41 @@ pub fn generate_interaction_diagram_2d_with_mode(
         max_dy += 2.0;
     }
 
+    let external_ligand_label = ligand_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|lid| {
+            core.list_ligands()
+                .into_iter()
+                .find(|item| item.ligand_id == lid)
+                .map(|item| {
+                    let n = item.name.trim();
+                    if n.is_empty() {
+                        lid.to_string()
+                    } else {
+                        n.to_string()
+                    }
+                })
+                .unwrap_or_else(|| lid.to_string())
+        });
+    let (resolved_ligand_res, resolved_ligand_name) = if let Some(ext_label) = external_ligand_label
+    {
+        (ext_label.clone(), ext_label)
+    } else if matches!(target_mode, Some(kite_proto::LigandTargetMode::Cofactor)) {
+        let cof_res = active_lig_atoms
+            .first()
+            .map(|a| a.id.res_name.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| complex.summary.ligand_res.clone());
+        (cof_res.clone(), cof_res)
+    } else {
+        (complex.summary.ligand_res, complex.summary.title)
+    };
+
     Ok(InteractionDiagram2dReport {
         complex_id: complex.summary.id,
-        ligand_res: complex.summary.ligand_res,
-        ligand_name: complex.summary.title,
+        ligand_res: resolved_ligand_res,
+        ligand_name: resolved_ligand_name,
         total_estimated_dg_kcal: ((total_dg * 10.0).round() / 10.0) as f32,
         ligand_bounds: lig_bounds,
         diagram_bounds: [
@@ -5198,5 +5229,26 @@ mod tests {
             3,
             "Backbone-only Ile360 carbonyl contact should draw compact CA-C=O stub"
         );
+    }
+
+    #[test]
+    fn external_docked_ligand_uses_library_name_in_diagram_report() {
+        let core = StudioCore::new(workspace_fixtures_dir());
+        let conf = core
+            .generate_3d_conformer(&kite_proto::GenerateConformerRequest {
+                smiles: "CC(=O)Oc1ccccc1C(=O)O".to_string(),
+                name: Some("Aspirin_3D".to_string()),
+                seed: 42,
+                num_conformers: 2,
+                add_explicit_hydrogens: true,
+                add_to_library: true,
+            })
+            .expect("generate offline 3D conformer");
+        let lid = conf.added_ligand_id.expect("added_ligand_id");
+        let rep = generate_interaction_diagram_2d(&core, "2HYY", Some(&lid), None)
+            .expect("2D diagram for external library ligand");
+        assert_eq!(rep.complex_id, "2HYY");
+        assert_eq!(rep.ligand_res, "Aspirin_3D");
+        assert_eq!(rep.ligand_name, "Aspirin_3D");
     }
 }
