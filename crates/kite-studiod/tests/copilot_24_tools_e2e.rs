@@ -305,7 +305,7 @@ async fn copilot_full_24_tool_end_to_end_audit() {
     std::env::set_var("KITE_BIN_PATH", &mock_kite);
     std::env::set_var("KITE_AFFINITY_BIN_PATH", &mock_aff);
 
-    // 1. Validate OpenAI, Anthropic, and Gemini schemas for all 24 tools
+    // 1. Validate OpenAI, Anthropic, and Gemini schemas for all 27 tools
     let openai_tools = openai_tools_payload();
     let anth_tools = anthropic_tools_payload();
     let gem_tools = gemini_tools_payload();
@@ -315,9 +315,9 @@ async fn copilot_full_24_tool_end_to_end_audit() {
     let gem_decls = gem_tools[0]["functionDeclarations"]
         .as_array()
         .expect("gemini functionDeclarations");
-    assert_eq!(oa_arr.len(), 24);
-    assert_eq!(ant_arr.len(), 24);
-    assert_eq!(gem_decls.len(), 24);
+    assert_eq!(oa_arr.len(), 27);
+    assert_eq!(ant_arr.len(), 27);
+    assert_eq!(gem_decls.len(), 27);
 
     let analyze_ant = ant_arr
         .iter()
@@ -1043,11 +1043,49 @@ END\n";
     .await;
     assert_eq!(loaded["loaded"], true);
 
-    // Every single one of the 24 tools in the canonical catalog must be exercised!
+    // Tools 25, 26, 27: kite_conformer, kite_script, kite_campaign (v0.8.0)
+    let conf = call_copilot_tool(
+        &agent,
+        &mut exercised,
+        "kite_conformer",
+        json!({ "smiles": "CC(=O)Oc1ccccc1C(=O)O", "name": "aspirin_e2e", "conformers": 2, "seed": 42 }),
+    )
+    .await;
+    assert_eq!(conf["name"], "aspirin_e2e");
+
+    let scr = call_copilot_tool(
+        &agent,
+        &mut exercised,
+        "kite_script",
+        json!({
+            "script": "set target = 2HYY\nload $target\nprep $target\nanalyze $target",
+            "complex_id": "2HYY",
+            "compile_recipe": true,
+            "recipe_name": "e2e_recipe"
+        }),
+    )
+    .await;
+    assert_eq!(scr["recipe_sha256"].as_str().unwrap_or("").len(), 64);
+
+    let camp = call_copilot_tool(
+        &agent,
+        &mut exercised,
+        "kite_campaign",
+        json!({
+            "action": "run_recipe",
+            "recipe": scr["recipe"],
+            "verify_determinism": true
+        }),
+    )
+    .await;
+    assert_eq!(camp["deterministic_match"], true);
+    assert_eq!(camp["report"]["all_ok"], true);
+
+    // Every single one of the 27 tools in the canonical catalog must be exercised!
     assert_eq!(
         exercised.len(),
-        24,
-        "expected all 24 tools exercised, got {:?}",
+        27,
+        "expected all 27 tools exercised, got {:?}",
         exercised
     );
 

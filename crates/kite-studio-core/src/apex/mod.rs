@@ -10,11 +10,13 @@ pub mod discovery;
 pub mod ensemble_dock;
 pub mod external;
 pub(crate) mod parse;
+pub mod pharmacophore_constraints;
 pub mod pose_rank;
 pub mod prep;
 pub mod vina;
 pub mod vina_family;
 pub mod vina_wasm;
+pub mod water_sensitivity;
 pub(crate) mod writers;
 
 use kite_proto::{

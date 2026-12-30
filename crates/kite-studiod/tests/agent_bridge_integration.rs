@@ -181,11 +181,11 @@ async fn agent_bridge_enforces_auth_security_bounds_compact_replies_and_live_ws_
     assert_eq!(ping_json["ok"], true);
     assert_eq!(ping_json["ui_connected"], false);
 
-    // Verify canonical 24 tools advertised (including kite_rescore, kite_batch_rescore, kite_affinity, kite_compare_poses, kite_project_*)
+    // Verify canonical 27 tools advertised (including v0.8.0 kite_conformer, kite_script, kite_campaign)
     let (st_tools, tools_json, _) = http_req(addr, "GET", "/api/agent/tools", Some(&agent_tok), None).await;
     assert_eq!(st_tools, 200);
     let tools = tools_json["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 24, "expected 24-tool catalog, got {}", tools.len());
+    assert_eq!(tools.len(), 27, "expected 27-tool catalog, got {}", tools.len());
     for expected_tool in [
         "kite_rescore",
         "kite_batch_rescore",
@@ -194,6 +194,9 @@ async fn agent_bridge_enforces_auth_security_bounds_compact_replies_and_live_ws_
         "kite_project_save",
         "kite_project_inspect",
         "kite_project_load",
+        "kite_conformer",
+        "kite_script",
+        "kite_campaign",
     ] {
         assert!(
             tools.iter().any(|t| t["name"].as_str() == Some(expected_tool)),

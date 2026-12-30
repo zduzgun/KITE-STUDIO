@@ -475,3 +475,300 @@ pub fn write_multi_protein_checkpoint(
     };
     write_checkpoint_atomic(dir, &cp)
 }
+
+// ===========================================================================
+// Append-Only Durable JSONL Campaign Log (`kite-campaign-checkpoint-v2-jsonl`, v0.8.0)
+// ===========================================================================
+
+pub const CHECKPOINT_JSONL_FILENAME: &str = "campaign_checkpoint.jsonl";
+pub const CHECKPOINT_JSONL_SCHEMA: &str = "kite-campaign-checkpoint-v2-jsonl";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "record_type", rename_all = "snake_case")]
+pub enum CheckpointLogEntry {
+    Header {
+        schema_version: String,
+        protocol_fingerprint_sha256: String,
+        receptor_sha256: String,
+        engine_binary_sha256: String,
+        total_items: usize,
+    },
+    Item {
+        item_key: String,
+        fnv1a_hex: String,
+        status: String,
+        top1_kcal: Option<String>,
+        pose_trust_status: Option<String>,
+        payload_json: String,
+    },
+}
+
+/// Recovered state from an append-only durable JSONL checkpoint log.
+#[derive(Debug, Clone)]
+pub struct RecoveredAppendOnlyLog {
+    pub protocol_fingerprint_sha256: String,
+    pub receptor_sha256: String,
+    pub engine_binary_sha256: String,
+    pub total_items: usize,
+    pub completed: BTreeMap<String, CheckpointLogEntry>,
+    pub truncated_torn_tail: bool,
+}
+
+/// Durable append-only JSONL campaign checkpoint writer with per-record `sync_data()` and
+/// crash-safe torn-tail recovery (zero O(N²) rewrite cost for 100k-compound screens).
+pub struct AppendOnlyCheckpointLog {
+    path: PathBuf,
+    protocol_fingerprint_sha256: String,
+    completed_keys: BTreeSet<String>,
+}
+
+impl AppendOnlyCheckpointLog {
+    /// Opens an existing append-only log (verifying protocol fingerprint and stripping any torn
+    /// partial tail line left by a hard kill) or initializes a fresh log with a header record.
+    pub fn open_or_create(
+        dir: &Path,
+        protocol_fingerprint_sha256: &str,
+        receptor_sha256: &str,
+        engine_binary_sha256: &str,
+        total_items: usize,
+    ) -> Result<(Self, RecoveredAppendOnlyLog), CoreError> {
+        use std::io::Write;
+
+        fs::create_dir_all(dir).map_err(|source| CoreError::Io {
+            path: dir.display().to_string(),
+            source,
+        })?;
+        let path = dir.join(CHECKPOINT_JSONL_FILENAME);
+
+        if path.is_file() {
+            let recovered = Self::recover_existing(&path, protocol_fingerprint_sha256)?;
+            let completed_keys = recovered.completed.keys().cloned().collect();
+            return Ok((
+                Self {
+                    path,
+                    protocol_fingerprint_sha256: protocol_fingerprint_sha256.to_string(),
+                    completed_keys,
+                },
+                recovered,
+            ));
+        }
+
+        let header = CheckpointLogEntry::Header {
+            schema_version: CHECKPOINT_JSONL_SCHEMA.to_string(),
+            protocol_fingerprint_sha256: protocol_fingerprint_sha256.to_string(),
+            receptor_sha256: receptor_sha256.to_string(),
+            engine_binary_sha256: engine_binary_sha256.to_string(),
+            total_items,
+        };
+        let mut line = serde_json::to_string(&header).map_err(|e| CoreError::InvalidDockingConfig {
+            field: "checkpoint".to_string(),
+            reason: format!("serialize jsonl header: {e}"),
+        })?;
+        line.push('\n');
+
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&path)
+            .map_err(|source| CoreError::Io {
+                path: path.display().to_string(),
+                source,
+            })?;
+        file.write_all(line.as_bytes()).map_err(|source| CoreError::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
+        file.sync_data().map_err(|source| CoreError::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
+
+        let recovered = RecoveredAppendOnlyLog {
+            protocol_fingerprint_sha256: protocol_fingerprint_sha256.to_string(),
+            receptor_sha256: receptor_sha256.to_string(),
+            engine_binary_sha256: engine_binary_sha256.to_string(),
+            total_items,
+            completed: BTreeMap::new(),
+            truncated_torn_tail: false,
+        };
+        Ok((
+            Self {
+                path,
+                protocol_fingerprint_sha256: protocol_fingerprint_sha256.to_string(),
+                completed_keys: BTreeSet::new(),
+            },
+            recovered,
+        ))
+    }
+
+    fn recover_existing(
+        path: &Path,
+        expected_fingerprint: &str,
+    ) -> Result<RecoveredAppendOnlyLog, CoreError> {
+        use std::io::{BufRead, BufReader};
+
+        let file = fs::File::open(path).map_err(|source| CoreError::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
+        let mut reader = BufReader::new(file);
+        let mut line = String::new();
+        let mut valid_bytes: u64 = 0;
+        let mut truncated_torn_tail = false;
+
+        let mut header_fp: Option<String> = None;
+        let mut header_rec = String::new();
+        let mut header_bin = String::new();
+        let mut total_items = 0usize;
+        let mut completed: BTreeMap<String, CheckpointLogEntry> = BTreeMap::new();
+
+        loop {
+            line.clear();
+            let n = reader.read_line(&mut line).map_err(|source| CoreError::Io {
+                path: path.display().to_string(),
+                source,
+            })?;
+            if n == 0 {
+                break;
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                valid_bytes += n as u64;
+                continue;
+            }
+            // A record is only considered durably committed if it terminates with '\n' AND parses cleanly
+            let has_newline = line.ends_with('\n');
+            match serde_json::from_str::<CheckpointLogEntry>(trimmed) {
+                Ok(entry) if has_newline => {
+                    match &entry {
+                        CheckpointLogEntry::Header {
+                            schema_version,
+                            protocol_fingerprint_sha256,
+                            receptor_sha256,
+                            engine_binary_sha256,
+                            total_items: ti,
+                        } => {
+                            if schema_version != CHECKPOINT_JSONL_SCHEMA {
+                                return Err(CoreError::InvalidDockingConfig {
+                                    field: "checkpoint".to_string(),
+                                    reason: format!(
+                                        "Unsupported append-only checkpoint schema '{schema_version}'"
+                                    ),
+                                });
+                            }
+                            if protocol_fingerprint_sha256 != expected_fingerprint {
+                                return Err(CoreError::InvalidDockingConfig {
+                                    field: "checkpoint".to_string(),
+                                    reason: format!(
+                                        "Protocol mismatch on resume: log has {}, current job has {}",
+                                        &protocol_fingerprint_sha256
+                                            [..protocol_fingerprint_sha256.len().min(12)],
+                                        &expected_fingerprint[..expected_fingerprint.len().min(12)]
+                                    ),
+                                });
+                            }
+                            header_fp = Some(protocol_fingerprint_sha256.clone());
+                            header_rec = receptor_sha256.clone();
+                            header_bin = engine_binary_sha256.clone();
+                            total_items = *ti;
+                        }
+                        CheckpointLogEntry::Item { item_key, .. } => {
+                            completed.insert(item_key.clone(), entry);
+                        }
+                    }
+                    valid_bytes += n as u64;
+                }
+                _ => {
+                    // Torn partial tail from crash/SIGKILL — truncate back to last clean newline
+                    truncated_torn_tail = true;
+                    break;
+                }
+            }
+        }
+
+        let Some(fp) = header_fp else {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "checkpoint".to_string(),
+                reason: "Append-only checkpoint log is missing a valid header record".to_string(),
+            });
+        };
+
+        if truncated_torn_tail {
+            let f = fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .map_err(|source| CoreError::Io {
+                    path: path.display().to_string(),
+                    source,
+                })?;
+            f.set_len(valid_bytes).map_err(|source| CoreError::Io {
+                path: path.display().to_string(),
+                source,
+            })?;
+            f.sync_data().map_err(|source| CoreError::Io {
+                path: path.display().to_string(),
+                source,
+            })?;
+        }
+
+        Ok(RecoveredAppendOnlyLog {
+            protocol_fingerprint_sha256: fp,
+            receptor_sha256: header_rec,
+            engine_binary_sha256: header_bin,
+            total_items,
+            completed,
+            truncated_torn_tail,
+        })
+    }
+
+    pub fn protocol_fingerprint(&self) -> &str {
+        &self.protocol_fingerprint_sha256
+    }
+
+    pub fn is_completed(&self, item_key: &str) -> bool {
+        self.completed_keys.contains(item_key)
+    }
+
+    /// Durably appends a single completed/failed item record and calls `sync_data()`.
+    /// Deduplicates already-committed keys so retries never emit duplicate lines.
+    pub fn append_item(&mut self, entry: CheckpointLogEntry) -> Result<bool, CoreError> {
+        use std::io::Write;
+
+        let key = match &entry {
+            CheckpointLogEntry::Item { item_key, .. } => item_key.clone(),
+            CheckpointLogEntry::Header { .. } => {
+                return Err(CoreError::InvalidDockingConfig {
+                    field: "checkpoint".to_string(),
+                    reason: "append_item only accepts CheckpointLogEntry::Item".to_string(),
+                });
+            }
+        };
+        if self.completed_keys.contains(&key) {
+            return Ok(false);
+        }
+        let mut line = serde_json::to_string(&entry).map_err(|e| CoreError::InvalidDockingConfig {
+            field: "checkpoint".to_string(),
+            reason: format!("serialize checkpoint item: {e}"),
+        })?;
+        line.push('\n');
+
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(&self.path)
+            .map_err(|source| CoreError::Io {
+                path: self.path.display().to_string(),
+                source,
+            })?;
+        file.write_all(line.as_bytes()).map_err(|source| CoreError::Io {
+            path: self.path.display().to_string(),
+            source,
+        })?;
+        file.sync_data().map_err(|source| CoreError::Io {
+            path: self.path.display().to_string(),
+            source,
+        })?;
+        self.completed_keys.insert(key);
+        Ok(true)
+    }
+}

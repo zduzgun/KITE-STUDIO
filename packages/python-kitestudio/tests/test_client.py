@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Unit and live-CLI integration tests for the official `kitestudio` Python client."""
+
+import os
+import sys
+import unittest
+from pathlib import Path
+
+PKG_ROOT = Path(__file__).resolve().parents[1]
+if str(PKG_ROOT) not in sys.path:
+    sys.path.insert(0, str(PKG_ROOT))
+
+from kitestudio import KITE_RECIPE_SCHEMA_VERSION, KiteStudioClient, RecipeBuilder
+
+
+class TestKiteStudioPythonClient(unittest.TestCase):
+    def test_recipe_builder_canonical_hash_is_deterministic(self) -> None:
+        r1 = (
+            RecipeBuilder("abl1_imatinib_audit", seed=42)
+            .load_structure("2HYY")
+            .prep_receptor("2HYY")
+            .set_box("2HYY", mode="auto", padding_angstrom=4.0)
+            .analyze_interactions("2HYY")
+            .generate_conformer("CC(=O)Oc1ccccc1C(=O)O", name="aspirin", conformers=3)
+        )
+        r2 = (
+            RecipeBuilder("abl1_imatinib_audit", seed=42)
+            .load_structure("2HYY")
+            .prep_receptor("2HYY")
+            .set_box("2HYY", mode="auto", padding_angstrom=4.0)
+            .analyze_interactions("2HYY")
+            .generate_conformer("CC(=O)Oc1ccccc1C(=O)O", name="aspirin", conformers=3)
+        )
+        self.assertEqual(r1.to_dict()["schema_version"], KITE_RECIPE_SCHEMA_VERSION)
+        self.assertEqual(r1.to_canonical_json(), r2.to_canonical_json())
+        self.assertEqual(r1.sha256(), r2.sha256())
+        self.assertEqual(len(r1.sha256()), 64)
+
+    def test_live_kite_cli_recipe_and_smiles_if_built(self) -> None:
+        cli_bin = os.environ.get("KITE_CLI_BIN")
+        if not cli_bin or not Path(cli_bin).is_file():
+            self.skipTest("KITE_CLI_BIN not provided")
+        fixtures = PKG_ROOT.parent.parent / "fixtures"
+        client = KiteStudioClient(kite_cli_path=cli_bin, fixtures_dir=fixtures)
+
+        conf = client.generate_conformer("CC(=O)Oc1ccccc1C(=O)O", name="aspirin_py", conformers=2, seed=42)
+        self.assertEqual(conf["name"], "aspirin_py")
+        self.assertEqual(conf["heavy_atom_count"], 13)
+
+        recipe = (
+            RecipeBuilder("python_live_verify", seed=42)
+            .load_structure("2HYY")
+            .prep_receptor("2HYY")
+            .analyze_interactions("2HYY")
+            .run_script("select protein and chain A", complex_id="2HYY")
+        )
+        rep = client.run_recipe(recipe, verify=True)
+        self.assertTrue(rep["all_ok"])
+        self.assertEqual(rep["steps_succeeded"], 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

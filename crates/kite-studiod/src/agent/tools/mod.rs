@@ -1,4 +1,4 @@
-//! Tool dispatch router for KITE Studio's 24 MCP / CLI tools.
+//! Tool dispatch router for KITE Studio's 27 MCP / CLI tools.
 
 pub mod affinity;
 pub mod analysis;
@@ -51,6 +51,9 @@ pub(crate) async fn dispatch_agent_tool(
         "kite_project_save" => project::tool_project_save(broker, args).await,
         "kite_project_inspect" => project::tool_project_inspect(broker, args).await,
         "kite_project_load" => project::tool_project_load(broker, args).await,
+        "kite_conformer" => analysis::tool_conformer(broker, args).await,
+        "kite_script" => analysis::tool_script(broker, args).await,
+        "kite_campaign" => analysis::tool_campaign(broker, args).await,
         other => Err(bad_req("tool", format!("Unknown agent tool '{other}'"))),
     }
 }

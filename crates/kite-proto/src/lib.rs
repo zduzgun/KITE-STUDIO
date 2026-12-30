@@ -17,6 +17,7 @@ pub mod feedback;
 pub mod frame;
 pub mod md;
 pub mod project;
+pub mod recipe;
 pub mod script;
 pub mod time;
 
@@ -37,5 +38,6 @@ pub use feedback::*;
 pub use frame::*;
 pub use md::*;
 pub use project::*;
+pub use recipe::*;
 pub use script::*;
 pub use time::*;

@@ -26,14 +26,94 @@ const ALLOW_DISJUNCT_TERMS = [
   'Artistic-2.0',
 ];
 
-function isCopyleftOnly(licenseExpr) {
+const COPYLEFT_RE = /^(?:A?GPL|LGPL)(?:-[0-9.+]+)?(?:-or-later|-only)?$/i;
+
+function tokenizeSpdx(expr) {
+  const tokens = [];
+  let i = 0;
+  while (i < expr.length) {
+    const ch = expr[i];
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (ch === '(' || ch === ')') {
+      tokens.push(ch);
+      i += 1;
+      continue;
+    }
+    let j = i;
+    while (j < expr.length && !/[\s()]/.test(expr[j])) j += 1;
+    tokens.push(expr.slice(i, j));
+    i = j;
+  }
+  return tokens;
+}
+
+/**
+ * Recursive-descent SPDX expression evaluator (`OR`, `AND`, `WITH`, parentheses).
+ * Returns `true` iff the expression can be satisfied strictly using non-copyleft licenses.
+ * Example:
+ *  - `(MIT OR GPL-3.0)` -> true  (permissive branch exists)
+ *  - `(MIT AND GPL-3.0)` -> false (both branches required; copyleft cannot be avoided!)
+ *  - `Apache-2.0 WITH LLVM-exception` -> true
+ */
+export function isPermissiveSatisfiable(licenseExpr) {
+  if (!licenseExpr || typeof licenseExpr !== 'string') return false;
+  const trimmed = licenseExpr.trim();
+  if (!trimmed) return false;
+  // Normalize slash-separated legacy npm/Cargo expressions like "MIT / Apache-2.0" into OR
+  const normalized = trimmed.replace(/\s*\/\s*/g, ' OR ');
+  const tokens = tokenizeSpdx(normalized);
+  let pos = 0;
+
+  function parseOr() {
+    let val = parseAnd();
+    while (pos < tokens.length && tokens[pos].toUpperCase() === 'OR') {
+      pos += 1;
+      const rhs = parseAnd();
+      val = val || rhs;
+    }
+    return val;
+  }
+
+  function parseAnd() {
+    let val = parsePrimary();
+    while (pos < tokens.length && tokens[pos].toUpperCase() === 'AND') {
+      pos += 1;
+      const rhs = parsePrimary();
+      val = val && rhs;
+    }
+    return val;
+  }
+
+  function parsePrimary() {
+    if (pos >= tokens.length) return false;
+    if (tokens[pos] === '(') {
+      pos += 1;
+      const inner = parseOr();
+      if (pos < tokens.length && tokens[pos] === ')') pos += 1;
+      return inner;
+    }
+    const id = tokens[pos++];
+    // Consume optional `WITH <exception>`
+    if (pos + 1 < tokens.length && tokens[pos].toUpperCase() === 'WITH') {
+      pos += 2;
+    }
+    if (COPYLEFT_RE.test(id)) return false;
+    if (id.startsWith('FILE:')) return true;
+    return ALLOW_DISJUNCT_TERMS.some((term) => term.toLowerCase() === id.toLowerCase()) || !/\b(?:A?GPL|LGPL)\b/i.test(id);
+  }
+
+  return parseOr();
+}
+
+export function isCopyleftOnly(licenseExpr) {
   if (!licenseExpr || typeof licenseExpr !== 'string') return false;
   const trimmed = licenseExpr.trim();
   const hasCopyleft = /\b(?:A?GPL|LGPL)(?:-[0-9.+]+)?(?:-or-later|-only)?\b/i.test(trimmed);
   if (!hasCopyleft) return false;
-  // Dual-licensed disjunctions like "MIT OR GPL-3.0" or "(Apache-2.0 OR GPL-2.0)" are safe when an approved permissive term exists.
-  const hasPermissiveOr = /\bOR\b/i.test(trimmed) && ALLOW_DISJUNCT_TERMS.some((term) => trimmed.includes(term));
-  return !hasPermissiveOr;
+  return !isPermissiveSatisfiable(trimmed);
 }
 
 function getHostTriple() {
@@ -261,21 +341,23 @@ if bad:
   return violations;
 }
 
-const wsRes = auditCargo('workspace');
-const tauriRes = auditCargo('shell-tauri', ['--manifest-path', 'apps/shell-tauri/src-tauri/Cargo.toml']);
-const npmRes = auditNpm();
-const blenderViolations = auditBlenderBridgeCompliance();
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
+  const wsRes = auditCargo('workspace');
+  const tauriRes = auditCargo('shell-tauri', ['--manifest-path', 'apps/shell-tauri/src-tauri/Cargo.toml']);
+  const npmRes = auditNpm();
+  const blenderViolations = auditBlenderBridgeCompliance();
 
-const totalGpl = wsRes.gplViolations.length + tauriRes.gplViolations.length + npmRes.gplViolations.length;
-const totalMissing = wsRes.missingLicenses.length + tauriRes.missingLicenses.length + npmRes.missingLicenses.length;
+  const totalGpl = wsRes.gplViolations.length + tauriRes.gplViolations.length + npmRes.gplViolations.length;
+  const totalMissing = wsRes.missingLicenses.length + tauriRes.missingLicenses.length + npmRes.missingLicenses.length;
 
-if (totalGpl > 0 || totalMissing > 0 || blenderViolations.length > 0) {
-  console.error(
-    `\n[FAIL] License & Blender boundary audit failed (gplOnly=${totalGpl}, missing=${totalMissing}, blenderViolations=${blenderViolations.length}).`
+  if (totalGpl > 0 || totalMissing > 0 || blenderViolations.length > 0) {
+    console.error(
+      `\n[FAIL] License & Blender boundary audit failed (gplOnly=${totalGpl}, missing=${totalMissing}, blenderViolations=${blenderViolations.length}).`
+    );
+    process.exit(1);
+  }
+
+  console.log(
+    '\n[PASS] Zero-GPL license audit and Blender R1-R7 boundary audit passed cleanly across Cargo workspace, Tauri desktop, npm, and bridge script.'
   );
-  process.exit(1);
 }
-
-console.log(
-  '\n[PASS] Zero-GPL license audit and Blender R1-R7 boundary audit passed cleanly across Cargo workspace, Tauri desktop, npm, and bridge script.'
-);

@@ -6,6 +6,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const TEST_FILES = [
   'packages/bridge/test/proto.test.mjs',
   'packages/bridge/test/dockingConfig.test.mjs',
+  'packages/bridge/test/wasmWorkerPool.test.mjs',
   'packages/scene/test/scene.test.mjs',
   'packages/studio-pathtracer/test/studioAppearance.test.mjs',
   'packages/studio-pathtracer/test/overlayLabels.test.mjs',

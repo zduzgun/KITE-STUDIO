@@ -12,13 +12,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use kite_proto::{
-    GenerateConformerRequest, KiteScriptReport, KiteScriptRequest, LigandFormat, ScriptLineResult,
-    ScriptViewerAction, UploadLigandsRequest,
+    ApexPipeline, GenerateConformerRequest, KiteRecipeV1, KiteScriptReport, KiteScriptRequest,
+    LigandFormat, PrepConfig, RecipeStep, ScriptLineResult, ScriptViewerAction,
+    UploadLigandsRequest, KITE_RECIPE_SCHEMA_VERSION,
 };
 
 use crate::{ParsedAtom, ParsedComplex, StudioCore};
 
-pub const KITE_SCRIPT_PROTOCOL_VERSION: &str = "kite-script-v1";
+pub const KITE_SCRIPT_PROTOCOL_VERSION: &str = "kite-script-v2";
+const MAX_SCRIPT_LOOP_ITERATIONS: usize = 100;
 
 // ---------------------------------------------------------------------------
 // Unified Atom Table (Protein + Ligand + Water + Metal/Cofactor)
@@ -1320,4 +1322,240 @@ pub(crate) fn add_generated_conformer_to_library(
         })
         .ok()?;
     resp.added.first().map(|item| item.ligand_id.clone())
+}
+
+// ===========================================================================
+// KITE Script v2 Variable Expansion, Bounded Loops & `kite-recipe-v1` Compiler (v0.8.0)
+// ===========================================================================
+
+fn expand_script_variables(text: &str, vars: &BTreeMap<String, String>) -> String {
+    let mut out = text.to_string();
+    // Longer variable names first so `$seed_id` isn't partially replaced by `$seed`
+    let mut keys: Vec<&String> = vars.keys().collect();
+    keys.sort_by_key(|a| std::cmp::Reverse(a.len()));
+    for k in keys {
+        if let Some(v) = vars.get(k) {
+            out = out.replace(&format!("${{{k}}}"), v);
+            out = out.replace(&format!("${k}"), v);
+        }
+    }
+    out
+}
+
+/// Expands `set <var> = <value>` declarations and bounded `for <var> in <a,b,c> do <stmt>`
+/// loops (capped at 100 iterations per loop) into flat deterministic statements + variable map.
+pub fn expand_kite_script_v2(
+    script: &str,
+) -> Result<(Vec<String>, BTreeMap<String, String>), String> {
+    let mut vars: BTreeMap<String, String> = BTreeMap::new();
+    let mut expanded: Vec<String> = Vec::new();
+
+    for (line_idx, raw_line) in script.lines().enumerate() {
+        let line_no = line_idx + 1;
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
+            continue;
+        }
+        let cleaned = if let Some(ci) = trimmed.find(" #") {
+            trimmed[..ci].trim()
+        } else {
+            trimmed
+        };
+
+        for part in cleaned.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            let lower = part.to_ascii_lowercase();
+            if lower.starts_with("set ") {
+                let rest = part[4..].trim();
+                let (k, v) = rest.split_once('=').ok_or_else(|| {
+                    format!("line {line_no}: expected 'set <var> = <value>'")
+                })?;
+                let key = k.trim().to_string();
+                if key.is_empty()
+                    || !key
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                {
+                    return Err(format!("line {line_no}: invalid variable name '{key}'"));
+                }
+                let val = expand_script_variables(v.trim().trim_matches('"'), &vars);
+                vars.insert(key, val);
+            } else if lower.starts_with("for ") {
+                // Syntax: for <var> in <v1,v2,...> do <body statement>
+                let rest = part[4..].trim();
+                let (var_part, after_in) = rest.split_once(" in ").ok_or_else(|| {
+                    format!("line {line_no}: expected 'for <var> in <a,b,c> do <statement>'")
+                })?;
+                let var_name = var_part.trim();
+                let (list_part, body_part) = after_in.split_once(" do ").ok_or_else(|| {
+                    format!("line {line_no}: expected 'do <statement>' in for-loop")
+                })?;
+                let expanded_list = expand_script_variables(list_part.trim(), &vars);
+                let items: Vec<&str> = expanded_list
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if items.len() > MAX_SCRIPT_LOOP_ITERATIONS {
+                    return Err(format!(
+                        "line {line_no}: for-loop exceeds maximum {MAX_SCRIPT_LOOP_ITERATIONS} iterations (got {})",
+                        items.len()
+                    ));
+                }
+                for item in items {
+                    let mut loop_vars = vars.clone();
+                    loop_vars.insert(var_name.to_string(), item.to_string());
+                    expanded.push(expand_script_variables(body_part.trim(), &loop_vars));
+                }
+            } else {
+                expanded.push(expand_script_variables(part, &vars));
+            }
+        }
+    }
+
+    Ok((expanded, vars))
+}
+
+/// Compiles a `KITE Script v2` program (with `set` variables, bounded `for` loops, and workflow
+/// verbs `load`, `prep`, `box`, `smiles`, `dock`, `water-test`, `analyze`, `export`, plus raw
+/// selection commands) into a canonical, self-contained [`KiteRecipeV1`].
+pub fn compile_script_to_recipe(
+    script: &str,
+    name: &str,
+    default_complex_id: Option<&str>,
+) -> Result<KiteRecipeV1, String> {
+    let (stmts, vars) = expand_kite_script_v2(script)?;
+    let mut active_complex = default_complex_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("2HYY")
+        .to_string();
+    let recipe_seed: u64 = vars
+        .get("seed")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(42);
+    let mut steps: Vec<RecipeStep> = Vec::new();
+
+    for stmt in stmts {
+        let mut parts = stmt.splitn(2, char::is_whitespace);
+        let cmd = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+        let rest = parts.next().unwrap_or("").trim();
+
+        match cmd.as_str() {
+            "load" => {
+                if rest.is_empty() {
+                    return Err("load requires a complex_id (e.g. 'load 2HYY')".to_string());
+                }
+                active_complex = rest.to_string();
+                steps.push(RecipeStep::LoadStructure {
+                    complex_id: active_complex.clone(),
+                    expected_sha256: None,
+                });
+            }
+            "prep" => {
+                let cid = if rest.is_empty() {
+                    active_complex.clone()
+                } else {
+                    rest.split_whitespace().next().unwrap_or(&active_complex).to_string()
+                };
+                steps.push(RecipeStep::PrepReceptor {
+                    complex_id: cid,
+                    prep: PrepConfig::default(),
+                });
+            }
+            "box" => {
+                let mode = if rest.to_ascii_lowercase().contains("blind") {
+                    "blind".to_string()
+                } else {
+                    "auto".to_string()
+                };
+                let pad: f32 = rest
+                    .split_whitespace()
+                    .find_map(|tok| tok.parse::<f32>().ok())
+                    .unwrap_or(4.0);
+                steps.push(RecipeStep::SetBox {
+                    complex_id: active_complex.clone(),
+                    mode,
+                    padding_angstrom: pad,
+                    grid_box: None,
+                });
+            }
+            "smiles" => {
+                let tokens: Vec<&str> = rest.split_whitespace().collect();
+                if tokens.is_empty() {
+                    return Err("smiles requires a SMILES string".to_string());
+                }
+                let smi = tokens[0].to_string();
+                let label = tokens.get(1).map(|s| (*s).to_string());
+                steps.push(RecipeStep::GenerateConformer {
+                    smiles: smi,
+                    name: label,
+                    conformers: 3,
+                    seed: recipe_seed,
+                });
+            }
+            "dock" => {
+                let exh: u32 = rest
+                    .split_whitespace()
+                    .find_map(|t| t.strip_prefix("exh=").and_then(|n| n.parse().ok()))
+                    .unwrap_or(4);
+                let seed: u64 = rest
+                    .split_whitespace()
+                    .find_map(|t| t.strip_prefix("seed=").and_then(|n| n.parse().ok()))
+                    .unwrap_or(recipe_seed);
+                steps.push(RecipeStep::Dock {
+                    complex_id: active_complex.clone(),
+                    ligand_id: None,
+                    pipeline: ApexPipeline::AutoDockVina,
+                    exhaustiveness: exh,
+                    num_modes: 5,
+                    seed,
+                });
+            }
+            "water-test" => {
+                let ids: Vec<String> = rest
+                    .split_whitespace()
+                    .map(|s| s.to_string())
+                    .collect();
+                steps.push(RecipeStep::WaterSensitivity {
+                    complex_id: active_complex.clone(),
+                    water_ids: ids,
+                    seed: recipe_seed,
+                });
+            }
+            "analyze" | "interactions" => {
+                let cid = if rest.is_empty() {
+                    active_complex.clone()
+                } else {
+                    rest.to_string()
+                };
+                steps.push(RecipeStep::AnalyzeInteractions { complex_id: cid });
+            }
+            "export" => {
+                steps.push(RecipeStep::Export {
+                    kind: if rest.is_empty() {
+                        "json".to_string()
+                    } else {
+                        rest.to_string()
+                    },
+                    output_name: None,
+                });
+            }
+            _ => {
+                steps.push(RecipeStep::RunScript {
+                    complex_id: Some(active_complex.clone()),
+                    script: stmt,
+                });
+            }
+        }
+    }
+
+    Ok(KiteRecipeV1 {
+        schema_version: KITE_RECIPE_SCHEMA_VERSION.to_string(),
+        name: name.to_string(),
+        description: Some("Compiled from KITE Script v2".to_string()),
+        seed: recipe_seed,
+        input_digests: BTreeMap::new(),
+        variables: vars,
+        steps,
+    })
 }

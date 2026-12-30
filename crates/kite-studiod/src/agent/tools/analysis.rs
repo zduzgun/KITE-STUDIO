@@ -1481,3 +1481,177 @@ fn normalize_atom_selector_json(val: Value) -> Value {
     }
     Value::Object(obj)
 }
+
+pub(crate) async fn tool_conformer(
+    broker: &AgentBroker,
+    args: Value,
+) -> Result<Value, (StatusCode, StructuredError)> {
+    let smiles = req_str(&args, "smiles")?.to_string();
+    let name = arg_str(&args, "name").map(str::to_string);
+    let seed = args.get("seed").and_then(|v| v.as_u64()).unwrap_or(42);
+    let conformers = args
+        .get("conformers")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(5)
+        .clamp(1, 32) as usize;
+    let ensemble = args
+        .get("ensemble")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let rmsd_cutoff = args
+        .get("rmsd_cutoff")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.75)
+        .clamp(0.1, 5.0);
+    let add_to_library = args
+        .get("add_to_library")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let req = kite_proto::GenerateConformerRequest {
+        smiles,
+        name,
+        seed,
+        num_conformers: conformers,
+        add_explicit_hydrogens: true,
+        add_to_library,
+    };
+
+    if ensemble {
+        let rep = kite_studio_core::conformer3d::generate_conformer_ensemble(
+            &req,
+            rmsd_cutoff,
+            conformers,
+        )
+        .map_err(|e| bad_req("smiles", format!("Conformer ensemble failed: {e}")))?;
+        Ok(serde_json::to_value(rep).unwrap_or_else(|_| json!({})))
+    } else {
+        let rep = broker
+            .core
+            .generate_3d_conformer(&req)
+            .map_err(|e| bad_req("smiles", format!("3D conformer generation failed: {e}")))?;
+        Ok(serde_json::to_value(rep).unwrap_or_else(|_| json!({})))
+    }
+}
+
+pub(crate) async fn tool_script(
+    broker: &AgentBroker,
+    args: Value,
+) -> Result<Value, (StatusCode, StructuredError)> {
+    let script = req_str(&args, "script")?.to_string();
+    if script.lines().count() > 500 {
+        return Err(bad_req(
+            "script",
+            "KITE Script execution budget exceeded (max 500 lines per call).",
+        ));
+    }
+    let complex_id = arg_str(&args, "complex_id").map(str::to_string);
+    let compile_recipe = args
+        .get("compile_recipe")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if compile_recipe {
+        let rname = arg_str(&args, "recipe_name").unwrap_or("compiled_script_recipe");
+        let recipe = kite_studio_core::script::compile_script_to_recipe(
+            &script,
+            rname,
+            complex_id.as_deref(),
+        )
+        .map_err(|e| bad_req("script", e))?;
+        let canon = recipe.canonical_json_string().unwrap_or_default();
+        let sha = kite_studio_core::sha256::sha256_hex(canon.as_bytes());
+        return Ok(json!({
+            "recipe": recipe,
+            "recipe_sha256": sha,
+        }));
+    }
+    let rep = broker.core.run_kite_script(&kite_proto::KiteScriptRequest {
+        script,
+        complex_id,
+    });
+    Ok(serde_json::to_value(rep).unwrap_or_else(|_| json!({})))
+}
+
+pub(crate) async fn tool_campaign(
+    broker: &AgentBroker,
+    args: Value,
+) -> Result<Value, (StatusCode, StructuredError)> {
+    let action = arg_str(&args, "action").unwrap_or("index_sdf");
+    match action {
+        "index_sdf" => {
+            let raw_path = req_str(&args, "sdf_path")?;
+            let roots = broker.allowed_roots();
+            let canon = crate::agent::validate_allowed_read_path(
+                raw_path,
+                &["sdf", "sd"],
+                2 * 1024 * 1024 * 1024,
+                &roots,
+            )
+            .map_err(|e| (StatusCode::FORBIDDEN, e))?;
+            let idx = kite_studio_core::stream_sdf::index_sdf_file_streaming(&canon)
+                .map_err(|e| bad_req("sdf_path", format!("SDF stream index failed: {e}")))?;
+            let preview: Vec<Value> = idx
+                .spans
+                .iter()
+                .take(10)
+                .map(|s| {
+                    json!({
+                        "index": s.index,
+                        "title": s.title,
+                        "byte_offset": s.byte_offset,
+                        "byte_len": s.byte_len,
+                    })
+                })
+                .collect();
+            Ok(json!({
+                "file_bytes": idx.file_bytes,
+                "file_sha256": idx.file_sha256,
+                "record_count": idx.record_count,
+                "preview": preview,
+            }))
+        }
+        "run_recipe" => {
+            let recipe_val = args
+                .get("recipe")
+                .ok_or_else(|| bad_req("recipe", "run_recipe requires a 'recipe' object"))?;
+            let recipe: kite_proto::KiteRecipeV1 = serde_json::from_value(recipe_val.clone())
+                .map_err(|e| bad_req("recipe", format!("Invalid kite-recipe-v1 JSON: {e}")))?;
+            if recipe.steps.len() > 100 {
+                return Err(bad_req(
+                    "recipe",
+                    "Recipe execution budget exceeded (max 100 steps per MCP call).",
+                ));
+            }
+            let verify = args
+                .get("verify_determinism")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let rep = kite_studio_core::recipe_runner::execute_kite_recipe_v1(
+                &broker.core,
+                &recipe,
+                None,
+            )
+            .map_err(|e| bad_req("recipe", format!("Recipe failed: {e}")))?;
+            let mut deterministic_match = None;
+            if verify {
+                let rep2 = kite_studio_core::recipe_runner::execute_kite_recipe_v1(
+                    &broker.core,
+                    &recipe,
+                    None,
+                )
+                .map_err(|e| bad_req("recipe", format!("Verification replay failed: {e}")))?;
+                deterministic_match = Some(
+                    rep.canonical_json_string().ok() == rep2.canonical_json_string().ok(),
+                );
+            }
+            Ok(json!({
+                "report": rep,
+                "deterministic_match": deterministic_match,
+            }))
+        }
+        other => Err(bad_req(
+            "action",
+            format!("Unsupported kite_campaign action '{other}' (expected index_sdf|run_recipe)"),
+        )),
+    }
+}

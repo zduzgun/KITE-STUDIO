@@ -122,12 +122,12 @@ fn ssrf_and_origin_bound_credential_guards() {
 }
 
 #[test]
-fn gemini_schema_sanitizer_handles_all_24_tools() {
+fn gemini_schema_sanitizer_handles_all_27_tools() {
     let payload = gemini_tools_payload();
     let decls = payload[0]["functionDeclarations"]
         .as_array()
         .expect("functionDeclarations array");
-    assert_eq!(decls.len(), 24);
+    assert_eq!(decls.len(), 27);
     let serialized = serde_json::to_string(&payload).unwrap();
     assert!(!serialized.contains("additionalProperties"));
     assert!(!serialized.contains("\"default\""));

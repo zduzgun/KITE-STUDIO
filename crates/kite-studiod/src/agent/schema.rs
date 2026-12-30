@@ -1,4 +1,4 @@
-//! Canonical JSON Schema definitions for the 24-tool KITE Studio MCP / CLI contract.
+//! Canonical JSON Schema definitions for the 27-tool KITE Studio MCP / CLI contract.
 
 use serde_json::{json, Value};
 
@@ -50,7 +50,7 @@ fn view_optics_schema() -> Value {
     })
 }
 
-/// Canonical 24-tool JSON Schema definitions shared by `kite-cli mcp` and `kite-cli ctl tools`.
+/// Canonical 27-tool JSON Schema definitions shared by `kite-cli mcp` and `kite-cli ctl tools`.
 pub fn agent_tool_definitions() -> Value {
     Value::Array(vec![
         json!({
@@ -607,6 +607,51 @@ pub fn agent_tool_definitions() -> Value {
                     "path": { "type": "string" },
                     "content_base64": { "type": "string" }
                 }
+            }
+        }),
+        json!({
+            "name": "kite_conformer",
+            "description": "Generate an offline pure-Rust 3D conformer or diverse conformer ensemble (including macrocycles and chirality verification) from a SMILES string, with optional library registration.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "smiles": { "type": "string" },
+                    "name": { "type": "string" },
+                    "seed": { "type": "integer", "minimum": 0, "default": 42 },
+                    "conformers": { "type": "integer", "minimum": 1, "maximum": 32, "default": 5 },
+                    "ensemble": { "type": "boolean", "default": false },
+                    "rmsd_cutoff": { "type": "number", "minimum": 0.1, "maximum": 5.0, "default": 0.75 },
+                    "add_to_library": { "type": "boolean", "default": false }
+                },
+                "required": ["smiles"]
+            }
+        }),
+        json!({
+            "name": "kite_script",
+            "description": "Execute KITE Script v2 selection/workflow commands or compile them into a canonical kite-recipe-v1 JSON artifact (capped at 500 lines and 100 loop iterations).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "script": { "type": "string" },
+                    "complex_id": { "type": "string" },
+                    "compile_recipe": { "type": "boolean", "default": false },
+                    "recipe_name": { "type": "string" }
+                },
+                "required": ["script"]
+            }
+        }),
+        json!({
+            "name": "kite_campaign",
+            "description": "Inspect or stream-index a large multi-record SDF screening library (O(1) memory) or execute/verify a canonical kite-recipe-v1 JSON workflow with strict execution budgets.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["index_sdf", "run_recipe"], "default": "index_sdf" },
+                    "sdf_path": { "type": "string" },
+                    "recipe": { "type": "object" },
+                    "verify_determinism": { "type": "boolean", "default": false }
+                },
+                "required": ["action"]
             }
         }),
     ])

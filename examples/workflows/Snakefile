@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Official KITE Studio Snakemake Workflow Template (kite-recipe-v1)
+
+TARGETS = ["2HYY", "3HTB", "4DFR"]
+KITE_CLI = config.get("kite_cli", "kite-cli")
+FIXTURES = config.get("fixtures", "fixtures")
+
+rule all:
+    input:
+        expand("results/{target}_report.json", target=TARGETS)
+
+rule build_recipe:
+    output:
+        "recipes/{target}.recipe.json"
+    run:
+        from kitestudio import RecipeBuilder
+        (
+            RecipeBuilder(f"snakemake_{wildcards.target}", seed=42)
+            .load_structure(wildcards.target)
+            .prep_receptor(wildcards.target)
+            .set_box(wildcards.target, mode="auto", padding_angstrom=4.0)
+            .analyze_interactions(wildcards.target)
+            .write_json(output[0])
+        )
+
+rule run_kite_recipe:
+    input:
+        "recipes/{target}.recipe.json"
+    output:
+        "results/{target}_report.json"
+    shell:
+        "{KITE_CLI} recipe {input} --verify --fixtures {FIXTURES} --out {output}"

@@ -37,6 +37,7 @@ fn print_usage() {
          kite-cli bench --suite smoke [--engine vina|vinardo] [--seed 42] [--exhaustiveness 8] [--out <report.json>]\n  \
          kite-cli smiles <SMILES> [--name <label>] [--seed 42] [--conformers 5] [--out <ligand.sdf>]\n  \
          kite-cli script (<script_text> | --file <file.kitescript>) [--complex 2HYY] [--fixtures <dir>]\n  \
+         kite-cli recipe <recipe.json> [--verify] [--fixtures <dir>] [--out <report.json>]\n  \
          kite-cli serve <fixtures_dir> [port] [--web-dir <dist_dir>] [--enable-ai-bridge] [--allow-root <dir>...]\n  \
          kite-cli daemon-headless [--fixtures <dir>] [--allow-root <dir>...] [--artifact-dir <dir>] [--idle-mins N]\n  \
          kite-cli mcp [--session auto|live|headless] [--allow-root <dir>...] [--fixtures <dir>] [--artifact-dir <dir>]\n  \
@@ -445,6 +446,7 @@ async fn main() -> ExitCode {
         "replay" => replay::cmd_replay(&args[1..]),
         "smiles" => cmd_smiles(&args[1..]),
         "script" => cmd_script(&args[1..]),
+        "recipe" => cmd_recipe(&args[1..]),
         other => {
             eprintln!("error: unknown subcommand '{other}'");
             print_usage();
@@ -582,5 +584,72 @@ fn cmd_script(args: &[String]) -> Result<(), String> {
         Ok(())
     } else {
         Err("one or more KITE Script statements reported errors".to_string())
+    }
+}
+
+fn cmd_recipe(args: &[String]) -> Result<(), String> {
+    if args.is_empty() {
+        return Err(
+            "usage: kite-cli recipe <recipe.json> [--verify] [--fixtures <dir>] [--out <report.json>]"
+                .to_string(),
+        );
+    }
+    let mut recipe_path: Option<PathBuf> = None;
+    let mut verify = false;
+    let mut fixtures_override: Option<PathBuf> = None;
+    let mut out_path: Option<PathBuf> = None;
+    let mut idx = 0usize;
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--verify" => verify = true,
+            "--fixtures" if idx + 1 < args.len() => {
+                idx += 1;
+                fixtures_override = Some(PathBuf::from(&args[idx]));
+            }
+            "--out" if idx + 1 < args.len() => {
+                idx += 1;
+                out_path = Some(PathBuf::from(&args[idx]));
+            }
+            other if !other.starts_with('-') && recipe_path.is_none() => {
+                recipe_path = Some(PathBuf::from(other));
+            }
+            other => return Err(format!("unexpected argument for recipe: {other}")),
+        }
+        idx += 1;
+    }
+    let path = recipe_path.ok_or_else(|| "missing <recipe.json> path".to_string())?;
+    let raw = fs::read_to_string(&path)
+        .map_err(|e| format!("failed to read recipe '{}': {e}", path.display()))?;
+    let recipe: kite_proto::KiteRecipeV1 = serde_json::from_str(&raw)
+        .map_err(|e| format!("failed to parse kite-recipe-v1 JSON '{}': {e}", path.display()))?;
+    let fixtures_dir = fixtures_override.unwrap_or_else(|| resolve_fixtures_dir(None));
+    let core = StudioCore::new(fixtures_dir);
+    let rep = kite_studio_core::recipe_runner::execute_kite_recipe_v1(&core, &recipe, None)
+        .map_err(|e| format!("recipe execution failed: {e}"))?;
+    let canon = rep
+        .canonical_json_string()
+        .map_err(|e| format!("failed to serialize recipe report: {e}"))?;
+    if let Some(ref out_p) = out_path {
+        fs::write(out_p, &canon)
+            .map_err(|e| format!("failed to write report '{}': {e}", out_p.display()))?;
+    }
+    if verify {
+        let rep2 = kite_studio_core::recipe_runner::execute_kite_recipe_v1(&core, &recipe, None)
+            .map_err(|e| format!("recipe verification replay failed: {e}"))?;
+        let canon2 = rep2
+            .canonical_json_string()
+            .map_err(|e| format!("failed to serialize verification report: {e}"))?;
+        if canon != canon2 {
+            return Err("non-deterministic recipe replay: second execution differed".to_string());
+        }
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&rep).unwrap_or(canon)
+    );
+    if rep.all_ok {
+        Ok(())
+    } else {
+        Err("one or more recipe steps failed".to_string())
     }
 }

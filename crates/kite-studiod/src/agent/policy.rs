@@ -1,4 +1,4 @@
-//! Centralized Rust authorization & human-approval policy across all 24 KITE Studio tools.
+//! Centralized Rust authorization & human-approval policy across all 27 KITE Studio tools.
 //!
 //! Policy is enforced unconditionally in Rust regardless of caller (external HTTP/MCP or internal AI Co-Pilot).
 
@@ -368,6 +368,33 @@ pub fn evaluate_tool_policy(
                     "replaces_session": true,
                 }),
             }))
+        }
+        "kite_conformer" => {
+            let n = clean_args.get("conformers").and_then(|v| v.as_u64()).unwrap_or(5);
+            if n == 0 || n > 32 {
+                return Err(bad_req(
+                    "conformers",
+                    "kite_conformer budget enforces conformers in 1..=32",
+                ));
+            }
+            Ok(PolicyDecision::AllowImmediate)
+        }
+        "kite_script" => {
+            let s = req_str(clean_args, "script")?;
+            if s.lines().count() > 500 {
+                return Err(bad_req(
+                    "script",
+                    "kite_script execution budget enforces at most 500 lines",
+                ));
+            }
+            Ok(PolicyDecision::AllowImmediate)
+        }
+        "kite_campaign" => {
+            if let Some(raw_p) = arg_str(clean_args, "sdf_path") {
+                validate_allowed_read_path(raw_p, &["sdf", "sd"], 2 * 1024 * 1024 * 1024, &roots)
+                    .map_err(|e| (StatusCode::FORBIDDEN, e))?;
+            }
+            Ok(PolicyDecision::AllowImmediate)
         }
         _ => Ok(PolicyDecision::AllowImmediate),
     }
