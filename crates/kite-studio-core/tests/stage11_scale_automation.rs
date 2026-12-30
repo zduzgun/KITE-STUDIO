@@ -134,6 +134,7 @@ fn stage11_gate_g2_100_of_100_forced_interruption_checkpoint_recoveries() {
                     top1_kcal: Some(format!("{:.2}", -7.0 - 0.1 * k as f64)),
                     pose_trust_status: Some("valid".to_string()),
                     payload_json: format!(r#"{{"ligand_id":"{key}"}}"#),
+                    stage_a_artifacts: None,
                 })
                 .expect("append committed");
             assert!(inserted);
@@ -147,6 +148,7 @@ fn stage11_gate_g2_100_of_100_forced_interruption_checkpoint_recoveries() {
                 top1_kcal: Some("-7.00".to_string()),
                 pose_trust_status: Some("valid".to_string()),
                 payload_json: "{}".to_string(),
+                stage_a_artifacts: None,
             })
             .expect("dup check");
         assert!(!dup);
@@ -199,6 +201,7 @@ fn stage11_gate_g2_100_of_100_forced_interruption_checkpoint_recoveries() {
                     top1_kcal: Some(format!("{:.2}", -7.0 - 0.1 * k as f64)),
                     pose_trust_status: Some("valid".to_string()),
                     payload_json: format!(r#"{{"ligand_id":"{key}"}}"#),
+                    stage_a_artifacts: None,
                 })
                 .expect("append remaining");
             assert!(added);
@@ -227,6 +230,7 @@ fn stage11_gate_g2_100_of_100_forced_interruption_checkpoint_recoveries() {
         top1_kcal: Some("-7.5".to_string()),
         pose_trust_status: Some("valid".to_string()),
         payload_json: "{}".to_string(),
+        stage_a_artifacts: None,
     })
     .unwrap();
     drop(log);
@@ -282,6 +286,7 @@ fn stage11_gate_g2_100_of_100_forced_interruption_checkpoint_recoveries() {
             top1_kcal: None,
             pose_trust_status: None,
             payload_json: r#"{"ligand_id":"LIG_RETRY","status":"failed"}"#.to_string(),
+            stage_a_artifacts: None,
         })
         .unwrap());
     assert!(!log_r.is_completed("LIG_RETRY"));
@@ -302,6 +307,7 @@ fn stage11_gate_g2_100_of_100_forced_interruption_checkpoint_recoveries() {
             top1_kcal: Some("-8.10".to_string()),
             pose_trust_status: Some("valid".to_string()),
             payload_json: r#"{"ligand_id":"LIG_RETRY","status":"completed"}"#.to_string(),
+            stage_a_artifacts: None,
         })
         .unwrap();
     assert!(retried_ok, "successful retry after failure must be appended");
@@ -583,6 +589,26 @@ fn stage11_gate_g4_water_sensitivity_disclaimer_and_pharmacophore_constraints() 
     assert!(
         prestaged_err.to_string().contains("vina_receptor_pdbqt"),
         "unexpected water sensitivity error: {prestaged_err}"
+    );
+    let mut prestaged_ga_spec = kite_proto::DockingJobSpec {
+        complex_id: "2HYY".to_string(),
+        ..Default::default()
+    };
+    prestaged_ga_spec.prepared_inputs.ga_receptor_pdbqt = Some(kite_proto::InlineFilePayload {
+        filename: "prestaged_ga_receptor.pdbqt".to_string(),
+        content: "ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00  0.00     0.000 N\n"
+            .to_string(),
+    });
+    let prestaged_ga_err =
+        kite_studio_core::apex::water_sensitivity::run_water_sensitivity_analysis(
+            &core,
+            &prestaged_ga_spec,
+            &[],
+        )
+        .expect_err("pre-staged ga_receptor_pdbqt must be rejected by water sensitivity analysis");
+    assert!(
+        prestaged_ga_err.to_string().contains("ga_receptor_pdbqt"),
+        "unexpected ga water sensitivity error: {prestaged_ga_err}"
     );
 
     // 3. Verify 3D pharmacophore sphere + excluded volume + conserved-core RMSD constraint evaluation

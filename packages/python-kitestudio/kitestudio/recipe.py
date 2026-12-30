@@ -82,7 +82,7 @@ def _write_canonical_json(obj: Any) -> str:
 
 
 def _normalize_grid_box(grid_box: Dict[str, Any]) -> Dict[str, Any]:
-    """Normalizes explicit `grid_box` matching Rust `kite_proto::GridBox` typed defaults & f32->f64 floats."""
+    """Normalizes explicit `grid_box` matching Rust `kite_proto::RecipeGridBox` typed defaults & binary64 floats."""
     center = grid_box.get("center")
     size = grid_box.get("size")
     if not (isinstance(center, (list, tuple)) and len(center) == 3):

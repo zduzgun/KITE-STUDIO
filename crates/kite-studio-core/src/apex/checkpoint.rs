@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use kite_proto::{
-    ApexPipeline, BatchDockingReport, BatchDockingSpec, BatchItemStatus, BatchLigandResult,
-    CampaignCheckpointSummary, GridBox, KiteProfile, MultiProteinBatchSpec, PrepConfig,
-    ScoringFunction, CAMPAIGN_CHECKPOINT_SCHEMA_VERSION,
+    AffinityMode, ApexPipeline, BatchDockingReport, BatchDockingSpec, BatchItemStatus,
+    BatchLigandResult, CampaignCheckpointSummary, GridBox, KiteProfile, MultiProteinBatchSpec,
+    PrepConfig, ScoringFunction, CAMPAIGN_CHECKPOINT_SCHEMA_VERSION,
 };
 use serde::{Deserialize, Serialize};
 
@@ -27,11 +27,201 @@ pub const CHECKPOINT_FILENAME: &str = "campaign_checkpoint.json";
 
 static TEMP_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
 
+/// Integrity-checked Stage A auxiliary docking artifacts (`hybrid_candidates.sdf`, `run.json`)
+/// persisted alongside checkpoint items so cross-session Hybrid Boltz-2 Stage B resumes receive
+/// the exact physical-anchor metadata and hybrid candidate pool produced during Stage A.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersistedStageAArtifacts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hybrid_candidates_sdf: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_json_raw: Option<String>,
+    pub sha256: String,
+}
+
+impl PersistedStageAArtifacts {
+    pub fn from_raw(
+        hybrid_candidates_sdf: Option<String>,
+        run_json_raw: Option<String>,
+    ) -> Option<Self> {
+        let hyb = hybrid_candidates_sdf.filter(|s| !s.trim().is_empty());
+        let rj = run_json_raw.filter(|s| !s.trim().is_empty());
+        if hyb.is_none() && rj.is_none() {
+            return None;
+        }
+        let sha256 = Self::compute_digest(hyb.as_deref(), rj.as_deref());
+        Some(Self {
+            hybrid_candidates_sdf: hyb,
+            run_json_raw: rj,
+            sha256,
+        })
+    }
+
+    pub fn compute_digest(hyb: Option<&str>, run_json: Option<&str>) -> String {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"stage_a_art_v1|hyb=");
+        if let Some(h) = hyb {
+            buf.extend_from_slice(h.as_bytes());
+        }
+        buf.extend_from_slice(b"\0run=");
+        if let Some(r) = run_json {
+            buf.extend_from_slice(r.as_bytes());
+        }
+        sha256_hex(&buf)
+    }
+
+    pub fn verify(&self, ligand_id: &str) -> Result<(), CoreError> {
+        let expected = Self::compute_digest(
+            self.hybrid_candidates_sdf.as_deref(),
+            self.run_json_raw.as_deref(),
+        );
+        if !self.sha256.eq_ignore_ascii_case(&expected) {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "checkpoint".to_string(),
+                reason: format!(
+                    "Stage A auxiliary artifact SHA-256 mismatch for ligand '{ligand_id}': stored '{}', computed '{expected}'",
+                    self.sha256
+                ),
+            });
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CheckpointLigandRecord {
     pub ligand_id: String,
     pub fnv1a_hex: String,
     pub result: BatchLigandResult,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_a_artifacts: Option<PersistedStageAArtifacts>,
+}
+
+/// Canonical screening-rank sort order identical to `apex::batch::finalize_batch_results`.
+pub(crate) fn sort_batch_results_canonical(results: &mut [BatchLigandResult]) {
+    results.sort_by(|a, b| {
+        let rank_cat = |s: BatchItemStatus| match s {
+            BatchItemStatus::Completed => 0u8,
+            BatchItemStatus::Running => 1,
+            BatchItemStatus::Pending => 2,
+            BatchItemStatus::Skipped => 3,
+            BatchItemStatus::Failed => 4,
+        };
+        rank_cat(a.status)
+            .cmp(&rank_cat(b.status))
+            .then_with(|| match (a.best_cnn_score, b.best_cnn_score) {
+                (Some(sa), Some(sb)) => sb.total_cmp(&sa),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            })
+            .then_with(|| match (a.best_cnn_affinity_pk, b.best_cnn_affinity_pk) {
+                (Some(pa), Some(pb)) => pb.total_cmp(&pa),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            })
+            .then_with(|| match (a.best_affinity_kcal, b.best_affinity_kcal) {
+                (Some(aa), Some(ab)) => aa.total_cmp(&ab),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            })
+            .then_with(|| a.ligand_id.cmp(&b.ligand_id))
+    });
+    for (idx, row) in results.iter_mut().enumerate() {
+        row.rank = idx + 1;
+    }
+}
+
+/// Computes the exact number of completed ligands with poses that Stage B is required to score
+/// for `spec` (`min(top_n, completed_with_poses)`).
+pub(crate) fn expected_stage_b_rescore_count(
+    spec: &BatchDockingSpec,
+    results: &[BatchLigandResult],
+) -> usize {
+    let completed_with_poses = results
+        .iter()
+        .filter(|r| r.status == BatchItemStatus::Completed && !r.poses.is_empty())
+        .count();
+    if completed_with_poses == 0 {
+        return 0;
+    }
+    let top_n = spec
+        .affinity
+        .as_ref()
+        .and_then(|a| a.top_n_ligands)
+        .map(|n| n.max(1) as usize)
+        .unwrap_or(completed_with_poses);
+    completed_with_poses.min(top_n)
+}
+
+fn validate_stage_b_coverage(
+    results_in_screening_order: &[BatchLigandResult],
+    expected_n: usize,
+) -> bool {
+    if expected_n == 0 {
+        return false;
+    }
+    let mut selected_scored = 0usize;
+    let mut seen_ranks = BTreeSet::new();
+    for row in results_in_screening_order {
+        if row.status == BatchItemStatus::Completed
+            && !row.poses.is_empty()
+            && selected_scored < expected_n
+        {
+            let has_score = row
+                .boltz2_hybrid_s_rank
+                .or(row.boltz2_best_s_rank)
+                .is_some_and(|v| v.is_finite());
+            let Some(aff_rank) = row.boltz2_affinity_rank else {
+                return false;
+            };
+            if !has_score || aff_rank == 0 || aff_rank > expected_n || !seen_ranks.insert(aff_rank)
+            {
+                return false;
+            }
+            selected_scored += 1;
+        }
+    }
+    selected_scored == expected_n && seen_ranks.len() == expected_n
+}
+
+fn hybrid_stage_a_artifacts_sufficient(
+    spec: &BatchDockingSpec,
+    artifacts: Option<&PersistedStageAArtifacts>,
+) -> bool {
+    let wants_hybrid = spec
+        .affinity
+        .as_ref()
+        .is_some_and(|a| a.enabled && a.mode == AffinityMode::Hybrid);
+    if !wants_hybrid {
+        return true;
+    }
+    // KITE CLI Stage A pipelines (`Dock`, `DockNative`, `GninaOriginal`) emit `run.json`
+    // (and `ApexPlus` additionally emits `hybrid_candidates.sdf`) required by Hybrid Stage B.
+    let uses_kite_cli = matches!(
+        spec.pipeline,
+        ApexPipeline::Dock | ApexPipeline::DockNative | ApexPipeline::GninaOriginal
+    );
+    if !uses_kite_cli {
+        return true;
+    }
+    let Some(art) = artifacts else {
+        return false;
+    };
+    if art.run_json_raw.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        return false;
+    }
+    if spec.pipeline == ApexPipeline::Dock && spec.profile == KiteProfile::ApexPlus {
+        return !art
+            .hybrid_candidates_sdf
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty();
+    }
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +247,8 @@ pub struct CampaignCheckpointFile {
     /// campaign membership recorded in `stage_b_ligand_ids` and its annotated results are stored in `items`.
     #[serde(default)]
     pub stage_b_completed: bool,
+    #[serde(default)]
+    pub stage_b_expected_rescored_count: usize,
     #[serde(default)]
     pub stage_b_ligand_ids: Vec<String>,
     #[serde(default)]
@@ -364,9 +556,10 @@ pub struct StageBCacheMetadata {
 pub struct PreparedBatchResume {
     pub handle: Option<SingleBatchCheckpointHandle>,
     pub resumed_results: Vec<BatchLigandResult>,
+    pub resumed_stage_a_artifacts: BTreeMap<String, PersistedStageAArtifacts>,
     pub remaining_ligand_ids: Vec<String>,
     /// Present only when `spec.affinity` is enabled AND `campaign_checkpoint.json` already holds a
-    /// verified, complete Stage B rescore for the exact requested `spec.ligand_ids` membership.
+    /// verified, complete, screening-rank-ordered Stage B rescore for the exact requested `spec.ligand_ids` membership.
     pub stage_b_cached_results: Option<Vec<BatchLigandResult>>,
     pub stage_b_metadata: Option<StageBCacheMetadata>,
 }
@@ -396,6 +589,7 @@ pub fn prepare_single_batch_checkpoint_with_digests(
         return Ok(PreparedBatchResume {
             handle: None,
             resumed_results: Vec::new(),
+            resumed_stage_a_artifacts: BTreeMap::new(),
             remaining_ligand_ids: spec.ligand_ids.clone(),
             stage_b_cached_results: None,
             stage_b_metadata: None,
@@ -414,6 +608,7 @@ pub fn prepare_single_batch_checkpoint_with_digests(
     }
 
     let mut resumed_results = Vec::new();
+    let mut resumed_stage_a_artifacts: BTreeMap<String, PersistedStageAArtifacts> = BTreeMap::new();
     let mut resumed_ids: BTreeSet<String> = BTreeSet::new();
     let mut seeded_items: BTreeMap<String, CheckpointLigandRecord> = BTreeMap::new();
     let mut stage_b_cached_results: Option<Vec<BatchLigandResult>> = None;
@@ -445,6 +640,7 @@ pub fn prepare_single_batch_checkpoint_with_digests(
                 fnv1a_hex,
                 status,
                 payload_json,
+                stage_a_artifacts,
                 ..
             }) = recovered_jsonl.completed.get(&s.item.ligand_id)
             {
@@ -478,11 +674,18 @@ pub fn prepare_single_batch_checkpoint_with_digests(
                         ),
                     });
                 }
+                if let Some(ref art) = stage_a_artifacts {
+                    art.verify(&s.item.ligand_id)?;
+                }
                 if fnv1a_hex == &s.item.fnv1a_hex {
+                    if let Some(ref art) = stage_a_artifacts {
+                        resumed_stage_a_artifacts.insert(s.item.ligand_id.clone(), art.clone());
+                    }
                     let rec = CheckpointLigandRecord {
                         ligand_id: s.item.ligand_id.clone(),
                         fnv1a_hex: fnv1a_hex.clone(),
                         result: parsed_res.clone(),
+                        stage_a_artifacts: stage_a_artifacts.clone(),
                     };
                     seeded_items.insert(s.item.ligand_id.clone(), rec);
                     if parsed_res.status == BatchItemStatus::Completed {
@@ -511,6 +714,21 @@ pub fn prepare_single_batch_checkpoint_with_digests(
                 });
             }
             for s in stored_ligands {
+                if let Some(rec) = existing.items.get(&s.item.ligand_id) {
+                    if let Some(ref art) = rec.stage_a_artifacts {
+                        art.verify(&s.item.ligand_id)?;
+                        if rec.fnv1a_hex == s.item.fnv1a_hex {
+                            resumed_stage_a_artifacts
+                                .entry(s.item.ligand_id.clone())
+                                .or_insert_with(|| art.clone());
+                            if let Some(seeded) = seeded_items.get_mut(&s.item.ligand_id) {
+                                if seeded.stage_a_artifacts.is_none() {
+                                    seeded.stage_a_artifacts = Some(art.clone());
+                                }
+                            }
+                        }
+                    }
+                }
                 if seeded_items.contains_key(&s.item.ligand_id) {
                     continue;
                 }
@@ -526,8 +744,8 @@ pub fn prepare_single_batch_checkpoint_with_digests(
                     }
                 }
             }
-            // Only reuse cached Stage B affinity annotations when the checkpoint recorded Stage B
-            // completion over the EXACT same campaign ligand membership and every ligand matches.
+            // Only reuse cached Stage B affinity annotations when the checkpoint recorded complete
+            // Stage B coverage over the EXACT same campaign ligand membership and every ligand matches.
             if wants_affinity
                 && existing.stage_b_completed
                 && existing.boltz2_affinity_enabled
@@ -553,15 +771,39 @@ pub fn prepare_single_batch_checkpoint_with_digests(
                     }
                 }
                 if all_matched && sb_items.len() == spec.ligand_ids.len() {
-                    stage_b_cached_results = Some(sb_items);
-                    stage_b_metadata = Some(StageBCacheMetadata {
-                        boltz2_affinity_enabled: existing.boltz2_affinity_enabled,
-                        boltz2_rescored_count: existing.boltz2_rescored_count,
-                        boltz2_gpu_device: existing.boltz2_gpu_device.clone(),
-                        boltz2_error: existing.boltz2_error.clone(),
-                    });
+                    // Restore exact canonical screening-rank order matching uninterrupted execution
+                    sort_batch_results_canonical(&mut sb_items);
+                    let expected_n = expected_stage_b_rescore_count(spec, &sb_items);
+                    let coverage_ok = expected_n > 0
+                        && existing.stage_b_expected_rescored_count == expected_n
+                        && existing.boltz2_rescored_count == expected_n
+                        && validate_stage_b_coverage(&sb_items, expected_n);
+                    if coverage_ok {
+                        stage_b_cached_results = Some(sb_items);
+                        stage_b_metadata = Some(StageBCacheMetadata {
+                            boltz2_affinity_enabled: existing.boltz2_affinity_enabled,
+                            boltz2_rescored_count: existing.boltz2_rescored_count,
+                            boltz2_gpu_device: existing.boltz2_gpu_device.clone(),
+                            boltz2_error: existing.boltz2_error.clone(),
+                        });
+                    }
                 }
             }
+        }
+        // If Hybrid Stage B is enabled on a KITE CLI pipeline and Stage B is NOT already cached,
+        // ensure every resumed Stage A item carries its required Stage A auxiliary artifacts;
+        // any item lacking them is scheduled back into `remaining_ligand_ids` so Stage A regenerates them.
+        if stage_b_cached_results.is_none() {
+            resumed_results.retain(|res| {
+                let ok = hybrid_stage_a_artifacts_sufficient(
+                    spec,
+                    resumed_stage_a_artifacts.get(&res.ligand_id),
+                );
+                if !ok {
+                    resumed_ids.remove(&res.ligand_id);
+                }
+                ok
+            });
         }
     }
 
@@ -576,10 +818,11 @@ pub fn prepare_single_batch_checkpoint_with_digests(
         stage_b_metadata = None;
     }
 
-    let (sb_done, sb_ids, b2_en, b2_cnt, b2_gpu, b2_err) =
+    let (sb_done, sb_expected, sb_ids, b2_en, b2_cnt, b2_gpu, b2_err) =
         if let Some(ref meta) = stage_b_metadata {
             (
                 true,
+                meta.boltz2_rescored_count,
                 spec.ligand_ids.clone(),
                 meta.boltz2_affinity_enabled,
                 meta.boltz2_rescored_count,
@@ -587,7 +830,7 @@ pub fn prepare_single_batch_checkpoint_with_digests(
                 meta.boltz2_error.clone(),
             )
         } else {
-            (false, Vec::new(), false, 0, None, None)
+            (false, 0, Vec::new(), false, 0, None, None)
         };
 
     let cp_file = CampaignCheckpointFile {
@@ -605,6 +848,7 @@ pub fn prepare_single_batch_checkpoint_with_digests(
         updated_at_ms: current_epoch_ms(),
         items: seeded_items,
         stage_b_completed: sb_done,
+        stage_b_expected_rescored_count: sb_expected,
         stage_b_ligand_ids: sb_ids,
         boltz2_affinity_enabled: b2_en,
         boltz2_rescored_count: b2_cnt,
@@ -622,6 +866,7 @@ pub fn prepare_single_batch_checkpoint_with_digests(
             jsonl_log,
         }),
         resumed_results,
+        resumed_stage_a_artifacts,
         remaining_ligand_ids,
         stage_b_cached_results,
         stage_b_metadata,
@@ -629,9 +874,19 @@ pub fn prepare_single_batch_checkpoint_with_digests(
 }
 
 impl SingleBatchCheckpointHandle {
-    /// Durably appends a single completed or failed ligand outcome to `campaign_checkpoint.jsonl`
-    /// with `sync_data()` (O(1) append per item instead of O(N) full JSON rewrite).
+    /// Durably appends a single completed or failed ligand outcome (plus optional Stage A
+    /// auxiliary artifacts) to `campaign_checkpoint.jsonl` with `sync_data()`.
     pub fn record_item(&mut self, result: &BatchLigandResult) -> Result<(), CoreError> {
+        self.record_item_with_artifacts(result, None)
+    }
+
+    /// Durably appends a single completed or failed ligand outcome with integrity-checked
+    /// Stage A auxiliary artifacts (`hybrid_candidates.sdf`, `run.json`).
+    pub fn record_item_with_artifacts(
+        &mut self,
+        result: &BatchLigandResult,
+        stage_a_artifacts: Option<PersistedStageAArtifacts>,
+    ) -> Result<(), CoreError> {
         if matches!(
             result.status,
             BatchItemStatus::Pending | BatchItemStatus::Running | BatchItemStatus::Skipped
@@ -664,13 +919,21 @@ impl SingleBatchCheckpointHandle {
             top1_kcal: top1,
             pose_trust_status: trust,
             payload_json,
+            stage_a_artifacts: stage_a_artifacts.clone(),
         })?;
+        let preserved_art = stage_a_artifacts.or_else(|| {
+            self.state
+                .items
+                .get(&result.ligand_id)
+                .and_then(|prev| prev.stage_a_artifacts.clone())
+        });
         self.state.items.insert(
             result.ligand_id.clone(),
             CheckpointLigandRecord {
                 ligand_id: result.ligand_id.clone(),
                 fnv1a_hex: hash,
                 result: result.clone(),
+                stage_a_artifacts: preserved_art,
             },
         );
         self.state.updated_at_ms = current_epoch_ms();
@@ -680,6 +943,15 @@ impl SingleBatchCheckpointHandle {
     /// Flushes the complete merged Stage A ligand results into `campaign_checkpoint.json`
     /// (resetting `stage_b_completed = false` so a crash before Stage B completes triggers Stage B on resume).
     pub fn flush_all(&mut self, results: &[BatchLigandResult]) -> Result<(), CoreError> {
+        self.flush_all_with_artifacts(results, &BTreeMap::new())
+    }
+
+    /// Flushes merged Stage A ligand results and their integrity-checked auxiliary artifacts.
+    pub fn flush_all_with_artifacts(
+        &mut self,
+        results: &[BatchLigandResult],
+        stage_a_artifacts: &BTreeMap<String, PersistedStageAArtifacts>,
+    ) -> Result<(), CoreError> {
         for r in results {
             if matches!(
                 r.status,
@@ -690,17 +962,25 @@ impl SingleBatchCheckpointHandle {
                     .get(&r.ligand_id)
                     .cloned()
                     .unwrap_or_default();
+                let art = stage_a_artifacts.get(&r.ligand_id).cloned().or_else(|| {
+                    self.state
+                        .items
+                        .get(&r.ligand_id)
+                        .and_then(|prev| prev.stage_a_artifacts.clone())
+                });
                 self.state.items.insert(
                     r.ligand_id.clone(),
                     CheckpointLigandRecord {
                         ligand_id: r.ligand_id.clone(),
                         fnv1a_hex: hash,
                         result: r.clone(),
+                        stage_a_artifacts: art,
                     },
                 );
             }
         }
         self.state.stage_b_completed = false;
+        self.state.stage_b_expected_rescored_count = 0;
         self.state.stage_b_ligand_ids.clear();
         self.state.boltz2_affinity_enabled = false;
         self.state.boltz2_rescored_count = 0;
@@ -712,11 +992,13 @@ impl SingleBatchCheckpointHandle {
     }
 
     /// Atomically persists the complete global Stage B Boltz-2 GPU Affinity annotated report into
-    /// `campaign_checkpoint.json`, bound to the exact campaign `ligand_ids` membership.
+    /// `campaign_checkpoint.json`, marking `stage_b_completed = true` ONLY when EVERY selected
+    /// Top-N hit reconciled cleanly without error.
     pub fn flush_with_stage_b(
         &mut self,
         report: &BatchDockingReport,
-        campaign_ligand_ids: &[String],
+        spec: &BatchDockingSpec,
+        stage_a_artifacts: &BTreeMap<String, PersistedStageAArtifacts>,
     ) -> Result<(), CoreError> {
         for r in &report.results {
             if matches!(
@@ -728,20 +1010,35 @@ impl SingleBatchCheckpointHandle {
                     .get(&r.ligand_id)
                     .cloned()
                     .unwrap_or_default();
+                let art = stage_a_artifacts.get(&r.ligand_id).cloned().or_else(|| {
+                    self.state
+                        .items
+                        .get(&r.ligand_id)
+                        .and_then(|prev| prev.stage_a_artifacts.clone())
+                });
                 self.state.items.insert(
                     r.ligand_id.clone(),
                     CheckpointLigandRecord {
                         ligand_id: r.ligand_id.clone(),
                         fnv1a_hex: hash,
                         result: r.clone(),
+                        stage_a_artifacts: art,
                     },
                 );
             }
         }
-        let succeeded = report.boltz2_affinity_enabled && report.boltz2_error.is_none();
+        let mut canonical_rows = report.results.clone();
+        sort_batch_results_canonical(&mut canonical_rows);
+        let expected_n = expected_stage_b_rescore_count(spec, &canonical_rows);
+        let succeeded = report.boltz2_affinity_enabled
+            && report.boltz2_error.is_none()
+            && expected_n > 0
+            && report.boltz2_rescored_count == expected_n
+            && validate_stage_b_coverage(&canonical_rows, expected_n);
         self.state.stage_b_completed = succeeded;
+        self.state.stage_b_expected_rescored_count = if succeeded { expected_n } else { 0 };
         self.state.stage_b_ligand_ids = if succeeded {
-            campaign_ligand_ids.to_vec()
+            spec.ligand_ids.clone()
         } else {
             Vec::new()
         };
@@ -807,6 +1104,7 @@ pub fn write_multi_protein_checkpoint_with_digests(
         updated_at_ms: current_epoch_ms(),
         items,
         stage_b_completed: false,
+        stage_b_expected_rescored_count: 0,
         stage_b_ligand_ids: Vec::new(),
         boltz2_affinity_enabled: false,
         boltz2_rescored_count: 0,
@@ -840,6 +1138,8 @@ pub enum CheckpointLogEntry {
         top1_kcal: Option<String>,
         pose_trust_status: Option<String>,
         payload_json: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stage_a_artifacts: Option<PersistedStageAArtifacts>,
     },
 }
 

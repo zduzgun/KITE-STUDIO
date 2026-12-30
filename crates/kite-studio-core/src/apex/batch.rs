@@ -329,6 +329,31 @@ impl BatchRuntimeState {
         }
     }
 
+    pub(crate) fn insert_stage_a_artifact(
+        &self,
+        batch_id: &str,
+        ligand_id: &str,
+        artifact: StageACaseArtifacts,
+    ) {
+        if let Ok(mut guard) = self.stage_a_artifacts.write() {
+            guard
+                .entry(batch_id.to_string())
+                .or_default()
+                .insert(ligand_id.to_string(), artifact);
+        }
+    }
+
+    pub(crate) fn snapshot_stage_a_artifacts(
+        &self,
+        batch_id: &str,
+    ) -> BTreeMap<String, StageACaseArtifacts> {
+        self.stage_a_artifacts
+            .read()
+            .ok()
+            .and_then(|guard| guard.get(batch_id).cloned())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn get_stage_a_artifact(
         &self,
         batch_id: &str,
@@ -1056,6 +1081,50 @@ fn hash_file_required(path: &Path) -> Result<String, CoreError> {
     Ok(crate::sha256::sha256_hex(&bytes))
 }
 
+fn collect_dir_files_recursive(
+    root: &Path,
+    current: &Path,
+    visited_dirs: &mut BTreeSet<PathBuf>,
+    out: &mut Vec<(String, PathBuf)>,
+) -> Result<(), CoreError> {
+    let canon = std::fs::canonicalize(current).map_err(|source| CoreError::Io {
+        path: current.display().to_string(),
+        source,
+    })?;
+    if !visited_dirs.insert(canon) {
+        return Err(CoreError::InvalidDockingConfig {
+            field: "asset_dir".to_string(),
+            reason: format!(
+                "Directory cycle detected while hashing scientific asset directory '{}'",
+                current.display()
+            ),
+        });
+    }
+    let read_dir = std::fs::read_dir(current).map_err(|source| CoreError::Io {
+        path: current.display().to_string(),
+        source,
+    })?;
+    for entry_res in read_dir {
+        let entry = entry_res.map_err(|source| CoreError::Io {
+            path: current.display().to_string(),
+            source,
+        })?;
+        let path = entry.path();
+        let meta = std::fs::metadata(&path).map_err(|source| CoreError::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
+        if meta.is_dir() {
+            collect_dir_files_recursive(root, &path, visited_dirs, out)?;
+        } else if meta.is_file() {
+            let rel = path.strip_prefix(root).unwrap_or(&path);
+            let norm_rel = rel.to_string_lossy().replace('\\', "/");
+            out.push((norm_rel, path));
+        }
+    }
+    Ok(())
+}
+
 fn hash_path_or_dir_required(
     field: &str,
     label: &str,
@@ -1067,18 +1136,15 @@ fn hash_path_or_dir_required(
         digest_parts.push(format!("{label}={}", hash_file_required(p)?));
         Ok(())
     } else if p.is_dir() {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(p)
-            .map_err(|source| CoreError::Io {
-                path: p.display().to_string(),
-                source,
-            })?
-            .filter_map(|e| e.ok().map(|de| de.path()))
-            .filter(|ep| ep.is_file())
-            .collect();
-        entries.sort();
-        for ep in entries {
-            let fname = ep.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            digest_parts.push(format!("{label}:{fname}={}", hash_file_required(&ep)?));
+        let mut visited_dirs: BTreeSet<PathBuf> = BTreeSet::new();
+        let mut files: Vec<(String, PathBuf)> = Vec::new();
+        collect_dir_files_recursive(p, p, &mut visited_dirs, &mut files)?;
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        for (rel_path, full_path) in files {
+            digest_parts.push(format!(
+                "{label}:{rel_path}={}",
+                hash_file_required(&full_path)?
+            ));
         }
         Ok(())
     } else {
@@ -1499,7 +1565,23 @@ where
     };
     let cp_path_str = cp_handle.path.display().to_string();
     let resumed_results = prepared.resumed_results;
+    let resumed_stage_a_artifacts = prepared.resumed_stage_a_artifacts;
     let resumed_count = resumed_results.len();
+
+    let hydrate_stage_a_map =
+        |persisted: &BTreeMap<String, crate::apex::checkpoint::PersistedStageAArtifacts>| {
+            let mut out: BTreeMap<String, StageACaseArtifacts> = BTreeMap::new();
+            for (lid, art) in persisted {
+                out.insert(
+                    lid.clone(),
+                    StageACaseArtifacts {
+                        hybrid_candidates_sdf: art.hybrid_candidates_sdf.clone(),
+                        run_json_raw: art.run_json_raw.clone(),
+                    },
+                );
+            }
+            out
+        };
 
     // Fast path: 100% of requested ligands already completed Stage A in the verified checkpoint!
     if prepared.remaining_ligand_ids.is_empty() {
@@ -1546,6 +1628,12 @@ where
                     checkpoint_path: Some(cp_path_str),
                     ..Default::default()
                 };
+                if !resumed_stage_a_artifacts.is_empty() {
+                    core.batch_state().store_stage_a_artifacts(
+                        &batch_id,
+                        hydrate_stage_a_map(&resumed_stage_a_artifacts),
+                    );
+                }
                 core.store_batch_report_for_session(session, report.clone())?;
                 on_progress(BatchProgressEvent {
                     batch_id,
@@ -1605,6 +1693,12 @@ where
             checkpoint_path: Some(cp_path_str.clone()),
             ..Default::default()
         };
+        if !resumed_stage_a_artifacts.is_empty() {
+            core.batch_state().store_stage_a_artifacts(
+                &batch_id,
+                hydrate_stage_a_map(&resumed_stage_a_artifacts),
+            );
+        }
         core.store_batch_report_for_session(session, stage_a_report.clone())?;
         if wants_affinity && completed_ligands > 0 {
             let mut final_report = finalize_stage_a_with_optional_stage_b(
@@ -1616,7 +1710,7 @@ where
             )?;
             final_report.resumed_ligands = resumed_count;
             final_report.checkpoint_path = Some(cp_path_str);
-            cp_handle.flush_with_stage_b(&final_report, &spec.ligand_ids)?;
+            cp_handle.flush_with_stage_b(&final_report, &spec, &resumed_stage_a_artifacts)?;
             core.store_batch_report_for_session(session, final_report.clone())?;
             return Ok(final_report);
         }
@@ -1642,13 +1736,22 @@ where
     let cp_mutex = Mutex::new(cp_handle);
     let cp_write_errors: Mutex<Vec<String>> = Mutex::new(Vec::new());
     // Run Stage A ONLY inside the inner subset executor (`run_stage_b = false`), persisting each
-    // Stage A ligand atomically to `campaign_checkpoint.jsonl`. Global Stage B runs below ONLY
-    // after merging resumed + newly docked Stage A hits into the complete campaign!
+    // Stage A ligand (and its auxiliary Stage A artifacts) atomically to `campaign_checkpoint.jsonl`.
+    // Global Stage B runs below ONLY after merging resumed + newly docked Stage A hits into the complete campaign!
     let mut inner_report =
         run_batch_docking_for_session_inner(core, inner_spec, session, false, |mut ev| {
             if let Some(ref latest) = ev.latest_result {
+                let stage_a_art = core
+                    .batch_state()
+                    .get_stage_a_artifact(&ev.batch_id, &latest.ligand_id)
+                    .and_then(|a| {
+                        crate::apex::checkpoint::PersistedStageAArtifacts::from_raw(
+                            a.hybrid_candidates_sdf,
+                            a.run_json_raw,
+                        )
+                    });
                 if let Ok(mut guard) = cp_mutex.lock() {
-                    if let Err(err) = guard.record_item(latest) {
+                    if let Err(err) = guard.record_item_with_artifacts(latest, stage_a_art) {
                         if let Ok(mut errs) = cp_write_errors.lock() {
                             errs.push(err.to_string());
                         }
@@ -1659,6 +1762,19 @@ where
             ev.completed_ligands = (ev.completed_ligands + resumed_count).min(original_total);
             on_progress(ev);
         })?;
+
+    let mut merged_stage_a_persisted = resumed_stage_a_artifacts;
+    for (lid, raw_art) in core
+        .batch_state()
+        .snapshot_stage_a_artifacts(&inner_report.batch_id)
+    {
+        if let Some(persisted) = crate::apex::checkpoint::PersistedStageAArtifacts::from_raw(
+            raw_art.hybrid_candidates_sdf,
+            raw_art.run_json_raw,
+        ) {
+            merged_stage_a_persisted.insert(lid, persisted);
+        }
+    }
 
     let mut merged_harvested: BTreeMap<usize, BatchLigandResult> = BTreeMap::new();
     for res in resumed_results {
@@ -1689,7 +1805,7 @@ where
         id: bundle.complex.summary.id.clone(),
         reason: "checkpoint mutex poisoned".to_string(),
     })?;
-    cp_handle.flush_all(&merged_results)?;
+    cp_handle.flush_all_with_artifacts(&merged_results, &merged_stage_a_persisted)?;
     if let Ok(errs) = cp_write_errors.into_inner() {
         if !errs.is_empty() {
             return Err(CoreError::Io {
@@ -1709,6 +1825,12 @@ where
     inner_report.results = merged_results;
     inner_report.resumed_ligands = resumed_count;
     inner_report.checkpoint_path = Some(cp_path_str.clone());
+    if !merged_stage_a_persisted.is_empty() {
+        core.batch_state().store_stage_a_artifacts(
+            &inner_report.batch_id,
+            hydrate_stage_a_map(&merged_stage_a_persisted),
+        );
+    }
     core.store_batch_report_for_session(session, inner_report.clone())?;
 
     if wants_affinity && inner_report.status != BatchJobStatus::Cancelled && merged_completed > 0 {
@@ -1721,7 +1843,7 @@ where
         )?;
         final_report.resumed_ligands = resumed_count;
         final_report.checkpoint_path = Some(cp_path_str);
-        cp_handle.flush_with_stage_b(&final_report, &spec.ligand_ids)?;
+        cp_handle.flush_with_stage_b(&final_report, &spec, &merged_stage_a_persisted)?;
         core.store_batch_report_for_session(session, final_report.clone())?;
         return Ok(final_report);
     }
@@ -2324,6 +2446,11 @@ where
                     }) {
                         Ok((item_res, arts)) => {
                             completed_ligands += 1;
+                            core.batch_state().insert_stage_a_artifact(
+                                &batch_id,
+                                &item_res.ligand_id,
+                                arts.clone(),
+                            );
                             stage_a_artifacts_by_ligand
                                 .insert(item_res.ligand_id.clone(), arts);
                             harvested.insert(*orig_idx, item_res.clone());
@@ -2476,6 +2603,11 @@ where
                         elapsed_ms: batch_start.elapsed().as_millis() as u64,
                     }) {
                         completed_ligands += 1;
+                        core.batch_state().insert_stage_a_artifact(
+                            &batch_id,
+                            &item_res.ligand_id,
+                            arts.clone(),
+                        );
                         stage_a_artifacts_by_ligand.insert(item_res.ligand_id.clone(), arts);
                         harvested.insert(*orig_idx, item_res.clone());
                         on_progress(BatchProgressEvent {
@@ -2634,6 +2766,11 @@ where
                 }) {
                     Ok((item_res, arts)) => {
                         completed_ligands += 1;
+                        core.batch_state().insert_stage_a_artifact(
+                            &batch_id,
+                            &item_res.ligand_id,
+                            arts.clone(),
+                        );
                         stage_a_artifacts_by_ligand.insert(item_res.ligand_id.clone(), arts);
                         harvested.insert(*orig_idx, item_res.clone());
                         on_progress(BatchProgressEvent {
@@ -3468,6 +3605,12 @@ where
     report.boltz2_gpu_device = Some(
         detected_gpu_device.unwrap_or_else(|| "GPU (unspecified)".to_string()),
     );
+    if stage2_failures > 0 {
+        report.boltz2_error = Some(format!(
+            "Boltz-2 Stage B rescoring incomplete: {stage2_failures} of {} selected hit(s) failed reconciliation",
+            staged_cases.len()
+        ));
+    }
     report.elapsed_ms = report
         .elapsed_ms
         .saturating_add(stage_start.elapsed().as_millis() as u64);
@@ -4071,6 +4214,7 @@ where
                                         .cloned()
                                         .unwrap_or_default(),
                                     result: r.clone(),
+                                    stage_a_artifacts: None,
                                 },
                             );
                         }

@@ -9,10 +9,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use kite_proto::{
-    AffinityConfig, AffinityMode, AffinityMsaMode, ApexPipeline, BatchDockingSpec, BatchItemStatus,
-    BatchJobStatus, HitTriageEntry, HitTriageStatus, KiteProfile, LigandFormat, ProjectSaveRequest,
-    ScoringConfig, ScoringFunction, SearchComponentConfig, UploadLigandsRequest,
-    CAMPAIGN_CHECKPOINT_SCHEMA_VERSION,
+    ApexPipeline, BatchDockingSpec, BatchItemStatus, BatchJobStatus, HitTriageEntry,
+    HitTriageStatus, KiteProfile, LigandFormat, ProjectSaveRequest, ScoringConfig, ScoringFunction,
+    SearchComponentConfig, UploadLigandsRequest, CAMPAIGN_CHECKPOINT_SCHEMA_VERSION,
 };
 use kite_studio_core::StudioCore;
 
@@ -343,12 +342,31 @@ fn custom_checkpoint_digest_tracks_subordinate_qvina2_binary_changes() {
         "mutating subordinate qvina2 in KITE3+QVina2 custom run must invalidate checkpoint digest even when kite binary is unchanged"
     );
 
+    // P1-03 regression: recursive directory-based scientific asset hashing must detect mutations
+    // inside nested subdirectories (not just top-level files).
+    let nested_model_dir = dir.join("cnn_models").join("nested").join("v1");
+    fs::create_dir_all(&nested_model_dir).expect("mkdir nested cnn_models");
+    let nested_weights = nested_model_dir.join("ensemble_head.onnx");
+    fs::write(&nested_weights, b"onnx-weights-v1").expect("write nested model v1");
+    let mut dir_spec = mixed_spec.clone();
+    dir_spec.runtime.cnn_model_dir = Some(dir.join("cnn_models").display().to_string());
+    let n1 = kite_studio_core::apex::batch::resolve_batch_engine_binary_digest(&core, &dir_spec)
+        .expect("resolve nested cnn_model_dir digest v1");
+    fs::write(&nested_weights, b"onnx-weights-v2-mutated").expect("write nested model v2");
+    let n2 = kite_studio_core::apex::batch::resolve_batch_engine_binary_digest(&core, &dir_spec)
+        .expect("resolve nested cnn_model_dir digest v2");
+    assert_ne!(
+        n1, n2,
+        "mutating a file inside a nested subdirectory of cnn_model_dir must invalidate checkpoint digest"
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[cfg(unix)]
 #[test]
 fn affinity_checkpoint_resume_matches_uninterrupted_global_top_n_and_caches_stage_b() {
+    use kite_proto::{AffinityConfig, AffinityMode, AffinityMsaMode};
     use std::os::unix::fs::PermissionsExt;
 
     let mut core = StudioCore::new(fixtures_dir());
@@ -374,10 +392,11 @@ fn affinity_checkpoint_resume_matches_uninterrupted_global_top_n_and_caches_stag
 
     let work_dir = temp_test_dir("aff_cp_resume");
     let stage_b_log = work_dir.join("stage_b_calls.jsonl");
+    let omit_second_marker = work_dir.join("omit_second.flag");
     let fake_aff = work_dir.join("kite-affinity");
     let script = format!(
         r#"#!/usr/bin/env python3
-import json, sys, zlib
+import json, os, sys, zlib
 args = sys.argv[1:]
 if "--help" in args or not args:
     print("kite-affinity test-harness 1.0.0")
@@ -389,8 +408,11 @@ if "score-batch" in args:
     items = json.load(open(manifest_path))
     with open({log_path:?}, "a", encoding="utf-8") as lf:
         lf.write(json.dumps({{"cases": [it["case"] for it in items]}}) + "\n")
+    omit_second = os.path.exists({omit_flag:?})
     with open(out_path, "w", encoding="utf-8") as of:
-        for it in items:
+        for idx, it in enumerate(items):
+            if omit_second and idx == 1:
+                continue
             cid = it["case"]
             h = (zlib.crc32(cid.encode("utf-8")) % 500) / 100.0
             s_rank = round(5.0 + h, 4)
@@ -417,7 +439,8 @@ if "score-batch" in args:
     sys.exit(0)
 sys.exit(1)
 "#,
-        log_path = stage_b_log.display().to_string()
+        log_path = stage_b_log.display().to_string(),
+        omit_flag = omit_second_marker.display().to_string(),
     );
     fs::write(&fake_aff, script).expect("write fake kite-affinity");
     fs::set_permissions(&fake_aff, fs::Permissions::from_mode(0o755)).expect("chmod kite-affinity");
@@ -478,25 +501,32 @@ sys.exit(1)
     assert_eq!(read_stage_b_calls().len(), 1);
     assert_eq!(read_stage_b_calls()[0].len(), 2);
 
-    type StageBSigRow = (String, Option<usize>, Option<f32>, Option<f32>);
-    let extract_stage_b_sig = |rep: &kite_proto::BatchDockingReport| -> Vec<StageBSigRow> {
-        let mut rows: Vec<_> = rep
-            .results
-            .iter()
-            .map(|r| (r.ligand_id.clone(), r.boltz2_affinity_rank, r.boltz2_best_s_rank, r.boltz2_best_p_bind))
-            .collect();
-        rows.sort_by(|a, b| a.0.cmp(&b.0));
-        rows
-    };
-    let expected_sig = extract_stage_b_sig(&uninterrupted);
+    // P1-02 regression: compare in EXACT screening-rank vector order (NEVER re-sort by ligand_id!)
+    type StageBSigRow = (usize, String, Option<usize>, Option<f32>, Option<f32>);
+    let extract_ordered_stage_b_sig =
+        |rep: &kite_proto::BatchDockingReport| -> Vec<StageBSigRow> {
+            rep.results
+                .iter()
+                .map(|r| {
+                    (
+                        r.rank,
+                        r.ligand_id.clone(),
+                        r.boltz2_affinity_rank,
+                        r.boltz2_best_s_rank,
+                        r.boltz2_best_p_bind,
+                    )
+                })
+                .collect()
+        };
+    let expected_sig = extract_ordered_stage_b_sig(&uninterrupted);
     assert_eq!(
-        expected_sig.iter().filter(|r| r.1.is_some()).count(),
+        expected_sig.iter().filter(|r| r.2.is_some()).count(),
         2,
         "exactly 2 ligands must carry global Stage B affinity ranks"
     );
 
     // 2. Partial Stage A (first 2 ligands) in checkpoint_dir, followed by full 4-ligand resume!
-    //    Stage B on resume MUST evaluate the COMPLETE merged 4-ligand Stage A set -> exact parity!
+    //    Stage B on resume MUST evaluate the COMPLETE merged 4-ligand Stage A set -> exact ordered parity!
     let cp_dir = work_dir.join("cp_aff");
     let cp_str = cp_dir.display().to_string();
     let partial = core
@@ -504,8 +534,7 @@ sys.exit(1)
         .expect("partial 2-ligand affinity batch");
     assert_eq!(partial.completed_ligands, 2);
     assert!(partial.boltz2_affinity_enabled);
-    let calls_after_partial = read_stage_b_calls().len();
-    assert_eq!(calls_after_partial, 2);
+    assert_eq!(read_stage_b_calls().len(), 2);
 
     let resumed = core
         .run_batch_docking(mk_spec(ids.clone(), Some(cp_str.clone()), true), |_| {})
@@ -515,35 +544,83 @@ sys.exit(1)
     assert!(resumed.boltz2_affinity_enabled);
     assert_eq!(resumed.boltz2_rescored_count, 2);
     assert_eq!(
-        extract_stage_b_sig(&resumed),
+        extract_ordered_stage_b_sig(&resumed),
         expected_sig,
-        "resumed 4-ligand affinity campaign must match uninterrupted global Top-2 selection and ranks identically"
+        "resumed 4-ligand affinity campaign must match uninterrupted screening-rank order, Top-2 selection, and ranks identically"
     );
     let calls_after_resume = read_stage_b_calls();
     assert_eq!(calls_after_resume.len(), 3);
     assert_eq!(calls_after_resume[2], calls_after_resume[0]);
 
-    // 3. Instant 100% cached resume: restores exact Stage B results WITHOUT re-running Vina or Stage B!
+    // 3. Instant 100% cached resume: restores exact ordered Stage B results WITHOUT re-running Vina or Stage B!
     let cached = core
         .run_batch_docking(mk_spec(ids.clone(), Some(cp_str.clone()), true), |_| {})
         .expect("instant 100% cached affinity resume");
     assert_eq!(cached.resumed_ligands, 4);
     assert!(cached.boltz2_affinity_enabled);
     assert_eq!(cached.boltz2_rescored_count, 2);
-    assert_eq!(extract_stage_b_sig(&cached), expected_sig);
+    assert_eq!(
+        extract_ordered_stage_b_sig(&cached),
+        expected_sig,
+        "100% cached resume must preserve exact screening-rank ordering matching uninterrupted execution"
+    );
     assert_eq!(
         read_stage_b_calls().len(),
         3,
         "100% cached resume must NOT re-invoke Stage B when membership & protocol are unchanged"
     );
 
-    // 4. Simulate crash after 100% Stage A completion BEFORE Stage B completed (`stage_b_completed = false`):
+    // 4. P0-01 regression: partial Stage B failure (1 of 2 JSONL entries missing) MUST surface
+    //    `boltz2_error`, MUST NOT mark `stage_b_completed = true`, and MUST re-run Stage B on resume!
+    let cp_partial_fail = work_dir.join("cp_partial_stage_b_fail");
+    let cp_pf_str = cp_partial_fail.display().to_string();
+    fs::write(&omit_second_marker, "1").expect("create omit_second marker");
+    let pf_report = core
+        .run_batch_docking(mk_spec(ids.clone(), Some(cp_pf_str.clone()), false), |_| {})
+        .expect("partial Stage B failure returns Stage A + partial Stage B with boltz2_error");
+    assert_eq!(pf_report.boltz2_rescored_count, 1);
+    assert!(
+        pf_report
+            .boltz2_error
+            .as_deref()
+            .is_some_and(|e| e.contains("incomplete")),
+        "partial Stage B failure must populate boltz2_error, got: {:?}",
+        pf_report.boltz2_error
+    );
+    let pf_cp_doc: kite_studio_core::apex::checkpoint::CampaignCheckpointFile = serde_json::from_str(
+        &fs::read_to_string(
+            cp_partial_fail.join(kite_studio_core::apex::checkpoint::CHECKPOINT_FILENAME),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        !pf_cp_doc.stage_b_completed,
+        "incomplete Stage B (1/2) must NEVER be cached as stage_b_completed=true"
+    );
+    let calls_before_retry = read_stage_b_calls().len();
+    let _ = fs::remove_file(&omit_second_marker);
+    let pf_recovered = core
+        .run_batch_docking(mk_spec(ids.clone(), Some(cp_pf_str), true), |_| {})
+        .expect("retry after incomplete Stage B must re-run Stage B without re-docking");
+    assert_eq!(pf_recovered.resumed_ligands, 4);
+    assert_eq!(pf_recovered.boltz2_rescored_count, 2);
+    assert!(pf_recovered.boltz2_error.is_none());
+    assert_eq!(extract_ordered_stage_b_sig(&pf_recovered), expected_sig);
+    assert_eq!(
+        read_stage_b_calls().len(),
+        calls_before_retry + 1,
+        "resume after incomplete Stage B must re-invoke Stage B"
+    );
+
+    // 5. Simulate crash after 100% Stage A completion BEFORE Stage B completed (`stage_b_completed = false`):
     //    Resume must skip Vina (`resumed_ligands == 4`) and run global Stage B once!
     let cp_json_path = cp_dir.join(kite_studio_core::apex::checkpoint::CHECKPOINT_FILENAME);
     let mut cp_doc: kite_studio_core::apex::checkpoint::CampaignCheckpointFile =
         serde_json::from_str(&fs::read_to_string(&cp_json_path).unwrap()).unwrap();
     cp_doc.stage_b_completed = false;
     fs::write(&cp_json_path, serde_json::to_vec_pretty(&cp_doc).unwrap()).unwrap();
+    let calls_before_crash_rec = read_stage_b_calls().len();
 
     let stage_b_recovered = core
         .run_batch_docking(mk_spec(ids.clone(), Some(cp_str.clone()), true), |_| {})
@@ -551,10 +628,10 @@ sys.exit(1)
     assert_eq!(stage_b_recovered.resumed_ligands, 4);
     assert!(stage_b_recovered.boltz2_affinity_enabled);
     assert_eq!(stage_b_recovered.boltz2_rescored_count, 2);
-    assert_eq!(extract_stage_b_sig(&stage_b_recovered), expected_sig);
-    assert_eq!(read_stage_b_calls().len(), 4);
+    assert_eq!(extract_ordered_stage_b_sig(&stage_b_recovered), expected_sig);
+    assert_eq!(read_stage_b_calls().len(), calls_before_crash_rec + 1);
 
-    // 5. Changing campaign ligand membership (3 of 4 cached ligands) invalidates Stage B cache
+    // 6. Changing campaign ligand membership (3 of 4 cached ligands) invalidates Stage B cache
     //    and runs global Stage B over the new 3-ligand subset!
     let subset_3 = core
         .run_batch_docking(mk_spec(ids[0..3].to_vec(), Some(cp_str), true), |_| {})
@@ -562,7 +639,247 @@ sys.exit(1)
     assert_eq!(subset_3.resumed_ligands, 3);
     assert!(subset_3.boltz2_affinity_enabled);
     assert_eq!(subset_3.boltz2_rescored_count, 2);
-    assert_eq!(read_stage_b_calls().len(), 5);
+    assert_eq!(read_stage_b_calls().len(), calls_before_crash_rec + 2);
+
+    let _ = fs::remove_dir_all(&work_dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn fresh_session_hybrid_affinity_resume_preserves_stage_a_artifacts_and_detects_tampering() {
+    use kite_proto::{AffinityConfig, AffinityMode, AffinityMsaMode};
+    use std::os::unix::fs::PermissionsExt;
+
+    let work_dir = temp_test_dir("hybrid_stage_a_resume");
+    let stage_b_audit_log = work_dir.join("hybrid_stage_b_audit.jsonl");
+    let fake_apex = work_dir.join("kite-apex-plus-aff");
+    let script = format!(
+        r#"#!/usr/bin/env python3
+import json, os, shutil, sys, zlib
+args = sys.argv[1:]
+if "--version" in args:
+    print("kite-apex-plus-aff 1.0.0-test")
+    sys.exit(0)
+if args and args[0] == "profiles":
+    print("apex+  Apex+ (test)  kite3 + qvina2 + gnina + kite_ga + kite2")
+    sys.exit(0)
+if "--help" in args or not args:
+    print("kite-apex-plus-aff dock rescore-batch --affinity apex+")
+    sys.exit(0)
+if args[0] == "dock":
+    sep = args.index("--")
+    rec_path, lig_path, pocket_path, out_dir = args[sep + 1 : sep + 5]
+    os.makedirs(out_dir, exist_ok=True)
+    lig_txt = open(lig_path, encoding="utf-8").read()
+    base_name = os.path.splitext(os.path.basename(lig_path))[0]
+    h = (zlib.crc32(base_name.encode("utf-8")) % 200) / 100.0
+    cnn_pk = round(6.5 + h, 3)
+    cnn_sc = round(0.75 + h / 10.0, 4)
+    # Write poses.sdf and hybrid_candidates.sdf with explicit hybrid slot tags
+    open(os.path.join(out_dir, "poses.sdf"), "w", encoding="utf-8").write(lig_txt)
+    hyb_body = lig_txt.replace("$$$$", "> <hybrid_slot>\n1\n\n> <hybrid_role>\nphysical_anchor\n\n> <cnn_score>\n" + str(cnn_sc) + "\n\n$$$$")
+    open(os.path.join(out_dir, "hybrid_candidates.sdf"), "w", encoding="utf-8").write(hyb_body)
+    run_doc = {{
+        "status": "complete",
+        "mode": "apex+",
+        "engine": "kite-apex+",
+        "top1_cnn_affinity_pk": cnn_pk,
+        "physical_anchor": {{"pose_id": 1, "source_engine": "kite3", "tag": "anchor_" + base_name}},
+        "hybrid_candidates": [
+            {{"hybrid_slot": 1, "role": "physical_anchor", "pool_index": 0, "cnn_rank": 1, "cnn_score": cnn_sc, "cnn_affinity_pk": cnn_pk, "native_score": -8.2, "source_engine": "kite3"}}
+        ],
+        "ranked_poses": [
+            {{"cnn_rank": 1, "cnn_score": cnn_sc, "cnn_affinity_pk": cnn_pk, "native_score": -8.2, "pool_index": 0, "source_engine": "kite3"}}
+        ]
+    }}
+    open(os.path.join(out_dir, "run.json"), "w", encoding="utf-8").write(json.dumps(run_doc, indent=2))
+    sys.exit(0)
+if args[0] == "rescore-batch":
+    out_idx = args.index("--output-jsonl") + 1
+    out_path = args[out_idx]
+    manifest_path = args[-1]
+    items = json.load(open(manifest_path))
+    audit_rows = []
+    with open(out_path, "w", encoding="utf-8") as of:
+        for it in items:
+            dock_dir = it["dock_dir"]
+            cid = os.path.basename(dock_dir)
+            hyb_path = os.path.join(dock_dir, "hybrid_candidates.sdf")
+            rj_path = os.path.join(dock_dir, "run.json")
+            has_hyb = os.path.isfile(hyb_path) and os.path.getsize(hyb_path) > 0
+            rj = json.load(open(rj_path)) if os.path.isfile(rj_path) else {{}}
+            anchor = rj.get("physical_anchor")
+            has_anchor = isinstance(anchor, dict) and str(anchor.get("tag", "")).startswith("anchor_")
+            pk_val = float(rj.get("top1_cnn_affinity_pk", 5.0))
+            audit_rows.append({{"case": cid, "has_hyb": has_hyb, "has_anchor": has_anchor, "pk_val": pk_val}})
+            if not (has_hyb and has_anchor):
+                sys.stderr.write(f"Missing hybrid Stage A artifacts in {{dock_dir}}: has_hyb={{has_hyb}}, has_anchor={{has_anchor}}\n")
+                sys.exit(2)
+            hyb_s = round(pk_val + 0.42, 4)
+            rec = {{
+                "case": cid,
+                "affinity_mode": "hybrid",
+                "gpu_device": "TestMockHybridGPU-0",
+                "msa_source": "single_seq",
+                "n_poses_scored": 1,
+                "hybrid_s_rank": hyb_s,
+                "hybrid_pk": pk_val,
+                "hybrid_consensus": {{
+                    "hybrid_s_rank": hyb_s,
+                    "hybrid_pk": pk_val
+                }},
+                "poses": [{{
+                    "affinity_rank": 1,
+                    "pose_rank_input": 1,
+                    "head1": pk_val,
+                    "head2": pk_val,
+                    "affinity_pred_value": pk_val,
+                    "ranking_score": hyb_s,
+                    "prob1": 0.91,
+                    "prob2": 0.91,
+                    "binder_probability": 0.91
+                }}]
+            }}
+            of.write(json.dumps(rec) + "\n")
+    with open({audit_path:?}, "a", encoding="utf-8") as af:
+        af.write(json.dumps(audit_rows) + "\n")
+    sys.exit(0)
+sys.exit(1)
+"#,
+        audit_path = stage_b_audit_log.display().to_string(),
+    );
+    fs::write(&fake_apex, script).expect("write fake kite-apex-plus-aff");
+    fs::set_permissions(&fake_apex, fs::Permissions::from_mode(0o755))
+        .expect("chmod fake kite-apex-plus-aff");
+
+    let init_core_with_two_ligands = || -> (StudioCore, Vec<String>, kite_proto::GridBox) {
+        let core = StudioCore::new(fixtures_dir());
+        let up = core
+            .register_ligands(UploadLigandsRequest {
+                filename: "two_hyb_frags.sdf".to_string(),
+                content: mini_4_ligands_sdf(),
+                format: Some(LigandFormat::Sdf),
+            })
+            .expect("upload frags");
+        let ids: Vec<String> = up.added.iter().take(2).map(|l| l.ligand_id.clone()).collect();
+        let gb = core.auto_grid_box("3HTB", 4.0).expect("auto box");
+        (core, ids, gb)
+    };
+
+    let mk_hyb_spec = |ids: Vec<String>, gb: kite_proto::GridBox, cp: Option<String>, resume: bool| {
+        let mut spec = BatchDockingSpec {
+            complex_id: "3HTB".to_string(),
+            ligand_ids: ids,
+            grid_box: gb,
+            pipeline: ApexPipeline::Dock,
+            profile: KiteProfile::ApexPlus,
+            exhaustiveness: 1,
+            num_modes: 3,
+            seed: 42,
+            affinity: Some(AffinityConfig {
+                enabled: true,
+                mode: AffinityMode::Hybrid,
+                msa_mode: AffinityMsaMode::QueryOnly,
+                top_n_ligands: Some(2),
+                top_k: Some(1),
+                ..Default::default()
+            }),
+            checkpoint_dir: cp,
+            resume_from_checkpoint: resume,
+            ..Default::default()
+        };
+        spec.execution.kite_bin_path = Some(fake_apex.display().to_string());
+        spec
+    };
+
+    // 1. Uninterrupted Hybrid baseline
+    let (core1, ids1, gb1) = init_core_with_two_ligands();
+    let uninterrupted = core1
+        .run_batch_docking(mk_hyb_spec(ids1.clone(), gb1.clone(), None, false), |_| {})
+        .expect("uninterrupted hybrid apex+ batch");
+    assert!(uninterrupted.boltz2_affinity_enabled);
+    assert_eq!(uninterrupted.boltz2_rescored_count, 2);
+
+    // 2. Checkpointed run in core1, then clear `stage_b_completed = false` to simulate process
+    //    crash right after Stage A and resume in a BRAND-NEW `StudioCore` (empty in-memory batch_state!)
+    let cp_dir = work_dir.join("cp_hyb");
+    let cp_str = cp_dir.display().to_string();
+    let initial_cp = core1
+        .run_batch_docking(
+            mk_hyb_spec(ids1.clone(), gb1.clone(), Some(cp_str.clone()), false),
+            |_| {},
+        )
+        .expect("checkpointed hybrid run");
+    assert_eq!(initial_cp.boltz2_rescored_count, 2);
+
+    let cp_json_path = cp_dir.join(kite_studio_core::apex::checkpoint::CHECKPOINT_FILENAME);
+    let mut cp_doc: kite_studio_core::apex::checkpoint::CampaignCheckpointFile =
+        serde_json::from_str(&fs::read_to_string(&cp_json_path).unwrap()).unwrap();
+    // Verify Stage A artifacts were persisted with SHA-256 digests!
+    for lid in &ids1 {
+        let rec = cp_doc.items.get(lid).expect("ligand record in checkpoint");
+        let art = rec
+            .stage_a_artifacts
+            .as_ref()
+            .expect("persisted Stage A hybrid artifacts must exist");
+        assert!(art.hybrid_candidates_sdf.is_some());
+        assert!(art.run_json_raw.is_some());
+        assert_eq!(art.sha256.len(), 64);
+    }
+    cp_doc.stage_b_completed = false;
+    fs::write(&cp_json_path, serde_json::to_vec_pretty(&cp_doc).unwrap()).unwrap();
+
+    // Brand-new StudioCore instance (zero in-memory Stage A artifacts!)
+    let (core2, ids2, gb2) = init_core_with_two_ligands();
+    assert_eq!(ids1, ids2);
+    let fresh_resumed = core2
+        .run_batch_docking(
+            mk_hyb_spec(ids2.clone(), gb2.clone(), Some(cp_str.clone()), true),
+            |_| {},
+        )
+        .expect("fresh-session hybrid resume must restore Stage A artifacts under new batch_id");
+    assert_eq!(fresh_resumed.resumed_ligands, 2);
+    assert!(fresh_resumed.boltz2_affinity_enabled);
+    assert_eq!(fresh_resumed.boltz2_rescored_count, 2);
+
+    type HybSig = (usize, String, Option<usize>, Option<f32>, Option<f32>);
+    let hyb_sig = |rep: &kite_proto::BatchDockingReport| -> Vec<HybSig> {
+        rep.results
+            .iter()
+            .map(|r| {
+                (
+                    r.rank,
+                    r.ligand_id.clone(),
+                    r.boltz2_affinity_rank,
+                    r.boltz2_hybrid_s_rank,
+                    r.boltz2_hybrid_pk,
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        hyb_sig(&fresh_resumed),
+        hyb_sig(&uninterrupted),
+        "fresh-session hybrid resume must match uninterrupted ordered hybrid scores and ranks identically"
+    );
+
+    // 3. Tamper Stage A artifact payload in checkpoint -> MUST fail closed on SHA-256 verification!
+    let mut tampered_cp: kite_studio_core::apex::checkpoint::CampaignCheckpointFile =
+        serde_json::from_str(&fs::read_to_string(&cp_json_path).unwrap()).unwrap();
+    let first_rec = tampered_cp.items.get_mut(&ids2[0]).unwrap();
+    first_rec
+        .stage_a_artifacts
+        .as_mut()
+        .unwrap()
+        .hybrid_candidates_sdf = Some("TAMPERED_SDF_CONTENT".to_string());
+    fs::write(&cp_json_path, serde_json::to_vec_pretty(&tampered_cp).unwrap()).unwrap();
+    let tamper_err = core2
+        .run_batch_docking(mk_hyb_spec(ids2, gb2, Some(cp_str), true), |_| {})
+        .expect_err("tampered Stage A auxiliary artifact must fail closed on resume");
+    assert!(
+        tamper_err.to_string().contains("SHA-256 mismatch"),
+        "expected SHA-256 mismatch error, got: {tamper_err}"
+    );
 
     let _ = fs::remove_dir_all(&work_dir);
 }
