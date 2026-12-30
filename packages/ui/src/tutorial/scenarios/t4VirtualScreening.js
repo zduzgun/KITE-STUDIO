@@ -11,7 +11,7 @@ export const T4_VIRTUAL_SCREENING = Object.freeze({
   durationSec: 180,
   localeKey: 't4',
   provenance: 'ILLUSTRATIVE',
-  nextScenarioId: 't6-reproducible-science',
+  nextScenarioId: 't5-md-trajectory',
   steps: [
     {
       id: 'load',

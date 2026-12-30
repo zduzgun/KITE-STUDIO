@@ -313,7 +313,64 @@ export const TR_STRINGS = Object.freeze({
         title: 'Sanal tarama ve doğrulama turu tamamlandı!',
         body: 'Pose Trust elemesi, kaynak korumalı Booktabs tabloları ve 5. sekme nicel kıyaslaması sanal tarama kampanyalarınızı titiz ve şeffaf kılar.',
         status: 'Tüm triyaj ve 5. sekme kıyaslama adımları doğrulandı',
-        challenge: 'Methods & Citations penceresinin ILLUSTRATIVE kaynak uyarısını otomatik eklediğini görmek için İmleçle İzle\'ye tıklayın veya T6 turuna geçin.',
+        challenge: 'Methods & Citations penceresinin ILLUSTRATIVE kaynak uyarısını otomatik eklediğini görmek için İmleçle İzle\'ye tıklayın veya T5 MD Analizi turuna geçin.',
+      },
+    },
+  },
+  t5: {
+    title: 'Moleküler Dinamik Yörüngesi Keşfi',
+    subtitle: 'Saf-Rust kite-md ile 60 karelik (3,0 ns) 3HTB + JZ4 yörüngesi: RMSD, RMSF, SID ve GROMOS kümeleri',
+    steps: {
+      openMdTab: {
+        title: '4. Sekmeyi (MD Analysis) aç',
+        body: 'Docking tek bir donuk fotoğraf verir. Moleküler dinamik (MD) ise protein halkaları nefes alırken ligandın nanosaniyeler boyunca gerçekten cepte kalıp kalmadığını gösterir.',
+        status: '4. sekme (MD Analysis) etkin',
+      },
+      loadDemo: {
+        title: 'Gömülü 60 karelik (3,0 ns) MD demosunu akıt',
+        body: '370 KiB\'lık kompakt eğitim yörüngesini (PDB 3HTB + JZ4 kaynaklı, şeffafça ÖRNEK VERİ etiketli kolektif-mod dinamiği) dosya yüklemeden doğrudan Rust kite-md motoruna akıtıyoruz.',
+        status: '60 kare (0,0 → 2950,0 ps · 1.310 atom) Rust kite-md\'ye yüklendi',
+      },
+      runAnalytics: {
+        title: 'Canlı saf-Rust yörünge analizini çalıştır',
+        body: 'kite-md Kabsch omurga hizalaması, Omurga ve Ligand RMSD, kalıntı bazlı Cα RMSF, Rg, Shrake–Rupley SASA, H-bağı/SID doluluğu, PCA/FEL, GROMOS kümeleme ve DSSP analizlerini yerel olarak hesaplar.',
+        status: '60 kare boyunca canlı Rust MD analizi tamamlandı',
+      },
+      inspectKpis: {
+        title: 'Nicel kararlılık KPI değerlerini oku',
+        body: 'Omurga RMSD, Ligand RMSD, ortalama Rg, Shrake–Rupley SASA ve en baskın H-bağı % doluluğu tek bakışta karşınızda — her sayı canlı Rust hesabından gelir.',
+        status: 'MD kararlılık KPI değerleri canlı dolduruldu',
+      },
+      seekPeakFrame: {
+        title: '3B zaman çizelgesini konformasyonel sapma anına kaydır',
+        body: '32. kareye (1550,0 ps) atlamak 32 baytlık ikili akışla 3B Mol* koordinatlarını ve grafik imlecini eşzamanlı günceller.',
+        status: '32 / 60. kareye senkronlandı (1550,0 ps)',
+      },
+      rmsfChart: {
+        title: 'Kalıntı bazlı esnekliği incele (Cα RMSF)',
+        body: 'RMSF grafiği gömülü cebin sert çekirdek sarmallarını hareketli yüzey ilmeklerinden ayırır — herhangi bir çubuğa tıklamak o kalıntıya 3B odaklanır.',
+        status: 'Kalıntı bazlı Cα RMSF grafiği etkin',
+      },
+      rmsf3dHeatmap: {
+        title: '3B protein şeridini RMSF esnekliğine göre boya',
+        body: '3D RMSF seçeneği hareketliliği doğrudan 3B şerit üzerine işler (mavi = sert çekirdek, kırmızı = esnek kapak/ilmekler).',
+        status: '3B RMSF esneklik ısı haritası Mol* üzerine uygulandı',
+      },
+      sidContacts: {
+        title: 'Etkileşim Diyagramı (SID) ve H-bağı % doluluğunu gör',
+        body: 'Kristal H-bağları dinamik sırasında geçici olarak kopabilir. SID ve H-bağı doluluk tablosu 3,0 ns boyunca her temasın yüzde kaç sürdüğünü nicelleştirir.',
+        status: 'SID etkileşim oranları ve H-bağı dolulukları görüntülendi',
+      },
+      clustersChart: {
+        title: 'Baskın konformasyon kümelerini belirle (GROMOS)',
+        body: 'GROMOS RMSD kümelemesi 60 kareyi konformasyonel havzalara ayırıp temsili medoidleri çıkarır — tek tıkla 1. Sekme Ensemble Docking Matrisine aktarılabilir.',
+        status: 'GROMOS konformasyon kümeleri ve medoidler hazır',
+      },
+      complete: {
+        title: 'MD yörünge analizi turu tamamlandı!',
+        body: 'Hiç dosya aramadan 60 karelik bir yörüngeyi Web App dâhil tamamen yerel Rust üzerinde akıtıp analiz ettiniz. 6 panelli A–F dergi figürü için MD Pub Figure & Booktabs kullanabilirsiniz.',
+        status: 'Tüm MD yörünge rehber adımları tamamlandı',
+        challenge: '6 panelli MD Yayın Figürü ve Booktabs stüdyosunu açmak için İmleçle İzle\'ye tıklayın veya T6 Tekrarlanabilir Bilim turuna geçin.',
       },
     },
   },

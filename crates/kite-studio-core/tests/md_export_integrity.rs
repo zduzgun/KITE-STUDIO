@@ -329,3 +329,71 @@ fn ks39_ca1_real_trajectory_export_integrity_when_present() {
     };
     run_ks39_export_integrity_suite(&gro, &xtc, None, 242, 200, 300, 2, 50, 40, 20);
 }
+
+#[test]
+fn blok3c_pocket_demo_md_fixture_parses_and_analyzes_cleanly() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let gro = root.join("fixtures/samples/md/pocket_demo.gro");
+    let xtc = root.join("fixtures/samples/md/pocket_demo.xtc");
+    assert!(gro.exists(), "pocket_demo.gro must exist");
+    assert!(xtc.exists(), "pocket_demo.xtc must exist");
+    let xtc_size = std::fs::metadata(&xtc).unwrap().len();
+    assert!(
+        xtc_size < 2 * 1024 * 1024,
+        "pocket_demo.xtc must stay under 2 MiB budget, got {xtc_size} B"
+    );
+
+    let core = StudioCore::new(root.join("fixtures"));
+    let summary = core
+        .open_md_session(MdOpenRequest {
+            topology_path: gro.to_string_lossy().into_owned(),
+            trajectory_path: Some(xtc.to_string_lossy().into_owned()),
+            strip_solvent: true,
+            ligand_res: Some("JZ4".to_string()),
+            keep_pocket_waters_angstrom: None,
+        })
+        .expect("open pocket_demo MD session");
+    assert_eq!(summary.frame_count, 60);
+    assert!(summary.total_atoms >= 1300);
+
+    let report = core
+        .analyze_md_trajectory(kite_proto::MdAnalyzeRequest {
+            session_id: summary.session_id.clone(),
+            align_mode: kite_proto::MdAlignMode::Backbone,
+            reference_frame: 0,
+            stride: 1,
+            start_frame: 0,
+            end_frame: None,
+            hbond_cutoff_angstrom: 3.5,
+            metal_cutoff_angstrom: 2.8,
+            compute_sasa: true,
+            sasa_max_samples: 20,
+            compute_advanced_dynamics: true,
+            cluster_cutoff_angstrom: 1.0,
+            fel_temperature_k: 300.0,
+        })
+        .expect("analyze pocket_demo MD trajectory");
+    assert_eq!(report.analyzed_frames, 60);
+    assert!(
+        report.mean_backbone_rmsd_angstrom > 0.1 && report.mean_backbone_rmsd_angstrom < 3.0,
+        "unexpected mean backbone RMSD: {}",
+        report.mean_backbone_rmsd_angstrom
+    );
+    assert!(
+        report.mean_ligand_rmsd_angstrom.unwrap_or(0.0) > 0.1,
+        "unexpected mean ligand RMSD: {:?}",
+        report.mean_ligand_rmsd_angstrom
+    );
+    assert!(!report.rmsf.is_empty(), "RMSF per-residue array must populate");
+    assert!(report.mean_rg_angstrom > 10.0, "Rg should be physically valid (~16 A)");
+    eprintln!(
+        "[pocket_demo] frames={}, bb_rmsd={:.3} A, lig_rmsd={:?} A, rg={:.2} A, sasa={:?} A^2, hbonds={}",
+        report.analyzed_frames,
+        report.mean_backbone_rmsd_angstrom,
+        report.mean_ligand_rmsd_angstrom,
+        report.mean_rg_angstrom,
+        report.mean_sasa_angstrom2,
+        report.hbonds.len(),
+    );
+    assert!(core.close_md_session(&summary.session_id).unwrap());
+}

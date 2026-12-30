@@ -2044,7 +2044,7 @@ export function mountWorkbenchShellTemplate($c) {
                 <button id="btn-md-open" class="kite-btn primary" type="button">Open Trajectory</button>
                 <button id="btn-md-close" class="kite-btn" type="button" disabled>Close</button>
               </div>
-              <div class="kite-md-meta-box" id="md-session-meta">No trajectory session loaded.</div>
+              <div class="kite-md-meta-box" id="md-session-meta" data-tour-id="md.sessionMeta">No trajectory session loaded.</div>
             </section>
 
             <section class="kite-card">
@@ -2108,9 +2108,9 @@ export function mountWorkbenchShellTemplate($c) {
               </details>
               <div id="md-param-feedback" class="kite-md-param-feedback" role="status" aria-live="polite" style="display:none;"></div>
               <div class="kite-action-row" style="margin-top:10px;">
-                <button id="btn-md-analyze" class="kite-btn primary" type="button" disabled>Run Trajectory Analytics</button>
+                <button id="btn-md-analyze" data-tour-id="md.analyzeButton" class="kite-btn primary" type="button" disabled>Run Trajectory Analytics</button>
               </div>
-              <div class="kite-kpi-grid" id="md-kpi-grid">
+              <div class="kite-kpi-grid" id="md-kpi-grid" data-tour-id="md.kpiGrid">
                 <div class="kite-kpi"><span class="k">Backbone RMSD</span><span class="v" id="md-kpi-bb">—</span></div>
                 <div class="kite-kpi"><span class="k">Ligand RMSD</span><span class="v" id="md-kpi-lig">—</span></div>
                 <div class="kite-kpi"><span class="k">Mean Rg</span><span class="v" id="md-kpi-rg">—</span></div>
@@ -2125,7 +2125,7 @@ export function mountWorkbenchShellTemplate($c) {
                 <span class="kite-card-title">Contacts &amp; Metal Coordination</span>
               </div>
               <div class="kite-table-wrap">
-                <table class="kite-table" id="md-hbonds-table">
+                <table class="kite-table" id="md-hbonds-table" data-tour-id="md.hbondsTable">
                   <thead>
                     <tr>
                       <th>Protein</th>
@@ -2149,7 +2149,7 @@ export function mountWorkbenchShellTemplate($c) {
                 <span class="kite-card-title-group"><span class="kite-step-num" aria-hidden="true">3</span><span class="kite-card-title">Export &amp; Studio Handoff</span></span>
               </div>
               <div class="kite-action-row">
-                <button id="btn-md-pub-studio" class="kite-btn sm primary" type="button" disabled title="Open MD Publication Studio: 300/600 DPI multi-panel PNG/TIFF/SVG figures &amp; LaTeX/Word Booktabs summary tables">Pub Figure &amp; Booktabs…</button>
+                <button id="btn-md-pub-studio" data-tour-id="md.pubStudioBtn" class="kite-btn sm primary" type="button" disabled title="Open MD Publication Studio: 300/600 DPI multi-panel PNG/TIFF/SVG figures &amp; LaTeX/Word Booktabs summary tables">Pub Figure &amp; Booktabs…</button>
                 <button id="btn-md-export-pub-html" class="kite-btn sm soft" type="button" disabled title="Self-contained printable HTML publication report">Pub Report .html</button>
                 <button id="btn-md-export-pub-png" class="kite-btn sm soft" type="button" disabled title="Composite 6-panel A–F 300 DPI PNG">Pub Figure .png</button>
                 <button id="btn-md-export-pub-svg" class="kite-btn sm soft" type="button" disabled title="Composite 6-panel A–F publication vector figure">Pub Figure .svg</button>
@@ -2311,7 +2311,7 @@ export function mountWorkbenchShellTemplate($c) {
                     <button id="btn-md-prev" class="kite-btn sm" type="button" disabled>Prev</button>
                     <button id="btn-md-next" class="kite-btn sm" type="button" disabled>Next</button>
                   </div>
-                  <input id="md-frame-slider" class="kite-md-slider" type="range" min="0" max="0" value="0" aria-label="MD Trajectory Frame" disabled />
+                  <input id="md-frame-slider" data-tour-id="md.frameSlider" class="kite-md-slider" type="range" min="0" max="0" value="0" aria-label="MD Trajectory Frame" disabled />
                   <div class="kite-md-transport-right">
                     <span class="kite-md-frame-readout" id="md-frame-readout">Frame 0 / 0 · 0.0 ps</span>
                     <label class="kite-md-smooth-ctl" title="VMD-style trajectory coordinate smoothing window (frames)">
@@ -2337,7 +2337,7 @@ export function mountWorkbenchShellTemplate($c) {
                   </div>
                 </div>
                 <div class="kite-md-chart-bar">
-                  <div class="kite-md-chart-tabs" id="md-chart-tabs" role="tablist">
+                  <div class="kite-md-chart-tabs" id="md-chart-tabs" data-tour-id="md.chartTabs" role="tablist">
                     <button type="button" class="kite-chip sm kite-md-chart-tab active" data-md-chart="rmsd" title="Backbone &amp; Ligand RMSD">RMSD</button>
                     <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="rmsf" title="Per-Residue Cα RMSF">RMSF</button>
                     <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="rg_sasa" title="Radius of Gyration &amp; SASA">Rg/SASA</button>
@@ -2353,7 +2353,7 @@ export function mountWorkbenchShellTemplate($c) {
                     <button type="button" class="kite-chip sm kite-md-chart-tab kite-md-storyboard-tab" data-md-chart="storyboard" title="MD Movie Storyboard &amp; Video Export">✦ Movie</button>
                   </div>
                   <div class="kite-md-chart-right">
-                    <button type="button" class="kite-chip sm kite-md-rmsf-btn" id="btn-md-rmsf-3d" aria-pressed="false" disabled title="Color 3D protein cartoon by per-residue RMSF flexibility (blue rigid → red flexible)">3D RMSF</button>
+                    <button type="button" class="kite-chip sm kite-md-rmsf-btn" id="btn-md-rmsf-3d" data-tour-id="md.rmsf3dBtn" aria-pressed="false" disabled title="Color 3D protein cartoon by per-residue RMSF flexibility (blue rigid → red flexible)">3D RMSF</button>
                     <span class="kite-md-chart-note" id="md-chart-note">Click any time column to seek frame or residue bar to focus 3D.</span>
                   </div>
                 </div>
@@ -2440,6 +2440,7 @@ export function mountWorkbenchShellTemplate($c) {
                     <button type="button" class="kite-btn xs" id="btn-welcome-tour-t2" data-testid="btn-welcome-tour-t2" data-welcome-tour="t2-ph74-chemistry">&#9654; pH 7.4 (T2)</button>
                     <button type="button" class="kite-btn xs" id="btn-welcome-tour-t3" data-testid="btn-welcome-tour-t3" data-welcome-tour="t3-publication-figure">&#9654; Pub Figure (T3)</button>
                     <button type="button" class="kite-btn xs" id="btn-welcome-tour-t4" data-testid="btn-welcome-tour-t4" data-welcome-tour="t4-virtual-screening">&#9654; Triage &amp; Affinity (T4)</button>
+                    <button type="button" class="kite-btn xs" id="btn-welcome-tour-t5" data-testid="btn-welcome-tour-t5" data-welcome-tour="t5-md-trajectory">&#9654; MD Trajectory (T5)</button>
                     <button type="button" class="kite-btn xs" id="btn-welcome-tour-t6" data-testid="btn-welcome-tour-t6" data-welcome-tour="t6-reproducible-science">&#9654; Script &amp; .kiteproj (T6)</button>
                   </div>
                 </div>

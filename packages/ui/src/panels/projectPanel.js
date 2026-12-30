@@ -72,6 +72,10 @@ export function renderProjectTopbarControlsHtml({ desktopOnly = '' } = {}) {
                 <span class="kite-menu-item-title">&#9654; T4: Hit Triage, Booktabs &amp; Tab 5 Affinity</span>
                 <span class="kite-menu-item-sub">Pose Trust filter, LaTeX &amp; live Rust ROC-AUC</span>
               </button>
+              <button id="btn-menu-tour-t5" class="kite-topbar-menu-item" role="menuitem" type="button" data-welcome-tour="t5-md-trajectory" title="Start Interactive Molecular Dynamics Trajectory Analysis Tutorial (60 frames, 3.0 ns)">
+                <span class="kite-menu-item-title">&#9654; T5: MD Trajectory Analysis (3HTB 3 ns)</span>
+                <span class="kite-menu-item-sub">Live Rust RMSD, 3D RMSF, SID &amp; GROMOS clusters</span>
+              </button>
               <button id="btn-menu-tour-t6" class="kite-topbar-menu-item" role="menuitem" type="button" data-welcome-tour="t6-reproducible-science" title="Start Reproducible KITE Script &amp; .kiteproj RunManifest Tutorial">
                 <span class="kite-menu-item-title">&#9654; T6: KITE Script &amp; .kiteproj</span>
                 <span class="kite-menu-item-sub">Selection script, offline SMILES→3D &amp; SHA-256</span>

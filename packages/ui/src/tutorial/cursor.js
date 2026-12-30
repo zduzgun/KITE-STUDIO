@@ -200,8 +200,10 @@ export function createTutorialOverlay({
 
   // Draggable coach card via header pointer events
   let dragState = null;
+  let userDragged = false;
   const onPointerMove = (ev) => {
     if (!dragState) return;
+    userDragged = true;
     const vw = globalThis.window?.innerWidth || 1280;
     const vh = globalThis.window?.innerHeight || 800;
     const cw = card.offsetWidth || 380;
@@ -273,6 +275,24 @@ export function createTutorialOverlay({
       cursor.classList.add('visible');
     } else {
       cursor.classList.remove('visible');
+    }
+
+    // Auto-dodge lower-right docks (e.g. Tab 4 MD analytics dock, KITE Script console) unless dragged
+    if (!userDragged) {
+      const vw = globalThis.window?.innerWidth || 1280;
+      const vh = globalThis.window?.innerHeight || 800;
+      const targetInLowerDock = rect.top > vh * 0.44 && rect.right > vw * 0.34;
+      if (targetInLowerDock) {
+        card.style.top = '76px';
+        card.style.bottom = 'auto';
+        card.style.right = '16px';
+        card.style.left = 'auto';
+      } else {
+        card.style.top = '';
+        card.style.bottom = '';
+        card.style.right = '';
+        card.style.left = '';
+      }
     }
   }
 

@@ -7,6 +7,7 @@ export {
   TUTORIAL_SCENARIOS,
   listTutorialScenarios,
   getScenarioById,
+  resolveAllowlistedTourId,
   collectScenarioTargetIds,
 } from './scenarios/index.js';
 export { EN_STRINGS } from './locales/en.js';

@@ -313,7 +313,64 @@ export const EN_STRINGS = Object.freeze({
         title: 'Virtual screening & validation tour complete!',
         body: 'Combine Pose Trust filtering, provenance-tagged Booktabs tables, and quantitative Tab 5 validation to make hit selection rigorous and transparent.',
         status: 'All triage & Tab 5 benchmark steps verified',
-        challenge: 'Click Watch Cursor Do It to inspect how Methods & Citations automatically embeds the ILLUSTRATIVE provenance disclosure, or launch T6.',
+        challenge: 'Click Watch Cursor Do It to inspect how Methods & Citations automatically embeds the ILLUSTRATIVE provenance disclosure, or launch T5 MD Analysis.',
+      },
+    },
+  },
+  t5: {
+    title: 'Explore a Molecular Dynamics Trajectory',
+    subtitle: 'Stream a 60-frame (3.0 ns) 3HTB + JZ4 trajectory in pure-Rust kite-md: RMSD, RMSF, SID & GROMOS clusters',
+    steps: {
+      openMdTab: {
+        title: 'Open Tab 4: MD Analysis',
+        body: 'Docking gives a static snapshot. Molecular dynamics (MD) shows whether a ligand actually stays bound as protein loops breathe and water molecules compete over nanoseconds.',
+        status: 'Tab 4 (MD Analysis) active',
+      },
+      loadDemo: {
+        title: 'Stream the bundled 60-frame (3.0 ns) MD demo',
+        body: 'We stream a compact 370 KiB redistributable teaching trajectory (ILLUSTRATIVE collective-mode dynamics derived from PDB 3HTB + JZ4) straight into our compiled Rust kite-md engine — zero uploads required.',
+        status: '60 frames (0.0 → 2950.0 ps · 1,310 atoms) loaded into Rust kite-md',
+      },
+      runAnalytics: {
+        title: 'Run live pure-Rust trajectory analytics',
+        body: 'kite-md performs Kabsch backbone alignment, Backbone & Ligand RMSD, per-residue Cα RMSF, Radius of Gyration, Shrake–Rupley SASA, H-bond/SID occupancies, PCA/FEL, GROMOS clustering, and DSSP locally.',
+        status: 'Live Rust MD analytics computed across 60 frames',
+      },
+      inspectKpis: {
+        title: 'Read the quantitative stability KPIs',
+        body: 'Check Backbone RMSD, Ligand RMSD, Mean Rg, Shrake–Rupley SASA, and Top H-Bond % occupancy at a glance — every number comes directly from your compiled Rust trajectory run.',
+        status: 'MD stability KPIs populated live',
+      },
+      seekPeakFrame: {
+        title: 'Scrub the 3D timeline to a conformational excursion',
+        body: 'Jumping to Frame 32 (1550.0 ps) updates the 3D Mol* coordinates over our 32-byte binary frame stream and syncs the chart time cursor simultaneously.',
+        status: 'Synced to Frame 32 / 60 (1550.0 ps)',
+      },
+      rmsfChart: {
+        title: 'Inspect per-residue flexibility (Cα RMSF)',
+        body: 'The RMSF chart separates rigid core helices around the buried pocket from high-mobility surface loops and N/C-termini — clicking any bar focuses that residue in 3D.',
+        status: 'Per-residue Cα RMSF chart active',
+      },
+      rmsf3dHeatmap: {
+        title: 'Color the 3D protein cartoon by RMSF flexibility',
+        body: 'Toggling 3D RMSF maps per-residue mobility straight onto the 3D cartoon (blue = rigid core, red = flexible lid/loops) so structural dynamics jump out visually.',
+        status: '3D RMSF flexibility heatmap mapped onto Mol*',
+      },
+      sidContacts: {
+        title: 'Review Simulation Interaction Diagram (SID) & H-bond %',
+        body: 'Static crystal H-bonds often break transiently during dynamics. The SID view and H-bond occupancy table quantify what fraction of the 3.0 ns timeline each contact persists.',
+        status: 'SID interaction fraction & H-bond occupancies displayed',
+      },
+      clustersChart: {
+        title: 'Identify dominant conformational clusters (GROMOS)',
+        body: 'GROMOS RMSD clustering groups the 60 frames into distinct conformational basins and extracts representative medoids — ready to export into Tab 1 Ensemble Docking Matrix in one click.',
+        status: 'GROMOS conformational clusters & medoids ready',
+      },
+      complete: {
+        title: 'MD trajectory analysis complete!',
+        body: 'You just streamed, aligned, analyzed, and visualized a 60-frame trajectory locally in Rust — including offline on the Web App. Click MD Pub Figure & Booktabs anytime for a 6-panel A–F journal figure.',
+        status: 'All MD trajectory tutorial steps completed',
+        challenge: 'Click Watch Cursor Do It to open the 6-panel MD Publication Figure & Booktabs studio, or launch T6 Reproducible Science.',
       },
     },
   },

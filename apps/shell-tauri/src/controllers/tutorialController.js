@@ -29,10 +29,23 @@ export function createTutorialController($c, actions = {}) {
     $c.ui?.closeDockingTableModal?.();
     $c.ui?.closeMethodsWriterModal?.();
     $c.ui?.closePublicationFigureModal?.();
+    $c.ui?.closeMdPubStudioModal?.();
     const projModal = document.querySelector('#project-audit-modal');
     if (projModal && projModal.style.display !== 'none') {
       document.querySelector('#btn-close-project-modal')?.click?.();
     }
+  }
+
+  function bytesToBase64(u8) {
+    if (typeof $c.uint8ArrayToBase64 === 'function') {
+      return $c.uint8ArrayToBase64(u8);
+    }
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < u8.length; i += chunk) {
+      bin += String.fromCharCode(...u8.subarray(i, i + chunk));
+    }
+    return btoa(bin);
   }
 
   function getWorkspaceDisposition() {
@@ -341,6 +354,79 @@ export function createTutorialController($c, actions = {}) {
             lastScriptReport = await $c.ui?.runKiteScript?.(scriptText);
             return lastScriptReport;
           }
+          case 'loadBundledMdDemo': {
+            const [groRes, xtcRes] = await Promise.all([
+              fetch('./samples/md/pocket_demo.gro'),
+              fetch('./samples/md/pocket_demo.xtc'),
+            ]);
+            if (!groRes.ok || !xtcRes.ok) {
+              throw new Error(
+                `Failed to load bundled MD demo fixture (gro=${groRes.status}, xtc=${xtcRes.status})`
+              );
+            }
+            const [groText, xtcBuf] = await Promise.all([groRes.text(), xtcRes.arrayBuffer()]);
+            const xtcBytes = new Uint8Array(xtcBuf);
+            const uploadFn = callAction('uploadMdSession');
+            if (typeof uploadFn !== 'function') {
+              throw new Error('MD session uploader unavailable');
+            }
+            await $c.switchTab('md');
+            const summary = await uploadFn({
+              topology_filename: 'pocket_demo.gro',
+              topology_content: groText,
+              trajectory_filename: 'pocket_demo.xtc',
+              trajectory_base64: bytesToBase64(xtcBytes),
+              trajectory_bytes: xtcBytes,
+              strip_solvent: true,
+              ligand_res: 'JZ4',
+            });
+            return summary;
+          }
+          case 'runLiveMdAnalytics': {
+            const analyzeFn = callAction('analyzeMdTrajectory');
+            if (typeof analyzeFn !== 'function') {
+              throw new Error('MD analytics runner unavailable');
+            }
+            const report = await analyzeFn({
+              align_mode: 'backbone',
+              reference_frame: 0,
+              stride: 1,
+              start_frame: 0,
+              hbond_cutoff_angstrom: 3.5,
+              metal_cutoff_angstrom: 2.8,
+              compute_sasa: true,
+              sasa_max_samples: 20,
+              compute_advanced_dynamics: true,
+              cluster_cutoff_angstrom: 1.0,
+              fel_temperature_k: 300.0,
+            });
+            return report;
+          }
+          case 'seekMdDemoFrame': {
+            const seekFn = callAction('seekMdFrame');
+            if (typeof seekFn === 'function') {
+              await seekFn(Number(action.frameIndex ?? 0));
+            }
+            return true;
+          }
+          case 'selectMdChartTab': {
+            const chart = String(action.chart || 'rmsd');
+            const btn = document.querySelector(`[data-md-chart="${chart}"]`);
+            btn?.click?.();
+            return true;
+          }
+          case 'toggleMdRmsf3d': {
+            const fn = callAction('setMdRmsfHeatmap');
+            if (typeof fn === 'function') {
+              await fn(Boolean(action.enabled));
+            }
+            return true;
+          }
+          case 'openMdPubStudio': {
+            closeTutorialModals();
+            $c.ui?.openMdPubStudioModal?.();
+            return true;
+          }
           case 'restoreCheckpoint': {
             closeTutorialModals();
             const cp = action.checkpoint || {};
@@ -411,6 +497,10 @@ export function createTutorialController($c, actions = {}) {
             return Boolean(lastAffinityValidation && Number(lastAffinityValidation.matched_count || 0) > 0);
           case 'hasScriptOutput':
             return Boolean(lastScriptReport && Array.isArray(lastScriptReport.lines) && lastScriptReport.lines.length > 0);
+          case 'hasMdSession':
+            return Boolean($c.mdSession && Number($c.mdSession.frame_count || 0) > 0);
+          case 'hasMdReport':
+            return Boolean($c.mdReport && Number($c.mdReport.analyzed_frames || 0) > 0);
           default:
             return true;
         }
@@ -438,9 +528,39 @@ export function createTutorialController($c, actions = {}) {
     await activePlayer.exitTutorial(opts);
   }
 
+  const ALLOWLISTED_TOURS = Object.freeze({
+    t0: 't0-quick-tour',
+    't0-quick-tour': 't0-quick-tour',
+    t1: 't1-live-docking',
+    't1-live-docking': 't1-live-docking',
+    t2: 't2-ph74-chemistry',
+    't2-ph74-chemistry': 't2-ph74-chemistry',
+    t3: 't3-publication-figure',
+    't3-publication-figure': 't3-publication-figure',
+    t4: 't4-virtual-screening',
+    't4-virtual-screening': 't4-virtual-screening',
+    t5: 't5-md-trajectory',
+    't5-md-trajectory': 't5-md-trajectory',
+    t6: 't6-reproducible-science',
+    't6-reproducible-science': 't6-reproducible-science',
+  });
+
+  async function maybeAutoStartFromUrl() {
+    try {
+      const params = new URLSearchParams(globalThis.window?.location?.search || '');
+      const raw = String(params.get('tour') || '').trim().toLowerCase();
+      const allowedId = ALLOWLISTED_TOURS[raw] || null;
+      if (!allowedId) return null;
+      return await startTutorial(allowedId, { skipPreflight: true });
+    } catch {
+      return null;
+    }
+  }
+
   return {
     startTutorial,
     stopTutorial,
     getWorkspaceDisposition,
+    maybeAutoStartFromUrl,
   };
 }

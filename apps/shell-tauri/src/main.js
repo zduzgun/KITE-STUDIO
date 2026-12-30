@@ -1680,7 +1680,7 @@ async function bootstrap() {
   const { mdCacheKey, cacheMdFrame, currentMdAlignMode, fetchMdFrameCached, prefetchMdFrames, ensureMdIntoMolstar, stopMdPlayback, scheduleNextMdTick, setMdPlaying, updateMdPlaybackSettings, seekMdFrame, finishOpenMdSession, openMdSession, uploadMdSession, closeMdSession, analyzeMdTrajectory, computeMdGeometrySeries, setMdRmsfHeatmap, refreshMd2dOccupancyDiagram, scoreMdBindingEnergy, loadMdThermodynamics, compareMdRuns, exportMdCsv, syncActiveMdFrameToWorkspace, snapshotMdFrameToComplex, cancelMdMovie, captureMolstarThumbnailDataUrl, buildShotAppearanceFromEval, syncMolstarStoryboardShotAppearance, syncMdStoryboardToUi, applyMdStoryboardTemplate, captureMdStoryboardShot, focusMdStoryboardShot, updateMdStoryboardShot, recaptureMdStoryboardShotCamera, moveMdStoryboardShot, duplicateMdStoryboardShot, deleteMdStoryboardShot, clearMdStoryboard, saveMdStoryboardJson, loadMdStoryboardJson, stopMdStoryboardPreview, previewMdStoryboard, toggleMdStoryboardPreview, buildMdMovieRmsdSeries, formatMovieEta, renderMdMovie } = createMdController(__ctrlCtx);
 
   const { refreshProjectAudit, collectProjectBookmark, applyLoadedProjectResponse, saveProject, openProject, clearWorkspace, switchTab, loadComplexIntoMolstar, resetDocumentStudioSession, selectComplex, selectPreset, runIpcBench, stopPoseStream, startPoseStream, togglePoseStream } = createProjectAndNavController(__ctrlCtx);
-  const { startTutorial } = createTutorialController(__ctrlCtx, { runDocking, clearWorkspace, saveProject, runAutoBox, refreshReceptorPrep, setCrystalOverlayVisible, evaluateTab5Benchmark, mount });
+  const { startTutorial, maybeAutoStartFromUrl } = createTutorialController(__ctrlCtx, { runDocking, clearWorkspace, saveProject, runAutoBox, refreshReceptorPrep, setCrystalOverlayVisible, evaluateTab5Benchmark, uploadMdSession, analyzeMdTrajectory, seekMdFrame, setMdRmsfHeatmap, mount });
 
   try {
     await logStage('calling getManifest + listComplexes + getDockingCapabilities');
@@ -1883,6 +1883,7 @@ async function bootstrap() {
       ui.setWelcomeVisible?.(false);
       await selectComplex(activeComplex);
     }
+    void maybeAutoStartFromUrl?.();
 
     if (pendingHandoff) {
       if (Array.isArray(pendingHandoff.measurements) && pendingHandoff.measurements.length > 0) {

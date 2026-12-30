@@ -1,0 +1,17 @@
+{
+  "id": "pocket_demo_3htb_md_v1",
+  "provenance_tier": "ILLUSTRATIVE",
+  "atom_count": 1310,
+  "frame_count": 60,
+  "duration_ps": 2950.0,
+  "xtc_bytes": 378960,
+  "gro_bytes": 59069,
+  "verified_kite_md_metrics": {
+    "analyzed_frames": 60,
+    "mean_backbone_rmsd_angstrom": 0.479,
+    "mean_ligand_rmsd_angstrom": 0.491,
+    "mean_rg_angstrom": 16.45,
+    "mean_sasa_angstrom2": 8883.49,
+    "hbond_count": 2
+  }
+}

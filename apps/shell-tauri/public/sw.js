@@ -2,7 +2,7 @@
 // Minimal PWA Service Worker for KITE Studio Web App (Rust WASM).
 // Enables standalone Add-to-Home-Screen on iPadOS/Android tablets with zero external dependencies.
 
-const CACHE_NAME = 'kite-studio-pwa-v1';
+const CACHE_NAME = 'kite-studio-pwa-v2';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -47,8 +47,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for immutable hashed Vite bundles & icons; network fallback populates cache.
-  if (url.pathname.includes('/assets/') || url.pathname.includes('/icons/')) {
+  // Cache-first for immutable hashed Vite bundles, icons, and compact bundled MD tutorial fixtures.
+  if (
+    url.pathname.includes('/assets/') ||
+    url.pathname.includes('/icons/') ||
+    url.pathname.includes('/samples/md/')
+  ) {
     event.respondWith(
       caches.match(req).then(
         (hit) =>

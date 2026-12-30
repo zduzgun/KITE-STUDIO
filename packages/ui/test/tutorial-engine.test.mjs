@@ -8,6 +8,7 @@ import {
   createTutorialPlayer,
   listTutorialScenarios,
   getScenarioById,
+  resolveAllowlistedTourId,
   collectScenarioTargetIds,
   EN_STRINGS,
   TR_STRINGS,
@@ -30,6 +31,8 @@ function createMockHost({ disposition = { empty: true, busy: false, hasUserData:
   let activeBatchReport = null;
   let activeAffinityValidation = null;
   let lastScriptReport = null;
+  let activeMdSession = null;
+  let activeMdReport = null;
   let protonationMode = 'physiological_ph74';
   let showCrystalOverlay = false;
   let exhaustiveness = 8;
@@ -62,6 +65,8 @@ function createMockHost({ disposition = { empty: true, busy: false, hasUserData:
       activeBatchReport = null;
       activeAffinityValidation = null;
       lastScriptReport = null;
+      activeMdSession = null;
+      activeMdReport = null;
       protonationMode = 'physiological_ph74';
     },
     async cancelActiveDocking() {
@@ -127,6 +132,13 @@ function createMockHost({ disposition = { empty: true, busy: false, hasUserData:
           scriptRuns += 1;
           lastScriptReport = { lines: [{ ok: true, message: 'OK', matched_atoms: 42 }] };
           return lastScriptReport;
+        case 'loadBundledMdDemo':
+          activeTab = 'md';
+          activeMdSession = { session_id: 'md_demo_1', frame_count: 60 };
+          return activeMdSession;
+        case 'runLiveMdAnalytics':
+          activeMdReport = { analyzed_frames: 60, mean_backbone_rmsd_angstrom: 0.479 };
+          return activeMdReport;
         default:
           return true;
       }
@@ -157,6 +169,10 @@ function createMockHost({ disposition = { empty: true, busy: false, hasUserData:
           return Boolean(activeAffinityValidation?.matched_count > 0);
         case 'hasScriptOutput':
           return Boolean(lastScriptReport?.lines?.length > 0);
+        case 'hasMdSession':
+          return Boolean(activeMdSession?.frame_count > 0);
+        case 'hasMdReport':
+          return Boolean(activeMdReport?.analyzed_frames > 0);
         default:
           return true;
       }
@@ -164,13 +180,13 @@ function createMockHost({ disposition = { empty: true, busy: false, hasUserData:
   };
 }
 
-test('All 6 registered Blok 3A+3B scenarios (T0, T1, T2, T3, T4, T6) complete cleanly via Next -> alone', async () => {
+test('All 7 registered Blok 3A+3B+3C scenarios (T0–T6) complete cleanly via Next -> alone', async () => {
   const scenarios = listTutorialScenarios();
-  assert.equal(scenarios.length, 6);
-  for (const id of ['T0', 'T1', 'T2', 'T3', 'T4', 'T6']) {
+  assert.equal(scenarios.length, 7);
+  for (const id of ['T0', 'T1', 'T2', 'T3', 'T4', 'T5', 'T6']) {
     assert.ok(getScenarioById(id), `Expected scenario ${id}`);
   }
-  assert.ok(collectScenarioTargetIds().length >= 20);
+  assert.ok(collectScenarioTargetIds().length >= 25);
 
   for (const sc of scenarios) {
     const host = createMockHost();
@@ -181,6 +197,17 @@ test('All 6 registered Blok 3A+3B scenarios (T0, T1, T2, T3, T4, T6) complete cl
     assert.ok(host.getCounts().clearCalls >= 2, 'must reset cleanly on enter and exit');
     assert.ok(host.getCounts().cancelCalls >= 2, 'must cancel any active docking on enter/exit');
   }
+});
+
+test('Reviewer ?tour= deep-link allowlist resolves valid IDs/codes and rejects arbitrary input', () => {
+  assert.equal(resolveAllowlistedTourId('t0'), 't0-quick-tour');
+  assert.equal(resolveAllowlistedTourId('T2'), 't2-ph74-chemistry');
+  assert.equal(resolveAllowlistedTourId('t5-md-trajectory'), 't5-md-trajectory');
+  assert.equal(resolveAllowlistedTourId('t6'), 't6-reproducible-science');
+  assert.equal(resolveAllowlistedTourId(''), null);
+  assert.equal(resolveAllowlistedTourId('unknown-tour'), null);
+  assert.equal(resolveAllowlistedTourId('<script>alert(1)</script>'), null);
+  assert.equal(resolveAllowlistedTourId('../etc/passwd'), null);
 });
 
 test('Export provenance propagates ILLUSTRATIVE disclosure into Booktabs LaTeX, Triage CSV, and Methods & Citations', () => {
