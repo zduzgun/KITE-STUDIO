@@ -1849,31 +1849,85 @@ pub fn enumerate_ligand_microstates(smiles: &str, max_states: usize) -> Vec<Micr
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut out: Vec<MicrostateCandidate> = Vec::new();
 
-    let mut push_state = |smi: String, rule: &str, fc: i8| {
-        if out.len() < cap && seen.insert(smi.clone()) {
+    let base_mol = crate::conformer3d::parse_smiles(trimmed).ok();
+    let skeleton_sig =
+        |m: &crate::conformer3d::ParsedSmilesMol| -> (usize, usize, Vec<(String, usize)>) {
+            let mut deg = vec![0usize; m.atoms.len()];
+            for b in &m.bonds {
+                if b.u < deg.len() && b.v < deg.len() {
+                    deg[b.u] += 1;
+                    deg[b.v] += 1;
+                }
+            }
+            let mut atoms_sig: Vec<(String, usize)> = m
+                .atoms
+                .iter()
+                .enumerate()
+                .map(|(i, a)| (a.elem.to_ascii_uppercase(), deg[i]))
+                .collect();
+            atoms_sig.sort();
+            (m.atoms.len(), m.bonds.len(), atoms_sig)
+        };
+    let base_sig = base_mol.as_ref().map(skeleton_sig);
+    let base_fc: i8 = base_mol
+        .as_ref()
+        .map(|m| {
+            m.atoms
+                .iter()
+                .map(|a| i32::from(a.formal_charge))
+                .sum::<i32>()
+                .clamp(-128, 127) as i8
+        })
+        .unwrap_or(0);
+
+    let mut push_state = |smi: String, rule: &str, is_input: bool| {
+        if out.len() >= cap || seen.contains(&smi) {
+            return;
+        }
+        let parsed = crate::conformer3d::parse_smiles(&smi).ok();
+        let computed_fc: i8 = if is_input {
+            base_fc
+        } else {
+            let Some(ref cand_mol) = parsed else {
+                return; // Reject syntactically invalid candidate
+            };
+            // Enforce strict heavy-atom connectivity & molecular skeleton preservation
+            if let Some(ref bsig) = base_sig {
+                if skeleton_sig(cand_mol) != *bsig {
+                    return;
+                }
+            }
+            cand_mol
+                .atoms
+                .iter()
+                .map(|a| i32::from(a.formal_charge))
+                .sum::<i32>()
+                .clamp(-128, 127) as i8
+        };
+        if seen.insert(smi.clone()) {
             out.push(MicrostateCandidate {
                 rank: out.len() + 1,
                 smiles: smi,
                 rule_applied: rule.to_string(),
-                net_formal_charge: fc,
+                net_formal_charge: computed_fc,
             });
         }
     };
 
-    push_state(trimmed.to_string(), "canonical_input", 0);
+    push_state(trimmed.to_string(), "canonical_input", true);
 
     // 1. 2-Pyridone <-> 2-Hydroxypyridine lactam-lactim tautomerism
     if trimmed.contains("O=c1cccc[nH]1") {
         push_state(
             trimmed.replacen("O=c1cccc[nH]1", "Oc1ccccn1", 1),
             "lactam_to_lactim_2hydroxypyridine",
-            0,
+            false,
         );
     } else if trimmed.contains("Oc1ccccn1") {
         push_state(
             trimmed.replacen("Oc1ccccn1", "O=c1cccc[nH]1", 1),
             "lactim_to_lactam_2pyridone",
-            0,
+            false,
         );
     }
 
@@ -1882,28 +1936,28 @@ pub fn enumerate_ligand_microstates(smiles: &str, max_states: usize) -> Vec<Micr
         push_state(
             trimmed.replacen("C(=O)CC(=O)", "C(O)=CC(=O)", 1),
             "beta_diketone_keto_to_enol",
-            0,
+            false,
         );
     } else if trimmed.contains("C(O)=CC(=O)") {
         push_state(
             trimmed.replacen("C(O)=CC(=O)", "C(=O)CC(=O)", 1),
             "beta_diketone_enol_to_keto",
-            0,
+            false,
         );
     }
 
-    // 3. 1,2,4-Triazole 1H <-> 4H prototropism
+    // 3. 1,2,4-Triazole 1H <-> 4H prototropism (strictly preserving N1-N2-C3-N4-C5 connectivity!)
     if trimmed.contains("c1nc[nH]n1") {
         push_state(
-            trimmed.replacen("c1nc[nH]n1", "c1nn[nH]c1", 1),
+            trimmed.replacen("c1nc[nH]n1", "c1[nH]cnn1", 1),
             "triazole_1H_to_4H_tautomer",
-            0,
+            false,
         );
-    } else if trimmed.contains("c1nn[nH]c1") {
+    } else if trimmed.contains("c1[nH]cnn1") {
         push_state(
-            trimmed.replacen("c1nn[nH]c1", "c1nc[nH]n1", 1),
+            trimmed.replacen("c1[nH]cnn1", "c1nc[nH]n1", 1),
             "triazole_4H_to_1H_tautomer",
-            0,
+            false,
         );
     }
 
@@ -1912,12 +1966,12 @@ pub fn enumerate_ligand_microstates(smiles: &str, max_states: usize) -> Vec<Micr
         push_state(
             trimmed.replacen("c1cnc[nH]1", "c1[nH]cnc1", 1),
             "imidazole_n1_n3_tautomer",
-            0,
+            false,
         );
         push_state(
             trimmed.replacen("c1cnc[nH]1", "c1c[nH+]c[nH]1", 1),
             "imidazole_protonated_microstate",
-            1,
+            false,
         );
     }
 
@@ -1926,7 +1980,7 @@ pub fn enumerate_ligand_microstates(smiles: &str, max_states: usize) -> Vec<Micr
         push_state(
             trimmed.replacen("C(=N)N", "C(=[NH2+])N", 1),
             "amidine_ph74_protonated_microstate",
-            1,
+            false,
         );
     }
 
@@ -1935,7 +1989,7 @@ pub fn enumerate_ligand_microstates(smiles: &str, max_states: usize) -> Vec<Micr
         push_state(
             trimmed.replacen("C(=O)O", "C(=O)[O-]", 1),
             "carboxylic_acid_ph74_deprotonated_microstate",
-            -1,
+            false,
         );
     }
 

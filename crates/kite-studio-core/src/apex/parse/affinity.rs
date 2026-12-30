@@ -586,6 +586,7 @@ pub(crate) fn reconcile_affinity_onto_result(
                     source_pose_tag: source_tag,
                     boltz2_affinity: Some(metrics.clone()),
                     pose_trust: None,
+                    flex_receptor_coords: Vec::new(),
                 });
                 result.hybrid_extra_pose_count += 1;
                 if role.as_deref() == Some("physical_anchor") || slot == 1 {

@@ -407,13 +407,26 @@ fn build_typed_receptor_atoms(
         {
             continue;
         }
-        let ad = vina_receptor_ad4_type(a).map_err(|bad_elem| CoreError::InvalidDockingConfig {
-            field: "receptor".to_string(),
-            reason: format!(
-                "Unsupported AD4 receptor element '{}' at {}:{}.{} ({})",
-                bad_elem, a.residue_key.0, a.residue_key.1, a.atom_name, a.res_name
-            ),
-        })?;
+        let ad = if !a.ad4_type.is_empty() {
+            if a.ad4_type == "UNSUPPORTED" {
+                return Err(CoreError::InvalidDockingConfig {
+                    field: "receptor".to_string(),
+                    reason: format!(
+                        "Unsupported AD4 receptor element '{}' at {}:{}.{} ({})",
+                        a.elem, a.residue_key.0, a.residue_key.1, a.atom_name, a.res_name
+                    ),
+                });
+            }
+            a.ad4_type.as_str()
+        } else {
+            vina_receptor_ad4_type(a).map_err(|bad_elem| CoreError::InvalidDockingConfig {
+                field: "receptor".to_string(),
+                reason: format!(
+                    "Unsupported AD4 receptor element '{}' at {}:{}.{} ({})",
+                    bad_elem, a.residue_key.0, a.residue_key.1, a.atom_name, a.res_name
+                ),
+            })?
+        };
         let mut is_polar_c = false;
         if matches!(ad, "C" | "A") {
             let (cx, cy, cz) = cell_of(a);
@@ -443,7 +456,8 @@ fn build_typed_receptor_atoms(
                 }
             }
         }
-        let has_polar_h = !a.is_metal && a.is_donor && matches!(a.elem.as_str(), "N" | "O" | "S");
+        let has_polar_h = !a.is_metal
+            && (a.polar_h_count > 0 || (a.is_donor && matches!(a.elem.as_str(), "N" | "O" | "S")));
         let xs = ad4_to_xs(ad, is_polar_c, has_polar_h, a.is_metal)?;
         out.push(ReceptorAtomTyped {
             xyz: [wx, wy, wz],

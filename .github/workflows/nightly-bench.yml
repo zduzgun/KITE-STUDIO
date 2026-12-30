@@ -24,7 +24,7 @@ jobs:
       - name: Build web bundle & enforce architectural budgets
         run: |
           npm run build
-          node scripts/check_arch_budgets.mjs
+          node scripts/check_arch_budgets.mjs --require-dist
           node scripts/audit_licenses.mjs
           node scripts/generate_sbom.mjs sbom.cdx.json
       - name: Run Stages 6-12 Rust Scientific Validation Suites
@@ -40,7 +40,7 @@ jobs:
           KITE_CLI_BIN="$(pwd)/target/debug/kite-cli" python3 -m unittest discover -s packages/python-kitestudio/tests -v
       - name: Compare archived Astex85 bootstrap regression report
         run: |
-          cargo run -p kite-cli -- bench --compare fixtures/bench_astex85/astex85_v0.3.24_baseline_3seed.json fixtures/bench_astex85/astex85_v0.4.0_prep_v2_3seed.json
+          cargo run -p kite-cli -- bench --compare fixtures/bench_astex85/astex85_v0.3.24_prep_v1_3seed.json fixtures/bench_astex85/astex85_v0.4.0_prep_v2_3seed.json
       - name: Upload CycloneDX SBOM artifact
         uses: actions/upload-artifact@v4
         with:

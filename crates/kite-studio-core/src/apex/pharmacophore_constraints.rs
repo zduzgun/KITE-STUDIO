@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Pharmacophore Feature Sphere & Conserved-Core RMSD Docking Constraints (`v0.8.0`).
+//! Pharmacophore Feature Sphere & Conserved-Core RMSD Docking Constraints (`v0.8.0` / `v1.0.0`).
 //!
 //! Evaluates docked poses against user-defined 3D pharmacophore feature spheres (H-bond donor,
 //! acceptor, aromatic, hydrophobic, charged, excluded volume) and/or conserved scaffold core
-//! coordinate restraints with complete, auditable per-constraint provenance.
+//! coordinate restraints with strict input validation and auditable per-constraint provenance.
 
 use serde::{Deserialize, Serialize};
 
 use crate::apex::prep::PreppedAtom;
+use crate::CoreError;
 
 /// Chemical feature type for a 3D pharmacophore sphere constraint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,30 +109,42 @@ fn atom_matches_feature(atom: &PreppedAtom, kind: ConstraintFeatureKind) -> bool
     }
 }
 
-/// Evaluates a candidate ligand pose (`centered_coords`, length `3 * ligand_atoms.len()`, shifted
-/// back to world space by `centroid`) against pharmacophore spheres and optional core RMSD restraint.
+/// Strictly validates and evaluates a candidate ligand pose (`centered_coords`, exact length
+/// `3 * ligand_atoms.len()`, shifted back to world space by `centroid`) against pharmacophore
+/// spheres and optional core RMSD restraint. Never substitutes missing coordinates or ignores
+/// invalid core atom indices.
 pub fn evaluate_pose_constraints(
     ligand_atoms: &[PreppedAtom],
     centered_coords: &[f32],
     centroid: [f64; 3],
     spec: &DockingConstraintSpec,
-) -> PoseConstraintEvaluation {
+) -> Result<PoseConstraintEvaluation, CoreError> {
     let n = ligand_atoms.len();
+    if centered_coords.len() != n * 3 {
+        return Err(CoreError::InvalidDockingConfig {
+            field: "centered_coords".to_string(),
+            reason: format!(
+                "Pose coordinate length mismatch: expected {} floats ({} heavy atoms × 3), got {}",
+                n * 3,
+                n,
+                centered_coords.len()
+            ),
+        });
+    }
+    if !centroid.iter().all(|v| v.is_finite()) || !centered_coords.iter().all(|v| v.is_finite()) {
+        return Err(CoreError::InvalidDockingConfig {
+            field: "centered_coords".to_string(),
+            reason: "Pose coordinates or centroid contain non-finite values".to_string(),
+        });
+    }
+
     let world_xyz: Vec<[f64; 3]> = (0..n)
         .map(|i| {
-            if centered_coords.len() >= (i + 1) * 3 {
-                [
-                    f64::from(centered_coords[i * 3]) + centroid[0],
-                    f64::from(centered_coords[i * 3 + 1]) + centroid[1],
-                    f64::from(centered_coords[i * 3 + 2]) + centroid[2],
-                ]
-            } else {
-                [
-                    ligand_atoms[i].x + centroid[0],
-                    ligand_atoms[i].y + centroid[1],
-                    ligand_atoms[i].z + centroid[2],
-                ]
-            }
+            [
+                f64::from(centered_coords[i * 3]) + centroid[0],
+                f64::from(centered_coords[i * 3 + 1]) + centroid[1],
+                f64::from(centered_coords[i * 3 + 2]) + centroid[2],
+            ]
         })
         .collect();
 
@@ -142,7 +155,20 @@ pub fn evaluate_pose_constraints(
     let mut all_required_satisfied = true;
 
     for s in &spec.spheres {
-        let r = s.radius_angstrom.max(0.1);
+        if !s.center.iter().all(|v| v.is_finite())
+            || !s.radius_angstrom.is_finite()
+            || s.radius_angstrom <= 0.0
+            || !s.penalty_kcal.is_finite()
+        {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "spheres".to_string(),
+                reason: format!(
+                    "Pharmacophore sphere '{}' has invalid center, radius, or penalty",
+                    s.label
+                ),
+            });
+        }
+        let r = s.radius_angstrom;
         let mut best_dist = f64::INFINITY;
         let mut best_idx = None;
         for (idx, atom) in ligand_atoms.iter().enumerate() {
@@ -190,43 +216,60 @@ pub fn evaluate_pose_constraints(
     }
 
     let core_rmsd_angstrom = if let Some(core) = &spec.core_restraint {
-        let pair_n = core
-            .ligand_atom_indices
-            .len()
-            .min(core.target_world_coords.len());
-        if pair_n > 0 {
-            let mut sum_sq = 0.0_f64;
-            let mut count = 0usize;
-            for k in 0..pair_n {
-                let idx = core.ligand_atom_indices[k];
-                if let Some(p) = world_xyz.get(idx) {
-                    let t = core.target_world_coords[k];
-                    let dx = p[0] - t[0];
-                    let dy = p[1] - t[1];
-                    let dz = p[2] - t[2];
-                    sum_sq += dx * dx + dy * dy + dz * dz;
-                    count += 1;
-                }
-            }
-            if count > 0 {
-                let rmsd = (sum_sq / count as f64).sqrt();
-                if rmsd > core.max_rmsd_angstrom {
-                    total_penalty_kcal +=
-                        (rmsd - core.max_rmsd_angstrom) * core.penalty_per_angstrom_kcal.max(0.0);
-                    all_required_satisfied = false;
-                }
-                Some(rmsd)
-            } else {
-                None
-            }
-        } else {
-            None
+        if core.ligand_atom_indices.is_empty() {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "core_restraint".to_string(),
+                reason: "core_restraint.ligand_atom_indices must not be empty".to_string(),
+            });
         }
+        if core.ligand_atom_indices.len() != core.target_world_coords.len() {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "core_restraint".to_string(),
+                reason: format!(
+                    "core_restraint index/coordinate count mismatch: {} indices vs {} target coordinates",
+                    core.ligand_atom_indices.len(),
+                    core.target_world_coords.len()
+                ),
+            });
+        }
+        if !core.max_rmsd_angstrom.is_finite() || !core.penalty_per_angstrom_kcal.is_finite() {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "core_restraint".to_string(),
+                reason: "core_restraint thresholds must be finite".to_string(),
+            });
+        }
+        let mut sum_sq = 0.0_f64;
+        for (k, &idx) in core.ligand_atom_indices.iter().enumerate() {
+            let p = world_xyz.get(idx).ok_or_else(|| CoreError::InvalidDockingConfig {
+                field: "core_restraint.ligand_atom_indices".to_string(),
+                reason: format!(
+                    "core_restraint atom index {idx} out of bounds for ligand with {n} heavy atoms"
+                ),
+            })?;
+            let t = core.target_world_coords[k];
+            if !t.iter().all(|v| v.is_finite()) {
+                return Err(CoreError::InvalidDockingConfig {
+                    field: "core_restraint.target_world_coords".to_string(),
+                    reason: format!("core_restraint target coordinate #{k} is non-finite"),
+                });
+            }
+            let dx = p[0] - t[0];
+            let dy = p[1] - t[1];
+            let dz = p[2] - t[2];
+            sum_sq += dx * dx + dy * dy + dz * dz;
+        }
+        let rmsd = (sum_sq / core.ligand_atom_indices.len() as f64).sqrt();
+        if rmsd > core.max_rmsd_angstrom {
+            total_penalty_kcal +=
+                (rmsd - core.max_rmsd_angstrom) * core.penalty_per_angstrom_kcal.max(0.0);
+            all_required_satisfied = false;
+        }
+        Some(rmsd)
     } else {
         None
     };
 
-    PoseConstraintEvaluation {
+    Ok(PoseConstraintEvaluation {
         all_required_satisfied,
         spheres_matched,
         spheres_total: spec.spheres.len(),
@@ -234,5 +277,5 @@ pub fn evaluate_pose_constraints(
         core_rmsd_angstrom,
         total_penalty_kcal,
         sphere_results,
-    }
+    })
 }

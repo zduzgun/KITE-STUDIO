@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Rust-Owned Virtual Screening Enrichment, Uncertainty & Scaffold Diversity Analytics (`v0.6.0`–`v0.8.0`).
+//! Rust-Owned Virtual Screening Enrichment, Uncertainty & Bemis-Murcko Scaffold Analytics (`v0.6.0`–`v1.0.0`).
 //!
 //! Keeps ALL scientific screening metrics exclusively in Rust ("no science in TypeScript"):
 //! - Enrichment Factors (`EF1%`, `EF5%`, `EF10%`) with tie-fair fractional mass
 //! - `BEDROC` (Truchon & Bayly 2007, configurable `alpha`, default `20.0`)
-//! - `ROC-AUC` (Mann-Whitney U with exact `1e-12` tie tolerance) and `PR-AUC`
-//! - `Paired Bootstrap 95% CI` (`>= 10,000` deterministic complex/family-clustered resamples)
-//! - Bemis-Murcko / ring-scaffold diversity ratio (`unique_scaffolds / total_compounds`)
+//! - `ROC-AUC` (Mann-Whitney U with exact `1e-12` tie tolerance) and exact step-interpolated
+//!   Average Precision (`PR-AUC`, never inflated by trapezoidal interpolation)
+//! - `Paired Bootstrap 95% CI` (`>= 10,000` deterministic complex/family-clustered resamples,
+//!   strictly rejecting mismatched lengths, incomplete cluster mappings, or non-finite values)
+//! - Bemis-Murcko molecular graph scaffold reduction (`extract_bemis_murcko_scaffold_signature` and `compute_scaffold_diversity`) using iterative degree-1 terminal-chain pruning and atom-order-invariant Weisfeiler-Lehman graph hashing.
 
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
+
+use crate::conformer3d::parse_smiles;
 
 /// Summary enrichment & discrimination report for a single virtual screening target.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -41,9 +45,15 @@ pub struct BootstrapConfidenceInterval {
 }
 
 /// Computes BEDROC (Truchon & Bayly, *J. Chem. Inf. Model.* 2007) for higher-is-better scores.
+/// Rejects non-finite scores or mismatched lengths.
 pub fn compute_bedroc(scores_higher_better: &[f64], is_active: &[bool], alpha: f64) -> Option<f64> {
     let n = scores_higher_better.len();
-    if n < 2 || is_active.len() != n || !alpha.is_finite() || alpha <= 0.0 {
+    if n < 2
+        || is_active.len() != n
+        || !alpha.is_finite()
+        || alpha <= 0.0
+        || !scores_higher_better.iter().all(|v| v.is_finite())
+    {
         return None;
     }
     let n_act = is_active.iter().filter(|&&a| a).count();
@@ -87,10 +97,12 @@ pub fn compute_bedroc(scores_higher_better: &[f64], is_active: &[bool], alpha: f
     Some(((rie - rie_min) / denom).clamp(0.0, 1.0))
 }
 
-/// Computes exact step-interpolated Area Under the Precision-Recall Curve (`PR-AUC`).
+/// Computes exact step-interpolated Area Under the Precision-Recall Curve (Average Precision, `PR-AUC`),
+/// summing `(recall_k - recall_{k-1}) * precision_k` across tie-grouped thresholds.
+/// Strictly rejects non-finite scores or mismatched array lengths.
 pub fn compute_pr_auc(scores_higher_better: &[f64], is_active: &[bool]) -> Option<f64> {
     let n = scores_higher_better.len();
-    if n == 0 || is_active.len() != n {
+    if n == 0 || is_active.len() != n || !scores_higher_better.iter().all(|v| v.is_finite()) {
         return None;
     }
     let n_pos = is_active.iter().filter(|&&a| a).count();
@@ -103,7 +115,6 @@ pub fn compute_pr_auc(scores_higher_better: &[f64], is_active: &[bool]) -> Optio
     let mut tp = 0.0_f64;
     let mut seen = 0.0_f64;
     let mut prev_recall = 0.0_f64;
-    let mut prev_prec = 1.0_f64;
     let mut area = 0.0_f64;
     let mut i = 0usize;
     while i < n {
@@ -117,65 +128,102 @@ pub fn compute_pr_auc(scores_higher_better: &[f64], is_active: &[bool]) -> Optio
         }
         let recall = tp / (n_pos as f64);
         let prec = tp / seen;
-        area += (recall - prev_recall) * 0.5 * (prec + prev_prec);
+        // Exact step-interpolated Average Precision: Δrecall * precision_at_step
+        area += (recall - prev_recall) * prec;
         prev_recall = recall;
-        prev_prec = prec;
     }
     Some(area.clamp(0.0, 1.0))
 }
 
 /// Evaluates full Rust-owned virtual screening metrics for one target.
+/// Returns `None` for all metrics if inputs have mismatched lengths or contain non-finite scores.
 pub fn evaluate_screening_enrichment(
     target_id: &str,
     scores_higher_better: &[f64],
     is_active: &[bool],
 ) -> ScreeningEnrichmentReport {
-    let total = scores_higher_better.len().min(is_active.len());
-    let s = &scores_higher_better[..total];
-    let a = &is_active[..total];
-    let active_count = a.iter().filter(|&&x| x).count();
+    if scores_higher_better.len() != is_active.len()
+        || !scores_higher_better.iter().all(|v| v.is_finite())
+    {
+        return ScreeningEnrichmentReport {
+            target_id: target_id.to_string(),
+            ..Default::default()
+        };
+    }
+    let total = scores_higher_better.len();
+    let active_count = is_active.iter().filter(|&&x| x).count();
     let inactive_count = total.saturating_sub(active_count);
     ScreeningEnrichmentReport {
         target_id: target_id.to_string(),
         total_compounds: total,
         active_count,
         inactive_count,
-        roc_auc: crate::apex::affinity_stats::roc_auc(s, a).map(|(v, _, _)| v),
-        pr_auc: compute_pr_auc(s, a),
-        bedroc_alpha20: compute_bedroc(s, a, 20.0),
-        ef_1pct: crate::apex::affinity_stats::enrichment_factor(s, a, 0.01),
-        ef_5pct: crate::apex::affinity_stats::enrichment_factor(s, a, 0.05),
-        ef_10pct: crate::apex::affinity_stats::enrichment_factor(s, a, 0.10),
-        roc_curve: crate::apex::affinity_stats::roc_curve_points(s, a),
+        roc_auc: crate::apex::affinity_stats::roc_auc(scores_higher_better, is_active)
+            .map(|(v, _, _)| v),
+        pr_auc: compute_pr_auc(scores_higher_better, is_active),
+        bedroc_alpha20: compute_bedroc(scores_higher_better, is_active, 20.0),
+        ef_1pct: crate::apex::affinity_stats::enrichment_factor(
+            scores_higher_better,
+            is_active,
+            0.01,
+        ),
+        ef_5pct: crate::apex::affinity_stats::enrichment_factor(
+            scores_higher_better,
+            is_active,
+            0.05,
+        ),
+        ef_10pct: crate::apex::affinity_stats::enrichment_factor(
+            scores_higher_better,
+            is_active,
+            0.10,
+        ),
+        roc_curve: crate::apex::affinity_stats::roc_curve_points(scores_higher_better, is_active),
     }
 }
 
-/// Deterministic paired bootstrap 95% CI with optional family-cluster grouping (`>= 10,000` resamples).
-pub fn paired_bootstrap_ci_clustered(
+/// Checked deterministic paired bootstrap 95% CI with optional family-cluster grouping.
+/// Strictly requires identical slice lengths, complete non-empty cluster assignments (when
+/// provided), and all finite observations.
+pub fn try_paired_bootstrap_ci_clustered(
     candidate: &[f64],
     baseline: &[f64],
     cluster_ids: Option<&[String]>,
     n_resamples: usize,
     seed: u64,
     unit: &str,
-) -> BootstrapConfidenceInterval {
-    let n = candidate.len().min(baseline.len());
-    if n == 0 || n_resamples == 0 {
-        return BootstrapConfidenceInterval {
-            resamples: n_resamples,
-            seed,
-            unit: unit.to_string(),
-            ..Default::default()
-        };
+) -> Result<BootstrapConfidenceInterval, String> {
+    if candidate.is_empty() || n_resamples == 0 {
+        return Err("bootstrap requires non-empty observations and n_resamples > 0".to_string());
+    }
+    if candidate.len() != baseline.len() {
+        return Err(format!(
+            "candidate/baseline length mismatch: {} vs {}",
+            candidate.len(),
+            baseline.len()
+        ));
+    }
+    if !candidate.iter().all(|v| v.is_finite()) || !baseline.iter().all(|v| v.is_finite()) {
+        return Err("bootstrap observations contain non-finite values".to_string());
+    }
+    let n = candidate.len();
+    if let Some(cids) = cluster_ids {
+        if cids.len() != n {
+            return Err(format!(
+                "cluster_ids length mismatch: expected {n}, got {}",
+                cids.len()
+            ));
+        }
+        if cids.iter().any(|c| c.trim().is_empty()) {
+            return Err("cluster_ids contains an empty cluster identifier".to_string());
+        }
     }
 
-    // Group indices into clusters (or singleton clusters when unclustered)
     let mut clusters: Vec<Vec<usize>> = Vec::new();
     if let Some(cids) = cluster_ids {
         let mut by_key: std::collections::BTreeMap<&str, Vec<usize>> =
             std::collections::BTreeMap::new();
-        for (i, cid) in cids.iter().take(n).enumerate() {
-            by_key.entry(cid.as_str()).or_default().push(i);
+        for (i, cid) in cids.iter().enumerate() {
+            by_key.entry(cid.trim()).or_default().push(i);
         }
         for (_, idxs) in by_key {
             clusters.push(idxs);
@@ -215,11 +263,13 @@ pub fn paired_bootstrap_ci_clustered(
         draws.push(if cnt > 0 { s / (cnt as f64) } else { 0.0 });
     }
     draws.sort_by(f64::total_cmp);
-    let lo_i = ((n_resamples as f64) * 0.025).floor() as usize;
-    let hi_i = (((n_resamples as f64) * 0.975).ceil() as usize).min(n_resamples - 1);
+    // Symmetric quantile index mapping over 0..(n_resamples - 1)
+    let span = (n_resamples - 1) as f64;
+    let lo_i = (span * 0.025).round() as usize;
+    let hi_i = (span * 0.975).round() as usize;
     let lower_95 = draws[lo_i];
     let upper_95 = draws[hi_i];
-    BootstrapConfidenceInterval {
+    Ok(BootstrapConfidenceInterval {
         point_estimate: point,
         lower_95,
         upper_95,
@@ -227,10 +277,125 @@ pub fn paired_bootstrap_ci_clustered(
         seed,
         unit: unit.to_string(),
         excludes_zero: lower_95 > 0.0 || upper_95 < 0.0,
-    }
+    })
 }
 
-/// Computes canonical ring-system scaffold signature diversity across a library of SMILES strings.
+/// Deterministic paired bootstrap 95% CI with optional family-cluster grouping.
+/// Returns a zero-resample empty CI if inputs fail strict validation (`try_paired_bootstrap_ci_clustered`).
+pub fn paired_bootstrap_ci_clustered(
+    candidate: &[f64],
+    baseline: &[f64],
+    cluster_ids: Option<&[String]>,
+    n_resamples: usize,
+    seed: u64,
+    unit: &str,
+) -> BootstrapConfidenceInterval {
+    try_paired_bootstrap_ci_clustered(candidate, baseline, cluster_ids, n_resamples, seed, unit)
+        .unwrap_or_else(|_| BootstrapConfidenceInterval {
+            resamples: 0,
+            seed,
+            unit: unit.to_string(),
+            ..Default::default()
+        })
+}
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// Extracts an atom-order-invariant Bemis-Murcko molecular framework signature from a SMILES
+/// string: parses the molecular heavy-atom graph, iteratively prunes all acyclic terminal
+/// side-chain atoms (degree <= 1), retains ring systems + inter-ring linkers, and computes a
+/// 3-iteration Weisfeiler-Lehman canonical graph invariant.
+pub fn extract_bemis_murcko_scaffold_signature(smiles: &str) -> Option<String> {
+    let mol = parse_smiles(smiles).ok()?;
+    let n = mol.atoms.len();
+    if n == 0 {
+        return None;
+    }
+
+    // Build heavy-atom adjacency list with bond orders
+    let mut adj: Vec<Vec<(usize, u8)>> = vec![Vec::new(); n];
+    for b in &mol.bonds {
+        if b.u < n && b.v < n && b.u != b.v {
+            adj[b.u].push((b.v, b.order));
+            adj[b.v].push((b.u, b.order));
+        }
+    }
+
+    // Iterative Bemis-Murcko pruning: remove all degree-1 terminal atoms until only rings + linkers remain
+    let mut alive = vec![true; n];
+    let mut deg: Vec<usize> = adj.iter().map(Vec::len).collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for i in 0..n {
+            if alive[i] && deg[i] <= 1 {
+                alive[i] = false;
+                changed = true;
+                for &(nb, _) in &adj[i] {
+                    if alive[nb] && deg[nb] > 0 {
+                        deg[nb] -= 1;
+                    }
+                }
+                deg[i] = 0;
+            }
+        }
+    }
+
+    let kept: Vec<usize> = (0..n).filter(|&i| alive[i]).collect();
+    if kept.is_empty() {
+        return Some("acyclic".to_string());
+    }
+
+    // Compute 3-round Weisfeiler-Lehman color refinement on the remaining scaffold subgraph
+    let mut colors: Vec<u64> = vec![0; n];
+    for &i in &kept {
+        let a = &mol.atoms[i];
+        let tag = format!(
+            "{}:{}:{}",
+            a.elem.to_ascii_uppercase(),
+            u8::from(a.aromatic),
+            deg[i]
+        );
+        colors[i] = fnv1a64(tag.as_bytes());
+    }
+    for _round in 0..3 {
+        let prev = colors.clone();
+        for &i in &kept {
+            let mut nb_tags: Vec<(u8, u64)> = adj[i]
+                .iter()
+                .filter(|&&(nb, _)| alive[nb])
+                .map(|&(nb, ord)| (ord, prev[nb]))
+                .collect();
+            nb_tags.sort();
+            let mut buf = format!("{:016x}", prev[i]);
+            for (ord, col) in nb_tags {
+                buf.push_str(&format!("|{ord}:{col:016x}"));
+            }
+            colors[i] = fnv1a64(buf.as_bytes());
+        }
+    }
+
+    let mut multiset: Vec<u64> = kept.iter().map(|&i| colors[i]).collect();
+    multiset.sort();
+    let mut sig = format!("bm{}:", kept.len());
+    for (idx, c) in multiset.iter().enumerate() {
+        if idx > 0 {
+            sig.push(',');
+        }
+        sig.push_str(&format!("{c:016x}"));
+    }
+    Some(sig)
+}
+
+/// Computes Bemis-Murcko graph scaffold diversity (`unique_scaffolds / total_compounds`) across a
+/// library of SMILES strings using [`extract_bemis_murcko_scaffold_signature`].
 pub fn compute_scaffold_diversity(smiles_list: &[String]) -> (usize, usize, f64) {
     let total = smiles_list.len();
     if total == 0 {
@@ -238,13 +403,64 @@ pub fn compute_scaffold_diversity(smiles_list: &[String]) -> (usize, usize, f64)
     }
     let mut unique: BTreeSet<String> = BTreeSet::new();
     for smi in smiles_list {
-        // Canonical ring-skeleton signature: strip stereochemical markers and keep ring/aromatic topology
-        let skel: String = smi
-            .chars()
-            .filter(|c| !matches!(c, '@' | '/' | '\\' | '[' | ']' | '+' | '-'))
-            .collect();
-        unique.insert(skel);
+        if let Some(sig) = extract_bemis_murcko_scaffold_signature(smi) {
+            unique.insert(sig);
+        }
     }
     let u = unique.len();
     (u, total, (u as f64) / (total as f64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pr_auc_uses_exact_step_average_precision_and_rejects_nan() {
+        // 2 actives at ranks 2 and 4 out of 4 items:
+        // rank 1 (neg), rank 2 (pos -> R=0.5, P=0.5), rank 3 (neg), rank 4 (pos -> R=1.0, P=0.5)
+        // Exact AP = 0.5*0.5 + 0.5*0.5 = 0.50 (trapezoidal from (0,1) would inflate to 0.625!)
+        let scores = [0.9, 0.8, 0.7, 0.6];
+        let actives = [false, true, false, true];
+        let ap = compute_pr_auc(&scores, &actives).expect("exact AP");
+        assert!((ap - 0.50).abs() < 1e-12, "expected exact AP=0.50, got {ap}");
+
+        assert!(compute_pr_auc(&[f64::NAN, 1.0], &[true, false]).is_none());
+        assert!(compute_bedroc(&[f64::INFINITY, 1.0], &[true, false], 20.0).is_none());
+    }
+
+    #[test]
+    fn bemis_murcko_collapses_substituents_and_separates_ring_scaffolds() {
+        let s_benz = extract_bemis_murcko_scaffold_signature("c1ccccc1").unwrap();
+        let s_phenol = extract_bemis_murcko_scaffold_signature("Oc1ccccc1").unwrap();
+        let s_toluene = extract_bemis_murcko_scaffold_signature("Cc1ccccc1").unwrap();
+        let s_pyridine = extract_bemis_murcko_scaffold_signature("c1ccncc1").unwrap();
+        let s_naphth = extract_bemis_murcko_scaffold_signature("c1ccc2ccccc2c1").unwrap();
+        assert_eq!(s_benz, s_phenol, "benzene and phenol share identical Bemis-Murcko scaffold");
+        assert_eq!(s_benz, s_toluene, "benzene and toluene share identical Bemis-Murcko scaffold");
+        assert_ne!(s_benz, s_pyridine, "pyridine scaffold must differ from benzene");
+        assert_ne!(s_benz, s_naphth, "naphthalene scaffold must differ from benzene");
+    }
+
+    #[test]
+    fn clustered_bootstrap_rejects_incomplete_clusters_and_nan() {
+        assert!(try_paired_bootstrap_ci_clustered(
+            &[1.0, 2.0, 3.0],
+            &[0.5, 1.0, 1.5],
+            Some(&["c1".into(), "c2".into()]), // too short!
+            1000,
+            42,
+            "cluster",
+        )
+        .is_err());
+        assert!(try_paired_bootstrap_ci_clustered(
+            &[1.0, f64::NAN],
+            &[0.5, 0.5],
+            None,
+            1000,
+            42,
+            "item",
+        )
+        .is_err());
+    }
 }

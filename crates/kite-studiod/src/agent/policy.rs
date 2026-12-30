@@ -396,7 +396,31 @@ pub fn evaluate_tool_policy(
             }
             Ok(PolicyDecision::AllowImmediate)
         }
-        _ => Ok(PolicyDecision::AllowImmediate),
+        // Explicit policy allowlist for the remaining 18 read-only, visualization, preparation,
+        // and session-scoped MCP tools (every filesystem path is also enforced inside each handler).
+        "kite_status"
+        | "kite_ui_state"
+        | "kite_load_structure"
+        | "kite_add_ligands"
+        | "kite_inspect_prep"
+        | "kite_set_box"
+        | "kite_job"
+        | "kite_poses"
+        | "kite_compare_poses"
+        | "kite_interactions"
+        | "kite_analyze"
+        | "kite_superpose"
+        | "kite_surface"
+        | "kite_md"
+        | "kite_view"
+        | "kite_render"
+        | "kite_export"
+        | "kite_project_save"
+        | "kite_project_inspect" => Ok(PolicyDecision::AllowImmediate),
+        unknown => Err(bad_req(
+            "tool",
+            format!("Unrecognized MCP tool '{unknown}' rejected by fail-closed policy"),
+        )),
     }
 }
 

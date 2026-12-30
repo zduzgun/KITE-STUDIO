@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Structural-Water Sensitivity Analysis (`v0.8.0`).
+//! Structural-Water Sensitivity Analysis (`v0.8.0` / `v1.0.0`).
 //!
-//! Runs paired docking/contact comparisons with crystallographic bridging waters retained vs
-//! stripped, quantifying pose shift (RMSD), affinity shift, and gained/lost contacts.
+//! Runs paired docking/contact comparisons with crystallographic bridging (or explicitly selected)
+//! waters retained vs stripped, quantifying pose shift (RMSD), affinity shift, and gained/lost
+//! contacts while preserving the exact ligand, engine, preparation protocol, and seed.
 //! Explicitly refuses to claim hydration free-energy (ΔG_hydration) thermodynamics.
 
 use std::collections::BTreeSet;
@@ -32,22 +33,68 @@ pub struct WaterSensitivityReport {
     pub scientific_disclaimer: String,
 }
 
-/// Runs paired structural-water sensitivity docking (retained bridging waters vs stripped waters)
-/// using the exact same GridBox, engine, exhaustiveness, and seed.
+fn water_matches_token(w: &crate::formats::AuxWaterAtom, token_upper: &str) -> bool {
+    let ch = w.chain.trim().to_ascii_uppercase();
+    let ins = if w.ins_code == ' ' {
+        String::new()
+    } else {
+        w.ins_code.to_ascii_uppercase().to_string()
+    };
+    let k1 = format!("{ch}:{}{ins}", w.res_seq);
+    let k2 = format!("{ch}:HOH:{}{ins}", w.res_seq);
+    let k3 = format!("HOH:{}{ins}", w.res_seq);
+    token_upper == k1 || token_upper == k2 || token_upper == k3
+}
+
+/// Runs paired structural-water sensitivity docking (retained bridging or explicitly named waters
+/// vs stripped waters) using the exact same GridBox, ligand, engine, preparation protocol, and seed.
 pub fn run_water_sensitivity_analysis(
     core: &StudioCore,
     base_spec: &DockingJobSpec,
     explicit_water_ids: &[String],
 ) -> Result<WaterSensitivityReport, CoreError> {
+    // Deduplicate user-supplied water IDs while strictly preserving caller order
+    let mut seen_upper = BTreeSet::new();
+    let mut unique_explicit: Vec<String> = Vec::new();
+    for raw in explicit_water_ids {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let up = trimmed.to_ascii_uppercase();
+        if seen_upper.insert(up) {
+            unique_explicit.push(trimmed.to_string());
+        }
+    }
+
+    let bundle = core.load_receptor_bundle(&base_spec.complex_id)?;
+    // Fail closed if caller explicitly requested any water ID absent from this receptor
+    for wid in &unique_explicit {
+        let up = wid.to_ascii_uppercase();
+        if !bundle.aux.waters.iter().any(|w| water_matches_token(w, &up)) {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "explicit_water_ids".to_string(),
+                reason: format!(
+                    "Requested explicit water '{wid}' was not found in receptor '{}' ({} waters detected)",
+                    base_spec.complex_id,
+                    bundle.aux.waters.len()
+                ),
+            });
+        }
+    }
+
     let mut spec_stripped = base_spec.clone();
     spec_stripped.prep.water_retention = WaterRetention::StripBulk;
+    spec_stripped.prep.explicit_water_ids.clear();
 
     let mut spec_retained = base_spec.clone();
-    spec_retained.prep.water_retention = if explicit_water_ids.is_empty() {
-        WaterRetention::RetainBridging
+    if unique_explicit.is_empty() {
+        spec_retained.prep.water_retention = WaterRetention::RetainBridging;
+        spec_retained.prep.explicit_water_ids.clear();
     } else {
-        WaterRetention::RetainAll
-    };
+        spec_retained.prep.water_retention = WaterRetention::RetainBridging;
+        spec_retained.prep.explicit_water_ids = unique_explicit.clone();
+    }
 
     let prep_info = core.inspect_receptor_prep_with_config(&base_spec.complex_id, &spec_retained.prep)?;
     let res_stripped = core.run_docking_job(spec_stripped)?;
@@ -66,25 +113,25 @@ pub fn run_water_sensitivity_analysis(
             if !p_s.coords_centered.is_empty()
                 && p_s.coords_centered.len() == p_r.coords_centered.len() =>
         {
-            let bundle = core.load_receptor_bundle(&base_spec.complex_id)?;
+            let active_atoms = if let Some(ref lid) = base_spec.ligand_id {
+                core.registry()
+                    .read()
+                    .ok()
+                    .and_then(|reg| reg.get_ligand(lid).map(|s| (s.parsed.atoms.clone(), s.parsed.bonds.clone())))
+                    .unwrap_or_else(|| (bundle.complex.ligand_atoms.clone(), Vec::new()))
+            } else {
+                (bundle.complex.ligand_atoms.clone(), Vec::new())
+            };
             let (sym_rmsd, _raw) = compute_crystal_redocking_rmsd(
                 &p_s.coords_centered,
                 &p_r.coords_centered,
-                &bundle.complex.ligand_atoms,
-                &[],
+                &active_atoms.0,
+                &active_atoms.1,
             );
             Some(sym_rmsd)
         }
         _ => None,
     };
-
-    let unique_explicit: Vec<String> = explicit_water_ids
-        .iter()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
 
     let water_sensitive_pose_shift = top1_pose_rmsd_angstrom.map(|r| r >= 1.5).unwrap_or(false)
         || (retained_kcal - stripped_kcal).abs() >= 0.8;

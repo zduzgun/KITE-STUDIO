@@ -70,6 +70,38 @@ fn stage11_gate_g1_streaming_100k_sdf_index_and_random_access() {
     let rec_last = read_sdf_record_at(&sdf_path, &idx.spans[99_999]).expect("read last");
     assert!(rec_last.starts_with("LIG_100000"));
 
+    // Blank-title SDF regression test (standard RDKit / OpenBabel untitled molblocks must NEVER shift header lines!)
+    let blank_sdf_path = dir.join("blank_titles.sdf");
+    let blank_body = concat!(
+        "\n",
+        "  RDKit          3D\n",
+        "\n",
+        "  1  0  0  0  0  0  0  0  0  0999 V2000\n",
+        "    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n",
+        "M  END\n",
+        "$$$$\n",
+        "\n",
+        "  OpenBabel      3D\n",
+        "\n",
+        "  1  0  0  0  0  0  0  0  0  0999 V2000\n",
+        "    1.0000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n",
+        "M  END\n",
+        "$$$$\n"
+    );
+    fs::write(&blank_sdf_path, blank_body).expect("write blank title sdf");
+    let blank_idx = index_sdf_file_streaming(&blank_sdf_path).expect("index blank title sdf");
+    assert_eq!(blank_idx.record_count, 2);
+    assert_eq!(blank_idx.spans[0].title, "compound_1");
+    assert_eq!(blank_idx.spans[1].title, "compound_2");
+    for sp in &blank_idx.spans {
+        let rec = read_sdf_record_at(&blank_sdf_path, sp).expect("read blank title record");
+        let counts = rec.lines().nth(3).unwrap_or("");
+        assert!(
+            counts.contains("V2000"),
+            "V2000 counts line must remain at line index 3 (unshifted), got: {rec:?}"
+        );
+    }
+
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -129,11 +161,21 @@ fn stage11_gate_g2_100_of_100_forced_interruption_checkpoint_recoveries() {
             f.sync_data().expect("sync torn");
         }
 
-        // Incompatible protocol fingerprint MUST be refused!
+        // Incompatible protocol, receptor, OR engine binary digest MUST be refused!
         let bad_fp = "f".repeat(64);
         assert!(
             AppendOnlyCheckpointLog::open_or_create(&dir, &bad_fp, &rec_sha, &bin_sha, 10).is_err(),
             "resume with mismatched protocol fingerprint must fail"
+        );
+        let bad_rec = "d".repeat(64);
+        assert!(
+            AppendOnlyCheckpointLog::open_or_create(&dir, &fp, &bad_rec, &bin_sha, 10).is_err(),
+            "resume with mismatched receptor_sha256 must fail"
+        );
+        let bad_bin = "e".repeat(64);
+        assert!(
+            AppendOnlyCheckpointLog::open_or_create(&dir, &fp, &rec_sha, &bad_bin, 10).is_err(),
+            "resume with mismatched engine_binary_sha256 must fail"
         );
 
         // Recover with matching protocol fingerprint: torn tail cleanly truncated, 0 lost items
@@ -172,6 +214,36 @@ fn stage11_gate_g2_100_of_100_forced_interruption_checkpoint_recoveries() {
     }
 
     let _ = fs::remove_dir_all(&base_dir);
+
+    // Interior corruption test: corrupted record followed by subsequent committed records MUST error (never truncate!)
+    let corrupt_dir = std::env::temp_dir().join(format!("kite_stage11_corrupt_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&corrupt_dir);
+    let (mut log, _) = AppendOnlyCheckpointLog::open_or_create(&corrupt_dir, &fp, &rec_sha, &bin_sha, 3)
+        .expect("create corrupt test log");
+    log.append_item(CheckpointLogEntry::Item {
+        item_key: "LIG_A".to_string(),
+        fnv1a_hex: "11111111".to_string(),
+        status: "completed".to_string(),
+        top1_kcal: Some("-7.5".to_string()),
+        pose_trust_status: Some("valid".to_string()),
+        payload_json: "{}".to_string(),
+    })
+    .unwrap();
+    drop(log);
+    let log_path = corrupt_dir.join(CHECKPOINT_JSONL_FILENAME);
+    {
+        let mut f = OpenOptions::new().append(true).open(&log_path).unwrap();
+        f.write_all(b"CORRUPT_INTERIOR_RECORD\n").unwrap();
+        f.write_all(
+            b"{\"record_type\":\"item\",\"item_key\":\"LIG_B\",\"fnv1a_hex\":\"22222222\",\"status\":\"completed\",\"top1_kcal\":\"-8.0\",\"pose_trust_status\":\"valid\",\"payload_json\":\"{}\"}\n",
+        )
+        .unwrap();
+    }
+    assert!(
+        AppendOnlyCheckpointLog::open_or_create(&corrupt_dir, &fp, &rec_sha, &bin_sha, 3).is_err(),
+        "interior corrupted record followed by later lines must fail closed instead of silently truncating"
+    );
+    let _ = fs::remove_dir_all(&corrupt_dir);
 }
 
 #[test]
@@ -216,6 +288,32 @@ fn stage11_gate_g3_50_of_50_canonical_recipe_byte_identical_replays_and_script_v
             "replay {run}/50 diverged from canonical baseline"
         );
     }
+
+    // Export step must have produced a real SHA-256 artifact digest
+    let export_out = baseline.outcomes.last().unwrap();
+    assert_eq!(export_out.op, "export");
+    assert_eq!(
+        export_out.metrics.get("artifact_sha256").map(String::len),
+        Some(64)
+    );
+
+    // Declared input_digests mismatch MUST fail closed before executing step 0!
+    let mut bad_digest_recipe = recipe.clone();
+    bad_digest_recipe
+        .input_digests
+        .insert("2HYY".to_string(), "0".repeat(64));
+    assert!(
+        execute_kite_recipe_v1(&core, &bad_digest_recipe, None).is_err(),
+        "recipe with mismatched input_digests SHA-256 must fail closed"
+    );
+
+    // Direct KITE Script v2 execution must also expand `set` variables and bounded `for` loops!
+    let direct_rep = core.run_kite_script(&kite_proto::KiteScriptRequest {
+        complex_id: Some("2HYY".to_string()),
+        script: "set ch = A\nfor r in 315,318 do select chain $ch and resi $r".to_string(),
+    });
+    assert!(direct_rep.ok, "direct Script v2 execution failed: {:?}", direct_rep.lines);
+    assert_eq!(direct_rep.statements_executed, 2);
 }
 
 #[test]
@@ -302,7 +400,8 @@ fn stage11_gate_g4_water_sensitivity_disclaimer_and_pharmacophore_constraints() 
 
     // Matching pose (centroid = [10, 0, 0]) -> 100% satisfied, 0 penalty
     let good_coords = [0.0f32, 0.0, 0.0, 3.0, 0.0, 0.0, 1.5, 2.0, 0.0];
-    let eval_good = evaluate_pose_constraints(&lig, &good_coords, [10.0, 0.0, 0.0], &spec);
+    let eval_good =
+        evaluate_pose_constraints(&lig, &good_coords, [10.0, 0.0, 0.0], &spec).expect("valid eval");
     assert!(eval_good.all_required_satisfied);
     assert_eq!(eval_good.spheres_matched, 3);
     assert_eq!(eval_good.excluded_volume_violations, 0);
@@ -311,9 +410,16 @@ fn stage11_gate_g4_water_sensitivity_disclaimer_and_pharmacophore_constraints() 
 
     // Shifted pose violating excluded volume + pharmacophores + core RMSD -> rejected & penalized
     let bad_coords = [10.0f32, 0.0, 0.0, 13.0, 0.0, 0.0, 11.5, 2.0, 0.0];
-    let eval_bad = evaluate_pose_constraints(&lig, &bad_coords, [10.0, 0.0, 0.0], &spec);
+    let eval_bad =
+        evaluate_pose_constraints(&lig, &bad_coords, [10.0, 0.0, 0.0], &spec).expect("bad eval");
     assert!(!eval_bad.all_required_satisfied);
     assert!(eval_bad.excluded_volume_violations >= 1);
     assert!(eval_bad.total_penalty_kcal > 10.0);
     assert!(eval_bad.core_rmsd_angstrom.unwrap() > 9.0);
+
+    // Truncated coords and out-of-bounds core index MUST be rejected cleanly!
+    assert!(evaluate_pose_constraints(&lig, &[0.0f32, 0.0, 0.0], [10.0, 0.0, 0.0], &spec).is_err());
+    let mut bad_idx_spec = spec.clone();
+    bad_idx_spec.core_restraint.as_mut().unwrap().ligand_atom_indices = vec![0, 99];
+    assert!(evaluate_pose_constraints(&lig, &good_coords, [10.0, 0.0, 0.0], &bad_idx_spec).is_err());
 }

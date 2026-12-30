@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Zero-COOP-COEP Multi-Worker Browser WASM Screening Pool (v0.8.0).
+// Zero-COOP-COEP Multi-Worker Browser WASM Screening Pool (v0.8.0 / v1.0.0).
 //
 // Uses standard Web Workers + `postMessage` + transferable `ArrayBuffer` (ZERO `SharedArrayBuffer`,
 // ZERO COOP/COEP headers) so Cloudflare Pages & standard HTTPS hosts run parallel micro-batch
@@ -29,12 +29,19 @@ export function selectAdaptiveWorkerCount({
 }
 
 /**
- * Computes a deterministic per-item seed (`baseSeed + itemIndex`) so screening results are
- * strictly invariant to whether 1, 2, or 4 workers execute the batch.
+ * Computes a deterministic, well-mixed per-item 31-bit positive integer seed from
+ * `(baseSeed, itemIndex)` using Murmur/SplitMix32 mixing so screening results are strictly
+ * invariant to whether 1, 2, or 4 workers execute the batch and avoid correlated consecutive seeds.
  */
 export function deterministicItemSeed(baseSeed, itemIndex) {
-  const s = Number.isFinite(Number(baseSeed)) ? Math.floor(Number(baseSeed)) : 42;
-  return s + Math.max(0, Math.floor(Number(itemIndex) || 0));
+  const s = (Number.isFinite(Number(baseSeed)) ? Math.floor(Number(baseSeed)) : 42) >>> 0;
+  const i = Math.max(0, Math.floor(Number(itemIndex) || 0)) >>> 0;
+  let z = (s ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0;
+  z = Math.imul(z ^ (z >>> 16), 0x85ebca6b) >>> 0;
+  z = Math.imul(z ^ (z >>> 13), 0xc2b2ae35) >>> 0;
+  z = (z ^ (z >>> 16)) >>> 0;
+  // Keep positive 31-bit signed int range compatible with AutoDock Vina `--seed`
+  return (z & 0x7fffffff) || 1;
 }
 
 /**
@@ -85,12 +92,24 @@ export function createWasmWorkerPool({
     },
     /**
      * Executes `tasks` across up to `workerCount` independent workers, preserving exact input
-     * order and deterministic per-item seeds regardless of worker completion order.
+     * order and deterministic scheduler-assigned per-item seeds regardless of worker completion
+     * order. Rejects tasks attempting to override scheduler-owned `seed` with a conflicting value.
      */
     async runBatch(tasks, { baseSeed = 42, onItemComplete = null } = {}) {
       cancelled = false;
       const list = Array.isArray(tasks) ? tasks : [];
       if (list.length === 0) return [];
+
+      // Pre-validate every task payload before spawning workers
+      for (let i = 0; i < list.length; i += 1) {
+        const raw = list[i]?.payload || list[i];
+        const expectedSeed = deterministicItemSeed(baseSeed, i);
+        if (raw && typeof raw === 'object' && raw.seed != null && Number(raw.seed) !== expectedSeed) {
+          throw new Error(
+            `WASM pool task[${i}] supplied conflicting seed (${raw.seed}); scheduler enforces deterministic seed ${expectedSeed}`
+          );
+        }
+      }
 
       const effectiveWorkers = Math.max(1, Math.min(count, list.length));
       const results = new Array(list.length);
@@ -122,11 +141,17 @@ export function createWasmWorkerPool({
                   const task = list[idx];
                   const itemSeed = deterministicItemSeed(baseSeed, idx);
                   const transfer = Array.isArray(task?.transfer) ? task.transfer : [];
+                  // Scheduler-owned metadata (`taskIndex`, `workerIndex`, `seed`) ALWAYS wins last
+                  const userPayload = task?.payload && typeof task.payload === 'object'
+                    ? task.payload
+                    : task && typeof task === 'object'
+                      ? task
+                      : {};
                   const payload = {
+                    ...userPayload,
                     taskIndex: idx,
                     workerIndex: wIdx,
                     seed: itemSeed,
-                    ...(task?.payload || task),
                   };
 
                   worker.onmessage = (ev) => {
@@ -135,6 +160,23 @@ export function createWasmWorkerPool({
                       return;
                     }
                     const data = ev?.data ?? ev;
+                    // Ignore non-terminal worker progress updates so they never double-advance `nextIdx`
+                    if (data && data.type === 'progress') {
+                      return;
+                    }
+                    if (
+                      data &&
+                      typeof data === 'object' &&
+                      data.taskIndex != null &&
+                      Number(data.taskIndex) !== idx
+                    ) {
+                      reject(
+                        new Error(
+                          `WASM pool worker ${wIdx} replied for unexpected taskIndex=${data.taskIndex} (expected ${idx})`
+                        )
+                      );
+                      return;
+                    }
                     if (data && data.error) {
                       results[idx] = { ok: false, taskIndex: idx, seed: itemSeed, error: String(data.error) };
                     } else {

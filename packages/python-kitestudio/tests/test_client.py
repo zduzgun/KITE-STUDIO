@@ -51,12 +51,15 @@ class TestKiteStudioPythonClient(unittest.TestCase):
             RecipeBuilder("python_live_verify", seed=42)
             .load_structure("2HYY")
             .prep_receptor("2HYY")
+            .set_box("2HYY", mode="auto", padding_angstrom=4.0)
             .analyze_interactions("2HYY")
             .run_script("select protein and chain A", complex_id="2HYY")
         )
         rep = client.run_recipe(recipe, verify=True)
         self.assertTrue(rep["all_ok"])
-        self.assertEqual(rep["steps_succeeded"], 4)
+        self.assertEqual(rep["steps_succeeded"], 5)
+        # Cross-language golden vector parity: Python RecipeBuilder.sha256() MUST match Rust kite-cli!
+        self.assertEqual(recipe.sha256(), rep["recipe_sha256"])
 
 
 if __name__ == "__main__":

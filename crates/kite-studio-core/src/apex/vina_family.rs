@@ -16,7 +16,8 @@ use kite_proto::{
     ApexCitation, ApexPipeline, ApexRunArtifacts, BatchDockingReport,
     BatchItemStatus, BatchJobStatus, BatchLigandResult, BatchProgressEvent, ComputeDevice,
     DockingJobResult, DockingJobSpec, DockingPoseRow, DockingProgressEvent, EngineExecutionMode,
-    EngineId, GridBox, InputPrepAudit, InteractionKind, ScoreBreakdown, ScoringFunction,
+    EngineId, FlexibleSideChainMode, GridBox, InputPrepAudit, InteractionKind, ScoreBreakdown,
+    ScoringFunction,
 };
 
 use super::batch::{
@@ -25,7 +26,7 @@ use super::batch::{
 };
 use super::external::{
     clean_display_path, configure_kite_command, working_dir_io_error, write_filtered_receptor_pdb,
-    write_ligand_kekule_sdf, TempDirGuard,
+    write_ligand_kekule_sdf_with_meta, SdfWriteMeta, TempDirGuard,
 };
 use super::prep::{prepare_batch_ligand_inputs_from_snapshot, PreppedDockingInputs};
 use super::vina::{
@@ -48,6 +49,68 @@ pub(crate) struct ParsedFamilyPose {
     pub cnn_score: Option<f32>,
     pub cnn_affinity_pk: Option<f32>,
     pub coords_centered: Vec<f32>,
+}
+
+/// Builds effective per-atom formal charges merging input SDF/MOL2 charges with user overrides.
+fn effective_formal_charges_for_sdf(
+    base: Option<&[i8]>,
+    n_atoms: usize,
+    overrides: &BTreeMap<usize, i8>,
+) -> Option<Vec<i8>> {
+    if base.is_none() && overrides.is_empty() {
+        return None;
+    }
+    let mut charges = match base {
+        Some(b) if b.len() == n_atoms => b.to_vec(),
+        _ => vec![0i8; n_atoms],
+    };
+    for (&idx, &chg) in overrides {
+        if idx < n_atoms {
+            charges[idx] = chg;
+        }
+    }
+    Some(charges)
+}
+
+/// Audits an actually serialized V2000 SDF artifact to report the exact `M  CHG` formal charge
+/// sum and non-zero bond-stereo record count present in the staged file.
+fn audit_staged_sdf_metadata(sdf_bytes: &[u8]) -> (i32, usize) {
+    let text = String::from_utf8_lossy(sdf_bytes);
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() < 4 {
+        return (0, 0);
+    }
+    let counts_line = lines[3];
+    let n_atoms: usize = counts_line.get(0..3).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    let n_bonds: usize = counts_line.get(3..6).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+
+    let mut stereo_bonds = 0usize;
+    let bond_start = 4 + n_atoms;
+    for line in lines.iter().skip(bond_start).take(n_bonds) {
+        if let Some(st) = line.get(9..12).and_then(|s| s.trim().parse::<u8>().ok()) {
+            if st != 0 {
+                stereo_bonds += 1;
+            }
+        }
+    }
+
+    let mut chg_sum = 0i32;
+    for line in &lines {
+        if let Some(rest) = line.strip_prefix("M  CHG") {
+            let toks: Vec<i32> = rest
+                .split_whitespace()
+                .filter_map(|t| t.parse::<i32>().ok())
+                .collect();
+            if let Some(&cnt) = toks.first() {
+                for k in 0..(cnt.max(0) as usize) {
+                    if let Some(&val) = toks.get(2 + 2 * k) {
+                        chg_sum += val;
+                    }
+                }
+            }
+        }
+    }
+    (chg_sum, stereo_bonds)
 }
 
 fn engine_display_name(pipeline: ApexPipeline) -> &'static str {
@@ -591,6 +654,13 @@ where
 {
     let start = Instant::now();
     let label = engine_display_name(spec.pipeline);
+    if spec.prep.flexible_side_chains.mode != FlexibleSideChainMode::Rigid {
+        return Err(CoreError::InvalidDockingConfig {
+            field: "prep.flexible_side_chains".to_string(),
+            reason: "Flexible receptor side chains (--flex) are supported in single-receptor AutoDock Vina docking; batch screening requires rigid receptor mode".to_string(),
+        });
+    }
+
     let is_gnina = spec.pipeline == ApexPipeline::GninaStandalone;
 
     on_progress(DockingProgressEvent {
@@ -647,7 +717,12 @@ where
             let lig_sdf = temp_guard.path.join("ligand.sdf");
             let out_sdf = temp_guard.path.join("poses.sdf");
             write_filtered_receptor_pdb(&rec_pdb, &target.inputs, target.complex.centroid)?;
-            write_ligand_kekule_sdf(
+            let eff_charges = effective_formal_charges_for_sdf(
+                target.formal_charges.as_deref(),
+                target.complex.ligand_atoms.len(),
+                &spec.prep.ligand.atom_charge_overrides,
+            );
+            write_ligand_kekule_sdf_with_meta(
                 &lig_sdf,
                 &target.mol_name,
                 &target.complex.ligand_atoms,
@@ -655,6 +730,13 @@ where
                 target.explicit_orders.as_deref(),
                 target.complex.centroid,
                 None,
+                SdfWriteMeta {
+                    bond_stereos: target.bond_stereos.as_deref(),
+                    formal_charges: eff_charges.as_deref(),
+                    atom_parities: target.atom_parities.as_deref(),
+                    raw_coords_exact: target.exact_world_coords.as_deref(),
+                    source_dim_code: target.source_dim_code.as_deref(),
+                },
             )?;
 
             on_progress(DockingProgressEvent {
@@ -832,16 +914,23 @@ where
 
     let rec_staged_bytes = fs::read(&rec_staged_path).unwrap_or_default();
     let lig_staged_bytes = fs::read(&lig_staged_path).unwrap_or_default();
-    let formal_charge_sum: i32 = target
-        .formal_charges
-        .as_ref()
+    let (formal_charge_sum, stereo_bonds_preserved) = if is_gnina {
+        audit_staged_sdf_metadata(&lig_staged_bytes)
+    } else {
+        let fc = effective_formal_charges_for_sdf(
+            target.formal_charges.as_deref(),
+            target.complex.ligand_atoms.len(),
+            &spec.prep.ligand.atom_charge_overrides,
+        )
         .map(|c| c.iter().map(|&v| i32::from(v)).sum())
         .unwrap_or(0);
-    let stereo_bonds_preserved = target
-        .bond_stereos
-        .as_ref()
-        .map(|s| s.iter().filter(|&&v| v != 0).count())
-        .unwrap_or(0);
+        let st = target
+            .bond_stereos
+            .as_ref()
+            .map(|s| s.iter().filter(|&&v| v != 0).count())
+            .unwrap_or(0);
+        (fc, st)
+    };
     let prep_audit = InputPrepAudit {
         receptor_sha256_in: target.receptor_sha256_in.clone(),
         receptor_sha256_staged: sha256_hex(&rec_staged_bytes),
@@ -1150,6 +1239,13 @@ where
     } = input;
 
     let label = engine_display_name(spec.pipeline);
+    if spec.prep.flexible_side_chains.mode != FlexibleSideChainMode::Rigid {
+        return Err(CoreError::InvalidDockingConfig {
+            field: "prep.flexible_side_chains".to_string(),
+            reason: "Flexible receptor side chains (--flex) are supported in single-receptor AutoDock Vina docking; batch screening requires rigid receptor mode".to_string(),
+        });
+    }
+
     let is_gnina = spec.pipeline == ApexPipeline::GninaStandalone;
     let resolved = resolve_family_binary(core, spec.pipeline, &spec.execution)?;
     let temp_guard = TempDirGuard::create("kite_studio_vina_family_batch")?;
@@ -1274,7 +1370,13 @@ where
                 if is_gnina {
                     let lig_sdf = temp_guard.path.join(format!("lig_{orig_idx}.sdf"));
                     let out_sdf = temp_guard.path.join(format!("out_{orig_idx}.sdf"));
-                    if let Err(err) = write_ligand_kekule_sdf(
+                    let eff_charges = effective_formal_charges_for_sdf(
+                        (!stored.parsed.formal_charges.is_empty())
+                            .then_some(stored.parsed.formal_charges.as_slice()),
+                        lig_complex.ligand_atoms.len(),
+                        &spec.prep.ligand.atom_charge_overrides,
+                    );
+                    if let Err(err) = write_ligand_kekule_sdf_with_meta(
                         &lig_sdf,
                         &stored.item.name,
                         &lig_complex.ligand_atoms,
@@ -1282,6 +1384,16 @@ where
                         explicit_orders,
                         bundle.complex.centroid,
                         None,
+                        SdfWriteMeta {
+                            bond_stereos: (!stored.parsed.bond_stereos.is_empty())
+                                .then_some(stored.parsed.bond_stereos.as_slice()),
+                            formal_charges: eff_charges.as_deref(),
+                            atom_parities: (!stored.parsed.atom_parities.is_empty())
+                                .then_some(stored.parsed.atom_parities.as_slice()),
+                            raw_coords_exact: Some(&placed.exact_world_coords),
+                            source_dim_code: (!stored.parsed.source_dim_code.is_empty())
+                                .then_some(stored.parsed.source_dim_code.as_str()),
+                        },
                     ) {
                         failed_ligands += 1;
                         harvested.insert(

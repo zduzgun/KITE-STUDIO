@@ -1,26 +1,114 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Canonical `kite-recipe-v1` Deterministic Replay Engine (`v0.8.0`).
+//! Canonical `kite-recipe-v1` Deterministic Replay Engine (`v0.8.0` / `v1.0.0`).
 //!
 //! Executes a [`KiteRecipeV1`] step-by-step against [`StudioCore`] and produces a timestamp-free
 //! [`RecipeExecutionReport`] whose canonical JSON bytes are byte-identical across repeated replays.
+//!
+//! Guarantees:
+//! - Verifies EVERY declared `input_digests` SHA-256 against actual input bytes BEFORE step 0.
+//! - Chains generated 3D conformers (`$last_conformer` / named conformers) into subsequent `Dock`
+//!   and `AnalyzeInteractions` steps using real docked coordinates.
+//! - Generates and SHA-256 digests real export artifacts (failing closed if prerequisites are missing).
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use kite_proto::{
-    DockingJobSpec, GenerateConformerRequest, InteractionKind, KiteRecipeV1, KiteScriptRequest,
-    RecipeExecutionReport, RecipeStep, RecipeStepOutcome, KITE_RECIPE_SCHEMA_VERSION,
+    DockingJobResult, DockingJobSpec, GenerateConformerRequest, InteractionKind, InteractionRow,
+    KiteRecipeV1, KiteScriptRequest, LigandFormat, RecipeExecutionReport, RecipeStep,
+    RecipeStepOutcome, UploadLigandsRequest, KITE_RECIPE_SCHEMA_VERSION,
 };
 
 use crate::apex::water_sensitivity::run_water_sensitivity_analysis;
 use crate::conformer3d::generate_3d_conformer;
+use crate::project::manifest::receptor_sha256_for_complex;
 use crate::sha256::sha256_hex;
 use crate::{CoreError, StudioCore};
+
+fn resolve_ligand_reference(
+    raw_ref: Option<&str>,
+    last_generated: Option<&(String, String)>,
+    named_ligands: &BTreeMap<String, String>,
+) -> Result<Option<String>, CoreError> {
+    let Some(token) = raw_ref.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if token.eq_ignore_ascii_case("$last_conformer") || token.eq_ignore_ascii_case("@last_conformer")
+    {
+        return match last_generated {
+            Some((lig_id, _)) => Ok(Some(lig_id.clone())),
+            None => Err(CoreError::InvalidDockingConfig {
+                field: "ligand_id".to_string(),
+                reason: "Recipe step referenced '$last_conformer', but no prior generate_conformer step produced a ligand".to_string(),
+            }),
+        };
+    }
+    if let Some(name) = token.strip_prefix("@conformer:") {
+        return match named_ligands.get(name.trim()) {
+            Some(lig_id) => Ok(Some(lig_id.clone())),
+            None => Err(CoreError::InvalidDockingConfig {
+                field: "ligand_id".to_string(),
+                reason: format!("Recipe step referenced unknown generated conformer '@conformer:{name}'"),
+            }),
+        };
+    }
+    if let Some(lig_id) = named_ligands.get(token) {
+        return Ok(Some(lig_id.clone()));
+    }
+    Ok(Some(token.to_string()))
+}
+
+fn verify_recipe_input_digests(
+    core: &StudioCore,
+    recipe: &KiteRecipeV1,
+) -> Result<(), CoreError> {
+    for (key, expected_sha) in &recipe.input_digests {
+        let exp = expected_sha.trim();
+        if exp.len() != 64 || !exp.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "input_digests".to_string(),
+                reason: format!(
+                    "Malformed SHA-256 digest for input '{key}': expected 64 hex chars, got '{exp}'"
+                ),
+            });
+        }
+        let actual = receptor_sha256_for_complex(core, key);
+        if actual.is_empty() {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "input_digests".to_string(),
+                reason: format!(
+                    "Declared input '{key}' could not be located or hashed before recipe execution"
+                ),
+            });
+        }
+        if !actual.eq_ignore_ascii_case(exp) {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "input_digests".to_string(),
+                reason: format!(
+                    "Input SHA-256 digest mismatch for '{key}': expected {exp}, actual {actual}"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
 
 /// Executes a canonical `KiteRecipeV1` workflow deterministically against `StudioCore`.
 pub fn execute_kite_recipe_v1(
     core: &StudioCore,
     recipe: &KiteRecipeV1,
     vina_bin_override: Option<&str>,
+) -> Result<RecipeExecutionReport, CoreError> {
+    execute_kite_recipe_v1_with_output(core, recipe, vina_bin_override, None)
+}
+
+/// Executes a canonical `KiteRecipeV1` workflow deterministically, optionally writing verified
+/// export artifacts into `export_dir`.
+pub fn execute_kite_recipe_v1_with_output(
+    core: &StudioCore,
+    recipe: &KiteRecipeV1,
+    vina_bin_override: Option<&str>,
+    export_dir: Option<&Path>,
 ) -> Result<RecipeExecutionReport, CoreError> {
     if recipe.schema_version != KITE_RECIPE_SCHEMA_VERSION {
         return Err(CoreError::InvalidDockingConfig {
@@ -32,6 +120,9 @@ pub fn execute_kite_recipe_v1(
         });
     }
 
+    // Gate 0: verify every declared input_digests SHA-256 against actual input bytes before step 0
+    verify_recipe_input_digests(core, recipe)?;
+
     let canon_recipe = recipe
         .canonical_json_string()
         .map_err(|e| CoreError::InvalidDockingConfig {
@@ -42,6 +133,12 @@ pub fn execute_kite_recipe_v1(
 
     let mut box_cache: BTreeMap<String, kite_proto::GridBox> = BTreeMap::new();
     let mut prep_cache: BTreeMap<String, kite_proto::PrepConfig> = BTreeMap::new();
+    let mut last_generated_ligand: Option<(String, String)> = None;
+    let mut named_ligands: BTreeMap<String, String> = BTreeMap::new();
+    let mut last_dock_by_complex: BTreeMap<String, DockingJobResult> = BTreeMap::new();
+    let mut last_dock_complex_id: Option<String> = None;
+    let mut last_loaded_complex_id: Option<String> = None;
+    let mut last_interactions: Option<(String, Vec<InteractionRow>)> = None;
     let mut outcomes = Vec::with_capacity(recipe.steps.len());
 
     for (idx, step) in recipe.steps.iter().enumerate() {
@@ -51,17 +148,26 @@ pub fn execute_kite_recipe_v1(
                 expected_sha256,
             } => {
                 let bundle = core.load_receptor_bundle(complex_id)?;
-                let actual_sha = if let Some(ref p) = bundle.raw_pdb_path {
-                    std::fs::read(p)
-                        .map(|bytes| sha256_hex(&bytes))
-                        .unwrap_or_else(|_| sha256_hex(bundle.complex.summary.id.as_bytes()))
-                } else {
-                    sha256_hex(bundle.complex.summary.id.as_bytes())
-                };
-                let digest_ok = expected_sha256
-                    .as_deref()
-                    .map(|exp| exp.eq_ignore_ascii_case(&actual_sha))
-                    .unwrap_or(true);
+                let actual_sha = receptor_sha256_for_complex(core, complex_id);
+                if actual_sha.is_empty() {
+                    return Err(CoreError::InvalidDockingConfig {
+                        field: "load_structure".to_string(),
+                        reason: format!(
+                            "Could not compute cryptographic SHA-256 of input bytes for '{complex_id}'"
+                        ),
+                    });
+                }
+                if let Some(exp) = expected_sha256.as_deref() {
+                    if !exp.eq_ignore_ascii_case(&actual_sha) {
+                        return Err(CoreError::InvalidDockingConfig {
+                            field: "expected_sha256".to_string(),
+                            reason: format!(
+                                "Digest mismatch for structure '{complex_id}': expected {exp}, actual {actual_sha}"
+                            ),
+                        });
+                    }
+                }
+                last_loaded_complex_id = Some(bundle.complex.summary.id.clone());
                 let mut metrics = BTreeMap::new();
                 metrics.insert("complex_id".to_string(), bundle.complex.summary.id.clone());
                 metrics.insert("sha256".to_string(), actual_sha);
@@ -76,23 +182,20 @@ pub fn execute_kite_recipe_v1(
                 RecipeStepOutcome {
                     step_index: idx,
                     op: "load_structure".to_string(),
-                    ok: digest_ok,
-                    summary: if digest_ok {
-                        format!(
-                            "Loaded {} ({} protein, {} ligand atoms)",
-                            bundle.complex.summary.id,
-                            bundle.complex.protein_atoms.len(),
-                            bundle.complex.ligand_atoms.len()
-                        )
-                    } else {
-                        format!("Digest mismatch for structure {complex_id}")
-                    },
+                    ok: true,
+                    summary: format!(
+                        "Loaded {} ({} protein, {} ligand atoms)",
+                        bundle.complex.summary.id,
+                        bundle.complex.protein_atoms.len(),
+                        bundle.complex.ligand_atoms.len()
+                    ),
                     metrics,
                 }
             }
             RecipeStep::PrepReceptor { complex_id, prep } => {
-                let rep = core.inspect_receptor_prep_with_config(complex_id, prep)?;
-                prep_cache.insert(complex_id.clone(), prep.clone());
+                let eff_prep = prep.clone().unwrap_or_default();
+                let rep = core.inspect_receptor_prep_with_config(complex_id, &eff_prep)?;
+                prep_cache.insert(complex_id.clone(), eff_prep);
                 let proto = rep
                     .prep_protocol_version
                     .clone()
@@ -133,10 +236,41 @@ pub fn execute_kite_recipe_v1(
                     num_conformers: (*conformers).clamp(1, 32),
                     seed: *seed,
                     add_explicit_hydrogens: true,
-                    add_to_library: false,
+                    add_to_library: true,
                 };
                 let resp = generate_3d_conformer(&req)?;
                 let sdf_sha = sha256_hex(resp.sdf.as_bytes());
+                // Register into session ligand library idempotently (reusing exact name+hash if present)
+                let filename = format!("{}.sdf", resp.name);
+                let existing_id = core
+                    .list_ligands()
+                    .into_iter()
+                    .find(|item| item.name == resp.name && item.source_file == filename)
+                    .map(|item| item.ligand_id);
+                let registered_id = if let Some(id) = existing_id {
+                    id
+                } else {
+                    let up = core.register_ligands(UploadLigandsRequest {
+                        filename,
+                        content: resp.sdf.clone(),
+                        format: Some(LigandFormat::Sdf),
+                    })?;
+                    up.added
+                        .first()
+                        .map(|item| item.ligand_id.clone())
+                        .ok_or_else(|| CoreError::InvalidDockingConfig {
+                            field: "generate_conformer".to_string(),
+                            reason: format!(
+                                "Failed to register generated conformer '{}' into session library",
+                                resp.name
+                            ),
+                        })?
+                };
+                last_generated_ligand = Some((registered_id.clone(), resp.sdf.clone()));
+                named_ligands.insert(resp.name.clone(), registered_id.clone());
+                if let Some(ref alias) = name {
+                    named_ligands.insert(alias.clone(), registered_id);
+                }
                 let mut metrics = BTreeMap::new();
                 metrics.insert("name".to_string(), resp.name.clone());
                 metrics.insert("heavy_atoms".to_string(), resp.heavy_atom_count.to_string());
@@ -147,7 +281,7 @@ pub fn execute_kite_recipe_v1(
                     op: "generate_conformer".to_string(),
                     ok: resp.pose_trust.status != "invalid",
                     summary: format!(
-                        "Generated 3D conformer '{}' ({} heavy atoms, trust={})",
+                        "Generated & registered 3D conformer '{}' ({} heavy atoms, trust={})",
                         resp.name, resp.heavy_atom_count, resp.pose_trust.status
                     ),
                     metrics,
@@ -195,6 +329,11 @@ pub fn execute_kite_recipe_v1(
                 num_modes,
                 seed,
             } => {
+                let resolved_lig = resolve_ligand_reference(
+                    ligand_id.as_deref(),
+                    last_generated_ligand.as_ref(),
+                    &named_ligands,
+                )?;
                 let gb = match box_cache.get(complex_id) {
                     Some(b) => b.clone(),
                     None => core.auto_grid_box(complex_id, 4.0)?,
@@ -202,7 +341,7 @@ pub fn execute_kite_recipe_v1(
                 let prep = prep_cache.get(complex_id).cloned().unwrap_or_default();
                 let mut spec = DockingJobSpec {
                     complex_id: complex_id.clone(),
-                    ligand_id: ligand_id.clone(),
+                    ligand_id: resolved_lig.clone(),
                     grid_box: gb,
                     prep,
                     pipeline: *pipeline,
@@ -219,32 +358,54 @@ pub fn execute_kite_recipe_v1(
                 let mut metrics = BTreeMap::new();
                 metrics.insert("poses".to_string(), res.poses.len().to_string());
                 metrics.insert("top1_kcal".to_string(), format!("{top1:.3}"));
+                metrics.insert(
+                    "ligand_source".to_string(),
+                    if resolved_lig.is_some() {
+                        "library_or_generated".to_string()
+                    } else {
+                        "crystal_ligand".to_string()
+                    },
+                );
                 if let Some(rmsd) = res.best_crystal_rmsd_angstrom {
                     metrics.insert("best_crystal_rmsd".to_string(), format!("{rmsd:.3}"));
                 }
+                if let Some(sdf) = res.artifacts.as_ref().and_then(|a| a.poses_sdf.as_ref()) {
+                    metrics.insert("poses_sdf_sha256".to_string(), sha256_hex(sdf.as_bytes()));
+                }
+                let pose_count = res.poses.len();
+                last_dock_by_complex.insert(complex_id.clone(), res);
+                last_dock_complex_id = Some(complex_id.clone());
                 RecipeStepOutcome {
                     step_index: idx,
                     op: "dock".to_string(),
-                    ok: !res.poses.is_empty(),
+                    ok: pose_count > 0,
                     summary: format!(
-                        "Docked {complex_id} ({} poses, top1={top1:.2} kcal/mol)",
-                        res.poses.len()
+                        "Docked {complex_id} ({pose_count} poses, top1={top1:.2} kcal/mol)"
                     ),
                     metrics,
                 }
             }
             RecipeStep::WaterSensitivity {
                 complex_id,
+                ligand_id,
                 water_ids,
                 seed,
             } => {
+                let resolved_lig = resolve_ligand_reference(
+                    ligand_id.as_deref(),
+                    last_generated_ligand.as_ref(),
+                    &named_ligands,
+                )?;
                 let gb = match box_cache.get(complex_id) {
                     Some(b) => b.clone(),
                     None => core.auto_grid_box(complex_id, 4.0)?,
                 };
+                let prep = prep_cache.get(complex_id).cloned().unwrap_or_default();
                 let mut spec = DockingJobSpec {
                     complex_id: complex_id.clone(),
+                    ligand_id: resolved_lig,
                     grid_box: gb,
+                    prep,
                     exhaustiveness: 2,
                     num_modes: 3,
                     seed: *seed,
@@ -277,8 +438,33 @@ pub fn execute_kite_recipe_v1(
                     metrics,
                 }
             }
-            RecipeStep::AnalyzeInteractions { complex_id } => {
-                let rows = core.analyze_interactions(complex_id, None)?;
+            RecipeStep::AnalyzeInteractions {
+                complex_id,
+                pose_index,
+            } => {
+                let (rows, analysis_source) = if let Some(dock_res) =
+                    last_dock_by_complex.get(complex_id)
+                {
+                    let p_idx = pose_index.unwrap_or(0);
+                    let pose = dock_res.poses.get(p_idx).ok_or_else(|| {
+                        CoreError::InvalidDockingConfig {
+                            field: "pose_index".to_string(),
+                            reason: format!(
+                                "Requested pose_index {p_idx} out of range ({} docked poses for '{complex_id}')",
+                                dock_res.poses.len()
+                            ),
+                        }
+                    })?;
+                    let r = core.analyze_ligand_interactions(
+                        complex_id,
+                        dock_res.ligand_id.as_deref(),
+                        Some(&pose.coords_centered),
+                    )?;
+                    (r, format!("docked_pose_{}", p_idx + 1))
+                } else {
+                    let r = core.analyze_interactions(complex_id, None)?;
+                    (r, "crystal_complex".to_string())
+                };
                 let hbonds = rows
                     .iter()
                     .filter(|r| r.kind == InteractionKind::HydrogenBond)
@@ -292,17 +478,19 @@ pub fn execute_kite_recipe_v1(
                     .filter(|r| r.kind == InteractionKind::SaltBridge)
                     .count();
                 let mut metrics = BTreeMap::new();
+                metrics.insert("source".to_string(), analysis_source.clone());
                 metrics.insert("total_contacts".to_string(), rows.len().to_string());
                 metrics.insert("hbonds".to_string(), hbonds.to_string());
                 metrics.insert("hydrophobic".to_string(), hydrophobic.to_string());
                 metrics.insert("salt_bridges".to_string(), salt_bridges.to_string());
+                last_interactions = Some((complex_id.clone(), rows));
                 RecipeStepOutcome {
                     step_index: idx,
                     op: "analyze_interactions".to_string(),
                     ok: true,
                     summary: format!(
-                        "Analyzed {complex_id}: {} contacts ({hbonds} H-bonds, {hydrophobic} hydrophobic)",
-                        rows.len()
+                        "Analyzed {complex_id} ({analysis_source}): {} contacts ({hbonds} H-bonds, {hydrophobic} hydrophobic)",
+                        last_interactions.as_ref().map(|(_, r)| r.len()).unwrap_or(0)
                     ),
                     metrics,
                 }
@@ -338,17 +526,165 @@ pub fn execute_kite_recipe_v1(
                 }
             }
             RecipeStep::Export { kind, output_name } => {
+                let norm_kind = kind.trim().to_ascii_lowercase();
+                let artifact_payload: Result<(String, String), String> = match norm_kind.as_str() {
+                    "sdf" | "poses_sdf" => {
+                        if let Some(ref dcid) = last_dock_complex_id {
+                            if let Some(sdf) = last_dock_by_complex
+                                .get(dcid)
+                                .and_then(|r| r.artifacts.as_ref())
+                                .and_then(|a| a.poses_sdf.clone())
+                            {
+                                Ok((format!("{dcid}_poses.sdf"), sdf))
+                            } else {
+                                Err("Last docking run produced no poses_sdf artifact".to_string())
+                            }
+                        } else if let Some((_, ref sdf)) = last_generated_ligand {
+                            Ok(("conformer.sdf".to_string(), sdf.clone()))
+                        } else {
+                            Err("Cannot export 'sdf': no docking run or generated conformer exists yet".to_string())
+                        }
+                    }
+                    "pdb" | "complex_pdb" => {
+                        if let Some(ref dcid) = last_dock_complex_id {
+                            if let Some(pdb) = last_dock_by_complex
+                                .get(dcid)
+                                .and_then(|r| r.artifacts.as_ref())
+                                .and_then(|a| a.complex_top1_pdb.clone())
+                            {
+                                Ok((format!("{dcid}_top1.pdb"), pdb))
+                            } else {
+                                Err("Last docking run produced no complex_top1_pdb artifact".to_string())
+                            }
+                        } else {
+                            Err("Cannot export 'pdb': no docked complex exists yet".to_string())
+                        }
+                    }
+                    "csv" | "results_csv" => {
+                        if let Some(ref dcid) = last_dock_complex_id {
+                            if let Some(csv) = last_dock_by_complex
+                                .get(dcid)
+                                .and_then(|r| r.artifacts.as_ref())
+                                .and_then(|a| a.results_csv.clone())
+                            {
+                                Ok((format!("{dcid}_results.csv"), csv))
+                            } else {
+                                Err("Last docking run produced no results_csv artifact".to_string())
+                            }
+                        } else {
+                            Err("Cannot export 'csv': no docking run exists yet".to_string())
+                        }
+                    }
+                    "json" | "report" | "interactions_json" => {
+                        if let Some((ref icid, ref rows)) = last_interactions {
+                            match serde_json::to_string_pretty(&serde_json::json!({
+                                "complex_id": icid,
+                                "interaction_count": rows.len(),
+                                "interactions": rows,
+                            })) {
+                                Ok(body) => Ok((format!("{icid}_interactions.json"), body)),
+                                Err(e) => Err(e.to_string()),
+                            }
+                        } else if let Some(ref dcid) = last_dock_complex_id {
+                            if let Some(rj) = last_dock_by_complex
+                                .get(dcid)
+                                .and_then(|r| r.artifacts.as_ref())
+                                .and_then(|a| a.run_json.clone())
+                            {
+                                Ok((format!("{dcid}_run.json"), rj))
+                            } else {
+                                Err("No run_json or interaction results available to export".to_string())
+                            }
+                        } else if let Some(ref lcid) = last_loaded_complex_id {
+                            match serde_json::to_string_pretty(&serde_json::json!({
+                                "recipe_name": recipe.name,
+                                "recipe_sha256": recipe_sha256,
+                                "complex_id": lcid,
+                            })) {
+                                Ok(body) => Ok((format!("{lcid}_summary.json"), body)),
+                                Err(e) => Err(e.to_string()),
+                            }
+                        } else {
+                            Err("Cannot export 'json': no prior structure, interaction, or docking result exists".to_string())
+                        }
+                    }
+                    other => Err(format!(
+                        "Unsupported export kind '{other}' (supported: sdf, pdb, csv, json)"
+                    )),
+                };
+
                 let mut metrics = BTreeMap::new();
-                metrics.insert("kind".to_string(), kind.clone());
-                if let Some(n) = output_name {
-                    metrics.insert("output_name".to_string(), n.clone());
-                }
-                RecipeStepOutcome {
-                    step_index: idx,
-                    op: "export".to_string(),
-                    ok: true,
-                    summary: format!("Recorded export directive ({kind})"),
-                    metrics,
+                metrics.insert("kind".to_string(), norm_kind.clone());
+                match artifact_payload {
+                    Ok((default_name, content)) => {
+                        let chosen_name = output_name
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| {
+                                s.chars()
+                                    .map(|c| {
+                                        if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                                            c
+                                        } else {
+                                            '_'
+                                        }
+                                    })
+                                    .collect::<String>()
+                            })
+                            .unwrap_or(default_name);
+                        let digest = sha256_hex(content.as_bytes());
+                        if let Some(dir) = export_dir {
+                            std::fs::create_dir_all(dir).map_err(|source| CoreError::Io {
+                                path: dir.display().to_string(),
+                                source,
+                            })?;
+                            let out_file = dir.join(&chosen_name);
+                            std::fs::write(&out_file, content.as_bytes()).map_err(|source| {
+                                CoreError::Io {
+                                    path: out_file.display().to_string(),
+                                    source,
+                                }
+                            })?;
+                            let written = std::fs::read(&out_file).map_err(|source| {
+                                CoreError::Io {
+                                    path: out_file.display().to_string(),
+                                    source,
+                                }
+                            })?;
+                            if sha256_hex(&written) != digest {
+                                return Err(CoreError::InvalidDockingConfig {
+                                    field: "export".to_string(),
+                                    reason: format!(
+                                        "Exported artifact '{}' failed post-write SHA-256 verification",
+                                        out_file.display()
+                                    ),
+                                });
+                            }
+                            metrics.insert("written_to_disk".to_string(), "true".to_string());
+                        }
+                        metrics.insert("output_name".to_string(), chosen_name.clone());
+                        metrics.insert("artifact_bytes".to_string(), content.len().to_string());
+                        metrics.insert("artifact_sha256".to_string(), digest.clone());
+                        RecipeStepOutcome {
+                            step_index: idx,
+                            op: "export".to_string(),
+                            ok: true,
+                            summary: format!(
+                                "Exported {norm_kind} artifact '{chosen_name}' ({} bytes, sha256={}...)",
+                                content.len(),
+                                &digest[..12]
+                            ),
+                            metrics,
+                        }
+                    }
+                    Err(reason) => RecipeStepOutcome {
+                        step_index: idx,
+                        op: "export".to_string(),
+                        ok: false,
+                        summary: reason,
+                        metrics,
+                    },
                 }
             }
         };

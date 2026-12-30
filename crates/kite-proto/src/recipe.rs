@@ -27,8 +27,8 @@ pub enum RecipeStep {
     },
     PrepReceptor {
         complex_id: String,
-        #[serde(default)]
-        prep: PrepConfig,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prep: Option<PrepConfig>,
     },
     GenerateConformer {
         smiles: String,
@@ -63,6 +63,8 @@ pub enum RecipeStep {
     },
     WaterSensitivity {
         complex_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ligand_id: Option<String>,
         #[serde(default)]
         water_ids: Vec<String>,
         #[serde(default = "default_seed")]
@@ -70,6 +72,8 @@ pub enum RecipeStep {
     },
     AnalyzeInteractions {
         complex_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pose_index: Option<usize>,
     },
     RunScript {
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -4241,7 +4241,7 @@ pub fn kendall_tau_b(xs: &[f64], ys: &[f64]) -> Option<f64> {
 /// same `1e-12` tie tolerance as [`roc_auc`], eliminating JavaScript tie-handling discrepancies.
 pub fn roc_curve_points(scores_higher_better: &[f64], is_active: &[bool]) -> Vec<[f64; 2]> {
     let n = scores_higher_better.len();
-    if n == 0 || is_active.len() != n {
+    if n == 0 || is_active.len() != n || !scores_higher_better.iter().all(|v| v.is_finite()) {
         return Vec::new();
     }
     let n_pos = is_active.iter().filter(|&&a| a).count();
@@ -4276,7 +4276,11 @@ pub fn roc_curve_points(scores_higher_better: &[f64], is_active: &[bool]) -> Vec
 pub fn roc_auc(scores_higher_better: &[f64], is_active: &[bool]) -> Option<(f64, usize, usize)> {
     let n_pos = is_active.iter().filter(|&&a| a).count();
     let n_neg = is_active.len().saturating_sub(n_pos);
-    if n_pos == 0 || n_neg == 0 || scores_higher_better.len() != is_active.len() {
+    if n_pos == 0
+        || n_neg == 0
+        || scores_higher_better.len() != is_active.len()
+        || !scores_higher_better.iter().all(|v| v.is_finite())
+    {
         return None;
     }
     let mut u_sum = 0.0_f64;
@@ -4301,7 +4305,12 @@ pub fn roc_auc(scores_higher_better: &[f64], is_active: &[bool]) -> Option<(f64,
 /// Computes Enrichment Factor at top fraction `frac` (e.g. `0.01`, `0.05`, `0.10`), breaking ties conservatively by worst order or mean within tie group.
 pub fn enrichment_factor(scores_higher_better: &[f64], is_active: &[bool], frac: f64) -> Option<f64> {
     let n = scores_higher_better.len();
-    if n == 0 || is_active.len() != n {
+    if n == 0
+        || is_active.len() != n
+        || !frac.is_finite()
+        || frac <= 0.0
+        || !scores_higher_better.iter().all(|v| v.is_finite())
+    {
         return None;
     }
     let total_actives = is_active.iter().filter(|&&a| a).count();

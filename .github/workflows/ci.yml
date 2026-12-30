@@ -70,7 +70,7 @@ jobs:
       - name: Build production frontend bundle & enforce architectural budgets
         run: |
           npm run build
-          node scripts/check_arch_budgets.mjs
+          node scripts/check_arch_budgets.mjs --require-dist
 
       - name: Verify Official Python Client (unit tests)
         run: python3 -m unittest discover -s packages/python-kitestudio/tests -v

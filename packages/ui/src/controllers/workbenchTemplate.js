@@ -2440,6 +2440,16 @@ export function mountWorkbenchShellTemplate($c) {
                     </button>`;
                   }).join('')}
                 </div>
+                <details class="kite-welcome-labs" id="kite-welcome-teaching-labs" style="margin-top:10px;">
+                  <summary style="cursor:pointer;font-size:12px;font-weight:600;color:#1b4f9c;">Zero-Install Classroom Teaching Labs (5 Guided Modules · 1-Click Launch)</summary>
+                  <div class="kite-welcome-study-grid" style="margin-top:8px;">
+                    ${$c.CURATED_TEACHING_LABS.map((lab) => `<button type="button" class="kite-study-card" data-welcome-study="${$c.escapeHtml(lab.id)}">
+                      <span class="kite-study-badge">${$c.escapeHtml(lab.badge)} · ${lab.durationMins} min</span>
+                      <strong class="kite-study-title">${$c.escapeHtml(lab.title)}</strong>
+                      <span class="kite-study-sub">${$c.escapeHtml(lab.objective)}</span>
+                    </button>`).join('')}
+                  </div>
+                </details>
               </div>
               <section class="kite-welcome-community" id="kite-welcome-community" aria-label="Welcome note, scientific validation, and contributors">
                 <div class="kite-welcome-community-head">

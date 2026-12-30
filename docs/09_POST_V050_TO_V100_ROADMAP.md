@@ -177,3 +177,13 @@ Ratified unanimously for all future benchmarks (`Stage 9`–`Stage 12`) and retr
 8. **No `SharedArrayBuffer`/COOP-COEP** — multi-Worker pool with transferable `ArrayBuffer` preserves seamless third-party structural database fetches.
 9. **No arbitrary in-process plugin execution** — extensions remain declarative, schema-validated subprocess adapters.
 10. **No simultaneous native iOS/Android rewrite** — validate sustained demand via the zero-install PWA first.
+
+---
+
+## 7. `v1.0.0` Implementation & External Qualification Scope Boundary (2026-12-30)
+
+All core software engineering, pure-Rust scientific implementations, architectural refactoring budgets (`workbench.js` `<= 4,000 LOC`, `main.js` `<= 3,000 LOC`, eager web JS `<= 5.0 MiB`), supply-chain controls (`audit_licenses.mjs`, CycloneDX 1.5 SBOM), and offline/local automated test suites across Milestones 0–4 (`v0.5.1 → v1.0.0`) are implemented, audited, and passing in CI.
+
+For complete scientific transparency, the external dataset benchmarks and physical hardware qualification gates defined in Sections 3–4 above that require external datasets, third-party tools, or physical lab hardware outside this development environment remain **deferred external qualification items** (tracked transparently in [`docs/08_SCIENTIFIC_VALIDATION_REPORT.md`](08_SCIENTIFIC_VALIDATION_REPORT.md)):
+- **External dataset benchmarks pending:** PLINDER cross-docking ablation (`≥ 5 pp`), 5 preregistered LIT-PCBA virtual screening targets, external Python PoseBusters CLI parity (distinct from internal 7-check KITE Pose Trust), external CSD/PDB macrocycle RMSD recovery, 50 experimental EMDB/PDB cryo-EM pairs, and 10 hydrated experimental MD trajectories.
+- **Scale & hardware qualification pending:** 10,000-ligand live docking campaign timing, 2-worker live browser WASM throughput speedup (`≥ 1.7×`), physical Linux Wayland/X11 NVIDIA/Mesa testing, sustained tablet PWA QA, cross-OS numerical parity, and unaided external laboratory reproduction.

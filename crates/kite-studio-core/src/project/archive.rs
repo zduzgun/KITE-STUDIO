@@ -161,9 +161,9 @@ struct CanonicalManifestPreimage<'a> {
     campaign: &'a Option<kite_proto::CampaignSpec>,
 }
 
-fn compute_manifest_sha256(manifest: &ProjectManifest) -> String {
+fn compute_manifest_sha256_with_schema(manifest: &ProjectManifest, schema_version: &str) -> String {
     let preimage = CanonicalManifestPreimage {
-        schema_version: &manifest.schema_version,
+        schema_version,
         project_id: &manifest.project_id,
         title: &manifest.title,
         notes: &manifest.notes,
@@ -180,6 +180,10 @@ fn compute_manifest_sha256(manifest: &ProjectManifest) -> String {
     serde_json::to_vec(&preimage)
         .map(|b| sha256_hex(&b))
         .unwrap_or_default()
+}
+
+fn compute_manifest_sha256(manifest: &ProjectManifest) -> String {
+    compute_manifest_sha256_with_schema(manifest, &manifest.schema_version)
 }
 
 fn insert_blob(
@@ -283,20 +287,34 @@ fn parse_and_verify_archive(
     let manifest_bytes = entries.get("kiteproj.json").ok_or_else(|| {
         CoreError::InvalidProjectArchive("archive is missing required kiteproj.json".to_string())
     })?;
-    let manifest: ProjectManifest = serde_json::from_slice(manifest_bytes).map_err(|err| {
-        CoreError::InvalidProjectArchive(format!("malformed kiteproj.json: {err}"))
+    let manifest_raw = std::str::from_utf8(manifest_bytes).map_err(|_| {
+        CoreError::InvalidProjectArchive("kiteproj.json is not valid UTF-8".to_string())
     })?;
-
-    if manifest.schema_version != KITEPROJ_SCHEMA_VERSION {
-        return Err(CoreError::InvalidProjectArchive(format!(
-            "unsupported schema_version {:?} (expected {:?})",
-            manifest.schema_version, KITEPROJ_SCHEMA_VERSION
-        )));
-    }
+    let pre_migration_schema = serde_json::from_str::<serde_json::Value>(manifest_raw)
+        .ok()
+        .and_then(|v| {
+            v.get("schema_version")
+                .and_then(|s| s.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    let (manifest, migration_notes) = migrate_project_manifest_json(manifest_raw)?;
 
     let expected_manifest_sha = compute_manifest_sha256(&manifest);
-    let manifest_sha256_ok =
-        !manifest.manifest_sha256.is_empty() && expected_manifest_sha == manifest.manifest_sha256;
+    let legacy_manifest_sha = if pre_migration_schema != KITEPROJ_SCHEMA_VERSION {
+        Some(compute_manifest_sha256_with_schema(
+            &manifest,
+            &pre_migration_schema,
+        ))
+    } else {
+        None
+    };
+    let manifest_sha256_ok = !manifest.manifest_sha256.is_empty()
+        && (expected_manifest_sha == manifest.manifest_sha256
+            || legacy_manifest_sha
+                .as_deref()
+                .map(|s| s == manifest.manifest_sha256)
+                .unwrap_or(false));
 
     let mut tampered_blobs = Vec::new();
     let mut verified_blob_count = 0usize;
@@ -491,8 +509,8 @@ fn parse_and_verify_archive(
         }
     }
 
-    let mut binary_drift_warnings = Vec::new();
-    let mut seen_warn = BTreeSet::new();
+    let mut binary_drift_warnings = migration_notes;
+    let mut seen_warn: BTreeSet<String> = binary_drift_warnings.iter().cloned().collect();
     let all_archived_bins = runs
         .iter()
         .flat_map(|r| r.run_manifest.binaries.iter().map(|b| (format!("Run #{}", r.run_id), b)))

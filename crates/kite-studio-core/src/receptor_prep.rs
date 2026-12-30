@@ -482,6 +482,13 @@ pub fn optimize_and_audit_receptor_atoms(
     let mut disulfide_bonds: Vec<DisulfideBondRecord> = Vec::new();
     let mut recorded_pairs: BTreeSet<DisulfideResPair> = BTreeSet::new();
 
+    // Pre-index CYS SG atoms so SSBOND header pairs record actual observed SG-SG distances
+    let cys_sg_by_res: BTreeMap<ResidueKey, [f64; 3]> = receptor_atoms
+        .iter()
+        .filter(|a| !a.is_hetatm && matches!(a.res_name.as_str(), "CYS" | "CYX") && a.atom_name == "SG")
+        .map(|a| (a.residue_key.clone(), [a.x, a.y, a.z]))
+        .collect();
+
     for (ka, kb) in ssbond_header_pairs {
         let pair = if ka <= kb {
             (ka.clone(), kb.clone())
@@ -491,11 +498,15 @@ pub fn optimize_and_audit_receptor_atoms(
         if recorded_pairs.insert(pair) {
             disulfide_res.insert(ka.clone());
             disulfide_res.insert(kb.clone());
+            let (obs_dist, src) = match (cys_sg_by_res.get(ka), cys_sg_by_res.get(kb)) {
+                (Some(&pa), Some(&pb)) => ((dist3(pa, pb) * 1000.0).round() / 1000.0, "ssbond_header"),
+                _ => (0.0, "ssbond_header_sg_unavailable"),
+            };
             disulfide_bonds.push(DisulfideBondRecord {
                 residue_a: fmt_res_key(&ka.0, ka.1, ka.2, "CYS"),
                 residue_b: fmt_res_key(&kb.0, kb.1, kb.2, "CYS"),
-                distance_angstrom: 2.05,
-                source: "ssbond_header".to_string(),
+                distance_angstrom: obs_dist as f32,
+                source: src.to_string(),
             });
         }
     }

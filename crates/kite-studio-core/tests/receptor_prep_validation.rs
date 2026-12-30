@@ -614,9 +614,100 @@ fn stage9_gate_g2_and_g3_real_receptors_and_500_fixture_inspector_writer_consist
 
     let (u, tot, ratio) = compute_scaffold_diversity(&[
         "c1ccccc1".to_string(),
-        "c1ccc(O)cc1".to_string(),
-        "c1ccccc1".to_string(),
+        "c1ccc(O)cc1".to_string(), // shares benzene Bemis-Murcko scaffold with c1ccccc1!
+        "c1ccncc1".to_string(),    // distinct pyridine Bemis-Murcko scaffold
     ]);
     assert_eq!((u, tot), (2, 3));
     assert!((ratio - (2.0 / 3.0)).abs() < 1e-9);
+}
+
+#[test]
+fn stage9_receptor_pdbqt_matches_prepared_polar_h_counts_and_charges() {
+    let core = StudioCore::new(fixtures_dir());
+    let pdb_text = std::fs::read_to_string(fixtures_dir().join("2HYY.pdb")).expect("2HYY.pdb");
+    let complex =
+        kite_studio_core::parse_pdb_text("2HYY", &pdb_text, "test".to_string()).expect("parse 2HYY");
+    let gb = core.auto_grid_box("2HYY", 4.0).expect("box");
+    let prep = PrepConfig::default();
+    let inputs = kite_studio_core::apex::prep::prepare_docking_inputs(&complex, &pdb_text, &gb, &prep)
+        .expect("prep");
+
+    let tmp_p = std::env::temp_dir().join(format!("kite_rec_parity_{}.pdbqt", std::process::id()));
+    kite_studio_core::apex::vina::write_vina_receptor_pdbqt(&tmp_p, &inputs, complex.centroid)
+        .expect("write receptor pdbqt");
+    let pdbqt_txt = std::fs::read_to_string(&tmp_p).expect("read receptor pdbqt");
+    let _ = std::fs::remove_file(&tmp_p);
+
+    // Count emitted HD atoms & verify exact per-atom charges match PreppedAtom profile
+    let mut hd_count_by_res_charge: std::collections::BTreeMap<(String, i32, String), usize> =
+        std::collections::BTreeMap::new();
+    let mut prev_res_atom = String::new();
+    let mut lys_nz_hd = 0usize;
+    let mut asn_nd2_hd = 0usize;
+    let mut lys_nz_q_ok = false;
+    let mut asn_nd2_q_ok = false;
+    let mut total_hd_written = 0usize;
+
+    for ln in pdbqt_txt.lines() {
+        if !(ln.starts_with("ATOM  ") || ln.starts_with("HETATM")) {
+            continue;
+        }
+        let aname = ln[12..16].trim().to_string();
+        let rname = ln[17..20].trim().to_string();
+        let rseq: i32 = ln[22..26].trim().parse().unwrap_or(0);
+        let q: f64 = ln[70..76].trim().parse().unwrap_or(0.0);
+        let ad = ln[77..].trim();
+        if ad == "HD" {
+            total_hd_written += 1;
+            *hd_count_by_res_charge
+                .entry((rname.clone(), rseq, prev_res_atom.clone()))
+                .or_default() += 1;
+            if rname == "LYS" && prev_res_atom == "NZ" {
+                lys_nz_hd += 1;
+                if (q - 0.330).abs() < 0.005 {
+                    lys_nz_q_ok = true;
+                }
+            }
+            if rname == "ASN" && prev_res_atom == "ND2" {
+                asn_nd2_hd += 1;
+                if (q - 0.240).abs() < 0.005 {
+                    asn_nd2_q_ok = true;
+                }
+            }
+        } else {
+            prev_res_atom = aname;
+        }
+    }
+
+    let expected_total_hd: usize = inputs
+        .receptor_atoms
+        .iter()
+        .map(|a| a.polar_h_count)
+        .sum();
+    assert_eq!(
+        total_hd_written, expected_total_hd,
+        "Written receptor PDBQT HD count ({total_hd_written}) must equal prepared polar_h_count sum ({expected_total_hd})"
+    );
+    let expected_lys_nz = inputs
+        .receptor_atoms
+        .iter()
+        .filter(|a| a.res_name == "LYS" && a.atom_name == "NZ")
+        .count();
+    assert_eq!(
+        lys_nz_hd,
+        expected_lys_nz * 3,
+        "Physiological LYS NZ must emit 3 HD atoms per residue"
+    );
+    assert!(lys_nz_q_ok, "LYS NZ HD must carry prepared charge +0.330");
+    let expected_asn_nd2 = inputs
+        .receptor_atoms
+        .iter()
+        .filter(|a| a.res_name == "ASN" && a.atom_name == "ND2")
+        .count();
+    assert_eq!(
+        asn_nd2_hd,
+        expected_asn_nd2 * 2,
+        "ASN ND2 must emit 2 HD atoms per residue"
+    );
+    assert!(asn_nd2_q_ok, "ASN ND2 HD must carry prepared charge +0.240");
 }

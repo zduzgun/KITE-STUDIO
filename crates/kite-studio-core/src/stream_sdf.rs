@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! O(1)-Memory Streaming Multi-Record SDF Indexer & Random-Access Reader (`v0.8.0`).
+//! Streaming Multi-Record SDF Indexer & Random-Access Reader (`v0.8.0` / `v1.0.0`).
 //!
 //! Designed for 100,000+ compound virtual screening libraries on desktop hardware without
-//! loading the entire SDF into memory. Scans via a fixed 64 KiB `BufReader` buffer, records
-//! compact byte-offset spans (`offset`, `len`, `title`), computes a streaming file SHA-256,
-//! and reads individual records on demand via `Seek`.
+//! loading the entire SDF into memory: scans via a fixed 64 KiB (`O(1)`) `BufReader` buffer,
+//! builds a compact `O(N)` byte-offset span index (`offset`, `len`, `title`), computes a
+//! streaming file SHA-256, preserves valid blank V2000/V3000 title lines, bounds individual
+//! record sizes (`<= 64 MiB`), and reads individual records on demand via `Seek`.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
@@ -14,6 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::sha256::Sha256Hasher;
 use crate::CoreError;
+
+const MAX_SINGLE_SDF_RECORD_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Compact byte-offset span of a single molecule record inside an SDF file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,8 +36,11 @@ pub struct SdfStreamIndex {
     pub spans: Vec<SdfRecordSpan>,
 }
 
-/// Streams through a multi-record SDF file with a fixed 64 KiB buffer, building a compact
-/// byte-offset index and streaming SHA-256 without loading the full file into memory.
+/// Streams through a multi-record SDF file with a fixed 64 KiB read buffer, building a compact
+/// `O(N)` byte-offset index and streaming SHA-256 without loading the full file into memory.
+///
+/// Preserves legitimate blank SDF Line-1 molecule titles (standard RDKit / OpenBabel output)
+/// so V2000/V3000 header lines are never shifted.
 pub fn index_sdf_file_streaming(path: &Path) -> Result<SdfStreamIndex, CoreError> {
     let file = File::open(path).map_err(|source| CoreError::Io {
         path: path.display().to_string(),
@@ -55,9 +61,9 @@ pub fn index_sdf_file_streaming(path: &Path) -> Result<SdfStreamIndex, CoreError
     let mut line_buf: Vec<u8> = Vec::with_capacity(256);
     let mut cur_offset: u64 = 0;
     let mut rec_start: u64 = 0;
-    let mut rec_has_content = false;
+    let mut rec_line_count: usize = 0;
+    let mut rec_has_nonblank = false;
     let mut rec_title = String::new();
-    let mut first_line_of_rec = true;
 
     loop {
         line_buf.clear();
@@ -73,23 +79,34 @@ pub fn index_sdf_file_streaming(path: &Path) -> Result<SdfStreamIndex, CoreError
         hasher.update(&line_buf);
 
         let trimmed = trim_ascii_line(&line_buf);
-        if first_line_of_rec {
-            if trimmed.is_empty() && !rec_has_content {
-                // Skip leading blank lines between records
-                cur_offset += n as u64;
-                rec_start = cur_offset;
-                continue;
-            }
+        if rec_line_count == 0 {
+            // Line 1 of every SDF record is the molecule title (which MAY legitimately be blank!).
+            // Never advance `rec_start` past an empty title line.
+            rec_start = cur_offset;
             rec_title = String::from_utf8_lossy(trimmed).into_owned();
-            first_line_of_rec = false;
-            rec_has_content = true;
         }
-
+        if !trimmed.is_empty() {
+            rec_has_nonblank = true;
+        }
+        rec_line_count += 1;
         cur_offset += n as u64;
+
+        let pending_len = cur_offset.saturating_sub(rec_start);
+        if pending_len > MAX_SINGLE_SDF_RECORD_BYTES {
+            return Err(CoreError::Parse {
+                id: path.display().to_string(),
+                reason: format!(
+                    "SDF record #{} exceeds maximum allowed single-record size ({} bytes > {} bytes)",
+                    spans.len() + 1,
+                    pending_len,
+                    MAX_SINGLE_SDF_RECORD_BYTES
+                ),
+            });
+        }
 
         if trimmed == b"$$$$" {
             let rec_len = cur_offset.saturating_sub(rec_start);
-            if rec_has_content && rec_len > 0 {
+            if rec_has_nonblank && rec_len > 0 {
                 let idx = spans.len();
                 let title = if rec_title.is_empty() {
                     format!("compound_{}", idx + 1)
@@ -99,20 +116,28 @@ pub fn index_sdf_file_streaming(path: &Path) -> Result<SdfStreamIndex, CoreError
                 spans.push(SdfRecordSpan {
                     index: idx,
                     byte_offset: rec_start,
-                    byte_len: rec_len.min(u64::from(u32::MAX)) as u32,
+                    byte_len: rec_len as u32,
                     title,
                 });
             }
             rec_start = cur_offset;
-            rec_has_content = false;
+            rec_line_count = 0;
+            rec_has_nonblank = false;
             rec_title.clear();
-            first_line_of_rec = true;
         }
     }
 
-    // Handle final record without trailing `$$$$`
-    if rec_has_content && cur_offset > rec_start {
+    // Handle final record without trailing `$$$$` (ignoring pure trailing blank lines at EOF)
+    if rec_has_nonblank && cur_offset > rec_start {
         let rec_len = cur_offset - rec_start;
+        if rec_len > MAX_SINGLE_SDF_RECORD_BYTES {
+            return Err(CoreError::Parse {
+                id: path.display().to_string(),
+                reason: format!(
+                    "Final SDF record exceeds maximum allowed single-record size ({rec_len} bytes)"
+                ),
+            });
+        }
         let idx = spans.len();
         let title = if rec_title.is_empty() {
             format!("compound_{}", idx + 1)
@@ -122,7 +147,7 @@ pub fn index_sdf_file_streaming(path: &Path) -> Result<SdfStreamIndex, CoreError
         spans.push(SdfRecordSpan {
             index: idx,
             byte_offset: rec_start,
-            byte_len: rec_len.min(u64::from(u32::MAX)) as u32,
+            byte_len: rec_len as u32,
             title,
         });
     }
@@ -139,6 +164,12 @@ pub fn index_sdf_file_streaming(path: &Path) -> Result<SdfStreamIndex, CoreError
 
 /// Reads a single SDF molecule record on demand from its byte offset span.
 pub fn read_sdf_record_at(path: &Path, span: &SdfRecordSpan) -> Result<String, CoreError> {
+    if u64::from(span.byte_len) > MAX_SINGLE_SDF_RECORD_BYTES {
+        return Err(CoreError::Parse {
+            id: path.display().to_string(),
+            reason: format!("SDF span byte_len {} exceeds safety cap", span.byte_len),
+        });
+    }
     let mut file = File::open(path).map_err(|source| CoreError::Io {
         path: path.display().to_string(),
         source,

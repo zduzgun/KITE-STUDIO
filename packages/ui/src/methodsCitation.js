@@ -743,7 +743,7 @@ export function formatRisEntry(ref, { appVersion = null } = {}) {
   return lines.join('\n');
 }
 
-function formatPrepClauses(prepConfig, citeFn = null) {
+function formatPrepClauses(prepConfig, citeFn = null, dockRes = null) {
   const prepBits = [];
   if (!prepConfig || typeof prepConfig !== 'object') return prepBits;
   const citeGasteiger = typeof citeFn === 'function' ? citeFn('gasteiger1980') : ' (Gasteiger & Marsili, 1980)';
@@ -784,6 +784,11 @@ function formatPrepClauses(prepConfig, citeFn = null) {
   } else if (prepConfig.keep_cofactors !== undefined) {
     prepBits.push(prepConfig.keep_cofactors !== false ? 'cofactors preserved' : 'cofactors removed');
   }
+  const chargeModel = String(prepConfig?.ligand?.charge_model || '').toLowerCase();
+  const usesGasteiger = chargeModel !== 'none' && chargeModel !== 'disabled' && chargeModel !== 'zero';
+  const chargeClause = usesGasteiger
+    ? `AutoDock4 atom typing, and 6-iteration Gasteiger-Marsili PEOE partial charges${citeGasteiger}`
+    : 'AutoDock4 atom typing (partial charges disabled)';
   if (isLegacyV1) {
     if (prepConfig.protonation_mode === 'physiological_ph74') {
       prepBits.push(
@@ -804,15 +809,15 @@ function formatPrepClauses(prepConfig, citeFn = null) {
     }
   } else if (prepConfig.protonation_mode === 'physiological_ph74') {
     prepBits.push(
-      `unified chemical-graph perception with rule-based pH 7.4 functional-group ionization (carboxylate/sulfonate/phosphate deprotonation, aliphatic amine protonation with diamine pKa2 suppression, and amidine/guanidine protonation; without full tautomer enumeration), AutoDock4 atom typing, and 6-iteration Gasteiger-Marsili PEOE partial charges${citeGasteiger}`
+      `unified chemical-graph perception with rule-based pH 7.4 functional-group ionization (carboxylate/sulfonate/phosphate deprotonation, aliphatic amine protonation with diamine pKa2 suppression, and amidine/guanidine protonation; without full tautomer enumeration), ${chargeClause}`
     );
   } else if (prepConfig.protonation_mode === 'acidic_ph55') {
     prepBits.push(
-      `unified chemical-graph perception with rule-based acidic pH 5.5 functional-group ionization (including imidazole protonation), AutoDock4 atom typing, and 6-iteration Gasteiger-Marsili PEOE partial charges${citeGasteiger}`
+      `unified chemical-graph perception with rule-based acidic pH 5.5 functional-group ionization (including imidazole protonation), ${chargeClause}`
     );
   } else if (prepConfig.protonation_mode === 'basic_ph85') {
     prepBits.push(
-      `unified chemical-graph perception with rule-based basic pH 8.5 functional-group ionization, AutoDock4 atom typing, and 6-iteration Gasteiger-Marsili PEOE partial charges${citeGasteiger}`
+      `unified chemical-graph perception with rule-based basic pH 8.5 functional-group ionization, ${chargeClause}`
     );
   }
   const overrides = prepConfig?.ligand?.atom_charge_overrides;
@@ -820,34 +825,58 @@ function formatPrepClauses(prepConfig, citeFn = null) {
     overrides && typeof overrides === 'object' ? Object.keys(overrides).length : 0;
   if (overrideCount > 0) {
     prepBits.push(
-      `${overrideCount} user-specified per-atom formal-charge override${overrideCount === 1 ? '' : 's'} applied prior to Gasteiger-Marsili PEOE charge calculation`
+      usesGasteiger
+        ? `${overrideCount} user-specified per-atom formal-charge override${overrideCount === 1 ? '' : 's'} applied prior to Gasteiger-Marsili PEOE charge calculation`
+        : `${overrideCount} user-specified per-atom formal-charge override${overrideCount === 1 ? '' : 's'} applied`
     );
   } else if (prepConfig.protonation_mode === 'crystal_as_is') {
     prepBits.push(
-      `crystallographic/input protonation states preserved as-is with unified chemical-graph AutoDock4 atom typing and 6-iteration Gasteiger-Marsili PEOE partial charges${citeGasteiger}`
+      `crystallographic/input protonation states preserved as-is with unified chemical-graph ${chargeClause}`
     );
   }
   if (typeof prepConfig.prep_protocol_version === 'string' && prepConfig.prep_protocol_version.trim()) {
     prepBits.push(`preparation protocol ${prepConfig.prep_protocol_version.trim()}`);
   }
+  let manifestFlexResidues = [];
+  if (Array.isArray(dockRes?.executed_flex_residues)) {
+    manifestFlexResidues = dockRes.executed_flex_residues.filter(Boolean);
+  } else {
+    const rawRunJson = dockRes?.artifacts?.run_json || dockRes?.run_json;
+    if (typeof rawRunJson === 'string' && rawRunJson.trim()) {
+      try {
+        const parsedRun = JSON.parse(rawRunJson);
+        if (Array.isArray(parsedRun?.executed_flex_residues)) {
+          manifestFlexResidues = parsedRun.executed_flex_residues.filter(Boolean);
+        }
+      } catch {
+        // ignore malformed run_json
+      }
+    }
+  }
   if (
-    prepConfig.flexible_side_chains &&
-    prepConfig.flexible_side_chains.mode &&
-    prepConfig.flexible_side_chains.mode !== 'rigid'
+    manifestFlexResidues.length > 0 ||
+    (prepConfig.flexible_side_chains &&
+      prepConfig.flexible_side_chains.mode &&
+      prepConfig.flexible_side_chains.mode !== 'rigid')
   ) {
-    const executedFlexFromRun = Array.isArray(prepConfig.flexible_side_chains.executed_residues)
+    const executedFlexFromPrep = Array.isArray(prepConfig?.flexible_side_chains?.executed_residues)
       ? prepConfig.flexible_side_chains.executed_residues.filter(Boolean)
       : [];
-    if (prepConfig.flexible_side_chains.executed_by_engine === true || executedFlexFromRun.length > 0) {
+    const executedFlexFromRun =
+      manifestFlexResidues.length > 0 ? manifestFlexResidues : executedFlexFromPrep;
+    if (
+      prepConfig?.flexible_side_chains?.executed_by_engine === true ||
+      executedFlexFromRun.length > 0
+    ) {
       const res = executedFlexFromRun.length > 0
         ? executedFlexFromRun
-        : Array.isArray(prepConfig.flexible_side_chains.residues)
+        : Array.isArray(prepConfig?.flexible_side_chains?.residues)
           ? prepConfig.flexible_side_chains.residues.filter(Boolean)
           : [];
       prepBits.push(
         res.length > 0
           ? `flexible receptor side chains executed via AutoDock Vina --flex (${res.join(', ')})`
-          : `flexible receptor side-chain mode executed (${prepConfig.flexible_side_chains.mode})`
+          : `flexible receptor side-chain mode executed (${prepConfig?.flexible_side_chains?.mode || 'auto'})`
       );
     } else {
       prepBits.push(
@@ -1107,7 +1136,7 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
 
   // 2. Receptor Preparation & Binding-Site Search Box
   if (activeSections.preparation) {
-    const prepBits = formatPrepClauses(prepCfg, cite);
+    const prepBits = formatPrepClauses(prepCfg, cite, dockRes);
     const boxClause = formatGridBoxClause(box);
     const prepSent =
       prepBits.length > 0
@@ -1172,12 +1201,22 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
         `Molecular docking was carried out via KITE Studio v${ver}${cite(...engRefIds)} using ${modeDesc}.${cnnClause}`
       );
     } else if (key === 'vinardo') {
+      const isWasmVina = /wasm|pure-rust|in-browser/i.test(
+        `${dockRes?.binary_version || ''} ${dockRes?.binary_path || ''} ${dockRes?.source_engine || ''} ${ctx?.transportMode || ''}`
+      );
       sents.push(
-        `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio')} using AutoDock Vina${cite('vina2010', 'vina2021')} with the Vinardo empirical scoring function${cite('vinardo')}.`
+        isWasmVina
+          ? `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio')} using KITE Studio's clean-room pure-Rust WebAssembly implementation of the AutoDock Vina${cite('vina2010', 'vina2021')} / Vinardo empirical scoring function${cite('vinardo')} (not the external upstream C++ AutoDock Vina CLI binary).`
+          : `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio')} using AutoDock Vina${cite('vina2010', 'vina2021')} with the Vinardo empirical scoring function${cite('vinardo')}.`
       );
     } else if (key === 'vina') {
+      const isWasmVina = /wasm|pure-rust|in-browser/i.test(
+        `${dockRes?.binary_version || ''} ${dockRes?.binary_path || ''} ${dockRes?.source_engine || ''} ${ctx?.transportMode || ''}`
+      );
       sents.push(
-        `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio')} using AutoDock Vina${cite('vina2010', 'vina2021')}.`
+        isWasmVina
+          ? `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio')} using KITE Studio's clean-room pure-Rust WebAssembly implementation of the AutoDock Vina empirical scoring function${cite('vina2010', 'vina2021')} (not the external upstream C++ AutoDock Vina CLI binary).`
+          : `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio')} using AutoDock Vina${cite('vina2010', 'vina2021')}.`
       );
     } else if (key === 'qvina2') {
       sents.push(

@@ -559,6 +559,10 @@ impl Default for LigandPrepConfig {
 pub struct PrepConfig {
     #[serde(default)]
     pub water_retention: WaterRetention,
+    /// Optional canonical crystallographic water IDs (`A:701`, `A:HOH:701`) retained explicitly
+    /// when non-empty (overrides `water_retention` to retain strictly these named waters).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub explicit_water_ids: Vec<String>,
     #[serde(default)]
     pub cofactor_retention: CofactorRetention,
     #[serde(default)]
@@ -1084,6 +1088,17 @@ pub struct PoseTrustReport {
     pub checks: Vec<PoseTrustCheck>,
 }
 
+/// Docked coordinates of a single moved heavy atom inside a Vina `--flex` flexible residue.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FlexReceptorAtomCoord {
+    pub chain: String,
+    pub res_seq: i32,
+    pub ins_code: char,
+    pub res_name: String,
+    pub atom_name: String,
+    pub xyz_centered: [f32; 3],
+}
+
 /// Ranked binding mode produced by the KITE Apex CLI.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DockingPoseRow {
@@ -1134,6 +1149,9 @@ pub struct DockingPoseRow {
     pub boltz2_affinity: Option<PoseAffinityMetrics>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pose_trust: Option<PoseTrustReport>,
+    /// Per-pose moved heavy-atom coordinates for flexible receptor side chains (`AutoDock Vina --flex`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flex_receptor_coords: Vec<FlexReceptorAtomCoord>,
 }
 
 impl Default for DockingPoseRow {
@@ -1166,6 +1184,7 @@ impl Default for DockingPoseRow {
             source_pose_tag: None,
             boltz2_affinity: None,
             pose_trust: None,
+            flex_receptor_coords: Vec::new(),
         }
     }
 }

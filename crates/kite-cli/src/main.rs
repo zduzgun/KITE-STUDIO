@@ -598,6 +598,7 @@ fn cmd_recipe(args: &[String]) -> Result<(), String> {
     let mut verify = false;
     let mut fixtures_override: Option<PathBuf> = None;
     let mut out_path: Option<PathBuf> = None;
+    let mut export_dir: Option<PathBuf> = None;
     let mut idx = 0usize;
     while idx < args.len() {
         match args[idx].as_str() {
@@ -609,6 +610,10 @@ fn cmd_recipe(args: &[String]) -> Result<(), String> {
             "--out" if idx + 1 < args.len() => {
                 idx += 1;
                 out_path = Some(PathBuf::from(&args[idx]));
+            }
+            "--export-dir" if idx + 1 < args.len() => {
+                idx += 1;
+                export_dir = Some(PathBuf::from(&args[idx]));
             }
             other if !other.starts_with('-') && recipe_path.is_none() => {
                 recipe_path = Some(PathBuf::from(other));
@@ -624,8 +629,13 @@ fn cmd_recipe(args: &[String]) -> Result<(), String> {
         .map_err(|e| format!("failed to parse kite-recipe-v1 JSON '{}': {e}", path.display()))?;
     let fixtures_dir = fixtures_override.unwrap_or_else(|| resolve_fixtures_dir(None));
     let core = StudioCore::new(fixtures_dir);
-    let rep = kite_studio_core::recipe_runner::execute_kite_recipe_v1(&core, &recipe, None)
-        .map_err(|e| format!("recipe execution failed: {e}"))?;
+    let rep = kite_studio_core::recipe_runner::execute_kite_recipe_v1_with_output(
+        &core,
+        &recipe,
+        None,
+        export_dir.as_deref(),
+    )
+    .map_err(|e| format!("recipe execution failed: {e}"))?;
     let canon = rep
         .canonical_json_string()
         .map_err(|e| format!("failed to serialize recipe report: {e}"))?;
@@ -634,8 +644,16 @@ fn cmd_recipe(args: &[String]) -> Result<(), String> {
             .map_err(|e| format!("failed to write report '{}': {e}", out_p.display()))?;
     }
     if verify {
-        let rep2 = kite_studio_core::recipe_runner::execute_kite_recipe_v1(&core, &recipe, None)
-            .map_err(|e| format!("recipe verification replay failed: {e}"))?;
+        if !rep.all_ok {
+            return Err("recipe verification failed: first execution had failing steps".to_string());
+        }
+        let rep2 = kite_studio_core::recipe_runner::execute_kite_recipe_v1_with_output(
+            &core,
+            &recipe,
+            None,
+            export_dir.as_deref(),
+        )
+        .map_err(|e| format!("recipe verification replay failed: {e}"))?;
         let canon2 = rep2
             .canonical_json_string()
             .map_err(|e| format!("failed to serialize verification report: {e}"))?;

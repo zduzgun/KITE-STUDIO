@@ -443,6 +443,7 @@ fn prep_settings_control_waters_cofactors_protonation_and_flexible_residues() {
 
     let retain_all_prep = PrepConfig {
         water_retention: WaterRetention::RetainAll,
+        explicit_water_ids: Vec::new(),
         cofactor_retention: CofactorRetention::StripAll,
         metal_retention: MetalRetention::RetainPassive,
         protonation_mode: ProtonationMode::AcidicPh55,

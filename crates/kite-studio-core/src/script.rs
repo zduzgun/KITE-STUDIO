@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use kite_proto::{
     ApexPipeline, GenerateConformerRequest, KiteRecipeV1, KiteScriptReport, KiteScriptRequest,
-    LigandFormat, PrepConfig, RecipeStep, ScriptLineResult, ScriptViewerAction,
-    UploadLigandsRequest, KITE_RECIPE_SCHEMA_VERSION,
+    LigandFormat, RecipeStep, ScriptLineResult, ScriptViewerAction, UploadLigandsRequest,
+    KITE_RECIPE_SCHEMA_VERSION,
 };
 
 use crate::{ParsedAtom, ParsedComplex, StudioCore};
@@ -665,30 +665,35 @@ pub fn execute_kite_script(core: &StudioCore, req: &KiteScriptRequest) -> KiteSc
     let mut actions: Vec<ScriptViewerAction> = Vec::new();
     let mut all_ok = true;
 
-    let mut stmt_entries: Vec<(usize, String)> = Vec::new();
-    for (idx, raw_line) in req.script.lines().enumerate() {
-        let line_no = idx + 1;
-        // Strip '#' or '//' comments outside SMILES (note: SMILES triple bonds use '#', so only strip '#' at start of line or after whitespace!)
-        let trimmed = raw_line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
-            continue;
-        }
-        let is_smiles_cmd = trimmed.to_ascii_lowercase().starts_with("smiles ");
-        if is_smiles_cmd {
-            stmt_entries.push((line_no, trimmed.to_string()));
-        } else {
-            let cleaned = if let Some(ci) = trimmed.find(" //") {
-                trimmed[..ci].trim()
-            } else if let Some(ci) = trimmed.find(" #") {
-                trimmed[..ci].trim()
-            } else {
-                trimmed
+    let expanded_stmts = match expand_kite_script_v2(&req.script) {
+        Ok((stmts, _vars)) => stmts,
+        Err(err) => {
+            return KiteScriptReport {
+                protocol_version: KITE_SCRIPT_PROTOCOL_VERSION.to_string(),
+                complex_id: resolved_cid,
+                ok: false,
+                statements_executed: 0,
+                lines: vec![ScriptLineResult {
+                    line_number: 1,
+                    command: "expand".to_string(),
+                    ok: false,
+                    message: err,
+                    matched_atoms: None,
+                    matched_residues: None,
+                }],
+                selected_residue_keys: Vec::new(),
+                selected_atom_serials: Vec::new(),
+                selected_atom_count: 0,
+                actions,
+                elapsed_ms: t0.elapsed().as_millis() as u64,
             };
-            for part in cleaned.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-                stmt_entries.push((line_no, part.to_string()));
-            }
         }
-    }
+    };
+    let stmt_entries: Vec<(usize, String)> = expanded_stmts
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| (i + 1, s))
+        .collect();
 
     for (line_number, stmt) in stmt_entries {
         let mut parts = stmt.splitn(2, char::is_whitespace);
@@ -1343,12 +1348,32 @@ fn expand_script_variables(text: &str, vars: &BTreeMap<String, String>) -> Strin
 }
 
 /// Expands `set <var> = <value>` declarations and bounded `for <var> in <a,b,c> do <stmt>`
-/// loops (capped at 100 iterations per loop) into flat deterministic statements + variable map.
+/// loops (capped at 100 iterations per loop, 500 cumulative expanded statements, and 64 KiB
+/// expanded text) into flat deterministic statements + variable map.
 pub fn expand_kite_script_v2(
     script: &str,
 ) -> Result<(Vec<String>, BTreeMap<String, String>), String> {
+    const MAX_EXPANDED_STATEMENTS: usize = 500;
+    const MAX_EXPANDED_BYTES: usize = 64 * 1024;
     let mut vars: BTreeMap<String, String> = BTreeMap::new();
     let mut expanded: Vec<String> = Vec::new();
+    let mut expanded_bytes: usize = 0;
+
+    let mut push_stmt = |stmt: String, line_no: usize| -> Result<(), String> {
+        if expanded.len() >= MAX_EXPANDED_STATEMENTS {
+            return Err(format!(
+                "line {line_no}: expanded script exceeds maximum {MAX_EXPANDED_STATEMENTS} statements"
+            ));
+        }
+        expanded_bytes = expanded_bytes.saturating_add(stmt.len());
+        if expanded_bytes > MAX_EXPANDED_BYTES {
+            return Err(format!(
+                "line {line_no}: expanded script exceeds maximum {MAX_EXPANDED_BYTES} bytes"
+            ));
+        }
+        expanded.push(stmt);
+        Ok(())
+    };
 
     for (line_idx, raw_line) in script.lines().enumerate() {
         let line_no = line_idx + 1;
@@ -1356,13 +1381,28 @@ pub fn expand_kite_script_v2(
         if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
             continue;
         }
-        let cleaned = if let Some(ci) = trimmed.find(" #") {
+        let is_smiles_cmd = trimmed.to_ascii_lowercase().starts_with("smiles ");
+        let cleaned = if is_smiles_cmd {
+            trimmed
+        } else if let Some(ci) = trimmed.find(" //") {
+            trimmed[..ci].trim()
+        } else if let Some(ci) = trimmed.find(" #") {
             trimmed[..ci].trim()
         } else {
             trimmed
         };
 
-        for part in cleaned.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+        let parts: Vec<&str> = if is_smiles_cmd {
+            vec![cleaned]
+        } else {
+            cleaned
+                .split(';')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect()
+        };
+
+        for part in parts {
             let lower = part.to_ascii_lowercase();
             if lower.starts_with("set ") {
                 let rest = part[4..].trim();
@@ -1378,6 +1418,11 @@ pub fn expand_kite_script_v2(
                     return Err(format!("line {line_no}: invalid variable name '{key}'"));
                 }
                 let val = expand_script_variables(v.trim().trim_matches('"'), &vars);
+                if val.len() > 4096 {
+                    return Err(format!(
+                        "line {line_no}: variable '{key}' value exceeds 4096 bytes"
+                    ));
+                }
                 vars.insert(key, val);
             } else if lower.starts_with("for ") {
                 // Syntax: for <var> in <v1,v2,...> do <body statement>
@@ -1404,10 +1449,10 @@ pub fn expand_kite_script_v2(
                 for item in items {
                     let mut loop_vars = vars.clone();
                     loop_vars.insert(var_name.to_string(), item.to_string());
-                    expanded.push(expand_script_variables(body_part.trim(), &loop_vars));
+                    push_stmt(expand_script_variables(body_part.trim(), &loop_vars), line_no)?;
                 }
             } else {
-                expanded.push(expand_script_variables(part, &vars));
+                push_stmt(expand_script_variables(part, &vars), line_no)?;
             }
         }
     }
@@ -1434,6 +1479,7 @@ pub fn compile_script_to_recipe(
         .and_then(|s| s.parse().ok())
         .unwrap_or(42);
     let mut steps: Vec<RecipeStep> = Vec::new();
+    let mut has_generated_conformer = false;
 
     for stmt in stmts {
         let mut parts = stmt.splitn(2, char::is_whitespace);
@@ -1459,7 +1505,7 @@ pub fn compile_script_to_recipe(
                 };
                 steps.push(RecipeStep::PrepReceptor {
                     complex_id: cid,
-                    prep: PrepConfig::default(),
+                    prep: None,
                 });
             }
             "box" => {
@@ -1486,6 +1532,7 @@ pub fn compile_script_to_recipe(
                 }
                 let smi = tokens[0].to_string();
                 let label = tokens.get(1).map(|s| (*s).to_string());
+                has_generated_conformer = true;
                 steps.push(RecipeStep::GenerateConformer {
                     smiles: smi,
                     name: label,
@@ -1502,9 +1549,19 @@ pub fn compile_script_to_recipe(
                     .split_whitespace()
                     .find_map(|t| t.strip_prefix("seed=").and_then(|n| n.parse().ok()))
                     .unwrap_or(recipe_seed);
+                let explicit_lig = rest
+                    .split_whitespace()
+                    .find_map(|t| t.strip_prefix("ligand="))
+                    .map(str::trim);
+                let ligand_id = match explicit_lig {
+                    Some("crystal") => None,
+                    Some(other) if !other.is_empty() => Some(other.to_string()),
+                    _ if has_generated_conformer => Some("$last_conformer".to_string()),
+                    _ => None,
+                };
                 steps.push(RecipeStep::Dock {
                     complex_id: active_complex.clone(),
-                    ligand_id: None,
+                    ligand_id,
                     pipeline: ApexPipeline::AutoDockVina,
                     exhaustiveness: exh,
                     num_modes: 5,
@@ -1518,6 +1575,7 @@ pub fn compile_script_to_recipe(
                     .collect();
                 steps.push(RecipeStep::WaterSensitivity {
                     complex_id: active_complex.clone(),
+                    ligand_id: has_generated_conformer.then(|| "$last_conformer".to_string()),
                     water_ids: ids,
                     seed: recipe_seed,
                 });
@@ -1528,7 +1586,10 @@ pub fn compile_script_to_recipe(
                 } else {
                     rest.to_string()
                 };
-                steps.push(RecipeStep::AnalyzeInteractions { complex_id: cid });
+                steps.push(RecipeStep::AnalyzeInteractions {
+                    complex_id: cid,
+                    pose_index: None,
+                });
             }
             "export" => {
                 steps.push(RecipeStep::Export {

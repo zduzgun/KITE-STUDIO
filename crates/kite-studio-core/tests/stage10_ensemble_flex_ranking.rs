@@ -92,9 +92,13 @@ END_RES THR A 315
 ENDMDL
 ";
     let parsed_flex = parse_vina_output_pdbqt(sample_flex_out, 2, None, [10.0, 20.0, 30.0])
-        .expect("parse flex output ignoring BEGIN_RES atoms");
+        .expect("parse flex output capturing BEGIN_RES atoms");
     assert_eq!(parsed_flex.len(), 1);
     assert_eq!(parsed_flex[0].coords_centered.len(), 6);
+    assert_eq!(parsed_flex[0].flex_receptor_coords.len(), 1);
+    assert_eq!(parsed_flex[0].flex_receptor_coords[0].atom_name, "CA");
+    assert_eq!(parsed_flex[0].flex_receptor_coords[0].res_seq, 315);
+    assert!((parsed_flex[0].flex_receptor_coords[0].xyz_centered[0] - 5.0).abs() < 1e-4);
 
     // If local AutoDock Vina v1.2.7 is installed, run a REAL live --flex docking on 2HYY!
     if let Some(vina_bin) = find_local_vina() {
@@ -112,6 +116,10 @@ ENDMDL
         spec.execution.vina_bin_path = Some(vina_bin);
         let res = core.run_docking_job(spec).expect("live Vina --flex docking on 2HYY");
         assert!(!res.poses.is_empty(), "live Vina --flex must produce poses");
+        assert!(
+            !res.poses[0].flex_receptor_coords.is_empty(),
+            "live Vina --flex must preserve per-pose moved flexible side-chain coordinates"
+        );
         assert!(
             res.poses[0].affinity_kcal < -6.0,
             "expected strong affinity with flexible Thr315, got {}",

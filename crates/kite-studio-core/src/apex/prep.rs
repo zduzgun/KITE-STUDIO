@@ -816,22 +816,43 @@ pub fn prepare_receptor_snapshot(
     }
 
     // Waters
+    let explicit_water_set: BTreeSet<String> = prep
+        .explicit_water_ids
+        .iter()
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty())
+        .collect();
     let mut unique_water_residues: BTreeSet<(u16, String, i32, char)> = BTreeSet::new();
     let mut retained_water_residues: BTreeSet<(u16, String, i32, char)> = BTreeSet::new();
     for w in &aux.waters {
         unique_water_residues.insert((w.model, w.chain.clone(), w.res_seq, w.ins_code));
         let wp = [w.x, w.y, w.z];
-        let keep = match prep.water_retention {
-            WaterRetention::StripBulk => false,
-            WaterRetention::RetainAll => true,
-            WaterRetention::RetainBridging => {
-                let near_ligand = complex.ligand_atoms.iter().any(|la| {
-                    dist2(wp, [f64::from(la.x), f64::from(la.y), f64::from(la.z)]) <= 3.5 * 3.5
-                });
-                let near_metal = active_metal_coords
-                    .iter()
-                    .any(|&mp| dist2(wp, mp) <= 3.5 * 3.5);
-                near_ligand || near_metal
+        let keep = if !explicit_water_set.is_empty() {
+            let ch = w.chain.trim().to_ascii_uppercase();
+            let ins = if w.ins_code == ' ' {
+                String::new()
+            } else {
+                w.ins_code.to_ascii_uppercase().to_string()
+            };
+            let k1 = format!("{ch}:{}{ins}", w.res_seq);
+            let k2 = format!("{ch}:HOH:{}{ins}", w.res_seq);
+            let k3 = format!("HOH:{}{ins}", w.res_seq);
+            explicit_water_set.contains(&k1)
+                || explicit_water_set.contains(&k2)
+                || explicit_water_set.contains(&k3)
+        } else {
+            match prep.water_retention {
+                WaterRetention::StripBulk => false,
+                WaterRetention::RetainAll => true,
+                WaterRetention::RetainBridging => {
+                    let near_ligand = complex.ligand_atoms.iter().any(|la| {
+                        dist2(wp, [f64::from(la.x), f64::from(la.y), f64::from(la.z)]) <= 3.5 * 3.5
+                    });
+                    let near_metal = active_metal_coords
+                        .iter()
+                        .any(|&mp| dist2(wp, mp) <= 3.5 * 3.5);
+                    near_ligand || near_metal
+                }
             }
         };
         if keep {

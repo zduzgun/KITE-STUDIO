@@ -121,9 +121,21 @@ fn fmt_prep(prep: &PrepConfig) -> String {
 /// Computes a deterministic SHA-256 protocol fingerprint for a single-receptor batch run so
 /// resuming refuses silently merging results from a different receptor, GridBox, seed, or engine.
 pub fn single_batch_protocol_fingerprint(spec: &BatchDockingSpec) -> String {
+    single_batch_protocol_fingerprint_with_digests(spec, "", "")
+}
+
+/// Computes a deterministic SHA-256 protocol fingerprint binding receptor content SHA-256 and
+/// engine binary SHA-256 in addition to all docking, GridBox, prep, and seed parameters.
+pub fn single_batch_protocol_fingerprint_with_digests(
+    spec: &BatchDockingSpec,
+    receptor_sha256: &str,
+    engine_binary_sha256: &str,
+) -> String {
     let payload = format!(
-        "v1|single|complex={}|pipeline={:?}|profile={:?}|search={}{}{}{}{}|scoring={:?}|seed={}|exh={}|modes={}|box={}|prep={}",
+        "v2|single|complex={}|rec_sha={}|eng_sha={}|pipeline={:?}|profile={:?}|search={}{}{}{}{}|scoring={:?}|seed={}|exh={}|modes={}|box={}|prep={}",
         spec.complex_id.trim().to_ascii_uppercase(),
+        receptor_sha256.trim(),
+        engine_binary_sha256.trim(),
         spec.pipeline,
         spec.profile,
         u8::from(spec.search.kite3_grid_lbfgs),
@@ -146,13 +158,26 @@ pub fn multi_protein_protocol_fingerprint(
     spec: &MultiProteinBatchSpec,
     complex_ids: &[String],
 ) -> String {
+    multi_protein_protocol_fingerprint_with_digests(spec, complex_ids, &[], "")
+}
+
+/// Computes a deterministic SHA-256 protocol fingerprint for a multi-protein campaign including
+/// per-receptor content digests and engine binary digest.
+pub fn multi_protein_protocol_fingerprint_with_digests(
+    spec: &MultiProteinBatchSpec,
+    complex_ids: &[String],
+    receptor_digests: &[String],
+    engine_binary_sha256: &str,
+) -> String {
     let joined = complex_ids
         .iter()
         .map(|s| s.trim().to_ascii_uppercase())
         .collect::<Vec<_>>()
         .join(",");
+    let joined_digests = receptor_digests.join(",");
     let payload = format!(
-        "v1|multi|complexes={joined}|pipeline={:?}|profile={:?}|scoring={:?}|seed={}|exh={}|modes={}|prep={}",
+        "v2|multi|complexes={joined}|rec_shas={joined_digests}|eng_sha={}|pipeline={:?}|profile={:?}|scoring={:?}|seed={}|exh={}|modes={}|prep={}",
+        engine_binary_sha256.trim(),
         spec.pipeline,
         spec.profile,
         spec.scoring.scoring_function,
@@ -164,11 +189,14 @@ pub fn multi_protein_protocol_fingerprint(
     sha256_hex(payload.as_bytes())
 }
 
-/// Atomically writes `checkpoint` to `<dir>/campaign_checkpoint.json` via temporary sibling + rename.
+/// Durably and atomically writes `checkpoint` to `<dir>/campaign_checkpoint.json` via
+/// temporary sibling + `sync_data()` + atomic `rename` + parent-directory `sync_all()` on Unix.
 pub fn write_checkpoint_atomic(
     dir: &Path,
     checkpoint: &CampaignCheckpointFile,
 ) -> Result<PathBuf, CoreError> {
+    use std::io::Write;
+
     if !dir.exists() {
         fs::create_dir_all(dir).map_err(|source| CoreError::Io {
             path: dir.display().to_string(),
@@ -180,10 +208,25 @@ pub fn write_checkpoint_atomic(
     let pid = std::process::id();
     let tmp_path = dir.join(format!("{CHECKPOINT_FILENAME}.tmp.{pid}.{seq}"));
     let json_bytes = serde_json::to_vec_pretty(checkpoint)?;
-    fs::write(&tmp_path, &json_bytes).map_err(|source| CoreError::Io {
-        path: tmp_path.display().to_string(),
-        source,
-    })?;
+    {
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&tmp_path)
+            .map_err(|source| CoreError::Io {
+                path: tmp_path.display().to_string(),
+                source,
+            })?;
+        f.write_all(&json_bytes).map_err(|source| CoreError::Io {
+            path: tmp_path.display().to_string(),
+            source,
+        })?;
+        f.sync_data().map_err(|source| CoreError::Io {
+            path: tmp_path.display().to_string(),
+            source,
+        })?;
+    }
     if let Err(rename_err) = fs::rename(&tmp_path, &final_path) {
         // Windows fallback when destination already exists
         let _ = fs::remove_file(&final_path);
@@ -198,6 +241,10 @@ pub fn write_checkpoint_atomic(
                 },
             });
         }
+    }
+    #[cfg(unix)]
+    if let Ok(d) = fs::File::open(dir) {
+        let _ = d.sync_all();
     }
     Ok(final_path)
 }
@@ -275,11 +322,14 @@ pub fn inspect_checkpoint_dir(raw_dir: &str) -> Result<Option<CampaignCheckpoint
 }
 
 /// Runtime manager held during a single-receptor batch run when `checkpoint_dir` is configured.
+/// Persists each completed/failed item incrementally via `sync_data()` append-only JSONL
+/// (`campaign_checkpoint.jsonl`) and writes the atomic summary (`campaign_checkpoint.json`) on flush.
 pub struct SingleBatchCheckpointHandle {
     pub dir: PathBuf,
     pub path: PathBuf,
     pub state: CampaignCheckpointFile,
     pub ligand_hashes: BTreeMap<String, String>,
+    pub jsonl_log: AppendOnlyCheckpointLog,
 }
 
 pub struct PreparedBatchResume {
@@ -292,6 +342,17 @@ pub struct PreparedBatchResume {
 pub fn prepare_single_batch_checkpoint(
     spec: &BatchDockingSpec,
     stored_ligands: &[StoredLigand],
+) -> Result<PreparedBatchResume, CoreError> {
+    prepare_single_batch_checkpoint_with_digests(spec, stored_ligands, "", "")
+}
+
+/// Prepares crash-safe append-only JSONL + atomic summary checkpointing bound to exact receptor
+/// content SHA-256 and engine binary SHA-256 digests.
+pub fn prepare_single_batch_checkpoint_with_digests(
+    spec: &BatchDockingSpec,
+    stored_ligands: &[StoredLigand],
+    receptor_sha256: &str,
+    engine_binary_sha256: &str,
 ) -> Result<PreparedBatchResume, CoreError> {
     let Some(raw_dir) = spec
         .checkpoint_dir
@@ -307,7 +368,11 @@ pub fn prepare_single_batch_checkpoint(
     };
 
     let dir = resolve_checkpoint_dir(raw_dir, true)?;
-    let fp = single_batch_protocol_fingerprint(spec);
+    let fp = single_batch_protocol_fingerprint_with_digests(
+        spec,
+        receptor_sha256,
+        engine_binary_sha256,
+    );
     let mut ligand_hashes = BTreeMap::new();
     for s in stored_ligands {
         ligand_hashes.insert(s.item.ligand_id.clone(), s.item.fnv1a_hex.clone());
@@ -317,7 +382,48 @@ pub fn prepare_single_batch_checkpoint(
     let mut resumed_ids: BTreeSet<String> = BTreeSet::new();
     let mut seeded_items: BTreeMap<String, CheckpointLigandRecord> = BTreeMap::new();
 
+    if !spec.resume_from_checkpoint {
+        // Fresh run in checkpoint_dir: replace any stale JSONL log from a prior run
+        let stale_jsonl = dir.join(CHECKPOINT_JSONL_FILENAME);
+        if stale_jsonl.is_file() {
+            let _ = fs::remove_file(&stale_jsonl);
+        }
+    }
+
+    let (jsonl_log, recovered_jsonl) = AppendOnlyCheckpointLog::open_or_create(
+        &dir,
+        &fp,
+        receptor_sha256,
+        engine_binary_sha256,
+        spec.ligand_ids.len(),
+    )?;
+
     if spec.resume_from_checkpoint {
+        // 1. Recover durable append-only JSONL records first (covers items written before a crash!)
+        for s in stored_ligands {
+            if let Some(CheckpointLogEntry::Item {
+                fnv1a_hex,
+                payload_json,
+                ..
+            }) = recovered_jsonl.completed.get(&s.item.ligand_id)
+            {
+                if fnv1a_hex == &s.item.fnv1a_hex {
+                    if let Ok(parsed_res) = serde_json::from_str::<BatchLigandResult>(payload_json) {
+                        let rec = CheckpointLigandRecord {
+                            ligand_id: s.item.ligand_id.clone(),
+                            fnv1a_hex: fnv1a_hex.clone(),
+                            result: parsed_res.clone(),
+                        };
+                        seeded_items.insert(s.item.ligand_id.clone(), rec);
+                        if parsed_res.status == BatchItemStatus::Completed {
+                            resumed_results.push(parsed_res);
+                            resumed_ids.insert(s.item.ligand_id.clone());
+                        }
+                    }
+                }
+            }
+        }
+        // 2. Also inspect summary JSON checkpoint if present (validating protocol match & preserving Failed records)
         if let Some(existing) = load_checkpoint_file(&dir)? {
             if existing.kind != "single_batch" {
                 return Err(CoreError::InvalidDockingConfig {
@@ -336,13 +442,18 @@ pub fn prepare_single_batch_checkpoint(
                 });
             }
             for s in stored_ligands {
+                if seeded_items.contains_key(&s.item.ligand_id) {
+                    continue;
+                }
                 if let Some(rec) = existing.items.get(&s.item.ligand_id) {
-                    if rec.result.status == BatchItemStatus::Completed
-                        && rec.fnv1a_hex == s.item.fnv1a_hex
-                    {
-                        resumed_results.push(rec.result.clone());
-                        resumed_ids.insert(s.item.ligand_id.clone());
-                        seeded_items.insert(s.item.ligand_id.clone(), rec.clone());
+                    if rec.fnv1a_hex == s.item.fnv1a_hex {
+                        if rec.result.status == BatchItemStatus::Completed {
+                            resumed_results.push(rec.result.clone());
+                            resumed_ids.insert(s.item.ligand_id.clone());
+                            seeded_items.insert(s.item.ligand_id.clone(), rec.clone());
+                        } else if rec.result.status == BatchItemStatus::Failed {
+                            seeded_items.insert(s.item.ligand_id.clone(), rec.clone());
+                        }
                     }
                 }
             }
@@ -379,6 +490,7 @@ pub fn prepare_single_batch_checkpoint(
             path,
             state: cp_file,
             ligand_hashes,
+            jsonl_log,
         }),
         resumed_results,
         remaining_ligand_ids,
@@ -386,7 +498,8 @@ pub fn prepare_single_batch_checkpoint(
 }
 
 impl SingleBatchCheckpointHandle {
-    /// Atomically persists a single completed or failed ligand outcome to `campaign_checkpoint.json`.
+    /// Durably appends a single completed or failed ligand outcome to `campaign_checkpoint.jsonl`
+    /// with `sync_data()` (O(1) append per item instead of O(N) full JSON rewrite).
     pub fn record_item(&mut self, result: &BatchLigandResult) -> Result<(), CoreError> {
         if matches!(
             result.status,
@@ -399,6 +512,28 @@ impl SingleBatchCheckpointHandle {
             .get(&result.ligand_id)
             .cloned()
             .unwrap_or_default();
+        let payload_json = serde_json::to_string(result)?;
+        let status_str = match result.status {
+            BatchItemStatus::Completed => "completed",
+            BatchItemStatus::Failed => "failed",
+            _ => "other",
+        };
+        let top1 = result
+            .best_affinity_kcal
+            .map(|v| format!("{v:.3}"));
+        let trust = result
+            .poses
+            .first()
+            .and_then(|p| p.pose_trust.as_ref())
+            .map(|t| t.status.clone());
+        self.jsonl_log.append_item(CheckpointLogEntry::Item {
+            item_key: result.ligand_id.clone(),
+            fnv1a_hex: hash.clone(),
+            status: status_str.to_string(),
+            top1_kcal: top1,
+            pose_trust_status: trust,
+            payload_json,
+        })?;
         self.state.items.insert(
             result.ligand_id.clone(),
             CheckpointLigandRecord {
@@ -408,7 +543,6 @@ impl SingleBatchCheckpointHandle {
             },
         );
         self.state.updated_at_ms = current_epoch_ms();
-        write_checkpoint_atomic(&self.dir, &self.state)?;
         Ok(())
     }
 
@@ -541,7 +675,12 @@ impl AppendOnlyCheckpointLog {
         let path = dir.join(CHECKPOINT_JSONL_FILENAME);
 
         if path.is_file() {
-            let recovered = Self::recover_existing(&path, protocol_fingerprint_sha256)?;
+            let recovered = Self::recover_existing(
+                &path,
+                protocol_fingerprint_sha256,
+                receptor_sha256,
+                engine_binary_sha256,
+            )?;
             let completed_keys = recovered.completed.keys().cloned().collect();
             return Ok((
                 Self {
@@ -605,6 +744,8 @@ impl AppendOnlyCheckpointLog {
     fn recover_existing(
         path: &Path,
         expected_fingerprint: &str,
+        expected_receptor_sha: &str,
+        expected_engine_sha: &str,
     ) -> Result<RecoveredAppendOnlyLog, CoreError> {
         use std::io::{BufRead, BufReader};
 
@@ -661,10 +802,28 @@ impl AppendOnlyCheckpointLog {
                                 return Err(CoreError::InvalidDockingConfig {
                                     field: "checkpoint".to_string(),
                                     reason: format!(
-                                        "Protocol mismatch on resume: log has {}, current job has {}",
+                                        "checkpoint protocol mismatch on resume: log has {}, current job has {}",
                                         &protocol_fingerprint_sha256
                                             [..protocol_fingerprint_sha256.len().min(12)],
                                         &expected_fingerprint[..expected_fingerprint.len().min(12)]
+                                    ),
+                                });
+                            }
+                            if receptor_sha256 != expected_receptor_sha {
+                                return Err(CoreError::InvalidDockingConfig {
+                                    field: "checkpoint".to_string(),
+                                    reason: format!(
+                                        "Receptor digest mismatch on resume: log has '{}', current job has '{}'",
+                                        receptor_sha256, expected_receptor_sha
+                                    ),
+                                });
+                            }
+                            if engine_binary_sha256 != expected_engine_sha {
+                                return Err(CoreError::InvalidDockingConfig {
+                                    field: "checkpoint".to_string(),
+                                    reason: format!(
+                                        "Engine binary digest mismatch on resume: log has '{}', current job has '{}'",
+                                        engine_binary_sha256, expected_engine_sha
                                     ),
                                 });
                             }
@@ -680,7 +839,22 @@ impl AppendOnlyCheckpointLog {
                     valid_bytes += n as u64;
                 }
                 _ => {
-                    // Torn partial tail from crash/SIGKILL — truncate back to last clean newline
+                    // Only truncate when this malformed/incomplete line is strictly the FINAL record
+                    // (at EOF). If additional bytes follow, this is an interior corruption and we
+                    // must fail closed rather than silently discarding subsequent committed records!
+                    let more_bytes = reader
+                        .fill_buf()
+                        .map(|b| !b.is_empty())
+                        .unwrap_or(true);
+                    if more_bytes {
+                        return Err(CoreError::InvalidDockingConfig {
+                            field: "checkpoint".to_string(),
+                            reason: format!(
+                                "Corrupted interior record at byte offset {valid_bytes} in '{}' (followed by subsequent records); refusing to silently truncate committed progress",
+                                path.display()
+                            ),
+                        });
+                    }
                     truncated_torn_tail = true;
                     break;
                 }

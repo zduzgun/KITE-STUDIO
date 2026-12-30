@@ -8973,9 +8973,10 @@ test('v0.4.1 Welcome Sample Studies Gallery, Interactive Hit Triage, and Checkpo
     },
   });
 
-  // 1. Welcome Sample Studies Gallery renders all 4 curated study cards
+  // 1. Welcome Sample Studies Gallery renders all 4 curated study cards + 5 classroom teaching labs (9 total)
   const studyCards = mount.querySelectorAll('[data-welcome-study]');
-  assert.equal(studyCards.length, 4);
+  assert.equal(studyCards.length, 9);
+  assert.equal(mount.querySelectorAll('#kite-welcome-teaching-labs [data-welcome-study]').length, 5);
   const showcaseBtn = mount.querySelector('[data-welcome-study="kinase-triage-showcase"]');
   assert.ok(showcaseBtn);
   showcaseBtn.click();

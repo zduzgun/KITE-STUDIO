@@ -28,10 +28,10 @@ const PI: f64 = std::f64::consts::PI;
 const DEG: f64 = PI / 180.0;
 
 #[derive(Debug, Clone)]
-struct SmilesAtom {
-    elem: String,
-    aromatic: bool,
-    formal_charge: i8,
+pub(crate) struct SmilesAtom {
+    pub(crate) elem: String,
+    pub(crate) aromatic: bool,
+    pub(crate) formal_charge: i8,
     explicit_h: Option<u8>,
     chiral: i8, // -1 = '@', +1 = '@@', 0 = none
     /// Exact SMILES neighbor ordering for tetrahedral chirality (`usize::MAX` marks bracket H slot).
@@ -41,19 +41,19 @@ struct SmilesAtom {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct SmilesBond {
-    u: usize,
-    v: usize,
-    order: u8, // 1, 2, 3
+pub(crate) struct SmilesBond {
+    pub(crate) u: usize,
+    pub(crate) v: usize,
+    pub(crate) order: u8, // 1, 2, 3
     aromatic: bool,
     /// Directional stereo tag along `u -> v`: +1 for '/', -1 for '\', 0 for none.
     ez_dir: i8,
 }
 
 #[derive(Debug, Clone)]
-struct ParsedSmilesMol {
-    atoms: Vec<SmilesAtom>,
-    bonds: Vec<SmilesBond>,
+pub(crate) struct ParsedSmilesMol {
+    pub(crate) atoms: Vec<SmilesAtom>,
+    pub(crate) bonds: Vec<SmilesBond>,
     adj: Vec<Vec<(usize, u8, bool)>>, // (neighbor, order, aromatic)
     small_rings: Vec<Vec<usize>>,     // cycles of length 3..=7
 }
@@ -261,7 +261,7 @@ fn parse_bracket_atom(bytes: &[u8], pos: &mut usize) -> Result<SmilesAtom, CoreE
     })
 }
 
-fn parse_smiles(raw_smiles: &str) -> Result<ParsedSmilesMol, CoreError> {
+pub(crate) fn parse_smiles(raw_smiles: &str) -> Result<ParsedSmilesMol, CoreError> {
     let trimmed = raw_smiles.trim();
     if trimmed.is_empty() {
         return Err(parse_err("SMILES string is empty"));
@@ -2764,6 +2764,11 @@ fn centroid_aligned_rmsd(a: &[[f64; 3]], b: &[[f64; 3]]) -> f64 {
     if n == 0 {
         return 0.0;
     }
+    if n >= 3 {
+        if let Ok(sol) = crate::superpose::kabsch_align(a, b) {
+            return sol.rmsd;
+        }
+    }
     let nf = n as f64;
     let mut ca = [0.0; 3];
     let mut cb = [0.0; 3];
@@ -2773,34 +2778,19 @@ fn centroid_aligned_rmsd(a: &[[f64; 3]], b: &[[f64; 3]]) -> f64 {
             cb[k] += b[i][k] / nf;
         }
     }
-    // Distance-matrix RMSD is rotation/translation invariant and fast for pruning
-    let mut sum_sq = 0.0_f64;
-    let mut pairs = 0usize;
+    let mut s = 0.0;
     for i in 0..n {
-        for j in (i + 1)..n {
-            let da = norm3(sub3(a[i], a[j]));
-            let db = norm3(sub3(b[i], b[j]));
-            let diff = da - db;
-            sum_sq += diff * diff;
-            pairs += 1;
+        for k in 0..3 {
+            let d = (a[i][k] - ca[k]) - (b[i][k] - cb[k]);
+            s += d * d;
         }
     }
-    if pairs == 0 {
-        let mut s = 0.0;
-        for i in 0..n {
-            for k in 0..3 {
-                let d = (a[i][k] - ca[k]) - (b[i][k] - cb[k]);
-                s += d * d;
-            }
-        }
-        (s / nf).sqrt()
-    } else {
-        (sum_sq / (pairs as f64)).sqrt()
-    }
+    (s / nf).sqrt()
 }
 
-/// Generates an RMSD-pruned diverse 3D conformer ensemble (`<= max_out` conformers, preserving
-/// all specified SMILES `@`/`@@` stereocenters and supporting 3–20 member ring perception).
+/// Generates a Kabsch-aligned heavy-atom RMSD-pruned diverse 3D conformer ensemble (`<= max_out`
+/// conformers, preserving all specified SMILES `@`/`@@` stereocenters and supporting 3–20 member
+/// ring perception; rejects invalid fallback candidates).
 pub fn generate_conformer_ensemble(
     req: &GenerateConformerRequest,
     rmsd_cutoff_angstrom: f64,
@@ -2835,6 +2825,19 @@ pub fn generate_conformer_ensemble(
     }
     if candidates.is_empty() {
         let fallback = generate_3d_conformer(req)?;
+        if fallback.pose_trust.chirality_inverted_count > 0
+            || fallback.pose_trust.status == "invalid"
+        {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "smiles".to_string(),
+                reason: format!(
+                    "Unable to generate a valid stereochemistry-preserving 3D conformer for '{}' (status={}, chirality_inversions={})",
+                    req.smiles,
+                    fallback.pose_trust.status,
+                    fallback.pose_trust.chirality_inverted_count
+                ),
+            });
+        }
         let pts = parse_heavy_coords_from_sdf(&fallback.sdf, fallback.heavy_atom_count);
         candidates.push((fallback, req.seed, pts));
     }

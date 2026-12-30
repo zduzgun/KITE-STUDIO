@@ -77,6 +77,7 @@ import {
 } from './hitTriage.js';
 import {
   CURATED_SAMPLE_STUDIES,
+  CURATED_TEACHING_LABS,
   buildCuratedTriageShowcaseStudy,
   getSampleStudyById,
 } from './sampleStudies.js';
@@ -553,6 +554,7 @@ export function createWorkbenchUI({
     get COMPONENT_COLOR_MODE_LABELS() { return COMPONENT_COLOR_MODE_LABELS; },
     get CRYSTAL_LIGAND_STYLE_OPTIONS() { return CRYSTAL_LIGAND_STYLE_OPTIONS; },
     get CURATED_SAMPLE_STUDIES() { return CURATED_SAMPLE_STUDIES; },
+    get CURATED_TEACHING_LABS() { return CURATED_TEACHING_LABS; },
     get DEFAULT_D2_DOCK_HEIGHT() { return DEFAULT_D2_DOCK_HEIGHT; },
     get DEFAULT_DIAGRAM_2D_THEME_ID() { return DEFAULT_DIAGRAM_2D_THEME_ID; },
     get DEFAULT_MD_DOCK_HEIGHT() { return DEFAULT_MD_DOCK_HEIGHT; },

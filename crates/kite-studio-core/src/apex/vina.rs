@@ -13,8 +13,9 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use kite_proto::{
     ApexCitation, ApexPipeline, ApexRunArtifacts, BatchDockingReport, BatchDockingSpec,
     BatchItemStatus, BatchJobStatus, BatchLigandResult, BatchProgressEvent, DiscoveredApexBinary,
-    DockingJobResult, DockingJobSpec, DockingPoseRow, DockingProgressEvent, GridBox,
-    InputPrepAudit, InteractionKind, ScoreBreakdown, ScoringFunction,
+    DockingJobResult, DockingJobSpec, DockingPoseRow, DockingProgressEvent, FlexReceptorAtomCoord,
+    FlexibleSideChainMode, GridBox, InputPrepAudit, InteractionKind, ScoreBreakdown,
+    ScoringFunction,
 };
 
 use super::batch::{
@@ -62,6 +63,7 @@ pub struct ParsedVinaPose {
     pub rmsd_lb: f32,
     pub rmsd_ub: f32,
     pub coords_centered: Vec<f32>,
+    pub flex_receptor_coords: Vec<FlexReceptorAtomCoord>,
 }
 
 fn binary_modified_nanos(path: &Path) -> u128 {
@@ -399,6 +401,86 @@ pub(crate) fn vina_receptor_ad4_type(atom: &PreppedAtom) -> Result<&'static str,
     }
 }
 
+fn cross3_f64(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// Synthesizes chemically appropriate unit direction vectors for `h_count` polar hydrogens
+/// (`1` linear/bent, `2` symmetric 120° fan, `3` exact 109.47° tetrahedral cone).
+fn synthesize_polar_h_dirs(
+    origin: [f64; 3],
+    neighbors: &[[f64; 3]],
+    h_count: usize,
+) -> Vec<[f64; 3]> {
+    if h_count == 0 {
+        return Vec::new();
+    }
+    let base_dir = normalized_polar_h_dir(origin, neighbors, None);
+    if h_count == 1 {
+        return vec![base_dir];
+    }
+    let ortho = if base_dir[0].abs() < 0.8 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let t = cross3_f64(base_dir, ortho);
+    let tl = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt().max(1e-6);
+    let u = [t[0] / tl, t[1] / tl, t[2] / tl];
+    let mut dirs = Vec::with_capacity(h_count);
+    if h_count == 2 {
+        // Symmetric 120° fan for -NH2 / -NH2+ / H2O
+        for hi in 0..2 {
+            let sign = if hi == 0 { 0.866_025 } else { -0.866_025 };
+            let along = 0.5;
+            dirs.push([
+                base_dir[0] * along + u[0] * sign,
+                base_dir[1] * along + u[1] * sign,
+                base_dir[2] * along + u[2] * sign,
+            ]);
+        }
+    } else {
+        // Exact 109.47° tetrahedral cone for -NH3+ (or general >=3-H cone)
+        let v = cross3_f64(base_dir, u);
+        let along = 1.0_f64 / 3.0_f64;
+        let rad = (8.0_f64 / 9.0_f64).sqrt();
+        for hi in 0..h_count {
+            let angle = (hi as f64) * (2.0 * std::f64::consts::PI / (h_count as f64));
+            let ca = angle.cos() * rad;
+            let sa = angle.sin() * rad;
+            dirs.push([
+                base_dir[0] * along + u[0] * ca + v[0] * sa,
+                base_dir[1] * along + u[1] * ca + v[1] * sa,
+                base_dir[2] * along + u[2] * ca + v[2] * sa,
+            ]);
+        }
+    }
+    dirs
+}
+
+fn authoritative_receptor_polar_h(atom: &PreppedAtom) -> (usize, f64) {
+    if atom.is_metal || !matches!(atom.elem.as_str(), "N" | "O" | "S") {
+        return (0, 0.0);
+    }
+    if atom.polar_h_count > 0 {
+        let q = if atom.polar_h_charge.abs() > 1e-6 {
+            atom.polar_h_charge
+        } else {
+            0.200
+        };
+        (atom.polar_h_count, q)
+    } else if atom.is_donor && atom.ad4_type.is_empty() {
+        // Legacy fallback only when receptor_prep_v3 did not populate explicit counts
+        (1, 0.200)
+    } else {
+        (0, 0.0)
+    }
+}
+
 fn polar_h_bond_length(elem_upper: &str) -> f64 {
     match elem_upper {
         "O" => 0.97,
@@ -527,7 +609,16 @@ pub fn write_vina_receptor_pdbqt(
         };
         let chain = atom.residue_key.0.chars().next().unwrap_or('A');
         let ins = atom.residue_key.2;
-        let ad_type: &str = if !atom.ad4_type.is_empty() && atom.ad4_type != "UNSUPPORTED" {
+        let ad_type: &str = if !atom.ad4_type.is_empty() {
+            if atom.ad4_type == "UNSUPPORTED" {
+                return Err(CoreError::InvalidDockingConfig {
+                    field: "receptor".to_string(),
+                    reason: format!(
+                        "Unsupported AD4 receptor element '{}' at {}:{}.{} ({}) — silent fallback typing is disabled",
+                        atom.elem, atom.residue_key.0, atom.residue_key.1, atom.atom_name, atom.res_name
+                    ),
+                });
+            }
             atom.ad4_type.as_str()
         } else {
             vina_receptor_ad4_type(atom).map_err(|bad_elem| CoreError::InvalidDockingConfig {
@@ -558,7 +649,8 @@ pub fn write_vina_receptor_pdbqt(
         out.push('\n');
         serial += 1;
 
-        if !atom.is_metal && atom.is_donor && matches!(atom.elem.as_str(), "N" | "O" | "S") {
+        let (h_count, h_charge) = authoritative_receptor_polar_h(atom);
+        if h_count > 0 {
             let (cx, cy, cz) = cell_of(atom);
             let mut nbs = Vec::new();
             let origin = [atom.x, atom.y, atom.z];
@@ -583,27 +675,28 @@ pub fn write_vina_receptor_pdbqt(
                     }
                 }
             }
-            let dir = normalized_polar_h_dir(origin, &nbs, None);
             let bl = polar_h_bond_length(&atom.elem);
-            let h_xyz = [
-                xyz[0] + dir[0] * bl,
-                xyz[1] + dir[1] * bl,
-                xyz[2] + dir[2] * bl,
-            ];
-            out.push_str(&format_pdbqt_atom_line(PdbqtAtomLine {
-                rec,
-                serial,
-                atom_name: "HD",
-                res_name: &atom.res_name,
-                chain,
-                res_seq: atom.residue_key.1,
-                ins_code: ins,
-                xyz: h_xyz,
-                charge: 0.200,
-                ad_type: "HD",
-            }));
-            out.push('\n');
-            serial += 1;
+            for dir in synthesize_polar_h_dirs(origin, &nbs, h_count) {
+                let h_xyz = [
+                    xyz[0] + dir[0] * bl,
+                    xyz[1] + dir[1] * bl,
+                    xyz[2] + dir[2] * bl,
+                ];
+                out.push_str(&format_pdbqt_atom_line(PdbqtAtomLine {
+                    rec,
+                    serial,
+                    atom_name: "HD",
+                    res_name: &atom.res_name,
+                    chain,
+                    res_seq: atom.residue_key.1,
+                    ins_code: ins,
+                    xyz: h_xyz,
+                    charge: h_charge,
+                    ad_type: "HD",
+                }));
+                out.push('\n');
+                serial += 1;
+            }
         }
     }
 
@@ -726,32 +819,46 @@ pub fn write_vina_split_rigid_and_flex_pdbqt(
         for &si in &side_atoms {
             let a = &inputs.receptor_atoms[si];
             emit_atom(&mut flex_out, a, &mut serial)?;
-            if a.is_donor && matches!(a.elem.as_str(), "N" | "O" | "S") {
-                let cb_a = &inputs.receptor_atoms[cb_i];
-                let dir = normalized_polar_h_dir(
-                    [a.x, a.y, a.z],
-                    &[[cb_a.x, cb_a.y, cb_a.z]],
-                    None,
-                );
+            let (h_count, h_charge) = authoritative_receptor_polar_h(a);
+            if h_count > 0 {
+                let origin = [a.x, a.y, a.z];
+                let mut nbs: Vec<[f64; 3]> = idxs
+                    .iter()
+                    .copied()
+                    .filter(|&other_i| other_i != si)
+                    .filter_map(|other_i| {
+                        let nb = &inputs.receptor_atoms[other_i];
+                        let d2 = (nb.x - origin[0]).powi(2)
+                            + (nb.y - origin[1]).powi(2)
+                            + (nb.z - origin[2]).powi(2);
+                        (0.16..=3.61).contains(&d2).then_some([nb.x, nb.y, nb.z])
+                    })
+                    .collect();
+                if nbs.is_empty() {
+                    let cb_a = &inputs.receptor_atoms[cb_i];
+                    nbs.push([cb_a.x, cb_a.y, cb_a.z]);
+                }
                 let bl = polar_h_bond_length(&a.elem);
-                flex_out.push_str(&format_pdbqt_atom_line(PdbqtAtomLine {
-                    rec: "ATOM  ",
-                    serial,
-                    atom_name: "HD",
-                    res_name: &a.res_name,
-                    chain: chain_ch,
-                    res_seq: rkey.1,
-                    ins_code: rkey.2,
-                    xyz: [
-                        a.x + centroid[0] + dir[0] * bl,
-                        a.y + centroid[1] + dir[1] * bl,
-                        a.z + centroid[2] + dir[2] * bl,
-                    ],
-                    charge: 0.200,
-                    ad_type: "HD",
-                }));
-                flex_out.push('\n');
-                serial += 1;
+                for dir in synthesize_polar_h_dirs(origin, &nbs, h_count) {
+                    flex_out.push_str(&format_pdbqt_atom_line(PdbqtAtomLine {
+                        rec: "ATOM  ",
+                        serial,
+                        atom_name: "HD",
+                        res_name: &a.res_name,
+                        chain: chain_ch,
+                        res_seq: rkey.1,
+                        ins_code: rkey.2,
+                        xyz: [
+                            a.x + centroid[0] + dir[0] * bl,
+                            a.y + centroid[1] + dir[1] * bl,
+                            a.z + centroid[2] + dir[2] * bl,
+                        ],
+                        charge: h_charge,
+                        ad_type: "HD",
+                    }));
+                    flex_out.push('\n');
+                    serial += 1;
+                }
             }
         }
         flex_out.push_str(&format!("ENDBRANCH {ca_ser:>3} {cb_ser:>3}\n"));
@@ -1411,12 +1518,14 @@ pub fn parse_vina_output_pdbqt(
     let mut rmsd_lb: f32 = 0.0;
     let mut rmsd_ub: f32 = 0.0;
     let mut raw_coords: Vec<[f32; 3]> = Vec::new();
+    let mut flex_coords: Vec<FlexReceptorAtomCoord> = Vec::new();
 
     let flush_model = |poses: &mut Vec<ParsedVinaPose>,
                        affinity: Option<f32>,
                        rmsd_lb: f32,
                        rmsd_ub: f32,
-                       raw: &[[f32; 3]]|
+                       raw: &[[f32; 3]],
+                       flex: &[FlexReceptorAtomCoord]|
      -> Result<(), CoreError> {
         if raw.is_empty() {
             return Ok(());
@@ -1453,6 +1562,7 @@ pub fn parse_vina_output_pdbqt(
             rmsd_lb,
             rmsd_ub,
             coords_centered: centered,
+            flex_receptor_coords: flex.to_vec(),
         });
         Ok(())
     };
@@ -1466,6 +1576,7 @@ pub fn parse_vina_output_pdbqt(
             rmsd_lb = 0.0;
             rmsd_ub = 0.0;
             raw_coords.clear();
+            flex_coords.clear();
             continue;
         }
         if trimmed.starts_with("BEGIN_RES") {
@@ -1477,10 +1588,18 @@ pub fn parse_vina_output_pdbqt(
             continue;
         }
         if trimmed.starts_with("ENDMDL") {
-            flush_model(&mut poses, affinity_kcal, rmsd_lb, rmsd_ub, &raw_coords)?;
+            flush_model(
+                &mut poses,
+                affinity_kcal,
+                rmsd_lb,
+                rmsd_ub,
+                &raw_coords,
+                &flex_coords,
+            )?;
             in_model = false;
             in_flex_res = false;
             raw_coords.clear();
+            flex_coords.clear();
             continue;
         }
         if trimmed.starts_with("REMARK VINA RESULT:") {
@@ -1500,7 +1619,7 @@ pub fn parse_vina_output_pdbqt(
             }
             continue;
         }
-        if !in_flex_res && (trimmed.starts_with("ATOM") || trimmed.starts_with("HETATM")) {
+        if trimmed.starts_with("ATOM") || trimmed.starts_with("HETATM") {
             if is_pdbqt_hydrogen_line(line) {
                 continue;
             }
@@ -1510,18 +1629,46 @@ pub fn parse_vina_output_pdbqt(
                     line[38..46].trim().parse::<f64>(),
                     line[46..54].trim().parse::<f64>(),
                 ) {
-                    raw_coords.push([
+                    let xyz = [
                         (x - centroid[0]) as f32,
                         (y - centroid[1]) as f32,
                         (z - centroid[2]) as f32,
-                    ]);
+                    ];
+                    if in_flex_res {
+                        let atom_name = line[12..16].trim().to_string();
+                        let res_name = line[17..20].trim().to_string();
+                        let chain = line
+                            .as_bytes()
+                            .get(21)
+                            .map(|&b| (b as char).to_string())
+                            .unwrap_or_else(|| "A".to_string());
+                        let res_seq = line[22..26].trim().parse::<i32>().unwrap_or(0);
+                        let ins_code = line.as_bytes().get(26).map(|&b| b as char).unwrap_or(' ');
+                        flex_coords.push(FlexReceptorAtomCoord {
+                            chain,
+                            res_seq,
+                            ins_code,
+                            res_name,
+                            atom_name,
+                            xyz_centered: xyz,
+                        });
+                    } else {
+                        raw_coords.push(xyz);
+                    }
                 }
             }
         }
     }
 
     if in_model || (poses.is_empty() && !raw_coords.is_empty()) {
-        flush_model(&mut poses, affinity_kcal, rmsd_lb, rmsd_ub, &raw_coords)?;
+        flush_model(
+            &mut poses,
+            affinity_kcal,
+            rmsd_lb,
+            rmsd_ub,
+            &raw_coords,
+            &flex_coords,
+        )?;
     }
 
     if poses.is_empty() {
@@ -1763,6 +1910,59 @@ pub(crate) fn build_vina_multi_pose_sdf(
     Ok(out)
 }
 
+/// Overlays Vina `--flex` moved side-chain heavy-atom coordinates onto a cloned receptor
+/// complex and prepped receptor atom array so H-bonds, Pose Trust, and exported complexes reflect
+/// the actual docked receptor conformation.
+fn overlay_flex_receptor_coords(
+    complex: &ParsedComplex,
+    receptor_atoms: &[PreppedAtom],
+    flex_coords: &[FlexReceptorAtomCoord],
+) -> (ParsedComplex, Vec<PreppedAtom>) {
+    let mut moved_map: HashMap<(String, i32, char, String), [f32; 3]> =
+        HashMap::with_capacity(flex_coords.len());
+    for fc in flex_coords {
+        moved_map.insert(
+            (
+                fc.chain.trim().to_string(),
+                fc.res_seq,
+                fc.ins_code,
+                fc.atom_name.trim().to_ascii_uppercase(),
+            ),
+            fc.xyz_centered,
+        );
+    }
+
+    let mut pose_complex = complex.clone();
+    for a in &mut pose_complex.protein_atoms {
+        let key = (
+            a.id.chain.trim().to_string(),
+            a.id.res_seq,
+            a.id.ins_code,
+            a.id.atom_name.trim().to_ascii_uppercase(),
+        );
+        if let Some(&[x, y, z]) = moved_map.get(&key) {
+            a.x = x;
+            a.y = y;
+            a.z = z;
+        }
+    }
+    let mut pose_rec = receptor_atoms.to_vec();
+    for a in &mut pose_rec {
+        let key = (
+            a.residue_key.0.trim().to_string(),
+            a.residue_key.1,
+            a.residue_key.2,
+            a.atom_name.trim().to_ascii_uppercase(),
+        );
+        if let Some(&[x, y, z]) = moved_map.get(&key) {
+            a.x = f64::from(x);
+            a.y = f64::from(y);
+            a.z = f64::from(z);
+        }
+    }
+    (pose_complex, pose_rec)
+}
+
 pub(crate) fn build_vina_top1_complex_pdb(
     complex: &ParsedComplex,
     inputs: &PreppedDockingInputs,
@@ -1770,9 +1970,21 @@ pub(crate) fn build_vina_top1_complex_pdb(
     mol_name: &str,
 ) -> String {
     use std::fmt::Write as _;
-    let mut out = String::with_capacity((inputs.receptor_atoms.len() + complex.ligand_atoms.len()) * 84 + 32);
+    let moved_receptor_storage;
+    let effective_receptor: &[PreppedAtom] = if !top_pose.flex_receptor_coords.is_empty() {
+        let (_mc, mr) = overlay_flex_receptor_coords(
+            complex,
+            &inputs.receptor_atoms,
+            &top_pose.flex_receptor_coords,
+        );
+        moved_receptor_storage = mr;
+        &moved_receptor_storage
+    } else {
+        &inputs.receptor_atoms
+    };
+    let mut out = String::with_capacity((effective_receptor.len() + complex.ligand_atoms.len()) * 84 + 32);
     let mut serial = 1usize;
-    for atom in &inputs.receptor_atoms {
+    for atom in effective_receptor {
         let rec = if atom.is_metal || atom.res_name == "HOH" {
             "HETATM"
         } else {
@@ -1897,6 +2109,47 @@ where
 
     let heavy_order_opt: Option<Vec<usize>> =
         if let Some(ref payload) = spec.prepared_inputs.vina_ligand_pdbqt {
+            // Validate caller-supplied ligand PDBQT heavy atom count & element order to prevent silent coordinate misassignment
+            let mut staged_elems: Vec<String> = Vec::new();
+            for line in payload.content.lines() {
+                let t = line.trim_start();
+                if (t.starts_with("ATOM") || t.starts_with("HETATM")) && !is_pdbqt_hydrogen_line(line) {
+                    let ad_tok = line.split_whitespace().last().unwrap_or("");
+                    let elem = match ad_tok {
+                        "A" | "C" => "C",
+                        "NA" | "NS" | "N" => "N",
+                        "OA" | "OS" | "O" => "O",
+                        "SA" | "S" => "S",
+                        other => other,
+                    };
+                    staged_elems.push(elem.to_ascii_uppercase());
+                }
+            }
+            if staged_elems.len() != target.complex.ligand_atoms.len() {
+                return Err(CoreError::InvalidDockingConfig {
+                    field: "prepared_inputs.vina_ligand_pdbqt".to_string(),
+                    reason: format!(
+                        "Pre-staged ligand PDBQT heavy atom count ({}) does not match active ligand ({})",
+                        staged_elems.len(),
+                        target.complex.ligand_atoms.len()
+                    ),
+                });
+            }
+            for (i, (se, la)) in staged_elems
+                .iter()
+                .zip(target.complex.ligand_atoms.iter())
+                .enumerate()
+            {
+                if se != &la.elem.to_ascii_uppercase() {
+                    return Err(CoreError::InvalidDockingConfig {
+                        field: "prepared_inputs.vina_ligand_pdbqt".to_string(),
+                        reason: format!(
+                            "Pre-staged ligand PDBQT atom ordering differs from canonical ligand at heavy atom #{i} (staged '{se}' vs canonical '{}'); let KITE Studio generate PDBQT or supply matching atom order",
+                            la.elem
+                        ),
+                    });
+                }
+            }
             fs::write(&lig_pdbqt, &payload.content).map_err(|source| {
                 working_dir_io_error("Write staged ligand PDBQT", &lig_pdbqt, source)
             })?;
@@ -2066,14 +2319,46 @@ where
         if !spec.export_all_poses && idx >= spec.num_modes as usize {
             break;
         }
-        let hbond_count = analyze_interactions_on_parsed(
-            &target.complex,
-            &target.metals,
-            Some(&vp.coords_centered),
-        )
-        .iter()
-        .filter(|r| r.kind == InteractionKind::HydrogenBond)
-        .count();
+        let (hbond_count, pose_trust) = if !vp.flex_receptor_coords.is_empty() {
+            let (pose_complex, pose_rec_atoms) = overlay_flex_receptor_coords(
+                &target.complex,
+                &target.inputs.receptor_atoms,
+                &vp.flex_receptor_coords,
+            );
+            let hb = analyze_interactions_on_parsed(
+                &pose_complex,
+                &target.metals,
+                Some(&vp.coords_centered),
+            )
+            .iter()
+            .filter(|r| r.kind == InteractionKind::HydrogenBond)
+            .count();
+            let pt = crate::pose_trust::evaluate_pose_trust(
+                &pose_rec_atoms,
+                &target.complex.ligand_atoms,
+                &target.inputs.ligand_bonds,
+                target.explicit_orders.as_deref(),
+                &vp.coords_centered,
+            );
+            (hb, Some(pt))
+        } else {
+            let hb = analyze_interactions_on_parsed(
+                &target.complex,
+                &target.metals,
+                Some(&vp.coords_centered),
+            )
+            .iter()
+            .filter(|r| r.kind == InteractionKind::HydrogenBond)
+            .count();
+            let pt = crate::pose_trust::evaluate_pose_trust(
+                &target.inputs.receptor_atoms,
+                &target.complex.ligand_atoms,
+                &target.inputs.ligand_bonds,
+                target.explicit_orders.as_deref(),
+                &vp.coords_centered,
+            );
+            (hb, Some(pt))
+        };
         let ligand_efficiency = (((-vp.affinity_kcal) / n_heavy) * 1000.0).round() / 1000.0;
         let (crystal_rmsd_angstrom, crystal_rmsd_raw_angstrom) =
             if let Some(ref c_coords) = crystal_coords {
@@ -2087,13 +2372,6 @@ where
             } else {
                 (None, None)
             };
-        let pose_trust = Some(crate::pose_trust::evaluate_pose_trust(
-            &target.inputs.receptor_atoms,
-            &target.complex.ligand_atoms,
-            &target.inputs.ligand_bonds,
-            target.explicit_orders.as_deref(),
-            &vp.coords_centered,
-        ));
         poses.push(DockingPoseRow {
             pose_id: (idx as u32) + 1,
             affinity_kcal: vp.affinity_kcal,
@@ -2117,6 +2395,7 @@ where
             crystal_rmsd_raw_angstrom,
             is_redock_success: crystal_rmsd_angstrom.map(|r| r < 2.0),
             pose_trust,
+            flex_receptor_coords: vp.flex_receptor_coords,
             ..Default::default()
         });
     }
@@ -2307,6 +2586,13 @@ where
     } = input;
 
     let _ = batch_id;
+
+    if spec.prep.flexible_side_chains.mode != FlexibleSideChainMode::Rigid {
+        return Err(CoreError::InvalidDockingConfig {
+            field: "prep.flexible_side_chains".to_string(),
+            reason: "Flexible receptor side chains (--flex) are supported in single-receptor AutoDock Vina docking; batch screening requires rigid receptor mode".to_string(),
+        });
+    }
 
     let bin = resolve_vina_binary(spec.execution.vina_bin_path.as_deref(), core.bundled_bin_dir())?;
     let temp_guard = TempDirGuard::create("kite_studio_vina_batch")?;

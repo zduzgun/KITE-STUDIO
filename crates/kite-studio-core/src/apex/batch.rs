@@ -1099,7 +1099,35 @@ where
         .map(|(i, id)| (id.clone(), i))
         .collect();
 
-    let prepared = crate::apex::checkpoint::prepare_single_batch_checkpoint(&spec, &stored_ligands)?;
+    let receptor_sha256 = crate::project::manifest::receptor_sha256_for_complex(core, &spec.complex_id);
+    let engine_binary_sha256 = {
+        let candidate_bin = spec
+            .execution
+            .vina_bin_path
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                spec.execution
+                    .kite_bin_path
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+            });
+        if let Some(p) = candidate_bin {
+            std::fs::read(p)
+                .map(|bytes| crate::sha256::sha256_hex(&bytes))
+                .unwrap_or_else(|_| crate::sha256::sha256_hex(p.as_bytes()))
+        } else {
+            crate::sha256::sha256_hex(
+                format!("{:?}:{:?}", spec.pipeline, spec.scoring.scoring_function).as_bytes(),
+            )
+        }
+    };
+    let prepared = crate::apex::checkpoint::prepare_single_batch_checkpoint_with_digests(
+        &spec,
+        &stored_ligands,
+        &receptor_sha256,
+        &engine_binary_sha256,
+    )?;
     let Some(cp_handle) = prepared.handle else {
         return run_batch_docking_for_session_inner(core, spec, session, on_progress);
     };
@@ -3532,15 +3560,14 @@ where
                             );
                         }
                     }
-                    if let Ok(p) = crate::apex::checkpoint::write_multi_protein_checkpoint(
+                    let p = crate::apex::checkpoint::write_multi_protein_checkpoint(
                         base_dir,
                         &spec,
                         &multi_complex_ids,
                         total_pairs,
                         multi_cp_items.clone(),
-                    ) {
-                        multi_cp_path_str = Some(p.display().to_string());
-                    }
+                    )?;
+                    multi_cp_path_str = Some(p.display().to_string());
                 }
                 if rep.status == BatchJobStatus::Cancelled {
                     any_cancelled = true;

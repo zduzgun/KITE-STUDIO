@@ -35,8 +35,14 @@ pub struct CoFoldConfidenceSummary {
     pub iptm: Option<f64>,
     pub ligand_iptm: Option<f64>,
     pub ranking_score: Option<f64>,
+    /// Mean local pLDDT normalized to canonical `0..100` scale.
     pub mean_plddt: Option<f64>,
+    /// Explicit note recording whether pLDDT was read on `0..100` or rescaled from Boltz `0..1`.
+    pub plddt_scale_note: Option<String>,
+    /// Mean Predicted Aligned Error (`PAE`, Å) — strictly distinct from Boltz-2 `PDE`.
     pub pae_mean_angstrom: Option<f64>,
+    /// Mean Predicted Distance Error (`PDE`, Å, e.g. Boltz-2 `complex_pde`).
+    pub pde_mean_angstrom: Option<f64>,
     pub fraction_disordered: Option<f64>,
     pub has_clash: Option<bool>,
     #[serde(default)]
@@ -136,17 +142,46 @@ pub fn import_cofold_confidence_json(
         &val,
         &["ranking_score", "confidence_score", "aggregate_score"],
     );
-    let mut mean_plddt = opt_f64(&val, &["complex_plddt", "mean_plddt", "plddt"])
+
+    let raw_complex_plddt = opt_f64(&val, &["complex_plddt"]);
+    let raw_other_plddt = opt_f64(&val, &["mean_plddt", "plddt"])
         .or_else(|| mean_number_array(val.get("atom_plddts")))
         .or_else(|| mean_number_array(val.get("plddts")));
-    // Normalize 0..1 pLDDT scale (Boltz-2) into canonical 0..100 scale
-    if let Some(p) = mean_plddt {
+
+    // Boltz-2 `complex_plddt` is documented on [0, 1]; AF3 `atom_plddts` is always [0, 100].
+    let (mean_plddt, plddt_scale_note) = if let Some(p) = raw_complex_plddt {
         if (0.0..=1.0).contains(&p) {
-            mean_plddt = Some(p * 100.0);
+            (
+                Some(p * 100.0),
+                Some("rescaled from Boltz-2 complex_plddt [0,1] to [0,100]".to_string()),
+            )
+        } else {
+            (
+                Some(p),
+                Some("native [0,100] pLDDT scale".to_string()),
+            )
         }
-    }
-    let pae_mean_angstrom = opt_f64(&val, &["complex_pde", "pae_mean", "mean_pae"])
+    } else if let Some(p) = raw_other_plddt {
+        if engine == CoFoldEngine::Boltz2 && (0.0..=1.0).contains(&p) {
+            (
+                Some(p * 100.0),
+                Some("rescaled from Boltz-2 [0,1] pLDDT to [0,100]".to_string()),
+            )
+        } else {
+            (
+                Some(p),
+                Some("native [0,100] pLDDT scale".to_string()),
+            )
+        }
+    } else {
+        (None, None)
+    };
+
+    // Keep PAE (Predicted Aligned Error) strictly separate from PDE (Predicted Distance Error)
+    let pae_mean_angstrom = opt_f64(&val, &["pae_mean", "mean_pae"])
         .or_else(|| mean_number_array(val.get("pae")));
+    let pde_mean_angstrom = opt_f64(&val, &["complex_pde", "pde_mean", "mean_pde"])
+        .or_else(|| mean_number_array(val.get("pde")));
     let fraction_disordered = opt_f64(&val, &["fraction_disordered"]);
     let has_clash = val.get("has_clash").and_then(|v| match v {
         Value::Bool(b) => Some(*b),
@@ -166,10 +201,24 @@ pub fn import_cofold_confidence_json(
             }
         }
     } else if let Some(arr) = val.get("chain_ptm").and_then(|v| v.as_array()) {
+        // Preserve exact chain_ids when provided in the JSON; otherwise use positional keys
+        // (`chain_0`, `chain_1`, ...) rather than inventing alphabetic chain letters.
+        let explicit_ids: Option<Vec<String>> = val
+            .get("chain_ids")
+            .and_then(|v| v.as_array())
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect()
+            });
         for (idx, v) in arr.iter().enumerate() {
             if let Some(n) = v.as_f64().filter(|x| x.is_finite()) {
-                let ch = ((b'A' + (idx as u8).min(25)) as char).to_string();
-                chain_ptm.insert(ch, n);
+                let key = explicit_ids
+                    .as_ref()
+                    .and_then(|ids| ids.get(idx))
+                    .cloned()
+                    .unwrap_or_else(|| format!("chain_{idx}"));
+                chain_ptm.insert(key, n);
             }
         }
     }
@@ -208,7 +257,9 @@ pub fn import_cofold_confidence_json(
         ligand_iptm,
         ranking_score,
         mean_plddt,
+        plddt_scale_note,
         pae_mean_angstrom,
+        pde_mean_angstrom,
         fraction_disordered,
         has_clash,
         chain_ptm,

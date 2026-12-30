@@ -1043,6 +1043,8 @@ fn run_suite_for_seed(
 struct CompareComplexEntry {
     mean_top1_rmsd: Option<f64>,
     pass_top1: bool,
+    top1_success_fraction: f64,
+    total_seeds: usize,
 }
 
 struct LoadedCompareReport {
@@ -1068,12 +1070,16 @@ fn load_any_report_per_complex(path: &Path) -> Result<LoadedCompareReport, Strin
         validate_multiseed_report(&rep)?;
         let mut map = BTreeMap::new();
         for c in &rep.per_complex_summary {
-            let pass_t1 = c.top1_pass_seeds * 2 >= c.total_seeds.max(1);
+            let denom = c.total_seeds.max(1);
+            let frac = (c.top1_pass_seeds as f64) / (denom as f64);
+            let pass_t1 = c.top1_pass_seeds * 2 >= denom;
             map.insert(
                 c.complex_id.clone(),
                 CompareComplexEntry {
                     mean_top1_rmsd: c.mean_top1_rmsd_angstrom,
                     pass_top1: pass_t1,
+                    top1_success_fraction: frac,
+                    total_seeds: denom,
                 },
             );
         }
@@ -1095,6 +1101,8 @@ fn load_any_report_per_complex(path: &Path) -> Result<LoadedCompareReport, Strin
                 CompareComplexEntry {
                     mean_top1_rmsd: c.top1_rmsd_angstrom,
                     pass_top1: c.top1_success_le_2a,
+                    top1_success_fraction: if c.top1_success_le_2a { 1.0 } else { 0.0 },
+                    total_seeds: 1,
                 },
             );
         }
@@ -1126,22 +1134,34 @@ fn compare_bench_reports(base_path: &Path, cand_path: &Path) -> Result<(), Strin
         cand.per_complex,
     );
 
+    if map_a.len() != map_b.len() || map_a.keys().any(|k| !map_b.contains_key(k)) {
+        return Err(format!(
+            "cannot compare benchmark reports with mismatched complex sets ({} vs {} complexes)",
+            map_a.len(),
+            map_b.len()
+        ));
+    }
+
     let mut wins = 0usize;
     let mut ties = 0usize;
     let mut losses = 0usize;
     let mut deltas = Vec::new();
-    let mut paired_pass_a: Vec<f64> = Vec::new();
-    let mut paired_pass_b: Vec<f64> = Vec::new();
+    let mut paired_frac_a: Vec<f64> = Vec::new();
+    let mut paired_frac_b: Vec<f64> = Vec::new();
     let mut regressions = Vec::new();
     let mut improvements = Vec::new();
 
     for (cid, entry_a) in &map_a {
-        let Some(entry_b) = map_b.get(cid) else {
-            continue;
-        };
+        let entry_b = &map_b[cid];
+        if entry_a.total_seeds != entry_b.total_seeds {
+            return Err(format!(
+                "complex '{cid}' seed count mismatch between baseline ({}) and candidate ({})",
+                entry_a.total_seeds, entry_b.total_seeds
+            ));
+        }
         let (pa1, pb1) = (&entry_a.pass_top1, &entry_b.pass_top1);
-        paired_pass_a.push(if *pa1 { 1.0 } else { 0.0 });
-        paired_pass_b.push(if *pb1 { 1.0 } else { 0.0 });
+        paired_frac_a.push(entry_a.top1_success_fraction);
+        paired_frac_b.push(entry_b.top1_success_fraction);
         if let (Some(ra), Some(rb)) = (entry_a.mean_top1_rmsd, entry_b.mean_top1_rmsd) {
             let d = round3(rb - ra);
             deltas.push(d);
@@ -1181,9 +1201,13 @@ fn compare_bench_reports(base_path: &Path, cand_path: &Path) -> Result<(), Strin
     let med_delta = compute_median(deltas);
     let bootstrap_seed: u64 = 2026_1230;
     let bootstrap_resamples: usize = 10_000;
+    let n_paired = paired_frac_a.len().max(1) as f64;
+    let exact_base_rate = paired_frac_a.iter().sum::<f64>() / n_paired;
+    let exact_cand_rate = paired_frac_b.iter().sum::<f64>() / n_paired;
+    let exact_delta = exact_cand_rate - exact_base_rate;
     let (boot_lo, boot_hi) = paired_bootstrap_ci(
-        &paired_pass_b,
-        &paired_pass_a,
+        &paired_frac_b,
+        &paired_frac_a,
         bootstrap_resamples,
         bootstrap_seed,
     );
@@ -1193,14 +1217,18 @@ fn compare_bench_reports(base_path: &Path, cand_path: &Path) -> Result<(), Strin
         "suite_candidate": suite_b,
         "prep_baseline": prep_a,
         "prep_candidate": prep_b,
-        "paired_complexes": paired_pass_a.len(),
-        "top1_success_rate_baseline": t1_a,
-        "top1_success_rate_candidate": t1_b,
-        "top1_success_rate_delta": round4(t1_b - t1_a),
+        "paired_complexes": paired_frac_a.len(),
+        "top1_success_rate_baseline": round4(exact_base_rate),
+        "top1_success_rate_candidate": round4(exact_cand_rate),
+        "top1_success_rate_delta": round4(exact_delta),
+        "top1_reported_summary_baseline": t1_a,
+        "top1_reported_summary_candidate": t1_b,
         "top1_paired_bootstrap_ci95": {
+            "estimator": "paired_per_complex_seed_success_fraction",
             "resamples": bootstrap_resamples,
             "seed": bootstrap_seed,
             "unit": "complex",
+            "point_estimate": round4(exact_delta),
             "lower": round4(boot_lo),
             "upper": round4(boot_hi),
             "excludes_zero": boot_lo > 0.0 || boot_hi < 0.0,
@@ -1213,7 +1241,7 @@ fn compare_bench_reports(base_path: &Path, cand_path: &Path) -> Result<(), Strin
         "wins": wins,
         "ties": ties,
         "losses": losses,
-        "g3_gate_non_inferior": t1_b >= t1_a - 1e-6,
+        "g3_gate_non_inferior": exact_delta >= -1e-6 && boot_lo >= -0.05,
         "notable_improvements": improvements,
         "notable_regressions": regressions,
     });
@@ -1250,8 +1278,9 @@ fn paired_bootstrap_ci(cand: &[f64], base: &[f64], n_resamples: usize, seed: u64
         samples.push(sum * inv_n);
     }
     samples.sort_by(f64::total_cmp);
-    let lo_idx = ((n_resamples as f64) * 0.025).floor() as usize;
-    let hi_idx = (((n_resamples as f64) * 0.975).ceil() as usize).min(n_resamples - 1);
+    let span = (n_resamples - 1) as f64;
+    let lo_idx = (span * 0.025).round() as usize;
+    let hi_idx = (span * 0.975).round() as usize;
     (samples[lo_idx], samples[hi_idx])
 }
 

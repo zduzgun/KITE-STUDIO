@@ -4,29 +4,38 @@ import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
-const ALLOW_DISJUNCT_TERMS = [
-  'Apache-2.0',
-  'MIT',
-  'BSD-2-Clause',
-  'BSD-3-Clause',
-  'BSD-1-Clause',
-  'ISC',
-  'Zlib',
-  'CC0-1.0',
-  'MPL-2.0',
-  'Unicode-3.0',
-  'Unicode-DFS-2016',
-  'BSL-1.0',
-  'Unlicense',
-  'BlueOak-1.0.0',
-  'CDLA-Permissive-2.0',
-  '0BSD',
-  'Python-2.0',
-  'CC-BY-4.0',
-  'Artistic-2.0',
-];
+const ALLOW_DISJUNCT_TERMS = new Set([
+  'apache-2.0',
+  'mit',
+  'bsd-2-clause',
+  'bsd-3-clause',
+  'bsd-1-clause',
+  'isc',
+  'zlib',
+  'cc0-1.0',
+  'mpl-2.0',
+  'unicode-3.0',
+  'unicode-dfs-2016',
+  'bsl-1.0',
+  'unlicense',
+  'blueoak-1.0.0',
+  'cdla-permissive-2.0',
+  '0bsd',
+  'python-2.0',
+  'cc-by-4.0',
+  'artistic-2.0',
+  'bzip2-1.0.6',
+  'wtfpl',
+  'mit-0',
+  'openssl',
+]);
 
-const COPYLEFT_RE = /^(?:A?GPL|LGPL)(?:-[0-9.+]+)?(?:-or-later|-only)?$/i;
+const ALLOW_SPDX_EXCEPTIONS = new Set([
+  'llvm-exception',
+  'unicode-dfs-2016',
+]);
+
+const COPYLEFT_RE = /^(?:A?GPL|LGPL|EUPL|SSPL|BUSL|OSL|CC-BY-NC|CC-BY-SA)(?:-[0-9.+]+)?(?:-or-later|-only)?$/i;
 
 function tokenizeSpdx(expr) {
   const tokens = [];
@@ -51,25 +60,25 @@ function tokenizeSpdx(expr) {
 }
 
 /**
- * Recursive-descent SPDX expression evaluator (`OR`, `AND`, `WITH`, parentheses).
- * Returns `true` iff the expression can be satisfied strictly using non-copyleft licenses.
- * Example:
- *  - `(MIT OR GPL-3.0)` -> true  (permissive branch exists)
- *  - `(MIT AND GPL-3.0)` -> false (both branches required; copyleft cannot be avoided!)
- *  - `Apache-2.0 WITH LLVM-exception` -> true
+ * Strict recursive-descent SPDX expression evaluator (`OR`, `AND`, `WITH`, parentheses).
+ * Requires complete token consumption, balanced parentheses, recognized OSI-permissive
+ * identifiers (`ALLOW_DISJUNCT_TERMS`), and reviewed exceptions (`ALLOW_SPDX_EXCEPTIONS`).
+ * Rejects malformed syntax, unknown licenses, copyleft terms (`GPL`/`LGPL`/`AGPL`/`EUPL`/`SSPL`/
+ * `BUSL`/`OSL`), and unreviewed exceptions.
  */
 export function isPermissiveSatisfiable(licenseExpr) {
   if (!licenseExpr || typeof licenseExpr !== 'string') return false;
   const trimmed = licenseExpr.trim();
   if (!trimmed) return false;
-  // Normalize slash-separated legacy npm/Cargo expressions like "MIT / Apache-2.0" into OR
   const normalized = trimmed.replace(/\s*\/\s*/g, ' OR ');
   const tokens = tokenizeSpdx(normalized);
+  if (tokens.length === 0) return false;
   let pos = 0;
+  let syntaxError = false;
 
   function parseOr() {
     let val = parseAnd();
-    while (pos < tokens.length && tokens[pos].toUpperCase() === 'OR') {
+    while (!syntaxError && pos < tokens.length && tokens[pos].toUpperCase() === 'OR') {
       pos += 1;
       const rhs = parseAnd();
       val = val || rhs;
@@ -79,7 +88,7 @@ export function isPermissiveSatisfiable(licenseExpr) {
 
   function parseAnd() {
     let val = parsePrimary();
-    while (pos < tokens.length && tokens[pos].toUpperCase() === 'AND') {
+    while (!syntaxError && pos < tokens.length && tokens[pos].toUpperCase() === 'AND') {
       pos += 1;
       const rhs = parsePrimary();
       val = val && rhs;
@@ -88,31 +97,52 @@ export function isPermissiveSatisfiable(licenseExpr) {
   }
 
   function parsePrimary() {
-    if (pos >= tokens.length) return false;
-    if (tokens[pos] === '(') {
+    if (pos >= tokens.length) {
+      syntaxError = true;
+      return false;
+    }
+    const tok = tokens[pos];
+    if (tok === '(') {
       pos += 1;
       const inner = parseOr();
-      if (pos < tokens.length && tokens[pos] === ')') pos += 1;
+      if (pos >= tokens.length || tokens[pos] !== ')') {
+        syntaxError = true;
+        return false;
+      }
+      pos += 1;
       return inner;
     }
+    if (tok === ')' || /^(?:AND|OR|WITH)$/i.test(tok)) {
+      syntaxError = true;
+      return false;
+    }
     const id = tokens[pos++];
-    // Consume optional `WITH <exception>`
-    if (pos + 1 < tokens.length && tokens[pos].toUpperCase() === 'WITH') {
-      pos += 2;
+    // Consume optional `WITH <reviewed-exception>`
+    if (pos < tokens.length && tokens[pos].toUpperCase() === 'WITH') {
+      pos += 1;
+      if (pos >= tokens.length || tokens[pos] === '(' || tokens[pos] === ')') {
+        syntaxError = true;
+        return false;
+      }
+      const exc = tokens[pos++].toLowerCase();
+      if (!ALLOW_SPDX_EXCEPTIONS.has(exc)) {
+        return false;
+      }
     }
     if (COPYLEFT_RE.test(id)) return false;
     if (id.startsWith('FILE:')) return true;
-    return ALLOW_DISJUNCT_TERMS.some((term) => term.toLowerCase() === id.toLowerCase()) || !/\b(?:A?GPL|LGPL)\b/i.test(id);
+    return ALLOW_DISJUNCT_TERMS.has(id.toLowerCase());
   }
 
-  return parseOr();
+  const ok = parseOr();
+  if (syntaxError || pos !== tokens.length) return false;
+  return ok;
 }
 
 export function isCopyleftOnly(licenseExpr) {
   if (!licenseExpr || typeof licenseExpr !== 'string') return false;
   const trimmed = licenseExpr.trim();
-  const hasCopyleft = /\b(?:A?GPL|LGPL)(?:-[0-9.+]+)?(?:-or-later|-only)?\b/i.test(trimmed);
-  if (!hasCopyleft) return false;
+  if (!trimmed) return false;
   return !isPermissiveSatisfiable(trimmed);
 }
 
