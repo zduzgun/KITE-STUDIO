@@ -15,6 +15,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readShellMainAllSources } from './testSourceHelper.mjs';
 import {
   renderDensityStudioCardHtml,
   renderDensityReportHtml,
@@ -156,7 +157,7 @@ function makeFakeFile(name, bytes = new Uint8Array([1, 2, 3, 4]), readPromise = 
 }
 
 test('KS-75: main.js loadDensityMapHandler & recontourDensityMapHandler respect activeAnalyzeLigandTarget and panel displays Target label', () => {
-  const mainSrc = fs.readFileSync(path.resolve(import.meta.dirname, '../../../apps/shell-tauri/src/main.js'), 'utf8');
+  const mainSrc = readShellMainAllSources();
   const loadMatch = mainSrc.match(/async function loadDensityMapHandler[\s\S]*?\n  \}/);
   const recMatch = mainSrc.match(/async function recontourDensityMapHandler[\s\S]*?\n  \}/);
   assert.ok(loadMatch && recMatch, 'expected loadDensityMapHandler and recontourDensityMapHandler in main.js');
@@ -339,7 +340,7 @@ test('KS-77: explicit Hide 3D / Show 3D visibility state stays hidden across Pea
 });
 
 test('Online DB, Mutant load & MedChem fetch/sync contracts prevent ReferenceError crashes and crystal-bond spaghetti', () => {
-  const mainJs = fs.readFileSync(new URL('../../../apps/shell-tauri/src/main.js', import.meta.url), 'utf8');
+  const mainJs = readShellMainAllSources();
   const molstarJs = fs.readFileSync(
     new URL('../../viewer-molstar/src/molstarViewer.js', import.meta.url),
     'utf8'
@@ -363,13 +364,13 @@ test('Online DB, Mutant load & MedChem fetch/sync contracts prevent ReferenceErr
 
   const structFetchIdx = mainJs.indexOf('async function fetchOnlineStructureHandler(');
   assert.ok(structFetchIdx > 0);
-  const structFetchBody = mainJs.slice(structFetchIdx, structFetchIdx + 1300);
-  assert.match(structFetchBody, /await selectComplex\(rep\.resolved_id\b/);
+  const structFetchBody = mainJs.slice(structFetchIdx, structFetchIdx + 1500);
+  assert.match(structFetchBody, /await (?:\$c\.)?selectComplex\(rep\.resolved_id\b/);
   assert.match(structFetchBody, /activeSceneAppearance/);
-  assert.match(structFetchBody, /await updateSceneAppearance\(nextApp\)/);
+  assert.match(structFetchBody, /await (?:\$c\.)?updateSceneAppearance\(nextApp\)/);
 
   // 2) Every ui.setLigandLibrary update in main.js must go through refreshLigandLibrary() so ligandLibrary stays synced!
-  const setLigCalls = mainJs.match(/ui\.setLigandLibrary\??\(/g) || [];
+  const setLigCalls = mainJs.match(/(?:\$c\.)?ui\.setLigandLibrary\??\(/g) || [];
   assert.equal(
     setLigCalls.length,
     1,

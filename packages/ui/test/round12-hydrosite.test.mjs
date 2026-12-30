@@ -18,6 +18,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readShellMainAllSources, readWorkbenchAllSources } from './testSourceHelper.mjs';
 import {
   renderHydrositeCardHtml,
   renderHydrositeReportHtml,
@@ -340,8 +341,8 @@ test('KS-62: pose switch & out-of-order delayed responses/errors never contamina
 });
 
 test('KS-62: workbench resetAllAnalysisPanels(pose) and main.js guard wire HydroSite invalidation on pose and MD changes', () => {
-  const wbSrc = fs.readFileSync(path.resolve(import.meta.dirname, '../src/workbench.js'), 'utf8');
-  const mainSrc = fs.readFileSync(path.resolve(import.meta.dirname, '../../../apps/shell-tauri/src/main.js'), 'utf8');
+  const wbSrc = readWorkbenchAllSources();
+  const mainSrc = readShellMainAllSources();
 
   // workbench.js scope === 'pose' block must reset hydrositeCtrl
   const poseScopeMatch = wbSrc.match(/else if \(scope === 'pose'\) \{([\s\S]*?)\n  \}/);
@@ -784,10 +785,10 @@ test('KS-70 / KS-68: UI renders explicit dry-MD fallback notice, honest 0-water 
   assert.match(emptyMdHtml, /0 explicit solvent waters entered/);
   assert.doesNotMatch(emptyMdHtml, /hydrosite-fallback-notice/);
 
-  const mainSrc = fs.readFileSync(path.resolve(import.meta.dirname, '../../../apps/shell-tauri/src/main.js'), 'utf8');
+  const mainSrc = readShellMainAllSources();
   assert.match(
     mainSrc,
-    /getActiveMdSessionId:\s*\(\)\s*=>\s*\(mdActiveViewMode\s*&&\s*mdSession\?\.session_id\s*\?\s*mdSession\.session_id\s*:\s*null\)/,
+    /getActiveMdSessionId:\s*\(\)\s*=>\s*\((?:\$c\.)?mdActiveViewMode\s*&&\s*(?:\$c\.)?mdSession\?\.session_id\s*\?\s*(?:\$c\.)?mdSession\.session_id\s*:\s*null\)/,
     'KS-70: main.js must only bind active MD session when viewing the MD frame (mdActiveViewMode)'
   );
 });

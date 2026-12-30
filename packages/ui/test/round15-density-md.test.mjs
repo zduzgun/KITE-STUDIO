@@ -10,6 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readShellMainAllSources } from './testSourceHelper.mjs';
 import { resolveProjectMdRestorePlan } from '../../bridge/src/projectRestore.js';
 import {
   formatDensity2dp,
@@ -283,12 +284,12 @@ test('KS-79: resolveProjectMdRestorePlan handles 0/1/multi MD sessions, passive 
   assert.equal(pAff.activateView, false);
 
   // Verify main.js wires collectProjectBookmark, resolveProjectMdRestorePlan, and guarded seekMdFrame
-  const mainSrc = fs.readFileSync(path.resolve(import.meta.dirname, '../../../apps/shell-tauri/src/main.js'), 'utf8');
-  assert.match(mainSrc, /md_view_active:\s*hasMd\s*\?\s*Boolean\(mdActiveViewMode\)\s*:\s*null/);
+  const mainSrc = readShellMainAllSources();
+  assert.match(mainSrc, /md_view_active:\s*hasMd\s*\?\s*Boolean\((?:\$c\.)?mdActiveViewMode\)\s*:\s*null/);
   assert.match(mainSrc, /active_md_frame_index:\s*hasMd\s*\?/);
-  assert.match(mainSrc, /resolveProjectMdRestorePlan\(bookmark,\s*resp\.restored_md_sessions,\s*targetTab\)/);
+  assert.match(mainSrc, /(?:\$c\.)?resolveProjectMdRestorePlan\(bookmark,\s*resp\.restored_md_sessions,\s*targetTab\)/);
   assert.match(mainSrc, /resp\.active_md_report\.session_id === mdPlan\.targetSession\.session_id/);
-  assert.match(mainSrc, /!uiOnly &&\s*mdActiveViewMode &&\s*molstarInitialized &&\s*molstarShowingMd/);
+  assert.match(mainSrc, /!uiOnly &&\s*(?:\$c\.)?mdActiveViewMode &&\s*(?:\$c\.)?molstarInitialized &&\s*(?:\$c\.)?molstarShowingMd/);
 });
 
 // ============================================================================
@@ -637,7 +638,7 @@ test('Section 10: empty diff/peaks layers are explicitly disabled/annotated whil
 test('C-05: JS viewer/studio/bridge/diagram2d metal lists uniformly include CO, NI, and CD', () => {
   const files = [
     ['../../viewer-molstar/src/molstarViewer.js', /METAL_RESIDUES\s*=\s*new Set\([^\)]*'CO'[^\)]*'NI'[^\)]*'CD'/],
-    ['../../studio-pathtracer/src/molGeometry.js', /METAL_ELEMENTS\s*=\s*new Set\([\s\S]*?'CO'[\s\S]*?'NI'[\s\S]*?'CD'/],
+    ['../../studio-pathtracer/src/molMeta.js', /METAL_ELEMENTS\s*=\s*new Set\([\s\S]*?'CO'[\s\S]*?'NI'[\s\S]*?'CD'/],
     ['../../bridge/src/bridgeUtils.js', /METAL_COFACTORS\s*=\s*new Set\([^\)]*'CO'[^\)]*'NI'[^\)]*'CD'/],
     ['../src/diagram2d.js', /e === 'CO' \|\| e === 'NI' \|\| e === 'CD'/],
   ];

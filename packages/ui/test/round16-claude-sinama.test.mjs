@@ -8,6 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readWorkbenchAllSources } from './testSourceHelper.mjs';
 
 import {
   KiteErrorCode,
@@ -83,7 +84,7 @@ test('Four beta cards expose keyboard/mouse-accessible Validation & limits discl
 });
 
 test('Workbench HTML exposes T-6a HETATM decisions, T-6b coord mode, T-4 Strip H/stereo controls, and C-03/04 rules disclosure', () => {
-  const wbSrc = fs.readFileSync(path.join(ROOT, 'packages/ui/src/workbench.js'), 'utf8');
+  const wbSrc = readWorkbenchAllSources();
   assert.match(wbSrc, /id="prep-het-decisions"/);
   assert.match(wbSrc, /id="prep-lig-coord-mode"/);
   assert.match(wbSrc, /value="preserve_original"/);

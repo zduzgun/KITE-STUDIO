@@ -9,6 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readShellMainAllSources, readWorkbenchAllSources } from './testSourceHelper.mjs';
 
 import {
   KiteErrorCode,
@@ -403,8 +404,8 @@ test('KS-91: failed and 0-pose batch rows expose accessible error detail and nev
 });
 
 test('KS-90 & KS-91: workbench, main.js, and studioEngine wire stereo confirm invalidation and failed batch row cleanup', () => {
-  const mainSrc = fs.readFileSync(path.join(ROOT, 'apps/shell-tauri/src/main.js'), 'utf8');
-  const wbSrc = fs.readFileSync(path.join(ROOT, 'packages/ui/src/workbench.js'), 'utf8');
+  const mainSrc = readShellMainAllSources();
+  const wbSrc = readWorkbenchAllSources();
   const studioSrc = fs.readFileSync(path.join(ROOT, 'packages/studio-pathtracer/src/studioEngine.js'), 'utf8');
 
   assert.match(mainSrc, /createStereoConfirmController/, 'main.js must bind stereo prompt via stereoConfirmGuard');

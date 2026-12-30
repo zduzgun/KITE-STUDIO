@@ -216,6 +216,58 @@ struct VerifiedArchive {
     blobs: BTreeMap<String, Vec<u8>>,
 }
 
+/// Migrates a `.kiteproj` manifest JSON document from supported pre-1.0 legacy schema tags
+/// (`kiteproj-v0` / missing `schema_version`) into the frozen `kiteproj-v1` schema (`v1.0.0`),
+/// rejecting unrecognized future major schemas cleanly.
+pub fn migrate_project_manifest_json(
+    raw_json: &str,
+) -> Result<(ProjectManifest, Vec<String>), CoreError> {
+    let mut val: serde_json::Value = serde_json::from_str(raw_json).map_err(|err| {
+        CoreError::InvalidProjectArchive(format!("malformed kiteproj.json: {err}"))
+    })?;
+    let mut notes = Vec::new();
+    let obj = val.as_object_mut().ok_or_else(|| {
+        CoreError::InvalidProjectArchive("kiteproj.json root must be a JSON object".to_string())
+    })?;
+
+    let raw_schema = obj
+        .get("schema_version")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+
+    match raw_schema.as_str() {
+        "" => {
+            obj.insert(
+                "schema_version".to_string(),
+                serde_json::Value::String(KITEPROJ_SCHEMA_VERSION.to_string()),
+            );
+            notes.push("Upgraded legacy untagged manifest to kiteproj-v1".to_string());
+        }
+        "kiteproj-v0" | "kiteproj-v0.9" => {
+            obj.insert(
+                "schema_version".to_string(),
+                serde_json::Value::String(KITEPROJ_SCHEMA_VERSION.to_string()),
+            );
+            notes.push(format!(
+                "Migrated legacy schema '{raw_schema}' -> '{KITEPROJ_SCHEMA_VERSION}'"
+            ));
+        }
+        s if s == KITEPROJ_SCHEMA_VERSION => {}
+        other => {
+            return Err(CoreError::InvalidProjectArchive(format!(
+                "unsupported schema_version {other:?} (expected {KITEPROJ_SCHEMA_VERSION:?})"
+            )));
+        }
+    }
+
+    let manifest: ProjectManifest = serde_json::from_value(val).map_err(|err| {
+        CoreError::InvalidProjectArchive(format!("malformed kiteproj.json after migration: {err}"))
+    })?;
+    Ok((manifest, notes))
+}
+
 fn parse_and_verify_archive(
     core: &StudioCore,
     archive_bytes: &[u8],

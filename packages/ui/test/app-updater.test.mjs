@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readWorkbenchAllSources } from './testSourceHelper.mjs';
 
 import {
   renderAppUpdateTopbarChipHtml,
@@ -176,7 +177,7 @@ test('app updater lifecycle: silent check, safe release notes, SHA-256 download,
     },
   });
 
-  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.5.0');
+  assert.equal(mount.map.get('btn-app-update').textContent, 'v1.0.0');
   assert.equal(mount.map.get('btn-app-update').classList.contains('has-update'), false);
 
   await ctrl.checkNow({ silent: true });
@@ -330,12 +331,12 @@ test('startup check stays hidden when app is already up to date', async () => {
     mount,
     transportKind: 'tauri-ipc',
     onCheckAppUpdate: async () => ({
-      current_version: '0.5.0',
-      latest_version: '0.5.0',
-      latest_tag: 'v0.5.0',
+      current_version: '1.0.0',
+      latest_version: '1.0.0',
+      latest_tag: 'v1.0.0',
       update_available: false,
-      release_name: 'KITE Studio v0.5.0',
-      release_url: 'https://github.com/zduzgun/KITE-STUDIO/releases/tag/v0.5.0',
+      release_name: 'KITE Studio v1.0.0',
+      release_url: 'https://github.com/zduzgun/KITE-STUDIO/releases/tag/v1.0.0',
       release_notes: '',
       platform_key: 'macos-aarch64',
       recommended_asset: null,
@@ -346,13 +347,13 @@ test('startup check stays hidden when app is already up to date', async () => {
   await ctrl.checkNow({ silent: true, promptOnUpdate: true });
   assert.equal(ctrl.getState().modalOpen, false);
   assert.equal(ctrl.getState().startupPromptActive, false);
-  assert.equal(mount.map.get('btn-app-update').textContent, 'v0.5.0');
+  assert.equal(mount.map.get('btn-app-update').textContent, 'v1.0.0');
   ctrl.dispose();
 });
 
 test('user-facing UI sources use trademark-safe AI Assistant label (zero Co-Pilot strings)', () => {
   const uiRoot = path.resolve(import.meta.dirname, '..');
-  const workbenchSrc = fs.readFileSync(path.join(uiRoot, 'src/workbench.js'), 'utf8');
+  const workbenchSrc = readWorkbenchAllSources();
   const panelSrc = fs.readFileSync(path.join(uiRoot, 'src/panels/copilotPanel.js'), 'utf8');
 
   assert.match(workbenchSrc, /✦ AI Assistant/);

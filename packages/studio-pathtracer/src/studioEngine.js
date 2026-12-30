@@ -3,8 +3,12 @@ import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { RectAreaLightTexturesLib } from 'three/examples/jsm/lights/RectAreaLightTexturesLib.js';
 
-if (typeof THREE.RectAreaLightNode?.setLTC === 'function') {
-  THREE.RectAreaLightNode.setLTC(RectAreaLightTexturesLib.init());
+let _ltcInitialized = false;
+function ensureRectAreaLightLtc() {
+  if (!_ltcInitialized && typeof THREE.RectAreaLightNode?.setLTC === 'function') {
+    THREE.RectAreaLightNode.setLTC(RectAreaLightTexturesLib.init());
+    _ltcInitialized = true;
+  }
 }
 import {
   PhysicalCamera,
@@ -1292,6 +1296,7 @@ export class StudioEngine {
     onViewOpticsSync = null,
     onLabelOffsetChange = null,
   }) {
+    ensureRectAreaLightLtc();
     this.canvas = canvas;
     this._labelLayerEl = labelLayer || null;
     this._labelSvgEl = null;

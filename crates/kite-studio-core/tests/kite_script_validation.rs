@@ -36,7 +36,7 @@ fn kite_script_boolean_selection_spatial_within_byres_and_named_sets() {
     });
 
     assert!(rep.ok, "script failed: {:?}", rep.lines);
-    assert_eq!(rep.protocol_version, "kite-script-v1");
+    assert_eq!(rep.protocol_version, "kite-script-v2");
     assert_eq!(rep.complex_id.as_deref(), Some("2HYY"));
     assert_eq!(rep.statements_executed, 10);
     assert!(rep.selected_atom_count > 100);

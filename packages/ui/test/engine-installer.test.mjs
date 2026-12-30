@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readWorkbenchAllSources } from './testSourceHelper.mjs';
 
 import {
   generateEngineRegistry,
@@ -373,10 +374,7 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
 
 // 3. Workbench & Tab 5 integration wiring check
 {
-  const workbenchSrc = fs.readFileSync(
-    path.join(ROOT, 'packages', 'ui', 'src', 'workbench.js'),
-    'utf8'
-  );
+  const workbenchSrc = readWorkbenchAllSources();
   for (const needle of [
     'id="dock-engine-installer-slot"',
     'id="dock-managed-engines-slot"',

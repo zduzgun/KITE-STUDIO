@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readWorkbenchAllSources } from './testSourceHelper.mjs';
 
 import {
   renderProjectTopbarControlsHtml,
@@ -770,7 +771,7 @@ test('compact responsive topbar groups Project & Export into menus and wraps cle
   assert.match(projHtml, /id="btn-project-audit"/);
 
   const uiRoot = path.resolve(import.meta.dirname, '..');
-  const wbSrc = fs.readFileSync(path.join(uiRoot, 'src/workbench.js'), 'utf8');
+  const wbSrc = readWorkbenchAllSources();
   const cssSrc = fs.readFileSync(path.join(uiRoot, 'src/styles/theme.css'), 'utf8');
 
   assert.match(wbSrc, /id="btn-export-menu"/);
@@ -786,7 +787,7 @@ test('compact responsive topbar groups Project & Export into menus and wraps cle
 
 test('mobile viewer mode defines bottom bar, controls sheet, and places <=780px rules after base inspector/viewport layout', () => {
   const uiRoot = path.resolve(import.meta.dirname, '..');
-  const wbSrc = fs.readFileSync(path.join(uiRoot, 'src/workbench.js'), 'utf8');
+  const wbSrc = readWorkbenchAllSources();
   const cssSrc = fs.readFileSync(path.join(uiRoot, 'src/styles/theme.css'), 'utf8');
 
   assert.match(wbSrc, /id="kite-mobile-bottom-bar"/);

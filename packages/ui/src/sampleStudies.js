@@ -55,8 +55,76 @@ export const CURATED_SAMPLE_STUDIES = Object.freeze([
   },
 ]);
 
+export const CURATED_TEACHING_LABS = Object.freeze([
+  {
+    id: 'lab1-prep-ionization-4dfr',
+    labNumber: 1,
+    complexId: '4DFR',
+    durationMins: 10,
+    badge: 'Lab 1 · Prep & pH 7.4',
+    title: 'Receptor & Ligand Ionization Audit (DHFR + Methotrexate)',
+    objective: 'Inspect how pH 7.4 carboxylate deprotonation (Net -2) fixes false positive poses (6.94 -> 1.27 Å) using the Chemical Prep Inspector.',
+    targetTab: 'docking',
+    openPrepInspector: true,
+    starterScript: 'select ligand; count; select protein within 4.5 of ligand',
+  },
+  {
+    id: 'lab2-redock-pose-trust-2hyy',
+    labNumber: 2,
+    complexId: '2HYY',
+    durationMins: 15,
+    badge: 'Lab 2 · Redocking & Pose Trust',
+    title: 'Kinase Redocking & 7-Check Pose Trust (ABL1 + Imatinib)',
+    objective: 'Configure a Crystal Auto-Box, run client-side Rust WASM Vina or Desktop Vina, and inspect all 7 Pose Trust sanity checks.',
+    targetTab: 'docking',
+    openPrepInspector: false,
+    starterScript: 'box auto 4; select resn MET and resi 318',
+  },
+  {
+    id: 'lab3-interactions-sasa-3htb',
+    labNumber: 3,
+    complexId: '3HTB',
+    durationMins: 10,
+    badge: 'Lab 3 · 3D/2D & SASA',
+    title: 'Buried Fragment Pocket Analysis (T4 Lysozyme + JZ4)',
+    objective: 'Compare 3D Mol* H-bond geometry, 2D SVG interaction maps, and 192-point FreeSASA-calibrated solvent exposure.',
+    targetTab: 'analyze',
+    openPrepInspector: false,
+    starterScript: 'select ligand; select protein within 5.0 of ligand',
+  },
+  {
+    id: 'lab4-hit-triage-booktabs-2hyy',
+    labNumber: 4,
+    complexId: '2HYY',
+    durationMins: 15,
+    badge: 'Lab 4 · Hit Triage & SAR',
+    title: 'Virtual Screening Hit Triage & Publication Tables',
+    objective: 'Filter Keep/Review/Reject candidates with Pose Trust gating, review SAR scatter plots, and export LaTeX Booktabs tables.',
+    targetTab: 'docking',
+    openPrepInspector: false,
+    seedShowcaseBatch: true,
+    starterScript: 'triage keep',
+  },
+  {
+    id: 'lab5-reproducible-recipe-2hyy',
+    labNumber: 5,
+    complexId: '2HYY',
+    durationMins: 10,
+    badge: 'Lab 5 · KITE Script & .kiteproj',
+    title: 'Reproducible Scripting, Recipes & Cryptographic Bundles',
+    objective: 'Run KITE Script v2 selections, generate an offline SMILES 3D conformer, and package a SHA-256 verified .kiteproj bundle.',
+    targetTab: 'analyze',
+    openPrepInspector: false,
+    starterScript: 'set target = 2HYY\nselect protein and chain A\nsmiles CC(=O)Oc1ccccc1C(=O)O aspirin_lab5',
+  },
+]);
+
 export function getSampleStudyById(id) {
-  return CURATED_SAMPLE_STUDIES.find((s) => s.id === id) || null;
+  return (
+    CURATED_SAMPLE_STUDIES.find((s) => s.id === id) ||
+    CURATED_TEACHING_LABS.find((l) => l.id === id) ||
+    null
+  );
 }
 
 /**

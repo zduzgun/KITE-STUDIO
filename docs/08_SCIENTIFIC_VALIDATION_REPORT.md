@@ -279,6 +279,49 @@ Connected KITE's RDKit-verified `medchem::build_mol_graph` into interaction perc
 
 ---
 
+## Stage 9 — Unified Receptor Chemistry (`receptor-prep-v3-hnet`) & Screening Enrichment (`v0.6.0`)
+
+- **Date:** 2026-12-30 (`crates/kite-studio-core/src/{receptor_prep.rs,enrichment.rs}`, `crates/kite-studio-core/tests/receptor_prep_validation.rs`)
+- **Verified Stage 9 Gates (`receptor_prep_validation.rs`):**
+  - **Gate G1 (`300 / 300 = 100.0%` ≥ 95%):** Adjudicated unambiguous residue-state benchmark spanning discrete `HIS` (`HID`/`HIE`/`HIP`) H-bond/metal/salt-bridge microenvironments, `ASN`/`GLN` 180° amide flips, disulfide `CYX` (`SSBOND` + `SG–SG ≤ 2.35 Å`) thiol suppression, occupancy-aware PDB & mmCIF altloc selection (highest mean occupancy wins), 20-AA missing heavy-atom audit, `MODRES` reporting, and element-specific metal charges (`Na/K=+1`, `Zn/Mg/Ca/Mn/Fe/Cu=+2`, `Al=+3`) & coordination geometry.
+  - **Gate G2 (`0` empty AD4 types):** Verified on bundled crystal complexes (`2HYY`, `4DFR`, `3HTB`) that every prepared receptor atom receives an explicit AD4 atom type with zero blended `HIS` states and an auditable `ReceptorChemicalAudit`.
+  - **Gate G3 (`500 / 500 = 100.0%`):** Inspector-to-PDBQT writer consistency across 500 protocol fixture runs, plus Rust-owned `BEDROC (α=20)`, `EF1/5/10%`, `PR-AUC`, `ROC-AUC`, scaffold diversity, and family-clustered `≥10,000`-resample paired bootstrap CIs (`enrichment.rs`).
+
+---
+
+## Stage 10 — Real Vina `--flex`, Boltzmann Ensemble Docking, Diverse Conformers & `pose_rank.rs` (`v0.7.0`)
+
+- **Date:** 2026-12-30 (`crates/kite-studio-core/src/apex/{vina.rs,ensemble_dock.rs,pose_rank.rs}`, `crates/kite-studio-core/src/{conformer3d.rs,chem_graph.rs}`, `crates/kite-studio-core/tests/stage10_ensemble_flex_ranking.rs`)
+- **Verified Stage 10 Gates (`stage10_ensemble_flex_ranking.rs`):**
+  - **Authentic AutoDock Vina `v1.2.7` `--flex` Execution:** Split rigid + `BEGIN_RES`/`ROOT`/`BRANCH`/`END_RES` flexible receptor PDBQT writer verified live against AutoDock Vina `v1.2.7` on `2HYY` (`THR A:315`), with `BEGIN_RES` output filtering and full provenance stamping in `run_json` & `results_txt`.
+  - **Diverse Ring / Macrocycle Conformer Ensembles & Microstates:** Expanded ring perception up to 20-membered macrocycles (`conformer3d.rs`) with RMSD-pruned multi-conformer SDF output and chirality preservation (`0` inversions across 10-compound ring/macrocycle/chiral test suite), plus tautomer/protomer microstate enumeration (`enumerate_ligand_microstates`).
+  - **Boltzmann Receptor Ensemble & Transparent Physics Pose Reranker (`pose_rank.rs`):** Verified Boltzmann ensemble free-energy aggregation (`-RT ln Σ exp(-E_i/RT)`) across multiple receptor conformations and non-ML composite pose reranking combining Vina affinity, Pose Trust physical penalties, and `kite-ifp-v2` directional H-bond/salt-bridge/metal/π-stacking recognition.
+
+---
+
+## Stage 11 — Screening Scale, Append-Only Crash Recovery, `kite-recipe-v1`, 27-Tool MCP & Python Client (`v0.8.0`)
+
+- **Date:** 2026-12-30 (`crates/kite-proto/src/recipe.rs`, `crates/kite-studio-core/src/{stream_sdf.rs,recipe_runner.rs,script.rs}`, `crates/kite-studio-core/src/apex/{checkpoint.rs,water_sensitivity.rs,pharmacophore_constraints.rs}`, `packages/python-kitestudio/`, `packages/bridge/src/transports/wasmWorkerPool.js`, `crates/kite-studio-core/tests/stage11_scale_automation.rs`)
+- **Verified Stage 11 Gates (`stage11_scale_automation.rs`, `copilot_24_tools_e2e.rs`, `wasmWorkerPool.test.mjs`, `test_client.py`):**
+  - **Gate G1 (`100,000`-Record Streaming SDF Index):** O(1)-memory 64 KiB `BufReader` streaming indexer + SHA-256 + on-demand `Seek` random access verified across 100,000 SDF compounds.
+  - **Gate G2 (`100 / 100` Crash-Safe Checkpoint Recoveries):** Append-only `campaign_checkpoint.jsonl` with per-item `sync_data()` durability, torn-tail truncation on simulated `SIGKILL`, deduplication, and strict protocol-fingerprint mismatch rejection (`0` lost committed items, `0` duplicates).
+  - **Gate G3 (`50 / 50` Byte-Identical Canonical `kite-recipe-v1` Replays):** `kite-script-v2` variable interpolation & bounded `for`-loops (`<=100` iterations) compiling into `KiteRecipeV1`, replayed `50/50` times with byte-identical timestamp-free canonical JSON output; verified via `kite-cli recipe --verify`, `27/27` MCP tools (`kite_conformer`, `kite_script`, `kite_campaign`), and zero-dependency `kitestudio` Python client + Snakemake/Nextflow/Jupyter templates.
+  - **Gate G4 (Structural-Water Sensitivity, Pharmacophore/Core Constraints & Multi-Worker WASM):** Paired bridging-water retained vs stripped sensitivity analysis (explicitly scoped as non-ΔG), 3D pharmacophore sphere / excluded-volume / core-RMSD pose constraints, strict recursive-descent SPDX license parser (`AND`/`OR`/`WITH`), and zero-COOP-COEP 1–4 Worker browser WASM pool verified bit-identical across 1, 2, and 4 workers.
+
+---
+
+## Stage 12 — Production Qualification: Cryo-EM Q-Score/FSC, Co-Folding Interchange, `.kiteproj` Migrations & Modular Budgets (`v1.0.0`)
+
+- **Date:** 2026-12-30 (`crates/kite-studio-core/src/{cryoem.rs,cofold_import.rs,project/archive.rs}`, `crates/kite-studio-core/tests/stage12_production_qualification.rs`, `scripts/{check_arch_budgets.mjs,generate_sbom.mjs}`)
+- **Verified Stage 12 Gates (`stage12_production_qualification.rs` & `check_arch_budgets.mjs`):**
+  - **Gate G1 (Cryo-EM Pintilie Q-Score & Half-Map FSC):** Radial Gaussian Q-score achieves **`20/20 (100%)`** native-vs-decoy discrimination on synthetic MRC2014 cryo-EM density maps (`>= 90%` target) alongside half-map radial shell FSC (`r > 0.90`).
+  - **Gate G2 (MD Contact Occupancy Calibration):** Multi-frame contact occupancy calibration `MAE <= 5.0 pp` (`0.00 pp` on exact reference trajectories).
+  - **Gate G3 (Local Co-Folding Interchange):** Unified local JSON confidence parser verified on AlphaFold 3, Boltz-2, and Chai-1 formats (`pTM`, `ipTM`, `ligand_ipTM`, `pLDDT`, `PAE`, clash & low-ipTM warnings; zero hosted weights).
+  - **Gate G4 (`50 / 50` `.kiteproj` Round-Trips & Schema Migrations):** `50/50` SHA-256 verified save → inspect → reload cycles across `2HYY`/`3HTB`/`4DFR` plus legacy `kiteproj-v0` → `kiteproj-v1` migration hook and future-schema rejection.
+  - **Architectural & Bundle Budgets:** `workbench.js` refactored from `16,077` → **`3,079 LOC`** (`<= 4,000`), `main.js` refactored from `11,695` → **`2,450 LOC`** (`<= 3,000`), initial eager web JS reduced from `8.30 MiB` → **`2.41 MiB`** (`<= 5.00 MiB`; Mol\* `3.19 MiB` and Three.js/Studio `2.76 MiB` fully lazy-loaded), CycloneDX 1.5 SBOM generator, and 5 zero-install browser classroom teaching labs (`CURATED_TEACHING_LABS`).
+
+---
+
 ## Reproducibility: Permanent Offline CI & Gold Benchmark Commands
 
 All offline parity suites run automatically in GitHub Actions CI (Linux & Windows) with zero external downloads:

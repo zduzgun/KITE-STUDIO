@@ -1,12 +1,14 @@
 {
   "name": "@kite-studio/studio-pathtracer",
-  "version": "0.5.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "license": "Apache-2.0",
   "main": "./src/index.js",
   "exports": {
     ".": "./src/index.js",
+    "./helpers": "./src/helpers.js",
     "./geometry": "./src/molGeometry.js",
     "./engine": "./src/studioEngine.js",
     "./md-movie": "./src/mdMovieExporter.js",

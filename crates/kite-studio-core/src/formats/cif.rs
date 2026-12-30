@@ -846,22 +846,38 @@ pub fn parse_cif_text_with_preferred(
         }
     }
     if !altloc_winners.is_empty() {
-        raw_protein.retain(|r| {
-            r.alt_loc == ' '
-                || altloc_winners
-                    .get(&(r.model, r.chain.clone(), r.res_seq, r.ins_code))
-                    .copied()
-                    .unwrap_or('A')
-                    == r.alt_loc
-        });
-        raw_het.retain(|r| {
-            r.alt_loc == ' '
-                || altloc_winners
-                    .get(&(r.model, r.chain.clone(), r.res_seq, r.ins_code))
-                    .copied()
-                    .unwrap_or('A')
-                    == r.alt_loc
-        });
+        let mut primary_blank_atoms: BTreeSet<(u16, String, i32, char, String)> = BTreeSet::new();
+        for r in raw_protein.iter().chain(raw_het.iter()) {
+            if r.alt_loc == ' ' {
+                primary_blank_atoms.insert((
+                    r.model,
+                    r.chain.clone(),
+                    r.res_seq,
+                    r.ins_code,
+                    r.atom_name.clone(),
+                ));
+            }
+        }
+        let keep_alt = |r: &RawAtomRecord| {
+            if r.alt_loc == ' ' {
+                return true;
+            }
+            let key = (r.model, r.chain.clone(), r.res_seq, r.ins_code);
+            let winner = altloc_winners.get(&key).copied().unwrap_or('A');
+            if r.alt_loc != winner {
+                return false;
+            }
+            // Never duplicate an atom_name already present as primary blank altloc ('.'/' ')
+            !primary_blank_atoms.contains(&(
+                r.model,
+                r.chain.clone(),
+                r.res_seq,
+                r.ins_code,
+                r.atom_name.clone(),
+            ))
+        };
+        raw_protein.retain(keep_alt);
+        raw_het.retain(keep_alt);
     }
 
     // Select the single primary organic ligand instance on the primary model.

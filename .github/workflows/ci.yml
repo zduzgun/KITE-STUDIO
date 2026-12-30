@@ -67,8 +67,13 @@ jobs:
       - name: Zero-GPL license audit (Cargo + Tauri + npm)
         run: npm run audit:licenses
 
-      - name: Build production frontend bundle
-        run: npm run build
+      - name: Build production frontend bundle & enforce architectural budgets
+        run: |
+          npm run build
+          node scripts/check_arch_budgets.mjs
+
+      - name: Verify Official Python Client (unit tests)
+        run: python3 -m unittest discover -s packages/python-kitestudio/tests -v
 
   wasm-build:
     name: Pure-Rust Browser WASM Build (wasm32-unknown-unknown)
