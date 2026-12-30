@@ -223,8 +223,6 @@ export function createTutorialOverlay({
     const r = card.getBoundingClientRect();
     dragState = { startX: ev.clientX, startY: ev.clientY, origLeft: r.left, origTop: r.top };
   });
-  globalThis.window?.addEventListener?.('pointermove', onPointerMove);
-  globalThis.window?.addEventListener?.('pointerup', onPointerUp);
 
   let mounted = false;
   let lastCursorPos = { x: 240, y: 180 };
@@ -233,7 +231,19 @@ export function createTutorialOverlay({
     while (node.firstChild) node.removeChild(node.firstChild);
   }
 
+  function resetCardPosition() {
+    dragState = null;
+    userDragged = false;
+    card.style.top = '';
+    card.style.bottom = '';
+    card.style.right = '';
+    card.style.left = '';
+  }
+
   function mount() {
+    resetCardPosition();
+    globalThis.window?.addEventListener?.('pointermove', onPointerMove);
+    globalThis.window?.addEventListener?.('pointerup', onPointerUp);
     if (!mounted) {
       mountRoot.appendChild(layer);
       mounted = true;
@@ -241,6 +251,8 @@ export function createTutorialOverlay({
   }
 
   function unmount() {
+    dragState = null;
+    userDragged = false;
     globalThis.window?.removeEventListener?.('pointermove', onPointerMove);
     globalThis.window?.removeEventListener?.('pointerup', onPointerUp);
     if (mounted && layer.parentNode) {

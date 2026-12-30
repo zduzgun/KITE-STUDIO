@@ -8,9 +8,9 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use kite_proto::{
     AffinityConfig, AffinityValidationRequest, ApexDoctorRequest, ApexSupportRequest,
-    ExperimentalActivityUnit, ExternalDockerDriver, ProvenanceActor,
-    RunExternalDockerAffinityRequest, StructuredError, UniversalPoseFilePayload,
-    UniversalScoreBatchRequest,
+    ExperimentalActivityUnit, ExperimentalAffinityEntry, ExternalDockerDriver,
+    PredictedAffinityEntry, ProvenanceActor, RunExternalDockerAffinityRequest, StructuredError,
+    UniversalPoseFilePayload, UniversalScoreBatchRequest,
 };
 use serde_json::{json, Value};
 
@@ -162,18 +162,85 @@ pub(crate) async fn tool_affinity(
                 .get("allow_mixed_endpoints")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            let paired_common_only = args
+                .get("paired_common_only")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let provenance_tier = arg_str(&args, "provenance_tier")
+                .map(|s| s.trim().to_ascii_uppercase())
+                .filter(|s| matches!(s.as_str(), "LIVE" | "REFERENCE" | "ILLUSTRATIVE"));
+
+            const MAX_INLINE_AFFINITY_ENTRIES: usize = 5_000;
+            let predicted_entries: Vec<PredictedAffinityEntry> = match args.get("predicted_entries")
+            {
+                None => Vec::new(),
+                Some(Value::Null) => {
+                    return Err(bad_req(
+                        "predicted_entries",
+                        "predicted_entries cannot be null when explicitly provided; omit it to evaluate stored batches/runs, or provide >= 1 scored compound.",
+                    ));
+                }
+                Some(raw) => {
+                    let parsed: Vec<PredictedAffinityEntry> =
+                        serde_json::from_value(raw.clone()).map_err(|e| {
+                            bad_req(
+                                "predicted_entries",
+                                format!("Invalid predicted_entries array: {e}"),
+                            )
+                        })?;
+                    if parsed.is_empty() {
+                        return Err(bad_req(
+                            "predicted_entries",
+                            "predicted_entries was explicitly supplied as empty; omit it to evaluate stored batches/runs, or provide >= 1 scored compound.",
+                        ));
+                    }
+                    if parsed.len() > MAX_INLINE_AFFINITY_ENTRIES {
+                        return Err(bad_req(
+                            "predicted_entries",
+                            format!(
+                                "predicted_entries exceeds maximum of {MAX_INLINE_AFFINITY_ENTRIES} compounds"
+                            ),
+                        ));
+                    }
+                    parsed
+                }
+            };
+            let experimental_entries: Vec<ExperimentalAffinityEntry> =
+                match args.get("experimental_entries") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(raw) => {
+                        let parsed: Vec<ExperimentalAffinityEntry> =
+                            serde_json::from_value(raw.clone()).map_err(|e| {
+                                bad_req(
+                                    "experimental_entries",
+                                    format!("Invalid experimental_entries array: {e}"),
+                                )
+                            })?;
+                        if parsed.len() > MAX_INLINE_AFFINITY_ENTRIES {
+                            return Err(bad_req(
+                                "experimental_entries",
+                                format!(
+                                    "experimental_entries exceeds maximum of {MAX_INLINE_AFFINITY_ENTRIES} compounds"
+                                ),
+                            ));
+                        }
+                        parsed
+                    }
+                };
 
             let req = AffinityValidationRequest {
                 batch_id,
                 run_ids,
+                predicted_entries,
                 experimental_csv,
                 experimental_sdf,
-                experimental_entries: Vec::new(),
+                experimental_entries,
                 default_unit,
                 active_cutoff_pk,
+                paired_common_only,
                 endpoint_family,
                 allow_mixed_endpoints,
-                ..Default::default()
+                provenance_tier,
             };
             let core = Arc::clone(&broker.core);
             let report = tokio::task::spawn_blocking(move || core.evaluate_affinity_benchmark(req))
@@ -212,12 +279,15 @@ pub(crate) async fn tool_affinity(
 
             Ok(json!({
                 "source_label": report.source_label,
+                "provenance_tier": report.provenance_tier,
                 "total_predictions": report.total_predictions,
                 "total_experimental": report.total_experimental,
                 "matched_count": report.matched_count,
+                "common_n_matched": report.common_n_matched,
                 "unmatched_count": report.unmatched_compounds.len(),
                 "active_cutoff_pk": report.active_cutoff_pk,
                 "primary_method_id": report.primary_method_id,
+                "warnings": report.warnings,
                 "methods": report.methods,
                 "artifact": artifact,
             }))

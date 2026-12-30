@@ -17,6 +17,9 @@ const MAX_ADMIN_PATCH_BYTES = 2 * 1024;
 const MAX_DAILY_SURVEYS = 5000;
 const MAX_DAILY_LABS = 500;
 const MAX_DAILY_BUGS = 2000;
+const MAX_MINUTE_SURVEYS = 60;
+const MAX_MINUTE_LABS = 20;
+const MAX_MINUTE_BUGS = 30;
 
 const ALLOWED_CORS_ORIGINS = new Set([
   'https://app.kitestudio.duzgunlab.com',
@@ -195,26 +198,69 @@ async function readJsonBodyWithLimit(request, maxBytes) {
 }
 
 async function checkRateLimit(request, env, bucket) {
-  const limiter = bucket === 'survey' ? env.SURVEY_RATE_LIMITER : env.BUG_RATE_LIMITER;
+  const limiter =
+    bucket === 'survey'
+      ? env.SURVEY_RATE_LIMITER
+      : bucket === 'lab'
+        ? env.LAB_RATE_LIMITER || env.SURVEY_RATE_LIMITER
+        : env.BUG_RATE_LIMITER;
   if (!limiter || typeof limiter.limit !== 'function') return true;
-  // IP is hashed transiently inside Cloudflare's rate limiter key and NEVER persisted to D1.
+  // IP is hashed transiently inside Cloudflare's edge rate limiter key and NEVER persisted to D1.
   const ip = request.headers.get('cf-connecting-ip') || 'unknown';
   const res = await limiter.limit({ key: `${bucket}:${ip}` });
   return Boolean(res?.success);
 }
 
-function timingSafeEqualStr(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) {
+/**
+ * IP-free mandatory atomic D1 aggregate quota guard (minute burst + daily ceiling).
+ * Stores ONLY (endpoint, UTC window key, request_count) — strictly zero IPs/hashes in D1.
+ * Fails closed (`status: 503`) if the quota store errors so protection can never silently disable.
+ */
+async function enforceAggregateQuota(db, endpoint, maxPerMinute, maxPerDay) {
+  const now = new Date();
+  const iso = now.toISOString();
+  const minKey = `m:${iso.slice(0, 16)}`;
+  const dayKey = `d:${iso.slice(0, 10)}`;
+  const sql = `INSERT INTO feedback_quota (endpoint, window_key, request_count)
+    VALUES (?1, ?2, 1)
+    ON CONFLICT(endpoint, window_key)
+    DO UPDATE SET request_count = request_count + 1
+    WHERE request_count < ?3
+    RETURNING request_count`;
+  try {
+    const minRow = await db.prepare(sql).bind(endpoint, minKey, maxPerMinute).first();
+    if (!minRow || Number(minRow.request_count || 0) < 1) {
+      return { ok: false, status: 429, retryAfter: 60, error: 'Minute burst quota exceeded; please retry shortly.' };
+    }
+    const dayRow = await db.prepare(sql).bind(endpoint, dayKey, maxPerDay).first();
+    if (!dayRow || Number(dayRow.request_count || 0) < 1) {
+      return { ok: false, status: 503, retryAfter: 3600, error: `Daily ${endpoint} submission cap reached` };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, status: 503, retryAfter: 60, error: 'Quota store unavailable; submission paused safely.' };
+  }
+}
+
+async function timingSafeEqualStr(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') {
     return false;
   }
+  const enc = new TextEncoder();
+  const [ha, hb] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(a)),
+    crypto.subtle.digest('SHA-256', enc.encode(b)),
+  ]);
+  const ba = new Uint8Array(ha);
+  const bb = new Uint8Array(hb);
   let diff = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  for (let i = 0; i < ba.length; i += 1) {
+    diff |= ba[i] ^ bb[i];
   }
   return diff === 0;
 }
 
-function isAuthorizedAdmin(request, env) {
+async function isAuthorizedAdmin(request, env) {
   const expected = String(env.ADMIN_TOKEN || '').trim();
   if (!expected || expected.length < 24) return false;
   const auth = String(request.headers.get('authorization') || '');
@@ -276,15 +322,17 @@ async function handleSurveyPost(request, env) {
     return jsonResponse({ ok: true, receipt_id: existing.receipt_id, deduplicated: true }, 200, cors);
   }
 
-  const dailyCountRow = await env.SURVEY_DB.prepare(
-    "SELECT COUNT(*) AS cnt FROM survey_responses WHERE created_at >= date('now')"
-  ).first();
-  if (Number(dailyCountRow?.cnt || 0) >= MAX_DAILY_SURVEYS) {
-    return jsonResponse({ ok: false, error: 'Daily submission cap reached' }, 503, cors);
+  const quota = await enforceAggregateQuota(env.SURVEY_DB, 'survey', MAX_MINUTE_SURVEYS, MAX_DAILY_SURVEYS);
+  if (!quota.ok) {
+    return jsonResponse(
+      { ok: false, error: quota.error },
+      quota.status,
+      { ...cors, 'Retry-After': String(quota.retryAfter) }
+    );
   }
 
   const receiptId = generateReceiptId();
-  await env.SURVEY_DB.prepare(
+  const ins = await env.SURVEY_DB.prepare(
     `INSERT OR IGNORE INTO survey_responses
       (receipt_id, idempotency_key, schema_version, app_version, usage_category, institution, country, primary_workflows_json)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
@@ -301,13 +349,28 @@ async function handleSurveyPost(request, env) {
     )
     .run();
 
+  if (Number(ins?.meta?.changes ?? 1) === 0) {
+    const winner = await env.SURVEY_DB.prepare(
+      'SELECT receipt_id FROM survey_responses WHERE idempotency_key = ?1 LIMIT 1'
+    )
+      .bind(idempotencyKey)
+      .first();
+    if (winner?.receipt_id) {
+      return jsonResponse({ ok: true, receipt_id: winner.receipt_id, deduplicated: true }, 200, cors);
+    }
+    return jsonResponse({ ok: false, error: 'Submission could not be persisted; please retry.' }, 503, cors);
+  }
+
   return jsonResponse({ ok: true, receipt_id: receiptId }, 201, cors);
 }
 
 async function handleLabRegisterPost(request, env) {
   const cors = corsHeadersFor(request);
-  if (!(await checkRateLimit(request, env, 'survey'))) {
-    return jsonResponse({ ok: false, error: 'Rate limit exceeded; please retry shortly.' }, 429, cors);
+  if (!(await checkRateLimit(request, env, 'lab'))) {
+    return jsonResponse({ ok: false, error: 'Rate limit exceeded; please retry shortly.' }, 429, {
+      ...cors,
+      'Retry-After': '60',
+    });
   }
   const parsed = await readJsonBodyWithLimit(request, MAX_LAB_BYTES);
   if (parsed.error) {
@@ -387,15 +450,17 @@ async function handleLabRegisterPost(request, env) {
     );
   }
 
-  const dailyCountRow = await env.SURVEY_DB.prepare(
-    "SELECT COUNT(*) AS cnt FROM lab_registrations WHERE created_at >= date('now')"
-  ).first();
-  if (Number(dailyCountRow?.cnt || 0) >= MAX_DAILY_LABS) {
-    return jsonResponse({ ok: false, error: 'Daily lab registration cap reached' }, 503, cors);
+  const quota = await enforceAggregateQuota(env.SURVEY_DB, 'lab', MAX_MINUTE_LABS, MAX_DAILY_LABS);
+  if (!quota.ok) {
+    return jsonResponse(
+      { ok: false, error: quota.error },
+      quota.status,
+      { ...cors, 'Retry-After': String(quota.retryAfter) }
+    );
   }
 
   const receiptId = generateReceiptId('KITE-LAB-');
-  await env.SURVEY_DB.prepare(
+  const ins = await env.SURVEY_DB.prepare(
     `INSERT OR IGNORE INTO lab_registrations
       (receipt_id, idempotency_key, lab_name, institution, country, sector, team_size,
        contact_name, contact_email, website_url, publication_doi, primary_workflows_json,
@@ -419,6 +484,18 @@ async function handleLabRegisterPost(request, env) {
       consentPublicListing
     )
     .run();
+
+  if (Number(ins?.meta?.changes ?? 1) === 0) {
+    const winner = await env.SURVEY_DB.prepare(
+      'SELECT receipt_id FROM lab_registrations WHERE idempotency_key = ?1 LIMIT 1'
+    )
+      .bind(idempotencyKey)
+      .first();
+    if (winner?.receipt_id) {
+      return jsonResponse({ ok: true, receipt_id: winner.receipt_id, deduplicated: true }, 200, cors);
+    }
+    return jsonResponse({ ok: false, error: 'Lab registration could not be persisted; please retry.' }, 503, cors);
+  }
 
   return jsonResponse({ ok: true, receipt_id: receiptId }, 201, cors);
 }
@@ -479,15 +556,17 @@ async function handleBugPost(request, env) {
     return jsonResponse({ ok: true, receipt_id: existing.receipt_id, deduplicated: true }, 200, cors);
   }
 
-  const dailyCountRow = await env.BUG_DB.prepare(
-    "SELECT COUNT(*) AS cnt FROM bug_reports WHERE created_at >= date('now')"
-  ).first();
-  if (Number(dailyCountRow?.cnt || 0) >= MAX_DAILY_BUGS) {
-    return jsonResponse({ ok: false, error: 'Daily bug report cap reached' }, 503, cors);
+  const quota = await enforceAggregateQuota(env.BUG_DB, 'bug', MAX_MINUTE_BUGS, MAX_DAILY_BUGS);
+  if (!quota.ok) {
+    return jsonResponse(
+      { ok: false, error: quota.error },
+      quota.status,
+      { ...cors, 'Retry-After': String(quota.retryAfter) }
+    );
   }
 
   const receiptId = generateReceiptId();
-  await env.BUG_DB.prepare(
+  const ins = await env.BUG_DB.prepare(
     `INSERT OR IGNORE INTO bug_reports
       (receipt_id, idempotency_key, schema_version, app_version, error_code, description, contact_email, diagnostics_json)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
@@ -503,6 +582,18 @@ async function handleBugPost(request, env) {
       diagnosticsJson
     )
     .run();
+
+  if (Number(ins?.meta?.changes ?? 1) === 0) {
+    const winner = await env.BUG_DB.prepare(
+      'SELECT receipt_id FROM bug_reports WHERE idempotency_key = ?1 LIMIT 1'
+    )
+      .bind(idempotencyKey)
+      .first();
+    if (winner?.receipt_id) {
+      return jsonResponse({ ok: true, receipt_id: winner.receipt_id, deduplicated: true }, 200, cors);
+    }
+    return jsonResponse({ ok: false, error: 'Bug report could not be persisted; please retry.' }, 503, cors);
+  }
 
   return jsonResponse({ ok: true, receipt_id: receiptId }, 201, cors);
 }
@@ -523,7 +614,7 @@ function safeParseJson(raw, fallback = null) {
 }
 
 async function handleAdminRequest(request, env, url) {
-  if (!isAuthorizedAdmin(request, env)) {
+  if (!(await isAuthorizedAdmin(request, env))) {
     return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
   }
   if (request.method === 'GET' && url.pathname === '/v1/admin/summary') {

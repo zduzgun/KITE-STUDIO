@@ -95,7 +95,7 @@ export function renderProjectModalHtml({ desktopOnly = '' } = {}) {
         <div class="kite-modal-dialog">
           <div class="kite-modal-header">
             <div class="kite-modal-title-wrap">
-              <h2 id="project-modal-title" class="kite-modal-title">Signed Project (.kiteproj) &amp; RunManifest Audit</h2>
+              <h2 id="project-modal-title" class="kite-modal-title">SHA-256 Verified Project (.kiteproj) &amp; RunManifest Audit</h2>
               <span class="kite-badge" id="project-integrity-badge">Session Unsaved</span>
             </div>
             <button id="btn-close-project-modal" class="kite-btn sm" type="button" aria-label="Close RunManifest Audit">Close</button>

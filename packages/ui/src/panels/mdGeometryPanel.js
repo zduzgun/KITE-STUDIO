@@ -12,6 +12,7 @@ import {
   svgMarkupToPngBytes,
 } from '../diagram2d.js';
 import { buildMdOccupancyMap, renderMdGeometrySeriesSvg } from '../mdCharts.js';
+import { resolveMdChartProvenanceTier, stampSvgProvenanceBanner } from '../mdAdvancedCharts.js';
 
 function escapeHtml(s) {
   return String(s ?? '')
@@ -283,7 +284,14 @@ export function attachMdGeometryAnd2dPanels(
 
   btnGeoCsv?.addEventListener('click', async () => {
     if (!geoReport?.points?.length) return;
-    const lines = [`frame_index,time_ps,${geoReport.kind}_${geoReport.unit === 'Å' ? 'angstrom' : 'deg'}`];
+    const provTier = resolveMdChartProvenanceTier(session, mdReport);
+    const lines = [];
+    if (provTier !== 'LIVE') {
+      lines.push(
+        `# provenance_tier=${provTier}; note=Teaching/reference fixture - metrics computed live by Rust kite-md`
+      );
+    }
+    lines.push(`frame_index,time_ps,${geoReport.kind}_${geoReport.unit === 'Å' ? 'angstrom' : 'deg'}`);
     for (const p of geoReport.points) {
       lines.push(`${p.frame_index},${Number(p.time_ps).toFixed(4)},${Number(p.value).toFixed(4)}`);
     }
@@ -315,13 +323,17 @@ export function attachMdGeometryAnd2dPanels(
   btnD2Svg?.addEventListener('click', async () => {
     if (!d2Diagram) return;
     const occMap = buildMdOccupancyMap(mdReport);
-    const expSvg = renderInteractionDiagram2dSvg(d2Diagram, {
-      themeId: d2ThemeId,
-      idPrefix: 'km2d',
-      distanceMode: 'all',
-      isExport: true,
-      mdOccupancyMap: occMap,
-    });
+    const provTier = resolveMdChartProvenanceTier(session, mdReport);
+    const expSvg = stampSvgProvenanceBanner(
+      renderInteractionDiagram2dSvg(d2Diagram, {
+        themeId: d2ThemeId,
+        idPrefix: 'km2d',
+        distanceMode: 'all',
+        isExport: true,
+        mdOccupancyMap: occMap,
+      }),
+      provTier
+    );
     const base = (session?.title || session?.session_id || 'md_complex').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 32);
     await onDownloadArtifact?.({
       filename: `${base}_md_2d_occupancy.svg`,
@@ -335,13 +347,17 @@ export function attachMdGeometryAnd2dPanels(
   btnD2Png?.addEventListener('click', async () => {
     if (!d2Diagram) return;
     const occMap = buildMdOccupancyMap(mdReport);
-    const expSvg = renderInteractionDiagram2dSvg(d2Diagram, {
-      themeId: d2ThemeId,
-      idPrefix: 'km2d',
-      distanceMode: 'all',
-      isExport: true,
-      mdOccupancyMap: occMap,
-    });
+    const provTier = resolveMdChartProvenanceTier(session, mdReport);
+    const expSvg = stampSvgProvenanceBanner(
+      renderInteractionDiagram2dSvg(d2Diagram, {
+        themeId: d2ThemeId,
+        idPrefix: 'km2d',
+        distanceMode: 'all',
+        isExport: true,
+        mdOccupancyMap: occMap,
+      }),
+      provTier
+    );
     const bytes = await svgMarkupToPngBytes(expSvg, 3);
     const base = (session?.title || session?.session_id || 'md_complex').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 32);
     await onDownloadArtifact?.({

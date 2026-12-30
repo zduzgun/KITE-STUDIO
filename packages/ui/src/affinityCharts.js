@@ -441,12 +441,22 @@ export function buildCombinedAffinitySvgSheet(report, telemetryRows, { methodId 
   });
   const s3 = renderDualHeadBasinSvg(telemetryRows, { width: 380, height: 248 });
   const stripOuter = (svg) => svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
+  const rawProv = String(report?.provenance_tier || 'LIVE').trim().toUpperCase();
+  const provTier = rawProv === 'ILLUSTRATIVE' || rawProv === 'REFERENCE' ? rawProv : 'LIVE';
+  const hasBanner = provTier !== 'LIVE';
+  const bannerH = hasBanner ? 24 : 0;
+  const totalH = 272 + bannerH;
+  const bannerMarkup = hasBanner
+    ? `<rect x="12" y="8" width="1156" height="20" rx="4" fill="${provTier === 'ILLUSTRATIVE' ? '#fffbeb' : '#f0f9ff'}" stroke="${provTier === 'ILLUSTRATIVE' ? '#d97706' : '#0284c7'}" stroke-width="1" /><text x="20" y="21.5" font-family="Inter,Segoe UI,sans-serif" font-size="10.5" font-weight="700" fill="${provTier === 'ILLUSTRATIVE' ? '#92400e' : '#075985'}">${escapeXml(provTier === 'ILLUSTRATIVE' ? 'PROVENANCE NOTICE (ILLUSTRATIVE): Teaching fixture benchmark — do not cite as live prospective validation' : 'PROVENANCE NOTICE (REFERENCE): Precomputed benchmark reference dataset')}</text>`
+    : '';
+  const yOff = 12 + bannerH;
   return [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="272" viewBox="0 0 1180 272">`,
-    `<rect x="0" y="0" width="1180" height="272" fill="#f5f7fa" />`,
-    `<g transform="translate(12,12)">${stripOuter(s1)}</g>`,
-    `<g transform="translate(400,12)">${stripOuter(s2)}</g>`,
-    `<g transform="translate(788,12)">${stripOuter(s3)}</g>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="${totalH}" viewBox="0 0 1180 ${totalH}" data-provenance-tier="${escapeXml(provTier)}">`,
+    `<rect x="0" y="0" width="1180" height="${totalH}" fill="#f5f7fa" />`,
+    bannerMarkup,
+    `<g transform="translate(12,${yOff})">${stripOuter(s1)}</g>`,
+    `<g transform="translate(400,${yOff})">${stripOuter(s2)}</g>`,
+    `<g transform="translate(788,${yOff})">${stripOuter(s3)}</g>`,
     '</svg>',
   ].join('');
 }

@@ -1352,17 +1352,24 @@ export class WasmTransport {
       body: JSON.stringify(wirePayload),
     });
     const body = await resp.json().catch(() => null);
-    if (!resp.ok || body?.ok === false) {
+    if (!resp.ok || !body || body.ok !== true) {
       const detail = body?.error ? `: ${body.error}` : '';
       throw new KiteStudioError({
         code: KiteErrorCode.InternalError,
-        message: `Feedback server returned HTTP ${resp.status}${detail}.`,
+        message: `Feedback server returned HTTP ${resp.status}${detail || ' (missing valid JSON acknowledgement)'}.`,
+      });
+    }
+    const receiptId = typeof body.receipt_id === 'string' ? body.receipt_id.trim() : '';
+    if (!receiptId) {
+      throw new KiteStudioError({
+        code: KiteErrorCode.InternalError,
+        message: 'Feedback server acknowledged request without a valid receipt_id.',
       });
     }
     return {
       submitted: true,
-      receipt_id: body?.receipt_id || 'KITE-SUBMITTED',
-      deduplicated: Boolean(body?.deduplicated),
+      receipt_id: receiptId,
+      deduplicated: Boolean(body.deduplicated),
       endpoint_host: FEEDBACK_ENDPOINT_HOST,
       diagnostics_included: Boolean(diagnostics),
     };
@@ -1404,17 +1411,24 @@ export class WasmTransport {
       body: JSON.stringify(wirePayload),
     });
     const body = await resp.json().catch(() => null);
-    if (!resp.ok || body?.ok === false) {
+    if (!resp.ok || !body || body.ok !== true) {
       const detail = body?.error ? `: ${body.error}` : '';
       throw new KiteStudioError({
         code: KiteErrorCode.InternalError,
-        message: `Survey server returned HTTP ${resp.status}${detail}.`,
+        message: `Survey server returned HTTP ${resp.status}${detail || ' (missing valid JSON acknowledgement)'}.`,
+      });
+    }
+    const receiptId = typeof body.receipt_id === 'string' ? body.receipt_id.trim() : '';
+    if (!receiptId) {
+      throw new KiteStudioError({
+        code: KiteErrorCode.InternalError,
+        message: 'Survey server acknowledged request without a valid receipt_id.',
       });
     }
     return {
       submitted: true,
-      receipt_id: body?.receipt_id || 'KITE-SURVEY',
-      deduplicated: Boolean(body?.deduplicated),
+      receipt_id: receiptId,
+      deduplicated: Boolean(body.deduplicated),
       endpoint_host: FEEDBACK_ENDPOINT_HOST,
     };
   }

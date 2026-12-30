@@ -256,6 +256,38 @@ pub fn agent_tool_definitions() -> Value {
                     "experimental_csv_path": { "type": "string" },
                     "experimental_sdf": { "type": "string" },
                     "experimental_sdf_path": { "type": "string" },
+                    "predicted_entries": {
+                        "type": "array",
+                        "description": "Optional inline predicted compound scores (each must include compound_id and at least one finite score).",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "compound_id": { "type": "string" },
+                                "ligand_id": { "type": "string" },
+                                "native_score_kcal": { "type": "number" },
+                                "cnn_affinity_pk": { "type": "number" },
+                                "boltz2_top1_pk": { "type": "number" },
+                                "hybrid_pk": { "type": "number" },
+                                "source_engine": { "type": "string" }
+                            },
+                            "required": ["compound_id"]
+                        }
+                    },
+                    "experimental_entries": {
+                        "type": "array",
+                        "description": "Optional inline experimental assay entries (uses canonical raw_value; alias 'value' also accepted).",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "compound_id": { "type": "string" },
+                                "raw_value": { "type": "number" },
+                                "unit": { "type": "string" }
+                            },
+                            "required": ["compound_id", "raw_value"]
+                        }
+                    },
+                    "paired_common_only": { "type": "boolean", "default": false },
+                    "provenance_tier": { "type": "string", "enum": ["LIVE", "REFERENCE", "ILLUSTRATIVE"] },
                     "default_unit": { "type": "string", "enum": ["pk", "ki_nm", "kd_nm", "ic50_nm", "ki_um", "kd_um", "ic50_um", "delta_g_kcal_mol"], "default": "pk" },
                     "active_cutoff_pk": { "type": "number", "default": 7.0 },
                     "driver": { "type": "string", "enum": ["vina", "qvina2", "smina", "gnina", "kite"], "default": "vina" },

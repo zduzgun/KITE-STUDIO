@@ -70,7 +70,7 @@ export const T0_QUICK_TOUR = Object.freeze({
       id: 'studio',
       targetId: 'topbar.tabStudio',
       provenance: 'LIVE',
-      action: { type: 'openStudioPreview', preset: 'publication-clean' },
+      action: { type: 'openStudioPreview', preset: 'sci-journal-white' },
       expect: { type: 'tabActive', tab: 'studio' },
       checkpoint: { tab: 'studio', complexId: '3HTB' },
     },

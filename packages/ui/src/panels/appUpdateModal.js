@@ -265,22 +265,25 @@ export function bindAppUpdateModal({
       assetShaEl.textContent = shortSha(asset.sha256, 20);
       assetShaEl.title = asset.sha256 ? String(asset.sha256) : '';
     }
+    const hasSha256 = Boolean(asset.sha256 && /^[a-f0-9]{64}$/i.test(String(asset.sha256).trim()));
     if (shaBadge) {
-      if (asset.sha256) {
+      if (hasSha256) {
         shaBadge.textContent = 'SHA-256 Verified Source';
         shaBadge.className = 'kite-badge ok';
       } else {
-        shaBadge.textContent = 'No SHA256SUMS Entry';
+        shaBadge.textContent = 'Missing SHA256SUMS — Direct Download Blocked';
         shaBadge.className = 'kite-badge warn';
       }
     }
     if (downloadBtn) {
-      downloadBtn.disabled = !isDesktop || downloading || checking;
+      downloadBtn.disabled = !isDesktop || downloading || checking || !hasSha256;
       downloadBtn.textContent = downloading
         ? 'Downloading & Verifying...'
-        : lastDownload?.asset_name === asset.name
-          ? 'Re-download & Verify'
-          : 'Download & Verify';
+        : !hasSha256
+          ? 'SHA-256 Unavailable (Use GitHub)'
+          : lastDownload?.asset_name === asset.name && lastDownload?.sha256_verified === true
+            ? 'Re-download & Verify'
+            : 'Download & Verify';
     }
   }
 
@@ -316,31 +319,36 @@ export function bindAppUpdateModal({
     if (startupFooter) {
       startupFooter.style.display = startupPromptActive ? 'flex' : 'none';
     }
+    const hasVerifiedDownload = Boolean(
+      lastDownload?.saved_path && lastDownload?.sha256_verified === true && lastDownload?.sha256_actual
+    );
     if (skipBtn) {
       skipBtn.disabled = downloading || !latestReport?.latest_version;
-      skipBtn.style.display = lastDownload?.saved_path ? 'none' : '';
+      skipBtn.style.display = hasVerifiedDownload ? 'none' : '';
     }
     if (laterBtn) {
       laterBtn.disabled = downloading;
-      laterBtn.textContent = lastDownload?.saved_path ? 'Continue to App' : 'Later';
+      laterBtn.textContent = hasVerifiedDownload ? 'Continue to App' : 'Later';
     }
     if (updateNowBtn) {
-      const hasAsset = Boolean(getSelectedAsset());
-      const hasVerifiedFile = Boolean(lastDownload?.saved_path);
+      const selAsset = getSelectedAsset();
+      const hasVerifiableAsset = Boolean(
+        selAsset?.sha256 && /^[a-f0-9]{64}$/i.test(String(selAsset.sha256).trim())
+      );
       updateNowBtn.disabled = downloading || checking || (!isDesktop && !latestReport?.release_url);
       if (downloading) {
         updateNowBtn.textContent = 'Downloading & Verifying...';
-      } else if (hasVerifiedFile) {
+      } else if (hasVerifiedDownload) {
         updateNowBtn.textContent = 'Open Installer';
-      } else if (hasAsset && isDesktop) {
+      } else if (hasVerifiableAsset && isDesktop) {
         updateNowBtn.textContent = 'Update Now';
       } else {
         updateNowBtn.textContent = 'Open Release Page';
       }
     }
     if (startupHintEl && latestReport?.latest_version) {
-      startupHintEl.textContent = lastDownload?.saved_path
-        ? `KITE Studio v${latestReport.latest_version} installer verified. Click Open Installer to upgrade, or Continue to App.`
+      startupHintEl.textContent = hasVerifiedDownload
+        ? `KITE Studio v${latestReport.latest_version} installer SHA-256 verified. Click Open Verified Installer to upgrade, or Continue to App.`
         : `KITE Studio v${latestReport.latest_version} is available (installed v${cleanCur}). Choose Update Now or Later to continue.`;
     }
 
@@ -442,10 +450,10 @@ export function bindAppUpdateModal({
 
     renderAssetMeta();
 
-    const hasDownload = Boolean(lastDownload?.saved_path);
+    const hasDownload = Boolean(lastDownload?.saved_path && lastDownload?.sha256_verified === true);
     if (openBtn) {
       openBtn.style.display = hasDownload ? '' : 'none';
-      openBtn.disabled = downloading;
+      openBtn.disabled = downloading || !hasDownload;
     }
     if (revealBtn) {
       revealBtn.style.display = hasDownload ? '' : 'none';
@@ -462,10 +470,8 @@ export function bindAppUpdateModal({
         downloadStatusEl.textContent = lastError;
       } else if (hasDownload) {
         downloadStatusEl.style.display = '';
-        downloadStatusEl.className = lastDownload.sha256_verified ? 'kite-callout ok' : 'kite-callout';
-        const shaNote = lastDownload.sha256_verified
-          ? `SHA-256 verified (${shortSha(lastDownload.sha256_actual, 16)})`
-          : `SHA-256 computed (${shortSha(lastDownload.sha256_actual, 16)})`;
+        downloadStatusEl.className = 'kite-callout ok';
+        const shaNote = `SHA-256 verified (${shortSha(lastDownload.sha256_actual, 16)})`;
         downloadStatusEl.textContent = `Saved ${lastDownload.asset_name} (${formatSize(lastDownload.bytes_written)}) · ${shaNote} · ${lastDownload.saved_path}`;
       } else {
         downloadStatusEl.style.display = 'none';
@@ -526,6 +532,14 @@ export function bindAppUpdateModal({
     if (!asset || !latestReport || typeof onDownloadAppUpdate !== 'function' || downloading) {
       return null;
     }
+    const sha = String(asset.sha256 || '').trim().toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(sha)) {
+      lastError =
+        'Official SHA-256 checksum is missing for this asset in SHA256SUMS.txt. Direct download is blocked; please download from the official GitHub Releases page.';
+      lastDownload = null;
+      renderModal();
+      return null;
+    }
     downloading = true;
     lastError = null;
     renderModal();
@@ -534,13 +548,20 @@ export function bindAppUpdateModal({
         version: latestReport.latest_version,
         asset_name: asset.name,
         download_url: asset.download_url,
-        expected_sha256: asset.sha256 || null,
+        expected_sha256: sha,
         expected_size_bytes: asset.size_bytes || null,
       });
-      lastDownload = res || null;
+      if (!res?.saved_path || res.sha256_verified !== true) {
+        lastError =
+          'Downloaded installer could not be SHA-256 verified and will not be opened. Please download from the official GitHub Releases page.';
+        lastDownload = null;
+        return null;
+      }
+      lastDownload = res;
       return lastDownload;
     } catch (err) {
       lastError = err?.message || String(err);
+      lastDownload = null;
       return null;
     } finally {
       downloading = false;
@@ -591,16 +612,21 @@ export function bindAppUpdateModal({
   });
   updateNowBtn?.addEventListener('click', async () => {
     if (downloading || checking) return;
-    if (lastDownload?.saved_path && typeof onOpenDownloadedUpdate === 'function') {
+    if (
+      lastDownload?.saved_path &&
+      lastDownload?.sha256_verified === true &&
+      typeof onOpenDownloadedUpdate === 'function'
+    ) {
       try {
-        await onOpenDownloadedUpdate(lastDownload.saved_path);
+        await onOpenDownloadedUpdate(lastDownload.saved_path, lastDownload.sha256_actual || null);
       } catch (err) {
         lastError = err?.message || String(err);
         renderModal();
       }
       return;
     }
-    if (getSelectedAsset() && isDesktop) {
+    const selAsset = getSelectedAsset();
+    if (selAsset?.sha256 && /^[a-f0-9]{64}$/i.test(String(selAsset.sha256).trim()) && isDesktop) {
       await downloadSelected();
       return;
     }
@@ -622,9 +648,15 @@ export function bindAppUpdateModal({
     downloadSelected();
   });
   openBtn?.addEventListener('click', async () => {
-    if (!lastDownload?.saved_path || typeof onOpenDownloadedUpdate !== 'function') return;
+    if (
+      !lastDownload?.saved_path ||
+      lastDownload?.sha256_verified !== true ||
+      typeof onOpenDownloadedUpdate !== 'function'
+    ) {
+      return;
+    }
     try {
-      await onOpenDownloadedUpdate(lastDownload.saved_path);
+      await onOpenDownloadedUpdate(lastDownload.saved_path, lastDownload.sha256_actual || null);
     } catch (err) {
       lastError = err?.message || String(err);
       renderModal();

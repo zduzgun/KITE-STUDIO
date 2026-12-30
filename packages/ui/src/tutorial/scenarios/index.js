@@ -36,10 +36,15 @@ export function getScenarioById(id) {
  * Strict allowlist parser for reviewer deep-links (e.g. `?tour=t2-ph74-chemistry` or `?tour=t5`).
  * Rejects any unrecognized or malformed query string by returning `null`.
  */
+const TOUR_ALIASES = Object.freeze({
+  't2-ph74': 't2-ph74-chemistry',
+});
+
 export function resolveAllowlistedTourId(raw) {
   const clean = String(raw || '').trim().toLowerCase();
   if (!clean || clean.length > 48 || !/^[a-z0-9-]+$/.test(clean)) return null;
-  const match = getScenarioById(clean);
+  const canonical = TOUR_ALIASES[clean] || clean;
+  const match = getScenarioById(canonical);
   return match ? match.id : null;
 }
 

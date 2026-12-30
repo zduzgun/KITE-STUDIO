@@ -971,22 +971,53 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
   const dockRes = snapshot.dockingResult || null;
   const batchRep = snapshot.batchReport || null;
   const multiRep = snapshot.multiProteinReport || null;
-  const rawProv = String(
-    snapshot.provenanceTier ||
-      batchRep?.provenance_tier ||
-      dockRes?.provenance_tier ||
-      (String(batchRep?.engine_mode || '').toLowerCase().startsWith('showcase:') ? 'ILLUSTRATIVE' : 'LIVE')
-  )
-    .trim()
-    .toUpperCase();
-  const provenanceTier =
-    rawProv === 'ILLUSTRATIVE' || rawProv === 'REFERENCE' ? rawProv : 'LIVE';
   const dockCfg = snapshot.dockingConfig || null;
   const prepCfg = snapshot.prepConfig || dockCfg?.prep || null;
   const box = dockRes?.grid_box || snapshot.gridBox || null;
   const affinityRep = snapshot.affinityReport || null;
   const mdSession = snapshot.mdSession || null;
   const mdReport = snapshot.mdReport || null;
+
+  const normTier = (raw) => {
+    const t = String(raw || '').trim().toUpperCase();
+    return t === 'ILLUSTRATIVE' || t === 'REFERENCE' ? t : 'LIVE';
+  };
+  const nonLiveSources = [];
+  const collectTier = (label, raw) => {
+    const t = normTier(raw);
+    if (t !== 'LIVE') nonLiveSources.push({ label, tier: t });
+    return t;
+  };
+  const explicitTier = collectTier('session', snapshot.provenanceTier);
+  const dockTier = collectTier(
+    dockRes?.complex_id ? `docking (${dockRes.complex_id})` : 'docking',
+    dockRes?.provenance_tier
+  );
+  // Only attribute showcase batch provenance when no independent live docking result supersedes it or when batch is included
+  const batchRawTier =
+    batchRep?.provenance_tier ||
+    (String(batchRep?.engine_mode || '').toLowerCase().startsWith('showcase:') ? 'ILLUSTRATIVE' : null);
+  const batchTier = batchRep ? collectTier(`batch (${batchRep.batch_id || 'curated_showcase'})`, batchRawTier) : 'LIVE';
+  const affTier = affinityRep
+    ? collectTier(`affinity validation (${affinityRep.source_label || 'benchmark'})`, affinityRep.provenance_tier)
+    : 'LIVE';
+  const mdRawTier =
+    mdSession?.provenance_tier ||
+    mdReport?.provenance_tier ||
+    (String(mdSession?.title || '').toLowerCase().includes('illustrative') ||
+    String(mdSession?.session_id || '').toLowerCase().includes('pocket_demo')
+      ? 'ILLUSTRATIVE'
+      : null);
+  const mdTier =
+    mdSession || mdReport
+      ? collectTier(`MD trajectory (${mdSession?.title || mdSession?.session_id || 'md_demo'})`, mdRawTier)
+      : 'LIVE';
+  const allTiers = [explicitTier, dockTier, batchTier, affTier, mdTier];
+  const provenanceTier = allTiers.includes('ILLUSTRATIVE')
+    ? 'ILLUSTRATIVE'
+    : allTiers.includes('REFERENCE')
+      ? 'REFERENCE'
+      : 'LIVE';
   const analysisUsed = snapshot.analysisUsed && typeof snapshot.analysisUsed === 'object'
     ? snapshot.analysisUsed
     : {};
@@ -1368,8 +1399,11 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
     const isGromacs = fmt.includes('xtc') || fmt.includes('gro') || fmt.includes('tpr');
     const frames = Number(mdSession?.frame_count || mdReport?.frame_count || 0);
     const frameDesc = frames > 0 ? ` (${frames} frames)` : '';
+    const mdIsIllustrative = mdTier === 'ILLUSTRATIVE';
     const bits = [
-      `Molecular dynamics trajectories${frameDesc} ${isGromacs ? `generated in GROMACS format${cite('gromacs')} ` : ''}were analyzed using KITE Studio's streaming Rust kite-md engine${cite('kite_studio')} with center-of-mass periodic boundary unwrapping and Kabsch least-squares alignment${cite('kabsch')}.`,
+      mdIsIllustrative
+        ? `An ILLUSTRATIVE collective-mode teaching trajectory${frameDesc} (synthetic teaching input — not an experimental GROMACS MD simulation) was analyzed live using KITE Studio's streaming Rust kite-md engine${cite('kite_studio')} with center-of-mass periodic boundary unwrapping and Kabsch least-squares alignment${cite('kabsch')}.`
+        : `Molecular dynamics trajectories${frameDesc} ${isGromacs ? `generated in GROMACS format${cite('gromacs')} ` : ''}were analyzed using KITE Studio's streaming Rust kite-md engine${cite('kite_studio')} with center-of-mass periodic boundary unwrapping and Kabsch least-squares alignment${cite('kabsch')}.`,
       `Trajectory stability and conformational dynamics were quantified via backbone/ligand RMSD, per-residue RMSF, radius of gyration (Rg), solvent-accessible surface area${cite('freesasa')}, secondary-structure assignments using the Kabsch-Sander DSSP algorithm${cite('dssp')}, and persistent protein-ligand contact occupancies.`,
     ];
     paragraphs.push({
@@ -1413,17 +1447,18 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
   }
 
   // Provenance disclosure guard: never let ILLUSTRATIVE or REFERENCE fixtures pass silently as live research prose
+  const sourceList = nonLiveSources.map((s) => `${s.label} [${s.tier}]`).join(', ');
   if (provenanceTier === 'ILLUSTRATIVE') {
     paragraphs.unshift({
       id: 'provenance',
       heading: 'Data Provenance Disclosure (ILLUSTRATIVE)',
-      text: `Note: This KITE Studio session contains ILLUSTRATIVE curated teaching/showcase data (${batchRep?.batch_id || 'curated_showcase'}) designed for interactive workflow instruction and must not be reported as live prospective virtual screening or experimental output.`,
+      text: `Note: This KITE Studio session contains ILLUSTRATIVE curated teaching/showcase inputs (${sourceList || batchRep?.batch_id || 'curated_showcase'}). Although downstream metrics are computed live by Rust, illustrative inputs are designed strictly for interactive workflow instruction and must not be reported as live prospective virtual screening, experimental affinity, or MD simulation results.`,
     });
   } else if (provenanceTier === 'REFERENCE') {
     paragraphs.unshift({
       id: 'provenance',
       heading: 'Data Provenance Disclosure (REFERENCE)',
-      text: 'Note: This session includes REFERENCE benchmark dataset values retained with their original documented provenance for validation comparison.',
+      text: `Note: This session includes REFERENCE benchmark dataset values (${sourceList || 'reference_dataset'}) retained with their original documented provenance for validation comparison.`,
     });
   }
 

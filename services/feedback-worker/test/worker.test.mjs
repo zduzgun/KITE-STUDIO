@@ -5,11 +5,12 @@ import vm from 'node:vm';
 
 import feedbackWorker from '../src/index.js';
 
-function createRichMockD1() {
+function createRichMockD1({ quotaBroken = false } = {}) {
   const tables = {
     bug_reports: [],
     survey_responses: [],
     lab_registrations: [],
+    feedback_quota: new Map(),
   };
 
   function selectTable(sql) {
@@ -28,6 +29,16 @@ function createRichMockD1() {
           return this;
         },
         async first() {
+          if (sql.includes('INSERT INTO feedback_quota')) {
+            if (quotaBroken) throw new Error('no such table: feedback_quota');
+            const [endpoint, windowKey, limit] = params;
+            const k = `${endpoint}::${windowKey}`;
+            const cur = tables.feedback_quota.get(k) || 0;
+            if (cur >= Number(limit)) return null;
+            const next = cur + 1;
+            tables.feedback_quota.set(k, next);
+            return { request_count: next };
+          }
           const rows = selectTable(sql);
           if (sql.includes('SELECT receipt_id FROM') && sql.includes('idempotency_key')) {
             const hit = rows.find((r) => r.idempotency_key === params[0]);
@@ -442,4 +453,105 @@ test('Authenticated Admin Inbox API lists bugs/surveys/labs, triages bugs, verif
     await feedbackWorker.fetch(new Request('https://kite-feedback.duzgunlab.com/v1/admin/labs', { headers: auth }), env)
   ).json();
   assert.equal(labsAfter.labs[0].verified, true);
+});
+
+test('Zero-IP D1 aggregate quota enforces 429 + Retry-After, fails closed on missing table, and recovers idempotency race receipts', async () => {
+  // 1. Broken/missing quota store fails closed (503) instead of failing open
+  const brokenEnv = {
+    FEEDBACK_ENABLED: '1',
+    ADMIN_TOKEN: 'kite_super_secret_admin_token_0123456789',
+    BUG_DB: createRichMockD1({ quotaBroken: true }),
+    SURVEY_DB: createRichMockD1({ quotaBroken: true }),
+  };
+  const brokenRes = await feedbackWorker.fetch(
+    new Request('https://kite-feedback.duzgunlab.com/v1/bug', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        schema: 1,
+        app_version: '1.0.0-alpha.4',
+        description: 'Quota fail-closed test',
+        idempotency_key: 'bug_quota_fail_closed_001',
+      }),
+    }),
+    brokenEnv
+  );
+  assert.equal(brokenRes.status, 503);
+
+  // 2. Minute burst cap rejects the 31st bug in the same UTC minute with 429 + Retry-After
+  const env = makeEnv();
+  for (let i = 0; i < 30; i += 1) {
+    const r = await feedbackWorker.fetch(
+      new Request('https://kite-feedback.duzgunlab.com/v1/bug', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          schema: 1,
+          app_version: '1.0.0-alpha.4',
+          description: `Burst bug #${i}`,
+          idempotency_key: `bug_burst_item_${String(i).padStart(4, '0')}`,
+        }),
+      }),
+      env
+    );
+    assert.equal(r.status, 201);
+  }
+  const overBurst = await feedbackWorker.fetch(
+    new Request('https://kite-feedback.duzgunlab.com/v1/bug', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        schema: 1,
+        app_version: '1.0.0-alpha.4',
+        description: 'Over burst bug',
+        idempotency_key: 'bug_burst_item_over_0031',
+      }),
+    }),
+    env
+  );
+  assert.equal(overBurst.status, 429);
+  assert.equal(overBurst.headers.get('retry-after'), '60');
+
+  // 3. Concurrent INSERT OR IGNORE race (changes === 0 after initial SELECT saw none) returns persisted winner receipt
+  const raceEnv = makeEnv();
+  const basePrepare = raceEnv.BUG_DB.prepare.bind(raceEnv.BUG_DB);
+  let selectCalls = 0;
+  raceEnv.BUG_DB.prepare = (sql) => {
+    const stmt = basePrepare(sql);
+    if (sql.includes('SELECT receipt_id FROM bug_reports WHERE idempotency_key')) {
+      const origFirst = stmt.first.bind(stmt);
+      stmt.first = async () => {
+        selectCalls += 1;
+        if (selectCalls === 1) {
+          // Simulate another worker inserting between SELECT and INSERT OR IGNORE
+          raceEnv.BUG_DB.tables.bug_reports.push({
+            receipt_id: 'KITE-WINNER01',
+            idempotency_key: 'bug_race_key_0000001',
+            status: 'new',
+          });
+          return null;
+        }
+        return origFirst();
+      };
+    }
+    return stmt;
+  };
+  const raceRes = await feedbackWorker.fetch(
+    new Request('https://kite-feedback.duzgunlab.com/v1/bug', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        schema: 1,
+        app_version: '1.0.0-alpha.4',
+        description: 'Race condition duplicate',
+        idempotency_key: 'bug_race_key_0000001',
+      }),
+    }),
+    raceEnv
+  );
+  assert.equal(raceRes.status, 200);
+  const raceJson = await raceRes.json();
+  assert.equal(raceJson.ok, true);
+  assert.equal(raceJson.deduplicated, true);
+  assert.equal(raceJson.receipt_id, 'KITE-WINNER01');
 });

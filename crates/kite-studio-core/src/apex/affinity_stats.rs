@@ -4475,25 +4475,37 @@ pub(crate) fn evaluate_affinity_benchmark_impl(
     }
 
     if !req.predicted_entries.is_empty() {
-        source_parts.push(format!("predicted_entries:{}", req.predicted_entries.len()));
+        let mut valid_inline_count = 0usize;
         for entry in &req.predicted_entries {
             let cid = entry.compound_id.trim();
             if cid.is_empty() {
                 continue;
             }
+            let hybrid_pk = entry.hybrid_pk.filter(|v| v.is_finite());
+            let boltz2_top1_pk = entry.boltz2_top1_pk.filter(|v| v.is_finite());
+            let cnn_affinity_pk = entry.cnn_affinity_pk.filter(|v| v.is_finite());
+            let native_score_kcal = entry.native_score_kcal.filter(|v| v.is_finite());
+            if hybrid_pk.is_none()
+                && boltz2_top1_pk.is_none()
+                && cnn_affinity_pk.is_none()
+                && native_score_kcal.is_none()
+            {
+                continue;
+            }
+            valid_inline_count += 1;
             candidates.push(PredictionCandidate {
                 compound_id: cid.to_string(),
                 ligand_id: entry.ligand_id.clone(),
                 run_id: None,
                 pose_id: Some(1),
-                hybrid_pk: entry.hybrid_pk.filter(|v| v.is_finite()),
+                hybrid_pk,
                 hybrid_s_rank: None,
-                boltz2_top1_pk: entry.boltz2_top1_pk.filter(|v| v.is_finite()),
+                boltz2_top1_pk,
                 boltz2_s_rank: None,
                 binder_probability: None,
-                cnn_affinity_pk: entry.cnn_affinity_pk.filter(|v| v.is_finite()),
+                cnn_affinity_pk,
                 cnn_score: None,
-                native_score_kcal: entry.native_score_kcal.filter(|v| v.is_finite()),
+                native_score_kcal,
                 head1: None,
                 head2: None,
                 prob1: None,
@@ -4507,6 +4519,13 @@ pub(crate) fn evaluate_affinity_benchmark_impl(
                 n_msa: None,
             });
         }
+        if valid_inline_count == 0 {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "predicted_entries".to_string(),
+                reason: "predicted_entries must contain at least one compound with a finite predicted score".to_string(),
+            });
+        }
+        source_parts.push(format!("predicted_entries:{valid_inline_count}"));
     }
 
     // Fallback: if neither batch_id, run_ids, nor predicted_entries was supplied, inspect latest stored batch or recent runs.
@@ -4586,34 +4605,49 @@ pub(crate) fn evaluate_affinity_benchmark_impl(
         });
     }
 
+    let has_hybrid_col = points.iter().any(|q| q.hybrid_pk.is_some_and(f64::is_finite));
+    let has_hybrid_s_rank_col = points.iter().any(|q| q.hybrid_s_rank.is_some_and(f64::is_finite));
+    let has_boltz2_col = points.iter().any(|q| q.boltz2_top1_pk.is_some_and(f64::is_finite));
+    let has_binder_prob_col = points
+        .iter()
+        .any(|q| q.binder_probability.is_some_and(f64::is_finite));
+    let has_cnn_col = points.iter().any(|q| q.cnn_affinity_pk.is_some_and(f64::is_finite));
+    let has_native_col = points.iter().any(|q| q.native_score_kcal.is_some_and(f64::is_finite));
+    let active_cols = [
+        has_hybrid_col,
+        has_hybrid_s_rank_col,
+        has_boltz2_col,
+        has_binder_prob_col,
+        has_cnn_col,
+        has_native_col,
+    ]
+    .into_iter()
+    .filter(|&b| b)
+    .count();
+
     let common_points: Vec<AffinityValidationPoint> = points
         .iter()
         .filter(|pt| {
-            let has_any = [
-                pt.hybrid_pk,
-                pt.boltz2_top1_pk,
-                pt.cnn_affinity_pk,
-                pt.native_score_kcal,
-            ]
-            .into_iter()
-            .flatten()
-            .filter(|v| v.is_finite())
-            .count();
-            let active_cols = [
-                points.iter().any(|q| q.hybrid_pk.is_some_and(f64::is_finite)),
-                points.iter().any(|q| q.boltz2_top1_pk.is_some_and(f64::is_finite)),
-                points.iter().any(|q| q.cnn_affinity_pk.is_some_and(f64::is_finite)),
-                points.iter().any(|q| q.native_score_kcal.is_some_and(f64::is_finite)),
-            ]
-            .into_iter()
-            .filter(|&b| b)
-            .count();
-            active_cols == 0 || has_any == active_cols
+            if active_cols == 0 {
+                return false;
+            }
+            (!has_hybrid_col || pt.hybrid_pk.is_some_and(f64::is_finite))
+                && (!has_hybrid_s_rank_col || pt.hybrid_s_rank.is_some_and(f64::is_finite))
+                && (!has_boltz2_col || pt.boltz2_top1_pk.is_some_and(f64::is_finite))
+                && (!has_binder_prob_col || pt.binder_probability.is_some_and(f64::is_finite))
+                && (!has_cnn_col || pt.cnn_affinity_pk.is_some_and(f64::is_finite))
+                && (!has_native_col || pt.native_score_kcal.is_some_and(f64::is_finite))
         })
         .cloned()
         .collect();
     let common_n_matched = common_points.len();
-    let eval_points: &[AffinityValidationPoint] = if req.paired_common_only && !common_points.is_empty() {
+    let mut warnings = lookup.warnings;
+    let eval_points: &[AffinityValidationPoint] = if req.paired_common_only {
+        if common_points.is_empty() && !points.is_empty() {
+            warnings.push(
+                "paired_common_only is enabled, but 0 matched compounds share finite scores across all active scoring methods; unpaired fallback was refused for comparability.".to_string(),
+            );
+        }
         &common_points
     } else {
         &points
@@ -4644,11 +4678,21 @@ pub(crate) fn evaluate_affinity_benchmark_impl(
         .map(|m| m.method_id.clone())
         .unwrap_or_else(|| "hybrid_pk".to_string());
 
+    let provenance_tier = req
+        .provenance_tier
+        .as_deref()
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| matches!(s.as_str(), "LIVE" | "REFERENCE" | "ILLUSTRATIVE"));
+
     Ok(AffinityValidationReport {
         source_label: source_parts.join("+"),
         total_predictions,
         total_experimental,
-        matched_count: points.len(),
+        matched_count: if req.paired_common_only {
+            common_n_matched
+        } else {
+            points.len()
+        },
         unmatched_compounds,
         active_cutoff_pk: req.active_cutoff_pk,
         primary_method_id,
@@ -4662,7 +4706,8 @@ pub(crate) fn evaluate_affinity_benchmark_impl(
         skipped_rows_count: lookup.skipped_rows_count,
         censored_rows_count: lookup.censored_rows_count,
         skipped_row_samples: lookup.skipped_row_samples,
-        warnings: lookup.warnings,
+        warnings,
+        provenance_tier,
         methods,
         points,
     })
@@ -6977,5 +7022,66 @@ mod tests {
             "perfect active/decoy separation should yield ROC-AUC=1.0, got {:?}",
             native.roc_auc
         );
+    }
+
+    #[test]
+    fn scoreless_inline_predictions_and_empty_paired_intersection_fail_safely() {
+        let fixtures = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures");
+        let core = StudioCore::new(fixtures);
+
+        // 1. Scoreless inline predictions must be rejected rather than counted as matched points.
+        let scoreless_req = AffinityValidationRequest {
+            experimental_csv: Some("compound_id,pKi\nCMP_1,8.1\nCMP_2,6.2\n".to_string()),
+            predicted_entries: vec![kite_proto::PredictedAffinityEntry {
+                compound_id: "CMP_1".to_string(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let err = evaluate_affinity_benchmark_impl(&core, scoreless_req)
+            .expect_err("scoreless predicted_entries must fail closed");
+        assert!(err.to_string().contains("finite predicted score"));
+
+        // 2. paired_common_only with disjoint method coverage must NOT fall back to unpaired comparison.
+        let disjoint_req = AffinityValidationRequest {
+            experimental_csv: Some(
+                "compound_id,pKi\nCMP_A,8.5\nCMP_B,7.5\nCMP_C,5.5\nCMP_D,4.5\n".to_string(),
+            ),
+            paired_common_only: true,
+            provenance_tier: Some("ILLUSTRATIVE".to_string()),
+            predicted_entries: vec![
+                kite_proto::PredictedAffinityEntry {
+                    compound_id: "CMP_A".to_string(),
+                    native_score_kcal: Some(-10.5),
+                    ..Default::default()
+                },
+                kite_proto::PredictedAffinityEntry {
+                    compound_id: "CMP_B".to_string(),
+                    native_score_kcal: Some(-9.5),
+                    ..Default::default()
+                },
+                kite_proto::PredictedAffinityEntry {
+                    compound_id: "CMP_C".to_string(),
+                    cnn_affinity_pk: Some(5.4),
+                    ..Default::default()
+                },
+                kite_proto::PredictedAffinityEntry {
+                    compound_id: "CMP_D".to_string(),
+                    cnn_affinity_pk: Some(4.8),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let rep = evaluate_affinity_benchmark_impl(&core, disjoint_req)
+            .expect("disjoint paired_common_only returns diagnostic report");
+        assert_eq!(rep.common_n_matched, 0);
+        assert_eq!(rep.matched_count, 0);
+        assert!(rep.methods.is_empty(), "must refuse unpaired fallback when paired_common_only has 0 common points");
+        assert_eq!(rep.provenance_tier.as_deref(), Some("ILLUSTRATIVE"));
+        assert!(rep.warnings.iter().any(|w| w.contains("paired_common_only")));
     }
 }

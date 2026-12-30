@@ -9,6 +9,7 @@ import {
   renderMdBindingEnergyChartSvg,
   renderMdComparisonChartSvg,
   renderMdThermodynamicsChartSvg,
+  resolveMdChartProvenanceTier,
 } from '../mdAdvancedCharts.js';
 import { renderMdCrypticPocketsSvg } from './pocketHunterPanel.js';
 
@@ -271,6 +272,11 @@ export function attachMdAdvancedPanels(
 
   btnEnCsv?.addEventListener('click', async () => {
     if (!energyReport?.points?.length) return;
+    const provTier = resolveMdChartProvenanceTier(session, mdReport);
+    const provHeader =
+      provTier !== 'LIVE'
+        ? `# provenance_tier=${provTier}; note=Teaching/reference fixture - metrics computed live by Rust kite-md\r\n`
+        : '';
     const header =
       'frame_index,time_ps,cluster_id,score_kcal_mol,cnn_score,cnn_affinity_pk,gauss1,gauss2,repulsion,hydrophobic,hbond,metal_term\r\n';
     const rows = energyReport.points
@@ -282,7 +288,7 @@ export function attachMdAdvancedPanels(
     await onDownloadArtifact?.({
       filename: `${session?.session_id || 'md'}_binding_energy.csv`,
       mimeType: 'text/csv; charset=utf-8',
-      bytes: new TextEncoder().encode(header + rows + '\r\n'),
+      bytes: new TextEncoder().encode(provHeader + header + rows + '\r\n'),
       filterName: 'CSV Table',
       extensions: ['csv'],
     });

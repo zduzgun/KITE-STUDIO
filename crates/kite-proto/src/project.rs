@@ -292,6 +292,9 @@ pub struct ProjectManifest {
     pub campaign: Option<CampaignSpec>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub hit_triage: BTreeMap<String, HitTriageEntry>,
+    /// Canonical SHA-256 digest of `hit_triage` (bound into `manifest_sha256` on new archives; `None` on legacy v1 archives).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_triage_sha256: Option<String>,
 }
 
 impl Default for ProjectManifest {
@@ -312,6 +315,7 @@ impl Default for ProjectManifest {
             bookmark: None,
             campaign: None,
             hit_triage: BTreeMap::new(),
+            hit_triage_sha256: None,
         }
     }
 }

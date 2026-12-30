@@ -46,7 +46,7 @@ function renderVariantHtml(transportKind) {
     WELCOME_SCENES: [{ id: 'default', model: 'KITE', title: 'Default', caption: 'Test', svg: '<svg></svg>' }],
     complexes: [{ id: '2HYY', title: '2HYY' }, { id: '3HTB', title: '3HTB' }],
     presets: [{ id: 'active-scene', label: 'Active Scene' }],
-    SCIENTIFIC_PUBLICATION_PRESETS: [{ id: 'publication-clean', label: 'Publication Clean' }],
+    SCIENTIFIC_PUBLICATION_PRESETS: [{ id: 'sci-journal-white', label: 'Journal White (Print)' }],
     CURATED_SAMPLE_STUDIES,
     CURATED_TEACHING_LABS,
     renderProjectTopbarControlsHtml,

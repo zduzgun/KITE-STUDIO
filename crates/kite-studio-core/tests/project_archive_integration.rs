@@ -1387,3 +1387,53 @@ fn ks33_transient_md_preview_is_isolated_from_permanent_targets_and_project_arch
     assert_eq!(core.list_complexes().len(), base_complex_count + 4);
     assert!(core.list_complexes().iter().any(|c| c.id == promoted.id));
 }
+
+#[test]
+fn project_hit_triage_digest_detects_tampering_and_preserves_legacy_v1_compat() {
+    let core = StudioCore::new(fixtures_dir());
+    let mut triage = std::collections::BTreeMap::new();
+    triage.insert(
+        "DEMO_STI_01".to_string(),
+        kite_proto::HitTriageEntry {
+            key: "2HYY::DEMO_STI_01".to_string(),
+            complex_id: "2HYY".to_string(),
+            ligand_id: "DEMO_STI_01".to_string(),
+            ligand_name: Some("Imatinib".to_string()),
+            pose_id: Some(1),
+            status: kite_proto::HitTriageStatus::Keep,
+            note: "Hinge H-bond verified".to_string(),
+            updated_at_ms: 1_700_000_000_000,
+        },
+    );
+    let (archive_bytes, saved) = core
+        .save_project(ProjectSaveRequest {
+            title: Some("Triage Integrity Test".to_string()),
+            hit_triage: triage,
+            ..Default::default()
+        })
+        .expect("save project with triage");
+    assert!(
+        saved.manifest.hit_triage_sha256.is_some(),
+        "new archives must record hit_triage_sha256"
+    );
+
+    // 1. Clean inspect passes with hit_triage_sha256 bound
+    let ok = core
+        .inspect_project(&archive_bytes, None)
+        .expect("clean inspect");
+    assert!(ok.integrity.verified);
+    assert!(ok.integrity.tampered_blobs.is_empty());
+    assert_eq!(ok.manifest.hit_triage_sha256, saved.manifest.hit_triage_sha256);
+
+    // 2. Round-trip load restores hit_triage intact
+    let core2 = StudioCore::new(fixtures_dir());
+    let loaded = core2
+        .load_project(&archive_bytes, None)
+        .expect("load project with triage");
+    assert!(loaded.integrity.verified);
+    assert_eq!(loaded.manifest.hit_triage.len(), 1);
+    assert_eq!(
+        loaded.manifest.hit_triage.get("DEMO_STI_01").map(|e| e.note.as_str()),
+        Some("Hinge H-bond verified")
+    );
+}

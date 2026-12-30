@@ -24,11 +24,15 @@ Zero-dependency Apache-2.0 Cloudflare Worker storing KITE Studio's **voluntary C
    npx wrangler d1 create kite-studio-bug-db --location=weur
    ```
    Paste the two returned `database_id` values into `wrangler.toml` and uncomment the `[[routes]]` block with your exact `duzgunlab` domain (for example `kite-feedback.duzgunlab.com`).
-3. **Apply the SQL migrations:**
+3. **Apply the SQL migrations** (including `0004_quota.sql` on **both** isolated D1 databases — mandatory fail-closed IP-free aggregate minute/day quota store):
    ```bash
    npx wrangler d1 execute kite-studio-survey-db --remote --file=./migrations/0001_survey.sql
+   npx wrangler d1 execute kite-studio-survey-db --remote --file=./migrations/0003_lab_registry.sql
+   npx wrangler d1 execute kite-studio-survey-db --remote --file=./migrations/0004_quota.sql
    npx wrangler d1 execute kite-studio-bug-db --remote --file=./migrations/0002_bugs.sql
+   npx wrangler d1 execute kite-studio-bug-db --remote --file=./migrations/0004_quota.sql
    ```
+   **Recommended Edge Protection (Cloudflare WAF):** In addition to the Worker's mandatory IP-free D1 minute/daily burst quotas (`feedback_quota`), configure a zone-level Cloudflare WAF Rate Limiting Rule on `POST /v1/bug`, `/v1/survey`, and `/v1/lab-register` (e.g., 10 req/min per IP) so per-IP throttling happens strictly at the edge with zero IP data ever reaching Worker storage.
 4. **Set a strong admin token secret** (at least 32 random characters, used only by maintainers for summary & KVKK deletion):
    ```bash
    npx wrangler secret put ADMIN_TOKEN

@@ -95,7 +95,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 1. Write GROMACS .gro topology (coordinates in nm)
     let mut gro = String::with_capacity(atoms.len() * 52 + 128);
-    gro.push_str("KITE Studio MD Teaching Demo (3HTB T4 Lysozyme L99A + JZ4 · Illustrative 3.0 ns)\n");
+    gro.push_str("KITE Studio MD Teaching Demo (3HTB T4 Lysozyme L99A/M102Q + JZ4 · Illustrative 3.0 ns)\n");
     gro.push_str(&format!("{:>5}\n", atoms.len()));
     for (idx, (atom, c)) in atoms.iter().zip(base_coords.iter()).enumerate() {
         let serial = (idx + 1) % 100000;
@@ -208,7 +208,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "id": "pocket_demo_3htb_md_v1",
         "provenance_tier": "ILLUSTRATIVE",
         "source_pdb": "3HTB",
-        "system_name": "T4 Lysozyme L99A + 2-Propylphenol (JZ4)",
+        "system_name": "T4 Lysozyme L99A/M102Q + 2-Propylphenol (JZ4)",
         "ligand_res": "JZ4",
         "atom_count": atoms.len(),
         "frame_count": n_frames,

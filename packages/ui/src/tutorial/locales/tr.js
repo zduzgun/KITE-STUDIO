@@ -176,9 +176,9 @@ export const TR_STRINGS = Object.freeze({
         status: 'Crystal As-Is protonasyonuna canlı geçildi',
       },
       phRestore: {
-        title: 'pH 7,4\'e dön — belgelenmiş 6,94 Å → 1,27 Å kazanımı',
-        body: 'Tekrar pH 7,4 (Rule-Based) seçiyoruz. Doğrulanmış Astex85 / 4DFR referans ablasyonunda (docs/08) nötr karboksilatlar 6,94 Å hataya yol açarken fizyolojik Net −2 durumu 1,27 Å doğruluğa ulaşır.',
-        status: 'pH 7,4 geri yüklendi (REFERANS ablasyon: 6,94 Å → 1,27 Å)',
+        title: 'pH 7,4\'e dön — belgelenmiş 6,94 Å → 1,27 Å hazırlık ablasyonu',
+        body: 'Tekrar pH 7,4 (Rule-Based) seçiyoruz. Doğrulanmış 4DFR hazırlık hattı ablasyonunda (docs/08) nötrleştirilmiş temel hat 6,94 Å saparken fizyolojik pH 7,4 Net −2 hazırlığı 1,27 Å doğruluğa ulaşır.',
+        status: 'pH 7,4 geri yüklendi (REFERANS hazırlık ablasyonu: 6,94 Å → 1,27 Å)',
       },
       autoBox: {
         title: 'Crystal Auto-Box ile folat cebini çerçevele',
@@ -244,7 +244,7 @@ export const TR_STRINGS = Object.freeze({
       },
       presets: {
         title: 'Nicel yayın ön ayarlarını kapak stillerinden ayır',
-        body: 'Publication Clean veri figürleri için net ışık ve yüksek okunabilirlik korurken; SSS/cam kapak malzemeleri yalnızca sanatsal kapak ön ayarlarında ayrı tutulur.',
+        body: 'Journal White (sci-journal-white) veri figürleri için net ışık ve yüksek okunabilirlik korurken; SSS/cam kapak malzemeleri yalnızca sanatsal kapak ön ayarlarında ayrı tutulur.',
         status: 'Stüdyo stil ön ayarları incelendi',
       },
       methodsModal: {
@@ -306,8 +306,8 @@ export const TR_STRINGS = Object.freeze({
       },
       liveBenchmark: {
         title: 'Canlı saf-Rust afinite kıyaslama istatistiği çalıştır',
-        body: '4 bileşikli ABL1 paneli için deneysel pKi tablosunu yükleyip gerçek Rust evaluateAffinityBenchmark() çağırıyoruz — Pearson r, Spearman ρ, Kendall τ, RMSE ve ROC-AUC yerel hesaplanır.',
-        status: 'Canlı Rust korelasyon, RMSE ve ROC-AUC hesaplandı',
+        body: '4 bileşikli ABL1 için ÖRNEK VERİ (ILLUSTRATIVE) öğretici pKi tablosunu yükleyip gerçek Rust evaluateAffinityBenchmark() çağırıyoruz — Spearman ρ, Kendall τ, Pearson r ve ROC-AUC yerel hesaplanır (kcal/mol Vina skorlarında ham pK RMSE bilinçli olarak hesaplanmaz).',
+        status: 'Canlı Rust sıra korelasyonu (ρ, τ), Pearson r ve ROC-AUC hesaplandı',
       },
       complete: {
         title: 'Sanal tarama ve doğrulama turu tamamlandı!',
@@ -319,7 +319,7 @@ export const TR_STRINGS = Object.freeze({
   },
   t5: {
     title: 'Moleküler Dinamik Yörüngesi Keşfi',
-    subtitle: 'Saf-Rust kite-md ile 60 karelik (3,0 ns) 3HTB + JZ4 yörüngesi: RMSD, RMSF, SID ve GROMOS kümeleri',
+    subtitle: 'Saf-Rust kite-md ile 60 karelik (3,0 ns) 3HTB L99A/M102Q + JZ4 yörüngesi: RMSD, RMSF, SID ve GROMOS kümeleri',
     steps: {
       openMdTab: {
         title: '4. Sekmeyi (MD Analysis) aç',
@@ -328,7 +328,7 @@ export const TR_STRINGS = Object.freeze({
       },
       loadDemo: {
         title: 'Gömülü 60 karelik (3,0 ns) MD demosunu akıt',
-        body: '370 KiB\'lık kompakt eğitim yörüngesini (PDB 3HTB + JZ4 kaynaklı, şeffafça ÖRNEK VERİ etiketli kolektif-mod dinamiği) dosya yüklemeden doğrudan Rust kite-md motoruna akıtıyoruz.',
+        body: '370 KiB\'lık kompakt eğitim yörüngesini (PDB 3HTB · T4 Lizozim L99A/M102Q + JZ4 kaynaklı, şeffafça ÖRNEK VERİ etiketli kolektif-mod dinamiği) dosya yüklemeden doğrudan Rust kite-md motoruna akıtıyoruz.',
         status: '60 kare (0,0 → 2950,0 ps · 1.310 atom) Rust kite-md\'ye yüklendi',
       },
       runAnalytics: {
@@ -415,13 +415,13 @@ export const TR_STRINGS = Object.freeze({
       },
       projectAudit: {
         title: 'SHA-256 RunManifest ve .kiteproj bütünlüğünü incele',
-        body: 'Project ▾ → RunManifest girdi/çıktı SHA-256 özetlerini ve paket geçmişini gösterir. `.kiteproj` kaydı yapıları, kamerayı, etiketleri ve triyajı tek imzalı pakette saklar.',
-        status: 'RunManifest denetim penceresi açıldı',
+        body: 'Project ▾ → RunManifest içerik-adresli SHA-256 paket durumunu ve docking çalıştırıldığında her koşunun parmak izini gösterir. `.kiteproj` kaydı yapıları, ligandları, kamerayı, etiketleri ve triyajı tek SHA-256 doğrulanmış zip paketinde saklar.',
+        status: 'RunManifest ve .kiteproj denetim penceresi açıldı',
       },
       complete: {
         title: 'Tekrarlanabilir bilim turu tamamlandı!',
-        body: 'Artık rehberli incelemeden canlı docking\'e, betiklemeden kaynakça ve SHA-256 imzalı `.kiteproj` paketlerine kadar tüm KITE Studio araç setine hâkimsiniz.',
-        status: 'Blok 3B rehber turlarının tamamı bitti!',
+        body: 'Artık rehberli incelemeden canlı docking\'e, betiklemeden kaynakça ve SHA-256 doğrulanmış `.kiteproj` paketlerine kadar tüm KITE Studio araç setine hâkimsiniz.',
+        status: 'Tüm rehberli turlar tamamlandı!',
         challenge: 'Bu oturumu arşivlemek için Project ▾ → Save .kiteproj kullanın veya kendi komutlarınızı denemek için İmleçle İzle ile KITE Script\'i tekrar açın.',
       },
     },

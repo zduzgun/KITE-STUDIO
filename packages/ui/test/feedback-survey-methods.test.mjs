@@ -298,35 +298,45 @@ test('Web App (wasm-local) enables Send Privately and sends strict allowlisted d
 
   const bugRows = [];
   const surveyRows = [];
-  const mockDb = (rows) => ({
-    prepare(sql) {
-      let params = [];
-      return {
-        bind(...args) {
-          params = args;
-          return this;
-        },
-        async first() {
-          if (sql.includes('idempotency_key')) {
-            const hit = rows.find((r) => r.idempotency_key === params[0]);
-            return hit ? { receipt_id: hit.receipt_id } : null;
-          }
-          if (sql.includes('COUNT(*) AS cnt')) return { cnt: rows.length };
-          return null;
-        },
-        async run() {
-          if (sql.startsWith('INSERT OR IGNORE')) {
-            rows.push({ receipt_id: params[0], idempotency_key: params[1], raw: params });
-            return { meta: { changes: 1 } };
-          }
-          return { meta: { changes: 0 } };
-        },
-        async all() {
-          return { results: rows };
-        },
-      };
-    },
-  });
+  const mockDb = (rows) => {
+    const quota = new Map();
+    return {
+      prepare(sql) {
+        let params = [];
+        return {
+          bind(...args) {
+            params = args;
+            return this;
+          },
+          async first() {
+            if (sql.includes('INSERT INTO feedback_quota')) {
+              const k = `${params[0]}::${params[1]}`;
+              const cur = quota.get(k) || 0;
+              if (cur >= Number(params[2])) return null;
+              quota.set(k, cur + 1);
+              return { request_count: cur + 1 };
+            }
+            if (sql.includes('idempotency_key')) {
+              const hit = rows.find((r) => r.idempotency_key === params[0]);
+              return hit ? { receipt_id: hit.receipt_id } : null;
+            }
+            if (sql.includes('COUNT(*) AS cnt')) return { cnt: rows.length };
+            return null;
+          },
+          async run() {
+            if (sql.startsWith('INSERT OR IGNORE')) {
+              rows.push({ receipt_id: params[0], idempotency_key: params[1], raw: params });
+              return { meta: { changes: 1 } };
+            }
+            return { meta: { changes: 0 } };
+          },
+          async all() {
+            return { results: rows };
+          },
+        };
+      },
+    };
+  };
   const env = {
     FEEDBACK_ENABLED: '1',
     ADMIN_TOKEN: 'test_admin_token_at_least_24_chars',
@@ -411,6 +421,25 @@ test('Web App (wasm-local) enables Send Privately and sends strict allowlisted d
     });
     assert.equal(survRes.submitted, true);
     assert.equal(surveyRows.length, 1);
+
+    // Empty HTTP 200 acknowledgement MUST fail closed (never synthesize KITE-SUBMITTED / KITE-SURVEY)
+    globalThis.fetch = async () => new Response('', { status: 200 });
+    await assert.rejects(
+      () =>
+        transport.submitBugReport({
+          description: 'Empty 200 test',
+          idempotency_key: 'bug_empty_200_0001',
+        }),
+      /missing valid JSON|receipt_id/i
+    );
+    await assert.rejects(
+      () =>
+        transport.submitUsageSurvey({
+          usage_category: 'academic',
+          idempotency_key: 'surv_empty_200_0001',
+        }),
+      /missing valid JSON|receipt_id/i
+    );
   } finally {
     globalThis.fetch = origFetch;
   }
@@ -718,6 +747,7 @@ test('Publication Methods & Citations Writer generates inline refs, full verifie
 test('Cloudflare Feedback Worker validates strict allowlists, deduplicates idempotency keys, supports admin delete & kill switch', async () => {
   function createMockD1() {
     const rows = [];
+    const quota = new Map();
     return {
       rows,
       prepare(sql) {
@@ -728,6 +758,13 @@ test('Cloudflare Feedback Worker validates strict allowlists, deduplicates idemp
             return this;
           },
           async first() {
+            if (sql.includes('INSERT INTO feedback_quota')) {
+              const k = `${params[0]}::${params[1]}`;
+              const cur = quota.get(k) || 0;
+              if (cur >= Number(params[2])) return null;
+              quota.set(k, cur + 1);
+              return { request_count: cur + 1 };
+            }
             if (sql.includes('SELECT receipt_id FROM') && sql.includes('idempotency_key')) {
               const hit = rows.find((r) => r.idempotency_key === params[0]);
               return hit ? { receipt_id: hit.receipt_id } : null;

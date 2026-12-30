@@ -418,6 +418,7 @@ export function renderAdminInboxResponse() {
 
       const $ = (id) => document.getElementById(id);
       let toastTimer = null;
+      let activeAbort = null;
 
       function showToast(msg) {
         const t = $('toast');
@@ -467,13 +468,28 @@ export function renderAdminInboxResponse() {
       }
 
       function signOut(reason) {
+        if (activeAbort) {
+          try { activeAbort.abort(); } catch {}
+          activeAbort = null;
+        }
         state.token = '';
         state.pendingDeleteId = null;
+        state.bugs = [];
+        state.bugCounts = { new: 0, triaged: 0, resolved: 0 };
+        state.surveys = [];
+        state.surveyByCategory = [];
+        state.labs = [];
+        state.bugSearch = '';
+        clearNode($('bugs-list'));
+        clearNode($('surveys-host'));
+        clearNode($('survey-cat-pills'));
+        clearNode($('labs-list'));
         try { sessionStorage.removeItem(STORAGE_KEY); } catch {}
         $('app-view').classList.add('hidden');
         $('topbar-actions').classList.add('hidden');
         $('login-view').classList.remove('hidden');
         $('token-input').value = '';
+        setGlobalError('');
         const err = $('login-error');
         if (reason) {
           err.textContent = reason;
@@ -485,7 +501,8 @@ export function renderAdminInboxResponse() {
       }
 
       async function apiFetch(path, options) {
-        const opts = Object.assign({ method: 'GET', headers: {} }, options || {});
+        if (!activeAbort) activeAbort = new AbortController();
+        const opts = Object.assign({ method: 'GET', headers: {}, signal: activeAbort.signal }, options || {});
         opts.headers = Object.assign({}, opts.headers, {
           Authorization: 'Bearer ' + state.token,
           Accept: 'application/json',

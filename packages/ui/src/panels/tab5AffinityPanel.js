@@ -1666,9 +1666,29 @@ export function bindTab5AffinityPanel({
     const endpointFamily = epChoice && !allowMixed ? epChoice : null;
     // Clear stale benchmark stats immediately before evaluating new input (KS-21).
     invalidateValidationDisplay('Evaluating...', 'accent', '', '', { preserveEvalSource: true });
+    const isShowcaseBatch =
+      Boolean(lastBatchReport) &&
+      (String(lastBatchReport.provenance_tier || '').toUpperCase() === 'ILLUSTRATIVE' ||
+        String(lastBatchReport.engine_mode || '').toLowerCase().startsWith('showcase:'));
+    const showcasePredictedEntries =
+      isShowcaseBatch && Array.isArray(lastBatchReport.results)
+        ? lastBatchReport.results
+            .filter((r) => Number.isFinite(Number(r?.best_affinity_kcal)))
+            .map((r) => ({
+              compound_id: String(r.ligand_id || r.ligand_name || ''),
+              ligand_id: String(r.ligand_id || ''),
+              native_score_kcal: Number(r.best_affinity_kcal),
+              source_engine: String(r.best_source_engine || 'vina'),
+            }))
+            .filter((e) => e.compound_id)
+        : [];
     onEvaluateBenchmark?.({
-      batch_id: lastBatchReport?.batch_id || null,
+      batch_id: isShowcaseBatch ? null : (lastBatchReport?.batch_id || null),
       run_ids: lastUniversalReport?.items?.map((i) => i.run_id).filter((r) => r != null) || [],
+      predicted_entries: showcasePredictedEntries,
+      provenance_tier: isShowcaseBatch
+        ? 'ILLUSTRATIVE'
+        : (lastBatchReport?.provenance_tier || null),
       experimental_csv: isExactLoadedSdf || isPastedSdf ? null : txt,
       experimental_sdf: isExactLoadedSdf ? expLoadedFile.rawText : isPastedSdf ? txt : null,
       default_unit: expUnitEl?.value || 'pk',

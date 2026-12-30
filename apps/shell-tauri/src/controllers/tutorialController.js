@@ -19,9 +19,97 @@ const T4_TUTORIAL_EXPERIMENTAL_CSV = [
 
 export function createTutorialController($c, actions = {}) {
   let activePlayer = null;
+  let playerInitPromise = null;
   let dockingBusy = false;
+  let lastTutorialFingerprint = null;
   let lastAffinityValidation = null;
   let lastScriptReport = null;
+
+  function computeWorkspaceFingerprint() {
+    const inv = Array.isArray($c.complexInventory)
+      ? $c.complexInventory
+          .map((c) => String(c?.id || c || '').trim().toUpperCase())
+          .filter(Boolean)
+          .sort()
+      : [];
+    const ligs = Array.isArray($c.ligandLibrary)
+      ? $c.ligandLibrary
+          .map((l) => String(l?.ligand_id || l?.id || l?.name || '').trim())
+          .sort()
+      : [];
+    const gridBoxes =
+      $c.receptorGridBoxes && typeof $c.receptorGridBoxes.entries === 'function'
+        ? Array.from($c.receptorGridBoxes.entries())
+            .map(([k, v]) => [
+              String(k).toUpperCase(),
+              Array.isArray(v?.center) ? v.center.map((n) => Number(n).toFixed(3)) : null,
+              Array.isArray(v?.size) ? v.size.map((n) => Number(n).toFixed(3)) : null,
+            ])
+            .sort((a, b) => a[0].localeCompare(b[0]))
+        : [];
+    const tab5Val =
+      $c.ui?.getTab5State?.()?.lastValidationReport ||
+      $c.activeAffinityValidation ||
+      $c.tab5LastValidationReport ||
+      null;
+    const triageSnap = $c.ui?.getHitTriageSnapshot?.();
+    const triageEntries =
+      triageSnap && typeof triageSnap === 'object'
+        ? Object.keys(triageSnap)
+            .sort()
+            .map((k) => [k, triageSnap[k]])
+        : [];
+    const storyboardShots = Array.isArray($c.mdStoryboard?.shots)
+      ? $c.mdStoryboard.shots
+      : Array.isArray($c.mdStoryboardShots)
+        ? $c.mdStoryboardShots
+        : [];
+    const safeCloneList = (list) =>
+      Array.isArray(list) ? list : [];
+    return JSON.stringify({
+      inv,
+      activeComplex: $c.activeComplex ? String($c.activeComplex).toUpperCase() : null,
+      ligs,
+      gridBoxes,
+      customGrid:
+        $c.activeGridBox?.box_mode === 'custom'
+          ? { center: $c.activeGridBox.center, size: $c.activeGridBox.size }
+          : null,
+      dock: $c.activeDockingResult
+        ? {
+            run_id: $c.activeDockingResult.run_id ?? null,
+            complex_id: $c.activeDockingResult.complex_id ?? null,
+            ligand_id: $c.activeDockingResult.ligand_id ?? null,
+            poses: $c.activeDockingResult.poses?.length || 0,
+            prov: $c.activeDockingResult.provenance_tier || null,
+          }
+        : null,
+      batch: $c.activeBatchReport
+        ? {
+            batch_id: $c.activeBatchReport.batch_id ?? null,
+            total: $c.activeBatchReport.total_ligands ?? 0,
+            mode: $c.activeBatchReport.engine_mode ?? null,
+            prov: $c.activeBatchReport.provenance_tier || null,
+          }
+        : null,
+      multi: $c.activeMultiProteinReport
+        ? { id: $c.activeMultiProteinReport.matrix_id ?? true }
+        : null,
+      aff: tab5Val || null,
+      triage: triageEntries,
+      md: $c.mdSession
+        ? {
+            id: $c.mdSession.session_id ?? null,
+            frames: $c.mdSession.frame_count ?? 0,
+            prov: $c.mdSession.provenance_tier || null,
+          }
+        : null,
+      storyboard: storyboardShots,
+      meas: safeCloneList($c.activeMeasurements),
+      labels: safeCloneList($c.activeResidueLabels),
+      pinned: safeCloneList($c.activeResidueLabelConfig?.pinnedKeys),
+    });
+  }
 
   const callAction = (name) => actions[name] || $c[name];
 
@@ -59,14 +147,36 @@ export function createTutorialController($c, actions = {}) {
       blockingOperations.push('Docking calculation in progress');
     }
 
+    // Check ALL loaded complexes (including inactive imported receptors)
+    const inventory = Array.isArray($c.complexInventory) ? $c.complexInventory : [];
+    const importedReceptors = inventory
+      .map((c) => String(c?.id || c || '').trim())
+      .filter((id) => id && !BUILTIN_IDS.has(id.toUpperCase()) && !$c.isEphemeralComplexId?.(id));
+    if (importedReceptors.length > 0) {
+      reasons.push(`Imported receptor(s): ${importedReceptors.slice(0, 3).join(', ')}`);
+    }
+
     const activeComplex = $c.activeComplex;
     const isWelcomeHidden = typeof $c.ui?.isWelcomeVisible === 'function' ? !$c.ui.isWelcomeVisible() : Boolean(activeComplex);
     if (activeComplex && isWelcomeHidden) {
-      if (!BUILTIN_IDS.has(String(activeComplex).toUpperCase())) {
+      if (
+        !BUILTIN_IDS.has(String(activeComplex).toUpperCase()) &&
+        !importedReceptors.includes(String(activeComplex))
+      ) {
         reasons.push(`Imported receptor: ${activeComplex}`);
-      } else if ($c.activeDockingResult || $c.activeMeasurements?.length || $c.activeResidueLabels?.length) {
+      } else if (
+        $c.activeDockingResult ||
+        $c.activeMeasurements?.length ||
+        $c.activeResidueLabels?.length ||
+        $c.activeResidueLabelConfig?.pinnedKeys?.length
+      ) {
         reasons.push(`Active session on ${activeComplex}`);
       }
+    }
+    if ($c.receptorGridBoxes && $c.receptorGridBoxes.size > 0) {
+      reasons.push(`Saved grid box(es) (${$c.receptorGridBoxes.size})`);
+    } else if ($c.activeGridBox && $c.activeGridBox.box_mode === 'custom') {
+      reasons.push('Custom 3D GridBox');
     }
     if (Array.isArray($c.ligandLibrary) && $c.ligandLibrary.length > 0) {
       reasons.push(`Ligand library (${$c.ligandLibrary.length} compound(s))`);
@@ -80,17 +190,41 @@ export function createTutorialController($c, actions = {}) {
     if ($c.activeMultiProteinReport) {
       reasons.push('Multi-protein selectivity matrix');
     }
+    const tab5Validation =
+      $c.ui?.getTab5State?.()?.lastValidationReport ||
+      $c.activeAffinityValidation ||
+      $c.tab5LastValidationReport ||
+      null;
+    if (tab5Validation) {
+      reasons.push('Affinity benchmark validation report');
+    }
+    const triageSnap = $c.ui?.getHitTriageSnapshot?.();
+    if (triageSnap && typeof triageSnap === 'object' && Object.keys(triageSnap).length > 0) {
+      reasons.push(`Hit triage decisions (${Object.keys(triageSnap).length})`);
+    }
     if ($c.mdSession) {
       reasons.push(`MD trajectory session (${$c.mdSession.frame_count || 0} frame(s))`);
     }
-    if (Array.isArray($c.mdStoryboardShots) && $c.mdStoryboardShots.length > 0) {
-      reasons.push(`MD storyboard (${$c.mdStoryboardShots.length} shot(s))`);
+    const storyboardShots = Array.isArray($c.mdStoryboard?.shots)
+      ? $c.mdStoryboard.shots
+      : Array.isArray($c.mdStoryboardShots)
+        ? $c.mdStoryboardShots
+        : [];
+    if (storyboardShots.length > 0) {
+      reasons.push(`MD storyboard (${storyboardShots.length} shot(s))`);
     }
+
+    const currentFp = computeWorkspaceFingerprint();
+    const tutorialUnmodified = Boolean(
+      lastTutorialFingerprint !== null && currentFp === lastTutorialFingerprint
+    );
 
     return {
       empty: reasons.length === 0 && blockingOperations.length === 0,
       busy: blockingOperations.length > 0,
       hasUserData: reasons.length > 0,
+      tutorialUnmodified,
+      tutorialOwned: tutorialUnmodified,
       blockingOperations,
       reasons,
     };
@@ -107,10 +241,21 @@ export function createTutorialController($c, actions = {}) {
         return Boolean(res && !res.cancelled);
       },
       async clearWorkspace() {
-        const ok = await callAction('clearWorkspace')?.();
-        return ok;
+        const fn = callAction('clearWorkspace');
+        if (typeof fn !== 'function') return false;
+        const ok = await fn();
+        if (ok === false) return false;
+        // Explicitly restore single-docking UI mode so T4 -> T1 never hides the single-dock target
+        $c.ui?.setDockWorkflowMode?.('single');
+        lastTutorialFingerprint = computeWorkspaceFingerprint();
+        return true;
+      },
+      setTutorialOwnedWorkspace(owned) {
+        lastTutorialFingerprint = owned ? computeWorkspaceFingerprint() : null;
       },
       async cancelActiveDocking() {
+        // Only cancel tutorial-owned docking so entering/exiting a tour never kills unrelated MCP/agent jobs
+        if (!dockingBusy) return false;
         try {
           return await $c.bridge?.cancelDockingJob?.();
         } catch {
@@ -121,6 +266,10 @@ export function createTutorialController($c, actions = {}) {
         if (!action || action.type === 'noop') return null;
         if (signal?.aborted) return null;
 
+        const wasUnmodified =
+          lastTutorialFingerprint !== null &&
+          computeWorkspaceFingerprint() === lastTutorialFingerprint;
+        try {
         switch (action.type) {
           case 'loadComplex': {
             await $c.selectComplex(action.complexId);
@@ -129,6 +278,7 @@ export function createTutorialController($c, actions = {}) {
           case 'loadComplexForDocking': {
             await $c.selectComplex(action.complexId);
             await $c.switchTab('docking');
+            $c.ui?.setDockWorkflowMode?.('single');
             return true;
           }
           case 'switchTab': {
@@ -192,13 +342,27 @@ export function createTutorialController($c, actions = {}) {
             const exh = Number(action.exhaustiveness ?? 4);
             const topN = Number(action.topN ?? 5);
             const seed = Number(action.seed ?? 42);
+            $c.ui?.setDockWorkflowMode?.('single');
             $c.ui?.setDockingConfig?.({
               pipeline: 'vina',
-              scoring: 'vina',
+              scoring: {
+                scoring_function: 'vina_empirical',
+                vdw_dispersion: true,
+                hbond: true,
+                hydrophobic: true,
+                electrostatic: true,
+                metal_coordination: true,
+                torsional_penalty: true,
+              },
               exhaustiveness: exh,
               num_modes: topN,
               seed,
             });
+            const scoringSel = document.querySelector('#dock-vina-scoring-select');
+            if (scoringSel) {
+              scoringSel.value = 'vina_empirical';
+              scoringSel.dispatchEvent(new Event('change', { bubbles: true }));
+            }
             // Ensure benchmark scope pill recomputes on live DOM inputs
             const exhInput = document.querySelector('#dock-exhaustiveness-input');
             if (exhInput) {
@@ -222,11 +386,22 @@ export function createTutorialController($c, actions = {}) {
               const res = await runFn({
                 complex_id: action.complexId || $c.activeComplex,
                 pipeline: 'vina',
-                scoring: 'vina',
+                scoring: {
+                  scoring_function: 'vina_empirical',
+                  vdw_dispersion: true,
+                  hbond: true,
+                  hydrophobic: true,
+                  electrostatic: true,
+                  metal_coordination: true,
+                  torsional_penalty: true,
+                },
                 exhaustiveness: Number(action.exhaustiveness ?? 4),
                 num_modes: Number(action.topN ?? 5),
                 seed: Number(action.seed ?? 42),
               });
+              if (signal?.aborted) {
+                throw new Error('Docking cancelled');
+              }
               if (!res) {
                 throw new Error('Docking cancelled');
               }
@@ -329,12 +504,18 @@ export function createTutorialController($c, actions = {}) {
             if (typeof evalFn !== 'function') {
               throw new Error('Tab 5 benchmark evaluator unavailable');
             }
-            lastAffinityValidation = await evalFn({
+            const res = await evalFn({
               batch_id: null,
               experimental_csv: T4_TUTORIAL_EXPERIMENTAL_CSV,
               active_cutoff_pk: 7.0,
               predicted_entries: predictedEntries,
+              provenance_tier: 'ILLUSTRATIVE',
             });
+            if (signal?.aborted) return null;
+            if (res && typeof res === 'object' && !res.provenance_tier) {
+              res.provenance_tier = 'ILLUSTRATIVE';
+            }
+            lastAffinityValidation = res;
             return lastAffinityValidation;
           }
           case 'openScriptConsole': {
@@ -355,22 +536,37 @@ export function createTutorialController($c, actions = {}) {
             return lastScriptReport;
           }
           case 'loadBundledMdDemo': {
-            const [groRes, xtcRes] = await Promise.all([
-              fetch('./samples/md/pocket_demo.gro'),
-              fetch('./samples/md/pocket_demo.xtc'),
+            const [groRes, xtcRes, provRes] = await Promise.all([
+              fetch('./samples/md/pocket_demo.gro', { signal }),
+              fetch('./samples/md/pocket_demo.xtc', { signal }),
+              fetch('./samples/md/provenance.json', { signal }).catch(() => null),
             ]);
+            if (signal?.aborted) return null;
             if (!groRes.ok || !xtcRes.ok) {
               throw new Error(
                 `Failed to load bundled MD demo fixture (gro=${groRes.status}, xtc=${xtcRes.status})`
               );
             }
-            const [groText, xtcBuf] = await Promise.all([groRes.text(), xtcRes.arrayBuffer()]);
+            const [groText, xtcBuf, provMeta] = await Promise.all([
+              groRes.text(),
+              xtcRes.arrayBuffer(),
+              provRes && provRes.ok ? provRes.json().catch(() => null) : Promise.resolve(null),
+            ]);
+            if (signal?.aborted) return null;
+            const provenanceTier = String(provMeta?.provenance_tier || 'ILLUSTRATIVE')
+              .trim()
+              .toUpperCase();
+            const provenanceNote = String(
+              provMeta?.note ||
+                'Compact deterministic collective-mode teaching trajectory (3HTB L99A/M102Q + JZ4).'
+            );
             const xtcBytes = new Uint8Array(xtcBuf);
             const uploadFn = callAction('uploadMdSession');
             if (typeof uploadFn !== 'function') {
               throw new Error('MD session uploader unavailable');
             }
             await $c.switchTab('md');
+            if (signal?.aborted) return null;
             const summary = await uploadFn({
               topology_filename: 'pocket_demo.gro',
               topology_content: groText,
@@ -379,7 +575,29 @@ export function createTutorialController($c, actions = {}) {
               trajectory_bytes: xtcBytes,
               strip_solvent: true,
               ligand_res: 'JZ4',
+              provenance_tier: provenanceTier,
+              provenance_note: provenanceNote,
             });
+            const uploadedSessionId = summary?.session_id || null;
+            if (signal?.aborted) {
+              if (uploadedSessionId) {
+                await $c.bridge?.closeMdSession?.(uploadedSessionId).catch(() => {});
+              }
+              return null;
+            }
+            if (
+              uploadedSessionId &&
+              $c.mdSession &&
+              typeof $c.mdSession === 'object' &&
+              $c.mdSession.session_id === uploadedSessionId
+            ) {
+              $c.mdSession.provenance_tier = provenanceTier;
+              $c.mdSession.provenance_note = provenanceNote;
+            }
+            if (summary && typeof summary === 'object') {
+              summary.provenance_tier = provenanceTier;
+              summary.provenance_note = provenanceNote;
+            }
             return summary;
           }
           case 'runLiveMdAnalytics': {
@@ -400,6 +618,14 @@ export function createTutorialController($c, actions = {}) {
               cluster_cutoff_angstrom: 1.0,
               fel_temperature_k: 300.0,
             });
+            if (signal?.aborted) return null;
+            const mdProv = $c.mdSession?.provenance_tier || null;
+            if (mdProv && $c.mdReport && typeof $c.mdReport === 'object') {
+              $c.mdReport.provenance_tier = mdProv;
+            }
+            if (mdProv && report && typeof report === 'object') {
+              report.provenance_tier = mdProv;
+            }
             return report;
           }
           case 'seekMdDemoFrame': {
@@ -461,6 +687,11 @@ export function createTutorialController($c, actions = {}) {
           default:
             throw new Error(`Unsupported tutorial command: ${action.type}`);
         }
+        } finally {
+          if (wasUnmodified && !signal?.aborted) {
+            lastTutorialFingerprint = computeWorkspaceFingerprint();
+          }
+        }
       },
       async evaluateCondition(cond) {
         if (!cond) return true;
@@ -489,14 +720,21 @@ export function createTutorialController($c, actions = {}) {
             return Boolean($c.activeDockingResult?.poses?.[0]?.pose_trust);
           case 'protonationMode': {
             const sel = document.querySelector('#prep-protonation-mode');
-            return !sel || sel.value === String(cond.mode || '');
+            return Boolean(sel && sel.value === String(cond.mode || ''));
           }
           case 'hasBatchReport':
             return Array.isArray($c.activeBatchReport?.results) && $c.activeBatchReport.results.length > 0;
           case 'hasAffinityValidation':
             return Boolean(lastAffinityValidation && Number(lastAffinityValidation.matched_count || 0) > 0);
           case 'hasScriptOutput':
-            return Boolean(lastScriptReport && Array.isArray(lastScriptReport.lines) && lastScriptReport.lines.length > 0);
+            return Boolean(
+              lastScriptReport &&
+                lastScriptReport.ok !== false &&
+                !lastScriptReport.error &&
+                Array.isArray(lastScriptReport.lines) &&
+                lastScriptReport.lines.length > 0 &&
+                !lastScriptReport.lines.some((l) => String(l?.level || l?.kind || '').toLowerCase() === 'error')
+            );
           case 'hasMdSession':
             return Boolean($c.mdSession && Number($c.mdSession.frame_count || 0) > 0);
           case 'hasMdReport':
@@ -508,13 +746,27 @@ export function createTutorialController($c, actions = {}) {
     };
   }
 
+  async function loadTutorialModule() {
+    if (!playerInitPromise) {
+      playerInitPromise = Promise.all([
+        import('@kite-studio/ui/tutorial'),
+        import('@kite-studio/ui/tutorial.css').catch(() => null),
+      ])
+        .then(([mod]) => mod)
+        .catch((err) => {
+          playerInitPromise = null;
+          throw err;
+        });
+    }
+    return playerInitPromise;
+  }
+
   async function ensurePlayer() {
     if (activePlayer) return activePlayer;
-    const [mod] = await Promise.all([
-      import('@kite-studio/ui/tutorial'),
-      import('@kite-studio/ui/tutorial.css').catch(() => null),
-    ]);
-    activePlayer = mod.createTutorialPlayer(createHostAdapter());
+    const mod = await loadTutorialModule();
+    if (!activePlayer) {
+      activePlayer = mod.createTutorialPlayer(createHostAdapter());
+    }
     return activePlayer;
   }
 
@@ -528,30 +780,33 @@ export function createTutorialController($c, actions = {}) {
     await activePlayer.exitTutorial(opts);
   }
 
-  const ALLOWLISTED_TOURS = Object.freeze({
-    t0: 't0-quick-tour',
-    't0-quick-tour': 't0-quick-tour',
-    t1: 't1-live-docking',
-    't1-live-docking': 't1-live-docking',
-    t2: 't2-ph74-chemistry',
-    't2-ph74-chemistry': 't2-ph74-chemistry',
-    t3: 't3-publication-figure',
-    't3-publication-figure': 't3-publication-figure',
-    t4: 't4-virtual-screening',
-    't4-virtual-screening': 't4-virtual-screening',
-    t5: 't5-md-trajectory',
-    't5-md-trajectory': 't5-md-trajectory',
-    t6: 't6-reproducible-science',
-    't6-reproducible-science': 't6-reproducible-science',
-  });
+  function stripTourQueryParam() {
+    try {
+      const win = globalThis.window;
+      if (!win?.location || !win?.history?.replaceState) return;
+      const url = new URL(win.location.href);
+      if (!url.searchParams.has('tour')) return;
+      url.searchParams.delete('tour');
+      const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+      win.history.replaceState(win.history.state, '', nextUrl);
+    } catch {
+      // Ignore history errors in restricted environments.
+    }
+  }
 
   async function maybeAutoStartFromUrl() {
     try {
       const params = new URLSearchParams(globalThis.window?.location?.search || '');
-      const raw = String(params.get('tour') || '').trim().toLowerCase();
-      const allowedId = ALLOWLISTED_TOURS[raw] || null;
+      const raw = String(params.get('tour') || '').trim();
+      if (!raw) return null;
+      // Always strip ?tour= immediately (preserving other query params & hash) so reloading never re-wipes user work
+      stripTourQueryParam();
+      const mod = await loadTutorialModule();
+      const allowedId = mod.resolveAllowlistedTourId?.(raw) || null;
       if (!allowedId) return null;
-      return await startTutorial(allowedId, { skipPreflight: true });
+      // Never silently overwrite an existing non-empty workspace — only skip preflight if verified empty
+      const disp = getWorkspaceDisposition();
+      return await startTutorial(allowedId, { skipPreflight: Boolean(disp?.empty) });
     } catch {
       return null;
     }
@@ -562,5 +817,6 @@ export function createTutorialController($c, actions = {}) {
     stopTutorial,
     getWorkspaceDisposition,
     maybeAutoStartFromUrl,
+    createHostAdapter,
   };
 }

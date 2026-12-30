@@ -22,11 +22,33 @@ export function createProjectAndNavController($c) {
       ? $c.mdPreViewPermanentComplexId
       : $c.activeComplex;
     const hasMd = Boolean($c.mdSession?.session_id);
-    const provenanceTier =
-      $c.activeBatchReport?.provenance_tier ||
-      (String($c.activeBatchReport?.engine_mode || '').startsWith('showcase:')
+    const mdProv =
+      $c.mdSession?.provenance_tier ||
+      $c.mdReport?.provenance_tier ||
+      (String($c.mdSession?.title || '').toLowerCase().includes('illustrative') ||
+      String($c.mdSession?.session_id || '').toLowerCase().includes('pocket_demo')
         ? 'ILLUSTRATIVE'
-        : $c.activeDockingResult?.provenance_tier || 'LIVE');
+        : null);
+    const batchProv =
+      $c.activeBatchReport?.provenance_tier ||
+      (String($c.activeBatchReport?.engine_mode || '').toLowerCase().startsWith('showcase:')
+        ? 'ILLUSTRATIVE'
+        : null);
+    const affProv =
+      $c.ui?.getTab5State?.()?.lastValidationReport?.provenance_tier ||
+      $c.activeAffinityValidation?.provenance_tier ||
+      $c.tab5LastValidationReport?.provenance_tier ||
+      null;
+    const dockProv = $c.activeDockingResult?.provenance_tier || null;
+    // Collect active provenance tiers without letting a cleared/superseded showcase wrongly override a fresh live run
+    const activeTiers = [batchProv, mdProv, affProv, dockProv]
+      .filter(Boolean)
+      .map((t) => String(t).trim().toUpperCase());
+    const provenanceTier = activeTiers.includes('ILLUSTRATIVE')
+      ? 'ILLUSTRATIVE'
+      : activeTiers.includes('REFERENCE')
+        ? 'REFERENCE'
+        : ($c.restoredProjectProvenanceTier || 'LIVE');
     return {
       active_tab: $c.activeTab,
       active_complex: bookmarkComplex,
@@ -92,6 +114,9 @@ export function createProjectAndNavController($c) {
     await $c.refreshLigandLibrary().catch(() => []);
 
     const bookmark = resp.manifest?.bookmark || null;
+    const bmProv = String(bookmark?.provenance_tier || '').trim().toUpperCase();
+    $c.restoredProjectProvenanceTier =
+      bmProv === 'ILLUSTRATIVE' || bmProv === 'REFERENCE' ? bmProv : null;
     const targetComplex =
       bookmark?.active_complex ||
       resp.active_docking_result?.complex_id ||
@@ -143,6 +168,12 @@ export function createProjectAndNavController($c) {
         String(resp.active_batch_report.complex_id || '').toUpperCase() ===
           String(targetComplex).toUpperCase())
     ) {
+      if (
+        !resp.active_batch_report.provenance_tier &&
+        String(resp.active_batch_report.engine_mode || '').toLowerCase().startsWith('showcase:')
+      ) {
+        resp.active_batch_report.provenance_tier = 'ILLUSTRATIVE';
+      }
       $c.activeBatchReport = resp.active_batch_report;
       $c.activeBatchId = resp.active_batch_report.batch_id;
       $c.ui.setBatchReport(resp.active_batch_report);
@@ -159,7 +190,7 @@ export function createProjectAndNavController($c) {
           String(targetComplex).toUpperCase())
     ) {
       try {
-        await $c.applyCompletedDockingResult(resp.active_docking_result);
+        await $c.applyCompletedDockingResult(resp.active_docking_result, { fromProjectLoad: true });
         const bmPose = bookmark?.selected_pose_id;
         if (
           bmPose != null &&
@@ -186,6 +217,23 @@ export function createProjectAndNavController($c) {
     // saved an active MD view or Tab 4 (MD Analysis) was active.
     const mdPlan = $c.resolveProjectMdRestorePlan(bookmark, resp.restored_md_sessions, targetTab);
     if (mdPlan.shouldAttachMd && mdPlan.targetSession) {
+      // Classify restored MD session strictly from its own intrinsic markers (never contaminate a genuine MD
+      // trajectory in a mixed project with an unrelated illustrative affinity/batch provenance tier).
+      const reportMdProv =
+        resp.active_md_report &&
+        resp.active_md_report.session_id === mdPlan.targetSession.session_id
+          ? resp.active_md_report.provenance_tier
+          : null;
+      if (!mdPlan.targetSession.provenance_tier) {
+        if (reportMdProv) {
+          mdPlan.targetSession.provenance_tier = reportMdProv;
+        } else if (
+          String(mdPlan.targetSession.title || '').toLowerCase().includes('illustrative') ||
+          String(mdPlan.targetSession.session_id || '').toLowerCase().includes('pocket_demo')
+        ) {
+          mdPlan.targetSession.provenance_tier = 'ILLUSTRATIVE';
+        }
+      }
       const opened = await $c.finishOpenMdSession(mdPlan.targetSession, {
         activateView: mdPlan.activateView,
         initialFrameIndex: mdPlan.initialFrameIndex,
@@ -197,6 +245,9 @@ export function createProjectAndNavController($c) {
         resp.active_md_report &&
         resp.active_md_report.session_id === mdPlan.targetSession.session_id
       ) {
+        if (mdPlan.targetSession.provenance_tier && !resp.active_md_report.provenance_tier) {
+          resp.active_md_report.provenance_tier = mdPlan.targetSession.provenance_tier;
+        }
         $c.mdReport = resp.active_md_report;
         $c.mdActiveRefFrame = Number(resp.active_md_report.reference_frame ?? 0);
         $c.mdActiveAlignMode = resp.active_md_report.align_mode || $c.MdAlignMode.Backbone;
@@ -403,6 +454,7 @@ export function createProjectAndNavController($c) {
       $c.stopMdStoryboardPreview();
 
       $c.activeComplex = null;
+      $c.restoredProjectProvenanceTier = null;
       $c.activeLoadedPayload = null;
       $c.activeLigandCentroid = [0, 0, 0];
       $c.activeReceptorPrep = null;

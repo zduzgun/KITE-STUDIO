@@ -22,6 +22,10 @@ pub struct AppUpdateCheckReport {
     pub latest_version: String,
     pub latest_tag: String,
     pub update_available: bool,
+    #[serde(default)]
+    pub prerelease: bool,
+    #[serde(default)]
+    pub channel: String,
     pub release_name: String,
     pub release_url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -567,10 +567,21 @@ fn run_subprocess_in_workdir(
     });
 
     let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
+    let cancel_flag = crate::current_thread_single_dock_cancel_flag();
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break st,
             Ok(None) => {
+                if cancel_flag
+                    .as_ref()
+                    .is_some_and(|f| f.load(std::sync::atomic::Ordering::SeqCst))
+                {
+                    crate::runtime::process::kill_and_reap_child(&mut child);
+                    drop(job.take());
+                    let _ = out_handle.join();
+                    let _ = err_handle.join();
+                    return Err(CoreError::BatchCancelled("single_docking".to_string()));
+                }
                 if Instant::now() >= deadline {
                     crate::runtime::process::kill_and_reap_child(&mut child);
                     drop(job.take());

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // MD Trajectory charts, parameter validation, frame readouts, and report tables.
 
+import { resolveMdChartProvenanceTier, stampSvgProvenanceBanner } from '../mdAdvancedCharts.js';
+
 export function createMdPanelController($c) {
   const btnMdNext = $c.mount.querySelector('#btn-md-next');
   const mdFrameSlider = $c.mount.querySelector('#md-frame-slider');
@@ -899,7 +901,9 @@ export function createMdPanelController($c) {
   $c.btnMdExportDssp?.addEventListener('click', () => $c.onMdExportCsv?.('dssp'));
   $c.btnMdExportChartSvg?.addEventListener('click', async () => {
     if (!$c.mdReportState || $c.mdReportStale || $c.mdFieldErrors.size > 0) return;
-    const svgText = buildMdChartSvgString($c.mdChartTab);
+    const rawSvg = buildMdChartSvgString($c.mdChartTab);
+    const mdProv = resolveMdChartProvenanceTier($c.mdSessionState, $c.mdReportState);
+    const svgText = stampSvgProvenanceBanner(rawSvg, mdProv);
     const base = ($c.mdSessionState?.title || $c.mdSessionState?.session_id || 'md_trajectory')
       .replace(/[^A-Za-z0-9_-]+/g, '_');
     const filename = `${base}_${$c.mdChartTab}.svg`;

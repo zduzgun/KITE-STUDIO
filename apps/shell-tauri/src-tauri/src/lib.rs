@@ -1305,11 +1305,16 @@ async fn set_kite_apex_models_dir(
 }
 
 #[tauri::command]
-async fn check_app_update() -> Result<AppUpdateCheckReport, StructuredError> {
-    tauri::async_runtime::spawn_blocking(kite_studio_core::app_updater::check_app_update)
-        .await
-        .map_err(|e| join_err_to_structured("App update check worker join error", e))?
-        .map_err(|e| e.to_structured_error())
+async fn check_app_update(
+    include_prereleases: Option<bool>,
+) -> Result<AppUpdateCheckReport, StructuredError> {
+    tauri::async_runtime::spawn_blocking(move || match include_prereleases {
+        Some(flag) => kite_studio_core::app_updater::check_app_update_with_channel(flag),
+        None => kite_studio_core::app_updater::check_app_update(),
+    })
+    .await
+    .map_err(|e| join_err_to_structured("App update check worker join error", e))?
+    .map_err(|e| e.to_structured_error())
 }
 
 #[tauri::command]
@@ -1388,25 +1393,20 @@ async fn download_app_update(
 }
 
 #[tauri::command]
-fn open_downloaded_update(path: String) -> Result<bool, StructuredError> {
+fn open_downloaded_update(
+    path: String,
+    expected_sha256: Option<String>,
+) -> Result<bool, StructuredError> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return Ok(false);
     }
     let file_path = PathBuf::from(trimmed);
-    if !file_path.is_file() {
-        return Err(kite_studio_core::CoreError::InvalidDockingConfig {
-            field: "path".to_string(),
-            reason: format!("Downloaded update installer does not exist: {trimmed}"),
-        }
-        .to_structured_error());
-    }
-    if !kite_studio_core::app_updater::is_path_inside_updates_dir(&file_path) {
-        return Err(kite_studio_core::CoreError::AccessDenied(
-            "Refused to open file outside KITE Studio updates directory.".to_string(),
-        )
-        .to_structured_error());
-    }
+    kite_studio_core::app_updater::verify_downloaded_installer_before_launch(
+        &file_path,
+        expected_sha256.as_deref(),
+    )
+    .map_err(|e| e.to_structured_error())?;
     let clean = strip_windows_verbatim_path(file_path);
 
     #[cfg(target_os = "macos")]

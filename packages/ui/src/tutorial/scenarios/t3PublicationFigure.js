@@ -81,7 +81,7 @@ export const T3_PUBLICATION_FIGURE = Object.freeze({
       id: 'studioTab',
       targetId: 'topbar.tabStudio',
       provenance: 'LIVE',
-      action: { type: 'openStudioPreview', preset: 'publication-clean' },
+      action: { type: 'openStudioPreview', preset: 'sci-journal-white' },
       expect: { type: 'tabActive', tab: 'studio' },
       checkpoint: { tab: 'studio', complexId: '2HYY' },
     },

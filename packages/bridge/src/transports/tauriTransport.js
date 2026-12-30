@@ -206,8 +206,20 @@ export class TauriTransport {
     });
   }
 
-  async checkAppUpdate() {
-    return this._invoke('check_app_update');
+  async checkAppUpdate(options = undefined) {
+    let includePrereleases = null;
+    if (typeof options === 'boolean') {
+      includePrereleases = options;
+    } else if (options && typeof options === 'object') {
+      const raw = options.includePrereleases ?? options.include_prereleases;
+      if (raw !== undefined && raw !== null) {
+        includePrereleases = Boolean(raw);
+      }
+    }
+    return this._invoke(
+      'check_app_update',
+      includePrereleases === null ? {} : { includePrereleases }
+    );
   }
 
   async downloadAppUpdate(req) {
@@ -222,8 +234,11 @@ export class TauriTransport {
     });
   }
 
-  async openDownloadedUpdate(path) {
-    return this._invoke('open_downloaded_update', { path: String(path || '') });
+  async openDownloadedUpdate(path, expectedSha256 = null) {
+    return this._invoke('open_downloaded_update', {
+      path: String(path || ''),
+      expectedSha256: expectedSha256 ? String(expectedSha256) : null,
+    });
   }
 
   async getOfflinePolicyStatus() {

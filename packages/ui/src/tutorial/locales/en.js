@@ -176,9 +176,9 @@ export const EN_STRINGS = Object.freeze({
         status: 'Switched to Crystal As-Is protonation live',
       },
       phRestore: {
-        title: 'Restore pH 7.4 — documented 6.94 Å → 1.27 Å recovery',
-        body: 'We restore pH 7.4 (Rule-Based). In our verified Astex85 / 4DFR reference ablation (docs/08), neutralizing MTX carboxylates caused a 6.94 Å docking failure, whereas physiological Net −2 recovered 1.27 Å accuracy.',
-        status: 'pH 7.4 restored (REFERENCE ablation: 6.94 Å → 1.27 Å)',
+        title: 'Restore pH 7.4 — documented 6.94 Å → 1.27 Å prep-pipeline ablation',
+        body: 'We restore pH 7.4 (Rule-Based). In our verified 4DFR preparation-pipeline smoke ablation (docs/08), the un-prepared/neutralized baseline drifted to 6.94 Å RMSD whereas the full physiological pH 7.4 Net −2 preparation recovered 1.27 Å accuracy.',
+        status: 'pH 7.4 restored (REFERENCE prep ablation: 6.94 Å → 1.27 Å)',
       },
       autoBox: {
         title: 'Define the folate pocket with Crystal Auto-Box',
@@ -244,7 +244,7 @@ export const EN_STRINGS = Object.freeze({
       },
       presets: {
         title: 'Keep quantitative presets separate from artistic covers',
-        body: 'Publication Clean keeps flat lighting and crisp silhouette contrast for data figures; Artistic Cover materials (SSS/glass) remain strictly separated for cover art.',
+        body: 'Journal White (sci-journal-white) keeps clean studio lighting and crisp silhouette contrast for quantitative figures; Artistic Cover materials (SSS/glass) remain strictly separated for cover art.',
         status: 'Studio style presets inspected',
       },
       methodsModal: {
@@ -306,8 +306,8 @@ export const EN_STRINGS = Object.freeze({
       },
       liveBenchmark: {
         title: 'Run live pure-Rust affinity benchmark statistics',
-        body: 'Now we load experimental pKi values for our 4-compound ABL1 panel and execute live Rust evaluateAffinityBenchmark() — computing Pearson r, Spearman ρ, Kendall τ, RMSE, and ROC-AUC locally.',
-        status: 'Live Rust correlation, RMSE & ROC-AUC computed',
+        body: 'Now we load an ILLUSTRATIVE 4-compound ABL1 teaching pKi panel and execute live Rust evaluateAffinityBenchmark() against the Vina scores — computing Spearman ρ, Kendall τ, Pearson r, and ROC-AUC locally (raw pK RMSE is intentionally omitted for kcal/mol docking scores).',
+        status: 'Live Rust rank correlation (ρ, τ), Pearson r & ROC-AUC computed',
       },
       complete: {
         title: 'Virtual screening & validation tour complete!',
@@ -319,7 +319,7 @@ export const EN_STRINGS = Object.freeze({
   },
   t5: {
     title: 'Explore a Molecular Dynamics Trajectory',
-    subtitle: 'Stream a 60-frame (3.0 ns) 3HTB + JZ4 trajectory in pure-Rust kite-md: RMSD, RMSF, SID & GROMOS clusters',
+    subtitle: 'Stream a 60-frame (3.0 ns) 3HTB L99A/M102Q + JZ4 trajectory in pure-Rust kite-md: RMSD, RMSF, SID & GROMOS clusters',
     steps: {
       openMdTab: {
         title: 'Open Tab 4: MD Analysis',
@@ -328,7 +328,7 @@ export const EN_STRINGS = Object.freeze({
       },
       loadDemo: {
         title: 'Stream the bundled 60-frame (3.0 ns) MD demo',
-        body: 'We stream a compact 370 KiB redistributable teaching trajectory (ILLUSTRATIVE collective-mode dynamics derived from PDB 3HTB + JZ4) straight into our compiled Rust kite-md engine — zero uploads required.',
+        body: 'We stream a compact 370 KiB redistributable teaching trajectory (ILLUSTRATIVE collective-mode dynamics derived from PDB 3HTB · T4 Lysozyme L99A/M102Q + JZ4) straight into our compiled Rust kite-md engine — zero uploads required.',
         status: '60 frames (0.0 → 2950.0 ps · 1,310 atoms) loaded into Rust kite-md',
       },
       runAnalytics: {
@@ -415,13 +415,13 @@ export const EN_STRINGS = Object.freeze({
       },
       projectAudit: {
         title: 'Inspect SHA-256 RunManifest & .kiteproj integrity',
-        body: 'Project ▾ → RunManifest displays SHA-256 input/output digests and bundle provenance. Saving a `.kiteproj` archives structures, camera, labels, and triage into one signed zip.',
-        status: 'RunManifest audit modal opened',
+        body: 'Project ▾ → RunManifest shows content-addressed SHA-256 bundle status and lists per-run docking fingerprints once docking jobs run. Saving a `.kiteproj` archives structures, ligands, camera, labels, and triage into one SHA-256 verified zip.',
+        status: 'RunManifest & .kiteproj audit modal opened',
       },
       complete: {
         title: 'Reproducible science workflow complete!',
-        body: 'You now have the full KITE Studio toolkit — from guided inspection and live docking to scripting, citations, and signed `.kiteproj` reproducibility bundles.',
-        status: 'All Blok 3B guided tutorials completed!',
+        body: 'You now have the full KITE Studio toolkit — from guided inspection and live docking to scripting, citations, and SHA-256 verified `.kiteproj` reproducibility bundles.',
+        status: 'All guided tutorials completed!',
         challenge: 'Click Project ▾ → Save .kiteproj to archive this session, or click Watch Cursor Do It to reopen KITE Script and try your own commands.',
       },
     },

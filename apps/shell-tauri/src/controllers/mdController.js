@@ -394,6 +394,18 @@ export function createMdController($c) {
       const prevId = $c.mdSession?.session_id;
       $c.ui.setMdBusy?.(true, 'Uploading...');
       const summary = await $c.bridge.uploadMdSession(req);
+      if (req?.provenance_tier && summary && typeof summary === 'object') {
+        summary.provenance_tier = String(req.provenance_tier).trim().toUpperCase();
+        if (req.provenance_note) summary.provenance_note = String(req.provenance_note);
+      } else if (
+        summary &&
+        typeof summary === 'object' &&
+        !summary.provenance_tier &&
+        (String(summary.title || '').toLowerCase().includes('illustrative') ||
+          String(summary.session_id || '').toLowerCase().includes('pocket_demo'))
+      ) {
+        summary.provenance_tier = 'ILLUSTRATIVE';
+      }
       if (prevId && prevId !== summary.session_id) {
         await $c.bridge.closeMdSession(prevId).catch(() => false);
       }
@@ -511,6 +523,9 @@ export function createMdController($c) {
       const report = await $c.bridge.analyzeMdTrajectory(normalizedReq);
       if (!$c.mdAnalyzeGuard.isCurrent(analyzeRev) || !$c.mdSession || $c.mdSession.session_id !== reqSessionId) {
         return null;
+      }
+      if ($c.mdSession?.provenance_tier && report && typeof report === 'object' && !report.provenance_tier) {
+        report.provenance_tier = $c.mdSession.provenance_tier;
       }
       $c.mdReport = report;
       const nextRef = Number(report?.reference_frame ?? 0);
@@ -786,14 +801,37 @@ export function createMdController($c) {
           expectedReportRevision = Math.trunc(Number($c.mdReport.report_revision));
         }
       }
-      const out = await $c.bridge.exportMdCsv($c.mdSession.session_id, mappedKind, {
+      const exportSessionId = $c.mdSession.session_id;
+      const mdProv = String(
+        $c.mdSession?.provenance_tier ||
+          $c.mdReport?.provenance_tier ||
+          (String($c.mdSession?.title || '').toLowerCase().includes('illustrative') ||
+          String(exportSessionId || '').toLowerCase().includes('pocket_demo')
+            ? 'ILLUSTRATIVE'
+            : 'LIVE')
+      )
+        .trim()
+        .toUpperCase();
+      const out = await $c.bridge.exportMdCsv(exportSessionId, mappedKind, {
         expectedReportRevision,
       });
       const isPdb = mappedKind === $c.MdExportKind.ClusterMedoidsPdb;
+      let payloadBytes = out.bytes;
+      if ((mdProv === 'ILLUSTRATIVE' || mdProv === 'REFERENCE') && payloadBytes) {
+        const prefix = isPdb
+          ? `REMARK 999 KITE-PROVENANCE: ${mdProv} (Teaching/reference fixture — not an experimental simulation)\n`
+          : `# provenance_tier=${mdProv}; note=Teaching/reference fixture - metrics computed live by Rust kite-md\n`;
+        const enc = new TextEncoder().encode(prefix);
+        const body = payloadBytes instanceof Uint8Array ? payloadBytes : new Uint8Array(payloadBytes);
+        const merged = new Uint8Array(enc.length + body.length);
+        merged.set(enc, 0);
+        merged.set(body, enc.length);
+        payloadBytes = merged;
+      }
       return await $c.downloadBinaryFile(
         out.filename,
         out.mimeType || (isPdb ? 'chemical/x-pdb; charset=utf-8' : 'text/csv; charset=utf-8'),
-        out.bytes,
+        payloadBytes,
         isPdb
           ? { filterName: 'Multi-MODEL PDB Structure', extensions: ['pdb'] }
           : { filterName: 'CSV Spreadsheet', extensions: ['csv'] }

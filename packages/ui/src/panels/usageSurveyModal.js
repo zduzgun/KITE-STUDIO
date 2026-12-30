@@ -321,6 +321,7 @@ export function bindUsageSurveyModal({
   const welcomeDiscardBtn = mount.querySelector('#btn-survey-welcome-discard');
 
   const isDesktop = transportKind === 'tauri-ipc';
+  const supportsSurvey = isDesktop || transportKind === 'wasm-local';
   const tracker = createLocalUsageTracker({ storage, nowMs, isAutomatedSession });
 
   let modalOpen = false;
@@ -403,7 +404,7 @@ export function bindUsageSurveyModal({
 
   function renderControls() {
     if (sendBtn) {
-      sendBtn.disabled = submitting || !selectedCategory || !isDesktop || Boolean(offlineStatus.offline_enforced);
+      sendBtn.disabled = submitting || !selectedCategory || !supportsSurvey || Boolean(offlineStatus.offline_enforced);
       sendBtn.textContent = submitting ? 'Sending...' : lastSubmitFailed ? 'Try Again' : 'Send';
     }
     if (saveDraftBtn) {
@@ -497,7 +498,7 @@ export function bindUsageSurveyModal({
    * Respects 1-modal-per-launch priority, KITE_OFFLINE, and Chimera re-prompting until submitted.
    */
   function evaluateStartupPrompt({ blockedByHigherPriorityModal = false } = {}) {
-    if (!isDesktop || isAutomatedSession || offlineStatus.offline_enforced) {
+    if (!supportsSurvey || isAutomatedSession || offlineStatus.offline_enforced) {
       renderWelcomeCard();
       return { shown: false, reason: 'disabled_or_offline' };
     }

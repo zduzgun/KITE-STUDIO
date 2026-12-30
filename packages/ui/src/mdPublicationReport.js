@@ -332,6 +332,25 @@ export function resolveDefaultMdPanelSlots(layoutId = 'full_6', ctx = {}) {
  *   topN?: number | null,
  * }} opts
  */
+function resolveMdProvenanceTier(session, report, explicit = null) {
+  const cand =
+    explicit ||
+    session?.provenance_tier ||
+    report?.provenance_tier ||
+    (String(session?.title || '').toLowerCase().includes('illustrative') ||
+    String(session?.session_id || '').toLowerCase().includes('pocket_demo')
+      ? 'ILLUSTRATIVE'
+      : 'LIVE');
+  const norm = String(cand || 'LIVE').trim().toUpperCase();
+  return norm === 'ILLUSTRATIVE' || norm === 'REFERENCE' ? norm : 'LIVE';
+}
+
+function mdProvenancePrefix(tier) {
+  if (tier === 'ILLUSTRATIVE') return '[ILLUSTRATIVE TEACHING FIXTURE] ';
+  if (tier === 'REFERENCE') return '[REFERENCE BENCHMARK] ';
+  return '';
+}
+
 export function buildMdPublicationTableDataset({
   tableKind = 'summary',
   session = null,
@@ -339,8 +358,11 @@ export function buildMdPublicationTableDataset({
   energyReport = null,
   thermoReport = null,
   comparisonReport = null,
+  provenanceTier: explicitProvenanceTier = null,
   topN = null,
 } = {}) {
+  const provenanceTier = resolveMdProvenanceTier(session, report, explicitProvenanceTier);
+  const provPrefix = mdProvenancePrefix(provenanceTier);
   const titleBase = String(session?.title || session?.session_id || 'MD Trajectory');
   const slug = titleBase.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'md';
   const durLabel = formatDurationLabel(session, report);
@@ -562,8 +584,9 @@ export function buildMdPublicationTableDataset({
     const slicedRows = rows.slice(0, limit);
     return {
       tableKind: 'summary',
-      title: `${titleBase} — MD Trajectory & Convergence Summary (${durLabel})`,
-      caption: `Global molecular dynamics trajectory metrics for ${titleBase} (${report?.analyzed_frames || frames.length} analyzed frames, ${durLabel}, ${report?.align_mode || 'backbone'} alignment) computed with pure-Rust kite-md in KITE Studio.`,
+      provenanceTier,
+      title: `${provPrefix}${titleBase} — MD Trajectory & Convergence Summary (${durLabel})`,
+      caption: `${provPrefix}Global molecular dynamics trajectory metrics for ${titleBase} (${report?.analyzed_frames || frames.length} analyzed frames, ${durLabel}, ${report?.align_mode || 'backbone'} alignment) computed with pure-Rust kite-md in KITE Studio.`,
       latexLabel: `tab:kite_md_summary_${slug}`,
       columns,
       rows: slicedRows,
@@ -621,8 +644,9 @@ export function buildMdPublicationTableDataset({
 
       return {
         tableKind: 'contacts',
-        title: `${titleBase} — Persistent Protein–Ligand Contacts (SID Timeline)`,
-        caption: `Top ${rows.length} persistent protein–ligand contact residues for ${titleBase} (${durLabel}) stratified by interaction geometry in KITE Studio. Occupancies ≥ 50% are highlighted in bold.`,
+        provenanceTier,
+        title: `${provPrefix}${titleBase} — Persistent Protein–Ligand Contacts (SID Timeline)`,
+        caption: `${provPrefix}Top ${rows.length} persistent protein–ligand contact residues for ${titleBase} (${durLabel}) stratified by interaction geometry in KITE Studio. Occupancies ≥ 50% are highlighted in bold.`,
         latexLabel: `tab:kite_md_contacts_${slug}`,
         columns,
         rows,
@@ -672,8 +696,9 @@ export function buildMdPublicationTableDataset({
     const rows = combined.slice(0, limit);
     return {
       tableKind: 'contacts',
-      title: `${titleBase} — Persistent H-Bonds & Metal Coordination`,
-      caption: `Persistent hydrogen-bond and metal-coordination geometries for ${titleBase} (${durLabel}) computed with kite-md in KITE Studio. Occupancies ≥ 50% are highlighted in bold.`,
+      provenanceTier,
+      title: `${provPrefix}${titleBase} — Persistent H-Bonds & Metal Coordination`,
+      caption: `${provPrefix}Persistent hydrogen-bond and metal-coordination geometries for ${titleBase} (${durLabel}) computed with kite-md in KITE Studio. Occupancies ≥ 50% are highlighted in bold.`,
       latexLabel: `tab:kite_md_contacts_${slug}`,
       columns,
       rows,
@@ -728,8 +753,9 @@ export function buildMdPublicationTableDataset({
         : '';
     return {
       tableKind: 'clusters',
-      title: `${titleBase} — Conformational Clusters & PCA/FEL Basins`,
-      caption: `Dominant conformational clusters via Daura GROMOS clustering${cutoffStr} and 2D PCA Boltzmann free-energy landscape (FEL) minima for ${titleBase} (${durLabel}).`,
+      provenanceTier,
+      title: `${provPrefix}${titleBase} — Conformational Clusters & PCA/FEL Basins`,
+      caption: `${provPrefix}Dominant conformational clusters via Daura GROMOS clustering${cutoffStr} and 2D PCA Boltzmann free-energy landscape (FEL) minima for ${titleBase} (${durLabel}).`,
       latexLabel: `tab:kite_md_clusters_${slug}`,
       columns,
       rows: sliced,
@@ -772,8 +798,9 @@ export function buildMdPublicationTableDataset({
   });
   return {
     tableKind: 'compare',
-    title: `Multi-Replica / Apo–Holo Ensemble Comparison (${rows.length} runs)`,
-    caption: `Ensemble backbone stability comparison across ${rows.length} MD trajectories generated by KITE Studio. Lowest mean backbone RMSD is highlighted in bold.`,
+    provenanceTier,
+    title: `${provPrefix}Multi-Replica / Apo–Holo Ensemble Comparison (${rows.length} runs)`,
+    caption: `${provPrefix}Ensemble backbone stability comparison across ${rows.length} MD trajectories generated by KITE Studio. Lowest mean backbone RMSD is highlighted in bold.`,
     latexLabel: `tab:kite_md_compare_${slug}`,
     columns,
     rows,
@@ -923,22 +950,36 @@ export function composeMdJournalFigureSvg({
   const pixelWidth = Math.round((widthMm / 25.4) * dpi);
   const pixelHeight = Math.round((heightMm / 25.4) * dpi);
 
+  const provenanceTier = resolveMdProvenanceTier(session, report);
+  const provPrefix = mdProvenancePrefix(provenanceTier);
   const defaultTitle = `KITE Studio · Molecular Dynamics Summary — ${session?.title || session?.session_id || 'Trajectory'}`;
-  const figTitle = title !== null && String(title).trim() ? String(title).trim() : defaultTitle;
+  const rawTitle = title !== null && String(title).trim() ? String(title).trim() : defaultTitle;
+  const figTitle =
+    provPrefix && !rawTitle.toUpperCase().includes(provenanceTier) ? `${provPrefix}${rawTitle}` : rawTitle;
   const durLabel = formatDurationLabel(session, report);
   const defaultSub = `${report?.analyzed_frames || report?.frames?.length || 0} frames · ${durLabel} · BB RMSD ${fmtNum(report?.mean_backbone_rmsd_angstrom, 2)} Å · Rg ${fmtNum(report?.mean_rg_angstrom, 2)} Å${report?.mean_sasa_angstrom2 != null ? ` · SASA ${Math.round(report.mean_sasa_angstrom2)} Å²` : ''}`;
-  const figSub = subtitle !== null && String(subtitle).trim() ? String(subtitle).trim() : defaultSub;
+  const rawSub = subtitle !== null && String(subtitle).trim() ? String(subtitle).trim() : defaultSub;
+  const figSub =
+    provenanceTier === 'ILLUSTRATIVE'
+      ? `PROVENANCE: ILLUSTRATIVE TEACHING TRAJECTORY (live kite-md metrics on synthetic teaching inputs) · ${rawSub}`
+      : provenanceTier === 'REFERENCE'
+        ? `PROVENANCE: REFERENCE BENCHMARK · ${rawSub}`
+        : rawSub;
 
   const parts = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${viewWidth}" height="${viewHeight}" viewBox="0 0 ${viewWidth} ${viewHeight}" data-md-pub-layout="${escapeXml(layoutSpec.id)}" data-md-pub-dpi="${dpi}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${viewWidth}" height="${viewHeight}" viewBox="0 0 ${viewWidth} ${viewHeight}" data-md-pub-layout="${escapeXml(layoutSpec.id)}" data-md-pub-dpi="${dpi}" data-provenance-tier="${escapeXml(provenanceTier)}">`,
     `<rect x="0" y="0" width="${viewWidth}" height="${viewHeight}" fill="#ffffff" />`,
   ];
 
   if (includeHeader) {
     parts.push(
       `<text x="${padX}" y="40" font-family="Inter,Helvetica,Arial,sans-serif" font-size="21" font-weight="700" fill="#16202e">${escapeXml(figTitle)}</text>`,
-      `<text x="${padX}" y="62" font-family="JetBrains Mono,monospace" font-size="12.5" fill="#475569">${escapeXml(figSub)}</text>`,
+      `<text x="${padX}" y="62" font-family="JetBrains Mono,monospace" font-size="12.5" fill="${provenanceTier === 'LIVE' ? '#475569' : '#b45309'}">${escapeXml(figSub)}</text>`,
       `<line x1="${padX}" y1="74" x2="${viewWidth - padX}" y2="74" stroke="#d6dde8" stroke-width="1.5" />`
+    );
+  } else if (provenanceTier !== 'LIVE') {
+    parts.push(
+      `<text x="${padX}" y="17" font-family="JetBrains Mono,monospace" font-size="11.5" font-weight="700" fill="#b45309">${escapeXml(`${provPrefix}Not an experimental MD simulation`)}</text>`
     );
   }
 
@@ -1009,8 +1050,9 @@ export function composeMdJournalFigureSvg({
     pixelHeight,
     viewWidth,
     viewHeight,
+    provenanceTier,
     panelSlotsUsed: chosenSlots,
-    caption: `Molecular dynamics analysis of ${session?.title || session?.session_id || 'trajectory'} (${durLabel}): ${slotLabels.join('; ')}. Generated locally by KITE Studio (Apache-2.0).`,
+    caption: `${provPrefix}Molecular dynamics analysis of ${session?.title || session?.session_id || 'trajectory'} (${durLabel}): ${slotLabels.join('; ')}. Generated locally by KITE Studio (Apache-2.0).`,
   };
 }
 
@@ -1028,6 +1070,13 @@ export function buildMdJournalReportHtml(opts = {}) {
     : null;
 
   const title = opts.session?.title || opts.session?.session_id || 'KITE Studio MD Report';
+  const provenanceTier = resolveMdProvenanceTier(opts.session, opts.report);
+  const provBanner =
+    provenanceTier === 'ILLUSTRATIVE'
+      ? '<div style="margin:0 0 14px;padding:10px 14px;border:1px solid #d97706;border-radius:8px;background:#fffbeb;color:#92400e;font-size:12.5px;"><strong>PROVENANCE NOTICE (ILLUSTRATIVE TEACHING FIXTURE):</strong> Metrics below were computed live by Rust <code>kite-md</code> on a synthetic collective-mode teaching trajectory (not an experimental GROMACS simulation) and must not be cited as live research data.</div>'
+      : provenanceTier === 'REFERENCE'
+        ? '<div style="margin:0 0 14px;padding:10px 14px;border:1px solid #0284c7;border-radius:8px;background:#f0f9ff;color:#075985;font-size:12.5px;"><strong>PROVENANCE NOTICE (REFERENCE):</strong> Computed from a reference benchmark trajectory.</div>'
+        : '';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1048,6 +1097,7 @@ export function buildMdJournalReportHtml(opts = {}) {
 <div class="sheet">
   <h1>KITE Studio — Molecular Dynamics Publication Report</h1>
   <div class="meta">${escapeXml(title)} · ${fig.widthMm} × ${fig.heightMm} mm @ ${fig.dpi} DPI · Pure-Rust <code>kite-md</code></div>
+  ${provBanner}
   <section>
     <h2>Composite Multi-Panel Figure</h2>
     <div class="svg-wrap">${fig.svg}</div>

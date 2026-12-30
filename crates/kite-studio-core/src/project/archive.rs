@@ -159,6 +159,15 @@ struct CanonicalManifestPreimage<'a> {
     bookmark: &'a Option<ProjectViewBookmark>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     campaign: &'a Option<kite_proto::CampaignSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hit_triage_sha256: &'a Option<String>,
+}
+
+fn compute_hit_triage_sha256(
+    triage: &BTreeMap<String, kite_proto::HitTriageEntry>,
+) -> Result<String, CoreError> {
+    let bytes = serde_json::to_vec(triage)?;
+    Ok(sha256_hex(&bytes))
 }
 
 fn compute_manifest_sha256_with_schema(manifest: &ProjectManifest, schema_version: &str) -> String {
@@ -176,6 +185,7 @@ fn compute_manifest_sha256_with_schema(manifest: &ProjectManifest, schema_versio
         entry_digests: &manifest.entry_digests,
         bookmark: &manifest.bookmark,
         campaign: &manifest.campaign,
+        hit_triage_sha256: &manifest.hit_triage_sha256,
     };
     serde_json::to_vec(&preimage)
         .map(|b| sha256_hex(&b))
@@ -323,6 +333,19 @@ fn parse_and_verify_archive(
         !manifest.manifest_sha256.is_empty() && expected_original_sha == manifest.manifest_sha256;
 
     let mut tampered_blobs = Vec::new();
+    let mut legacy_triage_warnings = Vec::new();
+    if let Some(expected_triage_sha) = manifest.hit_triage_sha256.as_deref() {
+        let actual_triage_sha = compute_hit_triage_sha256(&manifest.hit_triage)?;
+        if actual_triage_sha != expected_triage_sha {
+            tampered_blobs.push(format!(
+                "hit_triage (digest mismatch: expected {expected_triage_sha}, got {actual_triage_sha})"
+            ));
+        }
+    } else if !manifest.hit_triage.is_empty() {
+        legacy_triage_warnings.push(
+            "Legacy kiteproj-v1 hit_triage entries are not covered by hit_triage_sha256; re-save to protect triage decisions.".to_string(),
+        );
+    }
     let mut verified_blob_count = 0usize;
     let mut blobs = BTreeMap::new();
 
@@ -438,7 +461,7 @@ fn parse_and_verify_archive(
     }
 
     // Check fixture digests against host fixtures directory.
-    let mut fixture_drift_warnings = Vec::new();
+    let mut fixture_drift_warnings = legacy_triage_warnings;
     for (complex_id, expected_sha) in &manifest.fixture_digests {
         match core.resolve_pdb_path(complex_id) {
             Ok(path) => match File::open(&path).and_then(sha256_reader) {
@@ -1312,6 +1335,7 @@ impl StudioCore {
 
         let title_sha = sha256_hex(title.as_bytes());
         let project_id = format!("proj_{now_ms}_{}", &title_sha[..8]);
+        let hit_triage_sha256 = Some(compute_hit_triage_sha256(&req.hit_triage)?);
         let mut manifest = ProjectManifest {
             schema_version: KITEPROJ_SCHEMA_VERSION.to_string(),
             project_id,
@@ -1328,6 +1352,7 @@ impl StudioCore {
             bookmark: req.bookmark,
             campaign: req.campaign,
             hit_triage: req.hit_triage,
+            hit_triage_sha256,
         };
         manifest.manifest_sha256 = compute_manifest_sha256(&manifest);
 
@@ -2511,5 +2536,88 @@ $$$$
             )),
             Some(EngineId::Boltz2Affinity)
         );
+    }
+
+    #[test]
+    fn hit_triage_sha256_detects_tampering_stripping_and_preserves_legacy_v1() {
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures");
+        let core = StudioCore::new(fixtures);
+        let mut triage = BTreeMap::new();
+        triage.insert(
+            "DEMO_STI_01".to_string(),
+            kite_proto::HitTriageEntry {
+                key: "2HYY::DEMO_STI_01".to_string(),
+                complex_id: "2HYY".to_string(),
+                ligand_id: "DEMO_STI_01".to_string(),
+                ligand_name: Some("Imatinib".to_string()),
+                pose_id: Some(1),
+                status: kite_proto::HitTriageStatus::Keep,
+                note: "Verified hinge contact".to_string(),
+                updated_at_ms: 1_700_000_000_000,
+            },
+        );
+        let (archive_bytes, _) = core
+            .save_project(ProjectSaveRequest {
+                title: Some("Triage Digest Unit Test".to_string()),
+                hit_triage: triage,
+                ..Default::default()
+            })
+            .expect("save project");
+
+        // Helper to rewrite kiteproj.json cleanly with valid ZIP CRC-32
+        let rewrite_manifest = |raw_zip: &[u8], mutate: &dyn Fn(&mut ProjectManifest)| -> Vec<u8> {
+            let mut entries = read_zip_stored(
+                raw_zip,
+                MAX_PROJECT_ARCHIVE_ENTRIES,
+                MAX_PROJECT_ARCHIVE_BYTES,
+            )
+            .expect("read zip");
+            let mut mf: ProjectManifest =
+                serde_json::from_slice(entries.get("kiteproj.json").unwrap()).unwrap();
+            mutate(&mut mf);
+            entries.insert(
+                "kiteproj.json".to_string(),
+                serde_json::to_vec_pretty(&mf).unwrap(),
+            );
+            let pairs: Vec<(String, Vec<u8>)> = entries.into_iter().collect();
+            write_zip_stored_owned(&pairs).expect("rezip")
+        };
+
+        // 1. Mutating hit_triage note while keeping manifest_sha256 unchanged -> fails hit_triage_sha256
+        let tampered_note = rewrite_manifest(&archive_bytes, &|mf| {
+            mf.hit_triage.get_mut("DEMO_STI_01").unwrap().note = "TAMPERED".to_string();
+        });
+        let rep1 = core.inspect_project(&tampered_note, None).expect("inspect 1");
+        assert!(!rep1.integrity.verified);
+        assert!(rep1
+            .integrity
+            .tampered_blobs
+            .iter()
+            .any(|s| s.contains("hit_triage")));
+
+        // 2. Stripping hit_triage_sha256 from a new archive -> fails manifest_sha256
+        let stripped = rewrite_manifest(&archive_bytes, &|mf| {
+            mf.hit_triage_sha256 = None;
+        });
+        let rep2 = core.inspect_project(&stripped, None).expect("inspect 2");
+        assert!(!rep2.integrity.verified);
+        assert!(!rep2.integrity.manifest_sha256_ok);
+
+        // 3. Genuine legacy v1 archive (manifest_sha256 computed without hit_triage_sha256) -> verifies with legacy warning
+        let legacy_v1 = rewrite_manifest(&archive_bytes, &|mf| {
+            mf.hit_triage_sha256 = None;
+            mf.manifest_sha256 = compute_manifest_sha256(mf);
+        });
+        let rep3 = core.inspect_project(&legacy_v1, None).expect("inspect 3");
+        assert!(rep3.integrity.verified);
+        assert!(rep3.integrity.manifest_sha256_ok);
+        assert!(rep3
+            .integrity
+            .fixture_drift_warnings
+            .iter()
+            .any(|w| w.contains("hit_triage_sha256")));
     }
 }

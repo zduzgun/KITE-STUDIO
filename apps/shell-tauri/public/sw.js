@@ -2,7 +2,7 @@
 // Minimal PWA Service Worker for KITE Studio Web App (Rust WASM).
 // Enables standalone Add-to-Home-Screen on iPadOS/Android tablets with zero external dependencies.
 
-const CACHE_NAME = 'kite-studio-pwa-v2';
+const CACHE_NAME = 'kite-studio-pwa-v3';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -31,8 +31,13 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for HTML documents & manifest so updates arrive immediately.
-  if (req.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname.endsWith('.webmanifest')) {
+  // Network-first for HTML documents, manifest, and unhashed bundled MD tutorial fixtures so updates never go stale.
+  if (
+    req.mode === 'navigate' ||
+    url.pathname.endsWith('.html') ||
+    url.pathname.endsWith('.webmanifest') ||
+    url.pathname.includes('/samples/md/')
+  ) {
     event.respondWith(
       fetch(req)
         .then((res) => {
@@ -42,17 +47,15 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(req).then((hit) => hit || caches.match('./')))
+        .catch(() =>
+          caches.match(req).then((hit) => hit || (req.mode === 'navigate' ? caches.match('./') : undefined))
+        )
     );
     return;
   }
 
-  // Cache-first for immutable hashed Vite bundles, icons, and compact bundled MD tutorial fixtures.
-  if (
-    url.pathname.includes('/assets/') ||
-    url.pathname.includes('/icons/') ||
-    url.pathname.includes('/samples/md/')
-  ) {
+  // Cache-first strictly for immutable hashed Vite bundles and icons.
+  if (url.pathname.includes('/assets/') || url.pathname.includes('/icons/')) {
     event.respondWith(
       caches.match(req).then(
         (hit) =>

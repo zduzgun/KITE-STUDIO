@@ -60,6 +60,7 @@ pub(crate) struct AgentJob {
     pub(crate) result: RwLock<Option<AgentJobPayload>>,
     pub(crate) error: RwLock<Option<StructuredError>>,
     pub(crate) cancelled: AtomicBool,
+    pub(crate) cancel_flag: Arc<AtomicBool>,
     pub(crate) cancel_batch_id: RwLock<Option<String>>,
     pub(crate) notify: Notify,
 }
@@ -75,6 +76,7 @@ impl AgentJob {
             result: RwLock::new(None),
             error: RwLock::new(None),
             cancelled: AtomicBool::new(false),
+            cancel_flag: Arc::new(AtomicBool::new(false)),
             cancel_batch_id: RwLock::new(None),
             notify: Notify::new(),
         })
@@ -122,9 +124,10 @@ impl AgentJob {
         true
     }
 
-    /// Transitions `Running` -> `Cancelled` immutably.
+    /// Transitions `Running` -> `Cancelled` immutably and flips the underlying cooperative cancel token.
     pub(crate) fn mark_cancelled(&self) -> bool {
-        self.cancelled.store(true, Ordering::Relaxed);
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.cancel_flag.store(true, Ordering::SeqCst);
         let Ok(mut st) = self.status.write() else {
             return false;
         };
@@ -628,4 +631,22 @@ pub(crate) fn compact_md_report_json(report: &MdAnalysisReport, job_id: Option<&
         "truncated": !report.frames.is_empty() || !report.rmsf.is_empty(),
         "export_hint": "Use kite_export with md_timeseries_csv, md_rmsf_csv, or md_contacts_csv for full per-frame/per-residue arrays.",
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mark_cancelled_flips_underlying_cancel_flag() {
+        let job = AgentJob::new("job_000001".to_string(), "dock");
+        assert!(!job.cancel_flag.load(Ordering::SeqCst));
+        assert!(job.mark_cancelled());
+        assert!(
+            job.cancel_flag.load(Ordering::SeqCst),
+            "mark_cancelled (used by cancel_all_running_jobs on bridge disable) must flip cancel_flag"
+        );
+        assert_eq!(job.status(), AgentJobStatus::Cancelled);
+        assert!(!job.mark_cancelled());
+    }
 }

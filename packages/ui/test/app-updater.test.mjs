@@ -420,3 +420,72 @@ test('Skip This Version, auto-check toggle, and enterprise offline lock behave c
   assert.equal(checkCalls, prevCalls);
   ctrl.dispose();
 });
+
+test('AppUpdateModal fails closed when release asset lacks SHA-256 checksum or returns sha256_verified=false', async () => {
+  const mount = createFakeMount();
+  const downloaded = [];
+  const opened = [];
+  const externalUrls = [];
+
+  const noShaReport = {
+    current_version: '1.0.0-alpha.4',
+    latest_version: '1.0.0-beta.1',
+    latest_tag: 'v1.0.0-beta.1',
+    update_available: true,
+    prerelease: true,
+    release_name: 'KITE Studio v1.0.0-beta.1',
+    release_url: 'https://github.com/zduzgun/KITE-STUDIO/releases/tag/v1.0.0-beta.1',
+    release_notes: 'Beta release',
+    platform_key: 'macos-aarch64',
+    recommended_asset: {
+      name: 'KITE.Studio_1.0.0-beta.1_universal.dmg',
+      label: 'macOS Universal Installer (.dmg)',
+      download_url:
+        'https://github.com/zduzgun/KITE-STUDIO/releases/download/v1.0.0-beta.1/KITE.Studio_1.0.0-beta.1_universal.dmg',
+      size_bytes: 42 * 1024 * 1024,
+      sha256: null,
+      recommended: true,
+    },
+    platform_assets: [
+      {
+        name: 'KITE.Studio_1.0.0-beta.1_universal.dmg',
+        label: 'macOS Universal Installer (.dmg)',
+        download_url:
+          'https://github.com/zduzgun/KITE-STUDIO/releases/download/v1.0.0-beta.1/KITE.Studio_1.0.0-beta.1_universal.dmg',
+        size_bytes: 42 * 1024 * 1024,
+        sha256: null,
+        recommended: true,
+      },
+    ],
+  };
+
+  const ctrl = bindAppUpdateModal({
+    mount,
+    transportKind: 'tauri-ipc',
+    onCheckAppUpdate: async () => noShaReport,
+    onDownloadAppUpdate: async (req) => {
+      downloaded.push(req);
+      return {
+        asset_name: req.asset_name,
+        saved_path: '/tmp/unverified.dmg',
+        sha256_actual: 'c'.repeat(64),
+        sha256_verified: false,
+      };
+    },
+    onOpenDownloadedUpdate: async (p, sha) => {
+      opened.push({ p, sha });
+      return true;
+    },
+    onOpenExternalUrl: (u) => externalUrls.push(u),
+  });
+
+  await ctrl.checkNow({ silent: false, promptOnUpdate: true });
+  assert.equal(mount.map.get('btn-app-update-download').disabled, true);
+  assert.equal(mount.map.get('btn-app-update-now').textContent, 'Open Release Page');
+  mount.map.get('btn-app-update-now').click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(downloaded.length, 0);
+  assert.equal(opened.length, 0);
+  assert.equal(externalUrls.length, 1);
+  ctrl.dispose();
+});

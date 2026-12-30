@@ -253,6 +253,10 @@ export function createAffinityController({
           : null,
       allow_mixed_endpoints: Boolean(opts.allow_mixed_endpoints),
       active_cutoff_pk: activeCutoffPk,
+      provenance_tier:
+        opts.provenance_tier != null && String(opts.provenance_tier).trim() !== ''
+          ? String(opts.provenance_tier).trim().toUpperCase()
+          : null,
     };
     return await bridge.evaluateAffinityBenchmark(req);
   }

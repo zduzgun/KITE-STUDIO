@@ -1627,7 +1627,8 @@ async function bootstrap() {
     onRequestProjectAudit: () => refreshProjectAudit(),
     onCheckAppUpdate: () => bridge.checkAppUpdate(),
     onDownloadAppUpdate: (req) => bridge.downloadAppUpdate(req),
-    onOpenDownloadedUpdate: (path) => bridge.openDownloadedUpdate(path),
+    onOpenDownloadedUpdate: (path, expectedSha256 = null) =>
+      bridge.openDownloadedUpdate(path, expectedSha256),
     onPreviewDiagnostics: (req) => bridge.previewSanitizedDiagnostics(req),
     onSubmitBugReport: (req) => bridge.submitBugReport(req),
     onExportDiagnosticsZip: (req) => bridge.exportDiagnosticsZip(req),
@@ -2355,7 +2356,12 @@ async function bootstrap() {
             ui.setOfflinePolicyStatus?.(policyStatus);
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          ui.evaluateSurveyStartupPrompt?.({
+            blockedByHigherPriorityModal: false,
+          });
+        });
     }
 
     // Optional Week-1 automated WebView2 verification when KITE_WEEK1_REPORT_PATH is set

@@ -98,10 +98,10 @@ export function createTutorialPlayer(host, options = {}) {
         onResumeFromPause: () => handleResumeFromPause(),
         onCancelCompute: () => void handleCancelCompute(),
         onToggleLocale: () => toggleLocale(),
-        onStartScenario: (nextId) => void start(nextId, { skipPreflight: true }),
+        onStartScenario: (nextId) => void start(nextId, { fromTutorialChain: true }),
         onChallengeAction: () => void runChallengeAction(),
         onRetryStep: () => void runCurrentStep({ replayOnly: false }),
-        onSkipStep: () => void advanceToStep(stepIndex + 1),
+        onSkipStep: () => void advanceToStep(stepIndex + 1, { allowSkip: true }),
       });
 
   function emit(kind, payload = {}) {
@@ -137,7 +137,12 @@ export function createTutorialPlayer(host, options = {}) {
     const step = currentStep();
     if (!step) return;
     const copy = getStepCopy(step);
-    const busy = state === 'INITIALIZING' || state === 'EXECUTING' || state === 'VERIFYING';
+    const busy =
+      state === 'INITIALIZING' ||
+      state === 'REVEALING' ||
+      state === 'ANIMATING' ||
+      state === 'EXECUTING' ||
+      state === 'VERIFYING';
     const scopeNote = step.showScopeOutOfScope ? copy.strings.ui.scopeOutOfScope : '';
     const nextScId =
       stepIndex >= activeScenario.steps.length - 1 ? activeScenario.nextScenarioId || null : null;
@@ -451,6 +456,18 @@ export function createTutorialPlayer(host, options = {}) {
         if (options.assertExpectations) {
           throw new Error(`Tutorial assertion failed on ${activeScenario.id}/${step.id}: ${JSON.stringify(step.expect)}`);
         }
+        // Fail visibly in production: never mark an unverified step as completed; offer Retry or explicit Skip
+        state = 'PAUSED';
+        pauseMode = 'target-missing';
+        lastStatusKey = 'raw';
+        lastStatusRaw =
+          locale === 'tr'
+            ? 'Beklenen bilimsel/arayüz durumu doğrulanamadı — Tekrar Dene veya Atla seçin.'
+            : 'Expected scientific/UI postcondition was not verified — choose Retry or Skip.';
+        lastStatusTone = 'warn';
+        overlay.hidePointer();
+        renderCard();
+        return false;
       }
     }
 
@@ -490,82 +507,139 @@ export function createTutorialPlayer(host, options = {}) {
     return true;
   }
 
+  let navTransitionLocked = false;
+
   async function advanceToStep(nextIdx) {
-    if (!activeScenario) return false;
-    if (nextIdx >= activeScenario.steps.length) {
-      // Finish & Explore: keep loaded sample open for user experimentation, remove overlay cleanly!
-      await exitTutorial({ returnToWelcome: false });
-      return true;
+    if (!activeScenario || navTransitionLocked) return false;
+    navTransitionLocked = true;
+    try {
+      if (nextIdx >= activeScenario.steps.length) {
+        // Finish & Explore: keep loaded sample open for user experimentation, remove overlay cleanly!
+        await exitTutorial({ returnToWelcome: false });
+        return true;
+      }
+      stepIndex = Math.max(0, nextIdx);
+      return await runCurrentStep({ replayOnly: false });
+    } finally {
+      navTransitionLocked = false;
     }
-    stepIndex = Math.max(0, nextIdx);
-    return runCurrentStep({ replayOnly: false });
   }
 
   async function handleNext() {
-    if (!activeScenario) return;
-    if (state === 'EXECUTING' || state === 'INITIALIZING') return;
+    if (!activeScenario || navTransitionLocked) return;
+    if (
+      state === 'EXECUTING' ||
+      state === 'INITIALIZING' ||
+      state === 'REVEALING' ||
+      state === 'ANIMATING' ||
+      state === 'VERIFYING'
+    ) {
+      return;
+    }
     await advanceToStep(stepIndex + 1);
   }
 
   async function handleBack() {
-    if (!activeScenario || stepIndex <= 0) return;
-    if (state === 'EXECUTING' || state === 'INITIALIZING') return;
-    stepIndex -= 1;
-    const prev = currentStep();
-    if (prev?.checkpoint) {
-      try {
-        await host.executeCommand?.({ type: 'restoreCheckpoint', checkpoint: prev.checkpoint }, {
-          scenario: activeScenario,
-          step: prev,
-        });
-      } catch {
-        // Best-effort checkpoint sync.
-      }
+    if (!activeScenario || stepIndex <= 0 || navTransitionLocked) return;
+    if (
+      state === 'EXECUTING' ||
+      state === 'INITIALIZING' ||
+      state === 'REVEALING' ||
+      state === 'ANIMATING' ||
+      state === 'VERIFYING'
+    ) {
+      return;
     }
-    await runCurrentStep({ replayOnly: true });
+    navTransitionLocked = true;
+    try {
+      stepIndex -= 1;
+      const prev = currentStep();
+      if (prev?.checkpoint) {
+        try {
+          await host.executeCommand?.({ type: 'restoreCheckpoint', checkpoint: prev.checkpoint }, {
+            scenario: activeScenario,
+            step: prev,
+          });
+        } catch {
+          // Best-effort checkpoint sync.
+        }
+      }
+      await runCurrentStep({ replayOnly: true });
+    } finally {
+      navTransitionLocked = false;
+    }
   }
 
-  async function start(scenarioId, { skipPreflight = false } = {}) {
+  async function start(scenarioId, { skipPreflight = false, fromTutorialChain = false } = {}) {
     const scenario = getScenarioById(scenarioId);
     if (!scenario) {
       throw new Error(`Unknown tutorial scenario: ${scenarioId}`);
     }
 
-    if (!skipPreflight && typeof host.getWorkspaceDisposition === 'function') {
+    if (typeof host.getWorkspaceDisposition === 'function') {
       const disp = host.getWorkspaceDisposition();
-      if (disp?.busy) {
-        await overlay.showPreflight(disp, getLocaleStrings(locale));
-        return { started: false, reason: 'busy' };
-      }
-      if (disp?.hasUserData) {
-        const choice = await overlay.showPreflight(disp, getLocaleStrings(locale));
-        if (choice === 'cancel') {
-          return { started: false, reason: 'cancelled' };
+      const canAutoSkip =
+        skipPreflight ||
+        Boolean(disp?.empty) ||
+        (fromTutorialChain && Boolean(disp?.tutorialUnmodified) && !disp?.busy);
+      if (!canAutoSkip) {
+        if (disp?.busy) {
+          await overlay.showPreflight(disp, getLocaleStrings(locale));
+          return { started: false, reason: 'busy' };
         }
-        if (choice === 'save') {
-          const saved = await host.saveCurrentProject?.();
-          if (!saved) {
-            return { started: false, reason: 'save_cancelled' };
+        if (disp?.hasUserData) {
+          const choice = await overlay.showPreflight(disp, getLocaleStrings(locale));
+          if (choice === 'cancel') {
+            return { started: false, reason: 'cancelled' };
+          }
+          if (choice === 'save') {
+            const saved = await host.saveCurrentProject?.();
+            if (!saved) {
+              return { started: false, reason: 'save_cancelled' };
+            }
           }
         }
+      } else if (disp?.busy) {
+        await overlay.showPreflight(disp, getLocaleStrings(locale));
+        return { started: false, reason: 'busy' };
       }
     }
 
     // Cancel any previous active tour cleanly
     abortStepWork();
     tourEpoch += 1;
-    activeScenario = scenario;
-    stepIndex = 0;
-    pauseMode = null;
-    completedStepIds = new Set();
     state = 'INITIALIZING';
 
     try {
       await host.cancelActiveDocking?.();
-      await host.clearWorkspace?.({ silent: true });
-    } catch {
-      // Proceed even if already clean.
+      const resetRes = await host.clearWorkspace?.({ silent: true });
+      if (resetRes === false) {
+        detachGlobalListeners();
+        activeScenario = null;
+        stepIndex = 0;
+        pauseMode = null;
+        state = 'IDLE';
+        overlay.hidePointer();
+        overlay.unmount();
+        emit('reset_failed', { scenarioId: scenario.id });
+        return { started: false, reason: 'reset_failed' };
+      }
+    } catch (err) {
+      detachGlobalListeners();
+      activeScenario = null;
+      stepIndex = 0;
+      pauseMode = null;
+      state = 'IDLE';
+      overlay.hidePointer();
+      overlay.unmount();
+      emit('reset_failed', { scenarioId: scenario.id, error: err?.message || String(err) });
+      return { started: false, reason: 'reset_failed' };
     }
+
+    activeScenario = scenario;
+    stepIndex = 0;
+    pauseMode = null;
+    completedStepIds = new Set();
 
     overlay.mount();
     attachGlobalListeners();

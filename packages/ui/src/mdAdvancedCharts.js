@@ -945,6 +945,62 @@ export function renderMdComparisonChartSvg(cmpReport, opts = {}) {
   ].join('');
 }
 
+export function resolveMdChartProvenanceTier(session = null, report = null, explicit = null) {
+  const cand =
+    explicit ||
+    session?.provenance_tier ||
+    report?.provenance_tier ||
+    (String(session?.title || '').toLowerCase().includes('illustrative') ||
+    String(session?.session_id || '').toLowerCase().includes('pocket_demo')
+      ? 'ILLUSTRATIVE'
+      : 'LIVE');
+  const norm = String(cand || 'LIVE').trim().toUpperCase();
+  return norm === 'ILLUSTRATIVE' || norm === 'REFERENCE' ? norm : 'LIVE';
+}
+
+export function stampSvgProvenanceBanner(svgStr, provenanceTier = 'LIVE') {
+  const tier = String(provenanceTier || 'LIVE').trim().toUpperCase();
+  if (tier !== 'ILLUSTRATIVE' && tier !== 'REFERENCE') return String(svgStr || '');
+  const s = String(svgStr || '').trim();
+  if (!s.includes('<svg')) return s;
+  const vbMatch = s.match(/viewBox="([^"]+)"/i);
+  const wMatch = s.match(/\bwidth="([0-9.]+)"/i);
+  const hMatch = s.match(/\bheight="([0-9.]+)"/i);
+  let vbW = wMatch ? Number(wMatch[1]) : 820;
+  let vbH = hMatch ? Number(hMatch[1]) : 300;
+  if (vbMatch) {
+    const nums = vbMatch[1]
+      .trim()
+      .split(/[\s,]+/)
+      .map(Number);
+    if (nums.length === 4 && Number.isFinite(nums[2]) && Number.isFinite(nums[3])) {
+      vbW = nums[2];
+      vbH = nums[3];
+    }
+  }
+  const safeW = Number.isFinite(vbW) && vbW > 0 ? vbW : 820;
+  const safeH = Number.isFinite(vbH) && vbH > 0 ? vbH : 300;
+  const bannerH = 24;
+  const totalH = safeH + bannerH;
+  const inner = s.replace(/^<svg[^>]*>/i, '').replace(/<\/svg>\s*$/i, '');
+  const bg = tier === 'ILLUSTRATIVE' ? '#fffbeb' : '#f0f9ff';
+  const stroke = tier === 'ILLUSTRATIVE' ? '#d97706' : '#0284c7';
+  const textCol = tier === 'ILLUSTRATIVE' ? '#92400e' : '#075985';
+  const label =
+    tier === 'ILLUSTRATIVE'
+      ? 'PROVENANCE NOTICE (ILLUSTRATIVE): Synthetic teaching trajectory — metrics computed live by kite-md; do not cite as experimental MD'
+      : 'PROVENANCE NOTICE (REFERENCE): Reference benchmark trajectory';
+  const vb = vbMatch ? vbMatch[1] : `0 0 ${safeW} ${safeH}`;
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${safeW}" height="${totalH}" viewBox="0 0 ${safeW} ${totalH}" data-provenance-tier="${escapeXml(tier)}">`,
+    `<rect x="0" y="0" width="${safeW}" height="${totalH}" fill="#ffffff" />`,
+    `<rect x="4" y="2" width="${Math.max(40, safeW - 8)}" height="${bannerH - 4}" rx="4" fill="${bg}" stroke="${stroke}" stroke-width="1" />`,
+    `<text x="12" y="15.5" font-family="Inter,Helvetica,Arial,sans-serif" font-size="10.5" font-weight="700" fill="${textCol}">${escapeXml(label)}</text>`,
+    `<svg x="0" y="${bannerH}" width="${safeW}" height="${safeH}" viewBox="${escapeXml(vb)}" preserveAspectRatio="xMidYMid meet">${inner}</svg>`,
+    '</svg>',
+  ].join('');
+}
+
 /**
  * 8. One-Click 6-Panel Publication Multi-Figure Vector SVG Composer (1800 × 1140 px, A–F).
  */
@@ -956,9 +1012,23 @@ export function buildMdPublicationFigureSvg({
 } = {}) {
   const W = 1800;
   const H = 1140;
-  const title = session?.title || session?.session_id || 'MD Trajectory Analysis';
+  const provenanceTier = resolveMdChartProvenanceTier(session, report);
+  const provPrefix =
+    provenanceTier === 'ILLUSTRATIVE'
+      ? '[ILLUSTRATIVE TEACHING FIXTURE] '
+      : provenanceTier === 'REFERENCE'
+        ? '[REFERENCE BENCHMARK] '
+        : '';
+  const rawTitle = session?.title || session?.session_id || 'MD Trajectory Analysis';
+  const title = provPrefix && !rawTitle.startsWith(provPrefix) ? `${provPrefix}${rawTitle}` : rawTitle;
   const durNs = session?.end_time_ps ? `${fmtNum(session.end_time_ps / 1000, 1)} ns` : `${report?.analyzed_frames || 0} frames`;
-  const sub = `${report?.analyzed_frames || 0} frames · ${durNs} · BB RMSD ${fmtNum(report?.mean_backbone_rmsd_angstrom, 2)} Å · Rg ${fmtNum(report?.mean_rg_angstrom, 2)} Å${report?.mean_sasa_angstrom2 != null ? ` · SASA ${Math.round(report.mean_sasa_angstrom2)} Å²` : ''}`;
+  const baseSub = `${report?.analyzed_frames || 0} frames · ${durNs} · BB RMSD ${fmtNum(report?.mean_backbone_rmsd_angstrom, 2)} Å · Rg ${fmtNum(report?.mean_rg_angstrom, 2)} Å${report?.mean_sasa_angstrom2 != null ? ` · SASA ${Math.round(report.mean_sasa_angstrom2)} Å²` : ''}`;
+  const sub =
+    provenanceTier === 'ILLUSTRATIVE'
+      ? `PROVENANCE: ILLUSTRATIVE TEACHING TRAJECTORY (live kite-md metrics on synthetic teaching inputs) · ${baseSub}`
+      : provenanceTier === 'REFERENCE'
+        ? `PROVENANCE: REFERENCE BENCHMARK · ${baseSub}`
+        : baseSub;
 
   const stripOuterSvg = (svgStr) => {
     const s = String(svgStr || '').trim();
@@ -986,10 +1056,10 @@ export function buildMdPublicationFigureSvg({
     `</g>`;
 
   return [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" data-provenance-tier="${escapeXml(provenanceTier)}">`,
     `<rect x="0" y="0" width="${W}" height="${H}" fill="#ffffff" />`,
     `<text x="36" y="42" font-family="Inter,Helvetica,Arial,sans-serif" font-size="22" font-weight="700" fill="#16202e">KITE Studio · Molecular Dynamics Summary — ${escapeXml(title)}</text>`,
-    `<text x="36" y="66" font-family="JetBrains Mono,monospace" font-size="13" fill="#475569">${escapeXml(sub)}</text>`,
+    `<text x="36" y="66" font-family="JetBrains Mono,monospace" font-size="13" fill="${provenanceTier === 'LIVE' ? '#475569' : '#b45309'}">${escapeXml(sub)}</text>`,
     `<line x1="36" y1="80" x2="${W - 36}" y2="80" stroke="#d6dde8" stroke-width="1.5" />`,
     placePanel('A', 36, 98, 846, 300, pA),
     placePanel('B', 918, 98, 846, 300, pB),
@@ -1012,6 +1082,13 @@ export function buildMdPublicationReportHtml({
   comparisonReport = null,
 } = {}) {
   const title = session?.title || session?.session_id || 'KITE Studio MD Report';
+  const provenanceTier = resolveMdChartProvenanceTier(session, report);
+  const provBanner =
+    provenanceTier === 'ILLUSTRATIVE'
+      ? '<div style="margin:0 0 14px;padding:10px 14px;border:1px solid #d97706;border-radius:8px;background:#fffbeb;color:#92400e;font-size:12.5px;"><strong>PROVENANCE NOTICE (ILLUSTRATIVE TEACHING FIXTURE):</strong> Metrics below were computed live by Rust <code>kite-md</code> on a synthetic collective-mode teaching trajectory (not an experimental GROMACS simulation) and must not be cited as live research data.</div>'
+      : provenanceTier === 'REFERENCE'
+        ? '<div style="margin:0 0 14px;padding:10px 14px;border:1px solid #0284c7;border-radius:8px;background:#f0f9ff;color:#075985;font-size:12.5px;"><strong>PROVENANCE NOTICE (REFERENCE):</strong> Computed from a reference benchmark trajectory.</div>'
+        : '';
   const pubSvg = buildMdPublicationFigureSvg({ session, report, energyReport, diagram2dSvg });
   const sidRows = (report?.interaction_timeline?.residues || [])
     .slice(0, 12)
@@ -1058,6 +1135,7 @@ export function buildMdPublicationReportHtml({
 <div class="sheet">
   <h1>KITE Studio — Molecular Dynamics Publication Report</h1>
   <div class="meta">${escapeXml(title)} · Generated ${new Date().toISOString().slice(0, 19).replace('T', ' ')} UTC · Pure-Rust <code>kite-md</code></div>
+  ${provBanner}
   <div class="kpis">
     <div class="kpi"><span>Backbone RMSD</span><strong>${fmtNum(report?.mean_backbone_rmsd_angstrom, 2)} Å</strong></div>
     <div class="kpi"><span>Ligand RMSD</span><strong>${report?.mean_ligand_rmsd_angstrom != null ? `${fmtNum(report.mean_ligand_rmsd_angstrom, 2)} Å` : '—'}</strong></div>

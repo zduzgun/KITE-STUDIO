@@ -925,16 +925,35 @@ impl ProjectSessionToken {
     }
 }
 
-/// RAII scope guard that removes a per-run single-docking cancellation flag on exit.
+thread_local! {
+    /// Per-thread active single-docking cancellation flag so concurrent docking workers never steal another job's token.
+    static CURRENT_SINGLE_DOCK_CANCEL: std::cell::RefCell<Option<Arc<AtomicBool>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Returns the single-docking cancellation flag bound to the current worker thread, if any.
+pub(crate) fn current_thread_single_dock_cancel_flag() -> Option<Arc<AtomicBool>> {
+    CURRENT_SINGLE_DOCK_CANCEL.with(|cell| cell.borrow().clone())
+}
+
+type ActiveDockCancels = Arc<RwLock<Vec<(Arc<AtomicBool>, bool)>>>;
+
+/// RAII scope guard that registers a per-run single-docking cancellation flag on this thread
+/// and removes it from both the thread-local slot and the global active list on exit.
 pub(crate) struct SingleDockCancelGuard {
-    list: Arc<RwLock<Vec<Arc<AtomicBool>>>>,
+    list: ActiveDockCancels,
     flag: Arc<AtomicBool>,
+    prev_tls: Option<Arc<AtomicBool>>,
 }
 
 impl Drop for SingleDockCancelGuard {
     fn drop(&mut self) {
+        let prev = self.prev_tls.take();
+        CURRENT_SINGLE_DOCK_CANCEL.with(|cell| {
+            *cell.borrow_mut() = prev;
+        });
         if let Ok(mut guard) = self.list.write() {
-            if let Some(pos) = guard.iter().position(|f| Arc::ptr_eq(f, &self.flag)) {
+            if let Some(pos) = guard.iter().position(|(f, _)| Arc::ptr_eq(f, &self.flag)) {
                 guard.remove(pos);
             }
         }
@@ -951,7 +970,7 @@ pub struct StudioCore {
     pub(crate) project_session: Arc<RwLock<ProjectSessionState>>,
     registry: Arc<RwLock<registry::SessionRegistry>>,
     batch_state: Arc<apex::batch::BatchRuntimeState>,
-    active_dock_cancels: Arc<RwLock<Vec<Arc<AtomicBool>>>>,
+    active_dock_cancels: ActiveDockCancels,
     engine_manager: Arc<engine_manager::EngineManager>,
     blender_state: Arc<blender::BlenderBridgeState>,
     md_sessions: Arc<RwLock<BTreeMap<String, Arc<MdSession>>>>,
@@ -1059,7 +1078,7 @@ impl StudioCore {
             CoreError::InvalidProjectArchive("session registry lock poisoned".to_string())
         })?;
         self.batch_state.replace_reports(Vec::new())?;
-        self.cancel_docking_job();
+        self.cancel_all_docking_jobs();
         session_guard.cancel_flag.store(true, Ordering::SeqCst);
         session_guard.epoch = session_guard.epoch.wrapping_add(1).max(1);
         session_guard.cancel_flag = Arc::new(AtomicBool::new(false));
@@ -2172,19 +2191,64 @@ impl StudioCore {
         self.run_docking_job_with_progress_for_session(spec, session, on_progress)
     }
 
+    /// Session-bound docking execution with an explicit caller-owned cancellation token
+    /// (used by MCP/agent jobs so cancelling one job never disturbs concurrent docking runs).
+    pub fn run_docking_job_with_progress_and_cancel<F>(
+        &self,
+        spec: DockingJobSpec,
+        cancel_flag: Arc<AtomicBool>,
+        on_progress: F,
+    ) -> Result<DockingJobResult, CoreError>
+    where
+        F: FnMut(DockingProgressEvent),
+    {
+        let session = self.capture_project_session();
+        self.run_docking_job_with_progress_for_session_with_cancel(
+            spec,
+            session,
+            cancel_flag,
+            true,
+            on_progress,
+        )
+    }
+
     /// Session-bound docking execution: binds the run to `session` captured at command acceptance
     /// so a project switch mid-docking cannot pollute the new project's `RunStore` or `active_boxes`.
     pub fn run_docking_job_with_progress_for_session<F>(
         &self,
         spec: DockingJobSpec,
         session: ProjectSessionToken,
+        on_progress: F,
+    ) -> Result<DockingJobResult, CoreError>
+    where
+        F: FnMut(DockingProgressEvent),
+    {
+        self.run_docking_job_with_progress_for_session_with_cancel(
+            spec,
+            session,
+            Arc::new(AtomicBool::new(false)),
+            false,
+            on_progress,
+        )
+    }
+
+    fn run_docking_job_with_progress_for_session_with_cancel<F>(
+        &self,
+        spec: DockingJobSpec,
+        session: ProjectSessionToken,
+        cancel_flag: Arc<AtomicBool>,
+        is_agent: bool,
         mut on_progress: F,
     ) -> Result<DockingJobResult, CoreError>
     where
         F: FnMut(DockingProgressEvent),
     {
         self.ensure_project_session_current(&session, "run_docking_job")?;
-        let (cancel_flag, _cancel_guard) = self.begin_single_dock_cancel_scope();
+        if cancel_flag.load(Ordering::SeqCst) {
+            return Err(CoreError::BatchCancelled("single_docking".to_string()));
+        }
+        let _cancel_guard =
+            self.begin_single_dock_cancel_scope_with_flag(Arc::clone(&cancel_flag), is_agent);
         let raw = apex::run_docking_job_with_progress_impl(self, spec.clone(), |ev| {
             if self.is_project_session_current(&session) {
                 on_progress(ev);
@@ -3008,37 +3072,61 @@ impl StudioCore {
         apex::batch::run_batch_rescore_top_for_session_impl(self, req, session, on_progress)
     }
 
-    /// Registers a per-run single-docking cancellation flag with RAII cleanup.
+    /// Registers a per-run single-docking cancellation flag with RAII cleanup bound to the current thread.
+    #[cfg(test)]
     pub(crate) fn begin_single_dock_cancel_scope(&self) -> (Arc<AtomicBool>, SingleDockCancelGuard) {
         let flag = Arc::new(AtomicBool::new(false));
-        if let Ok(mut guard) = self.active_dock_cancels.write() {
-            guard.push(Arc::clone(&flag));
-        }
-        let scope = SingleDockCancelGuard {
-            list: Arc::clone(&self.active_dock_cancels),
-            flag: Arc::clone(&flag),
-        };
+        let scope = self.begin_single_dock_cancel_scope_with_flag(Arc::clone(&flag), false);
         (flag, scope)
     }
 
-    /// Returns the most recently registered active single-docking cancellation flag, if any.
-    pub(crate) fn current_single_dock_cancel_flag(&self) -> Option<Arc<AtomicBool>> {
-        self.active_dock_cancels
-            .read()
-            .ok()
-            .and_then(|guard| guard.last().cloned())
+    pub(crate) fn begin_single_dock_cancel_scope_with_flag(
+        &self,
+        flag: Arc<AtomicBool>,
+        is_agent: bool,
+    ) -> SingleDockCancelGuard {
+        if let Ok(mut guard) = self.active_dock_cancels.write() {
+            guard.push((Arc::clone(&flag), is_agent));
+        }
+        let prev_tls = CURRENT_SINGLE_DOCK_CANCEL.with(|cell| cell.borrow_mut().replace(Arc::clone(&flag)));
+        SingleDockCancelGuard {
+            list: Arc::clone(&self.active_dock_cancels),
+            flag,
+            prev_tls,
+        }
     }
 
-    /// Signals cancellation for any actively running single-ligand native docking subprocess.
-    /// Returns `true` if at least one active single-docking job was flagged for termination.
+    /// Returns the cancellation flag bound strictly to the currently executing docking thread, if any.
+    pub(crate) fn current_single_dock_cancel_flag(&self) -> Option<Arc<AtomicBool>> {
+        CURRENT_SINGLE_DOCK_CANCEL.with(|cell| cell.borrow().clone())
+    }
+
+    /// Signals cancellation for actively running UI-owned single-ligand native docking subprocesses
+    /// without disturbing concurrent MCP/agent-owned docking jobs.
     pub fn cancel_docking_job(&self) -> bool {
+        let Ok(guard) = self.active_dock_cancels.read() else {
+            return false;
+        };
+        let mut any = false;
+        for (flag, is_agent) in guard.iter() {
+            if !*is_agent {
+                flag.store(true, Ordering::SeqCst);
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Signals cancellation for ALL active single-ligand docking jobs (UI and agent-owned),
+    /// used strictly during full workspace reset.
+    pub(crate) fn cancel_all_docking_jobs(&self) -> bool {
         let Ok(guard) = self.active_dock_cancels.read() else {
             return false;
         };
         if guard.is_empty() {
             return false;
         }
-        for flag in guard.iter() {
+        for (flag, _) in guard.iter() {
             flag.store(true, Ordering::SeqCst);
         }
         true
@@ -7323,5 +7411,73 @@ NO_CHARGES
             "cancelled subprocess must terminate promptly, took {:?}",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn concurrent_single_dock_cancel_flags_stay_thread_isolated() {
+        let core = Arc::new(StudioCore::new(workspace_fixtures_dir()));
+        let flag_a = Arc::new(AtomicBool::new(false));
+        let flag_b = Arc::new(AtomicBool::new(false));
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+
+        let core_a = Arc::clone(&core);
+        let fa = Arc::clone(&flag_a);
+        let ba = Arc::clone(&barrier);
+        let ta = std::thread::spawn(move || {
+            let _ga = core_a.begin_single_dock_cancel_scope_with_flag(Arc::clone(&fa), false);
+            ba.wait();
+            let cur = core_a.current_single_dock_cancel_flag().expect("thread A flag");
+            assert!(Arc::ptr_eq(&cur, &fa), "thread A must see its own cancel flag");
+            fa.store(true, Ordering::SeqCst);
+            assert!(cur.load(Ordering::SeqCst));
+            ba.wait();
+        });
+
+        let core_b = Arc::clone(&core);
+        let fb = Arc::clone(&flag_b);
+        let bb = Arc::clone(&barrier);
+        let tb = std::thread::spawn(move || {
+            let _gb = core_b.begin_single_dock_cancel_scope_with_flag(Arc::clone(&fb), true);
+            bb.wait();
+            bb.wait();
+            let cur = core_b.current_single_dock_cancel_flag().expect("thread B flag");
+            assert!(Arc::ptr_eq(&cur, &fb), "thread B must see its own cancel flag");
+            assert!(
+                !cur.load(Ordering::SeqCst),
+                "cancelling job A must NOT flip concurrent job B's cancel flag"
+            );
+        });
+
+        ta.join().expect("thread A join");
+        tb.join().expect("thread B join");
+
+        // UI cancel_docking_job() must only cancel UI-owned jobs, never concurrent agent-owned jobs.
+        let ui_flag = Arc::new(AtomicBool::new(false));
+        let agent_flag = Arc::new(AtomicBool::new(false));
+        {
+            let _g_agent =
+                core.begin_single_dock_cancel_scope_with_flag(Arc::clone(&agent_flag), true);
+            assert!(
+                !core.cancel_docking_job(),
+                "UI cancel must return false when only agent-owned docking jobs are active"
+            );
+            assert!(
+                !agent_flag.load(Ordering::SeqCst),
+                "UI cancel_docking_job must NOT cancel an agent-owned docking job"
+            );
+            {
+                let _g_ui =
+                    core.begin_single_dock_cancel_scope_with_flag(Arc::clone(&ui_flag), false);
+                assert!(core.cancel_docking_job());
+                assert!(ui_flag.load(Ordering::SeqCst));
+                assert!(
+                    !agent_flag.load(Ordering::SeqCst),
+                    "UI cancel must leave concurrent agent-owned docking job untouched"
+                );
+            }
+            // Full workspace reset cancels all active jobs (including agent-owned jobs in that session).
+            let _ = core.reset_project_workspace().expect("reset succeeds");
+            assert!(agent_flag.load(Ordering::SeqCst));
+        }
     }
 }

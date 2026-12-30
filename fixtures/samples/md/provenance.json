@@ -3,13 +3,13 @@
   "dt_ps": 50.0,
   "duration_ps": 2950.0,
   "frame_count": 60,
-  "gro_bytes": 59069,
+  "gro_bytes": 59075,
   "id": "pocket_demo_3htb_md_v1",
   "license": "Apache-2.0",
   "ligand_res": "JZ4",
   "note": "Compact deterministic collective-mode teaching trajectory derived from PDB 3HTB for zero-install offline MD tutorial instruction (T5). All RMSD, RMSF, Rg, SASA, H-bond/SID, PCA/FEL, GROMOS clustering, and DSSP metrics are computed LIVE by Rust kite-md.",
   "provenance_tier": "ILLUSTRATIVE",
   "source_pdb": "3HTB",
-  "system_name": "T4 Lysozyme L99A + 2-Propylphenol (JZ4)",
+  "system_name": "T4 Lysozyme L99A/M102Q + 2-Propylphenol (JZ4)",
   "xtc_bytes": 378960
 }

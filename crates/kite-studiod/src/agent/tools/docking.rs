@@ -459,14 +459,19 @@ pub(crate) async fn tool_dock(
         let core_run = Arc::clone(&core);
         let job_prog = Arc::clone(&job_bg);
         let res = tokio::task::spawn_blocking(move || {
-            core_run.run_docking_job_with_progress(spec.clone(), move |ev| {
-                job_prog
-                    .progress_pct
-                    .store(u64::from(ev.percent), Ordering::Relaxed);
-                if let Ok(mut st) = job_prog.stage.write() {
-                    *st = ev.stage;
-                }
-            })
+            let cancel_flag = Arc::clone(&job_prog.cancel_flag);
+            core_run.run_docking_job_with_progress_and_cancel(
+                spec.clone(),
+                cancel_flag,
+                move |ev| {
+                    job_prog
+                        .progress_pct
+                        .store(u64::from(ev.percent), Ordering::Relaxed);
+                    if let Ok(mut st) = job_prog.stage.write() {
+                        *st = ev.stage;
+                    }
+                },
+            )
         })
         .await;
         match res {
@@ -777,6 +782,7 @@ pub(crate) async fn tool_job(
     let cancel = args.get("cancel").and_then(|v| v.as_bool()).unwrap_or(false);
     if cancel {
         job.mark_cancelled();
+        job.cancel_flag.store(true, Ordering::SeqCst);
         if let Some(bid) = job.cancel_batch_id.read().ok().and_then(|g| g.clone()) {
             broker.core.cancel_batch_docking(Some(&bid));
         }

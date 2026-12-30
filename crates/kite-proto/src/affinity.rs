@@ -696,6 +696,7 @@ pub enum ExperimentalActivityUnit {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ExperimentalAffinityEntry {
     pub compound_id: String,
+    #[serde(alias = "value")]
     pub raw_value: f64,
     #[serde(default)]
     pub unit: ExperimentalActivityUnit,
@@ -748,6 +749,9 @@ pub struct AffinityValidationRequest {
     /// Explicit user opt-in to merge heterogeneous experimental endpoint families (e.g. `pKi` + `IC50`) in one benchmark (`KS-40`).
     #[serde(default)]
     pub allow_mixed_endpoints: bool,
+    /// Optional provenance tier propagated from the prediction source (`LIVE`, `REFERENCE`, `ILLUSTRATIVE`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance_tier: Option<String>,
 }
 
 impl Default for AffinityValidationRequest {
@@ -764,6 +768,7 @@ impl Default for AffinityValidationRequest {
             paired_common_only: false,
             endpoint_family: None,
             allow_mixed_endpoints: false,
+            provenance_tier: None,
         }
     }
 }
@@ -891,6 +896,9 @@ pub struct AffinityValidationReport {
     pub skipped_row_samples: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// Input provenance tier (`LIVE`, `REFERENCE`, `ILLUSTRATIVE`) preserved across publication exports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance_tier: Option<String>,
     #[serde(default)]
     pub methods: Vec<AffinityMethodStats>,
     #[serde(default)]

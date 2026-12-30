@@ -82,7 +82,7 @@ export function createDockingHandlers($c) {
 
   async function applyCompletedDockingResult(
     result,
-    { dockedLigIdOverride = null, preserveRescoreGuard = false } = {}
+    { dockedLigIdOverride = null, preserveRescoreGuard = false, fromProjectLoad = false } = {}
   ) {
     const dockedLigId = result?.ligand_id || dockedLigIdOverride || null;
     $c.activeBatchRowFailed = null;
@@ -97,6 +97,22 @@ export function createDockingHandlers($c) {
     }
 
     $c.activeDockingResult = result;
+    // Prevent a leftover ILLUSTRATIVE tutorial showcase batch from sticking onto a genuine live docking run
+    if (!fromProjectLoad) {
+      if (
+        !result?.provenance_tier &&
+        $c.activeBatchReport &&
+        (String($c.activeBatchReport.provenance_tier || '').toUpperCase() === 'ILLUSTRATIVE' ||
+          String($c.activeBatchReport.engine_mode || '').toLowerCase().startsWith('showcase:'))
+      ) {
+        $c.activeBatchReport = null;
+        $c.activeBatchId = null;
+        $c.ui.setBatchReport?.(null);
+      }
+      if (!result?.provenance_tier) {
+        $c.restoredProjectProvenanceTier = null;
+      }
+    }
     if (!preserveRescoreGuard) {
       $c.invalidateRescoreGuard();
     }

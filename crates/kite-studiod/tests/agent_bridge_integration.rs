@@ -756,6 +756,50 @@ async fn interactive_policy_enforces_single_use_bound_approvals_and_ui_epoch() {
     )
     .await;
     assert_eq!(st_bad_drv, 400);
+
+    // kite_affinity validate forwards inline predicted_entries + provenance_tier and rejects explicit empty predicted_entries
+    let (st_empty_pred, _, _) = http_req(
+        addr,
+        "POST",
+        "/api/agent/call",
+        Some(&agent_tok),
+        Some(&json!({
+            "tool": "kite_affinity",
+            "arguments": {
+                "action": "validate",
+                "experimental_csv": "compound_id,pKi\nCMP_1,8.9\nCMP_2,5.1\n",
+                "predicted_entries": []
+            }
+        }).to_string()),
+    )
+    .await;
+    assert_eq!(st_empty_pred, 400);
+
+    let (st_inline_aff, inline_aff_body, _) = http_req(
+        addr,
+        "POST",
+        "/api/agent/call",
+        Some(&agent_tok),
+        Some(&json!({
+            "tool": "kite_affinity",
+            "arguments": {
+                "action": "validate",
+                "experimental_csv": "compound_id,pKi\nCMP_1,8.9\nCMP_2,8.1\nCMP_3,7.3\nCMP_4,5.1\n",
+                "active_cutoff_pk": 7.0,
+                "provenance_tier": "ILLUSTRATIVE",
+                "predicted_entries": [
+                    {"compound_id": "CMP_1", "native_score_kcal": -11.4},
+                    {"compound_id": "CMP_2", "native_score_kcal": -10.5},
+                    {"compound_id": "CMP_3", "native_score_kcal": -9.4},
+                    {"compound_id": "CMP_4", "native_score_kcal": -6.2}
+                ]
+            }
+        }).to_string()),
+    )
+    .await;
+    assert_eq!(st_inline_aff, 200, "inline kite_affinity validate failed: {inline_aff_body}");
+    assert_eq!(inline_aff_body["matched_count"], 4);
+    assert_eq!(inline_aff_body["provenance_tier"], "ILLUSTRATIVE");
     let _ = sdf_path;
 
     // Request kite_project_load -> extract approval_id
@@ -894,6 +938,53 @@ async fn interactive_policy_enforces_single_use_bound_approvals_and_ui_epoch() {
     assert_eq!(epoch_json["ui_connected"], true);
     assert_eq!(epoch_json["ui_revision"], 11);
     assert_eq!(epoch_json["active_tab"], "studio");
+
+    // MCP kite_affinity validate: explicit predicted_entries=null must fail closed with 400
+    let (st_null_pred, null_pred_body, _) = http_req(
+        addr,
+        "POST",
+        "/api/agent/call",
+        Some(&agent_tok),
+        Some(&json!({
+            "tool": "kite_affinity",
+            "arguments": {
+                "action": "validate",
+                "predicted_entries": null,
+                "experimental_entries": [
+                    { "compound_id": "CMP1", "raw_value": 8.2, "unit": "pk" }
+                ]
+            }
+        }).to_string()),
+    )
+    .await;
+    assert_eq!(st_null_pred, 400, "explicit null predicted_entries must fail closed: {null_pred_body}");
+
+    // MCP kite_affinity validate: canonical experimental_entries[].raw_value + provenance_tier succeeds
+    let (st_aff_ok, aff_ok_body, _) = http_req(
+        addr,
+        "POST",
+        "/api/agent/call",
+        Some(&agent_tok),
+        Some(&json!({
+            "tool": "kite_affinity",
+            "arguments": {
+                "action": "validate",
+                "provenance_tier": "ILLUSTRATIVE",
+                "predicted_entries": [
+                    { "compound_id": "CMP1", "native_score_kcal": -10.5 },
+                    { "compound_id": "CMP2", "native_score_kcal": -7.2 }
+                ],
+                "experimental_entries": [
+                    { "compound_id": "CMP1", "raw_value": 8.5, "unit": "pk" },
+                    { "compound_id": "CMP2", "raw_value": 5.9, "unit": "pk" }
+                ]
+            }
+        }).to_string()),
+    )
+    .await;
+    assert_eq!(st_aff_ok, 200, "inline affinity validate with raw_value failed: {aff_ok_body}");
+    assert_eq!(aff_ok_body["matched_count"], 2);
+    assert_eq!(aff_ok_body["provenance_tier"], "ILLUSTRATIVE");
 
     // Disable bridge -> revokes token, resets session extra_roots, cancels pending approvals
     daemon.disable_agent_bridge();

@@ -846,9 +846,9 @@ export class KiteBridge {
     );
   }
 
-  checkAppUpdate() {
+  checkAppUpdate(options = undefined) {
     if (typeof this.transport.checkAppUpdate === 'function') {
-      return this.transport.checkAppUpdate();
+      return this.transport.checkAppUpdate(options);
     }
     return Promise.reject(
       new KiteStudioError({
@@ -870,9 +870,9 @@ export class KiteBridge {
     );
   }
 
-  openDownloadedUpdate(path) {
+  openDownloadedUpdate(path, expectedSha256 = null) {
     if (typeof this.transport.openDownloadedUpdate === 'function') {
-      return this.transport.openDownloadedUpdate(path);
+      return this.transport.openDownloadedUpdate(path, expectedSha256);
     }
     return Promise.reject(
       new KiteStudioError({
