@@ -177,7 +177,7 @@ test('app updater lifecycle: silent check, safe release notes, SHA-256 download,
     },
   });
 
-  assert.equal(mount.map.get('btn-app-update').textContent, 'v1.0.0-alpha.4');
+  assert.equal(mount.map.get('btn-app-update').textContent, 'v1.0.0-beta.1');
   assert.equal(mount.map.get('btn-app-update').classList.contains('has-update'), false);
 
   await ctrl.checkNow({ silent: true });
@@ -428,7 +428,7 @@ test('AppUpdateModal fails closed when release asset lacks SHA-256 checksum or r
   const externalUrls = [];
 
   const noShaReport = {
-    current_version: '1.0.0-alpha.4',
+    current_version: '1.0.0-beta.1',
     latest_version: '1.0.0-beta.1',
     latest_tag: 'v1.0.0-beta.1',
     update_available: true,
