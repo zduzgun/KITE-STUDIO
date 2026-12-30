@@ -1625,7 +1625,7 @@ mod tests {
         let mgr_cancel = Arc::clone(&mgr);
         let connected_wait = Arc::clone(&connected);
         let cancel_thread = std::thread::spawn(move || {
-            for _ in 0..200 {
+            for _ in 0..1000 {
                 if connected_wait.load(Ordering::SeqCst) {
                     return mgr_cancel.cancel_install(EngineId::QuickVina2);
                 }

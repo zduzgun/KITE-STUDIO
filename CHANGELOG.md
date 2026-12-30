@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.0.0-alpha.4] - 2026-12-30
+
+### 1.0 Alpha · Blok 3C (`T5` MD Trajectory Tutorial, Compact `370 KiB` MD Demo Fixture & `?tour=` Reviewer Deep-Links)
+- **Compact Redistributable MD Demo Fixture (`fixtures/samples/md/pocket_demo.{gro,xtc}`, `apps/shell-tauri/public/samples/md/`, `crates/kite-md/examples/generate_pocket_demo.rs`):** Added a deterministic 60-frame (`3.0 ns`, `1,310` atoms, `370.1 KiB` compressed XTC + `58 KiB` GRO) collective-mode teaching trajectory derived from `PDB 3HTB` (`T4 Lysozyme L99A + JZ4`) with transparent `ILLUSTRATIVE` `provenance.json` and Rust-verified `expected_metrics.json` (`md_export_integrity.rs` `blok3c_pocket_demo_md_fixture_parses_and_analyzes_cleanly`). Zero bytes added to eager JS bundles; fetched on demand and cached on first use via `sw.js` `v2`.
+- **`T5` — Explore a Molecular Dynamics Trajectory (`packages/ui/src/tutorial/scenarios/t5MdTrajectory.js`, `EN/TR`, 10 steps):** Unlocks zero-install MD analysis across Desktop and Browser Rust WASM (`uploadMdSession` + `analyzeMdTrajectory` in ~133 ms): streams 60 frames, computes Backbone & Ligand RMSD, Rg, Shrake–Rupley SASA, scrubs 3D coordinates to Frame 32 (`1550.0 ps`), plots Cα RMSF + 3D Mol\* RMSF flexibility heatmap, inspects SID H-bond occupancies, and displays GROMOS conformational clusters & medoids. Completes the full 7-scenario guided curriculum (`T0`–`T6`, `42/42` verified Desktop + WASM targets, `kite-tutorial` lazy chunk `87.5 / 150 KiB`).
+- **Allowlisted Reviewer Deep-Links (`?tour=`) & Smart Coach Card Auto-Dodge (`packages/ui/src/tutorial/{scenarios/index.js,cursor.js}`, `apps/shell-tauri/src/controllers/tutorialController.js`):** Supports shareable deep-links such as `https://app.kitestudio.duzgunlab.com/?tour=t5-md-trajectory` (strictly allowlisted against registered scenario IDs/codes; arbitrary strings rejected cleanly) and automatically moves the coach card out of the way of lower-right MD/Script docks unless manually dragged.
+- **CI Reliability (`crates/kite-studio-core/src/engine_manager/mod.rs`):** Relaxed `cooperative_cancellation_aborts_slow_download_cleanly` wait ceiling from 3s to 15s to prevent slow Windows CI runner flakes while preserving ~15 ms instant cancellation once connected.
+
 ## [1.0.0-alpha.3] - 2026-12-30
 
 ### 1.0 Alpha · Blok 3A & 3B (Guided Virtual-Cursor Tutorials `T0`–`T6`, Export Provenance Guard & Native Single-Docking Cancellation)
