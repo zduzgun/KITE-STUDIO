@@ -2994,6 +2994,7 @@ export function createWorkbenchUI({
       const tab5State = tab5AffinityPanel?.getState?.() || null;
       return {
         appVersion: appVer,
+        transportMode: transportKind || null,
         complexId: activeReferenceComplexId && activeReferenceComplexId !== '—' ? activeReferenceComplexId : null,
         prepConfig: readPrepConfig(),
         gridBox: gridBoxState,

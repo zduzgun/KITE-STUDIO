@@ -27,6 +27,7 @@ jobs:
         run: |
           node scripts/fetch_vina.mjs
           npm run build:web
+          node --test packages/bridge/test/wasmWorkerPool.test.mjs
           npm run build
           node scripts/check_arch_budgets.mjs --require-dist
           node scripts/audit_licenses.mjs

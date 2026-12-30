@@ -441,6 +441,38 @@ fn stage11_gate_g3_50_of_50_canonical_recipe_byte_identical_replays_and_script_v
         "Export(interactions_json) must fail closed when AnalyzeInteractions has not run"
     );
 
+    // P1-G regression: duplicate Export target filename in a recipe MUST fail closed (no silent overwrite)!
+    let dup_export_recipe = kite_proto::KiteRecipeV1 {
+        name: "duplicate_export_target".to_string(),
+        steps: vec![
+            kite_proto::RecipeStep::LoadStructure {
+                complex_id: "2HYY".to_string(),
+                expected_sha256: None,
+            },
+            kite_proto::RecipeStep::AnalyzeInteractions {
+                complex_id: "2HYY".to_string(),
+                pose_index: None,
+            },
+            kite_proto::RecipeStep::Export {
+                kind: "interactions_json".to_string(),
+                output_name: Some("report.json".to_string()),
+            },
+            kite_proto::RecipeStep::Export {
+                kind: "json".to_string(),
+                output_name: Some("REPORT.JSON".to_string()),
+            },
+        ],
+        ..Default::default()
+    };
+    let dup_exp_rep = execute_kite_recipe_v1(&core, &dup_export_recipe, None).expect("dup export");
+    assert!(!dup_exp_rep.all_ok);
+    assert!(dup_exp_rep.outcomes[2].ok);
+    assert!(
+        !dup_exp_rep.outcomes[3].ok && dup_exp_rep.outcomes[3].summary.contains("Duplicate export target"),
+        "duplicate export target must fail closed, got: {:?}",
+        dup_exp_rep.outcomes[3]
+    );
+
     // P1-10 regression: ester CC(=O)OC must NOT be deprotonated to invalid [O-], invalid SMILES
     // AND hypervalent input SMILES ([CH5]) must both be rejected cleanly!
     let ester_states = kite_studio_core::chem_graph::enumerate_ligand_microstates("CC(=O)OC", 4);
@@ -521,7 +553,7 @@ fn stage11_gate_g4_water_sensitivity_disclaimer_and_pharmacophore_constraints() 
     // 1. Verify honest non-ΔG disclaimer string
     assert!(WATER_SENSITIVITY_DISCLAIMER.contains("NOT a hydration free-energy"));
 
-    // 2. Verify receptor prep bridging-water accounting on 2HYY
+    // 2. Verify receptor prep bridging-water accounting on 2HYY + fail-closed pre-staged receptor PDBQT check
     let core = StudioCore::new(fixtures_dir());
     let prep_bridging = PrepConfig {
         water_retention: kite_proto::WaterRetention::RetainBridging,
@@ -532,6 +564,26 @@ fn stage11_gate_g4_water_sensitivity_disclaimer_and_pharmacophore_constraints() 
         .expect("2HYY bridging water inspect");
     assert!(rep.water_count > 0);
     assert!(rep.retained_waters <= rep.water_count);
+
+    let mut prestaged_spec = kite_proto::DockingJobSpec {
+        complex_id: "2HYY".to_string(),
+        ..Default::default()
+    };
+    prestaged_spec.prepared_inputs.vina_receptor_pdbqt = Some(kite_proto::InlineFilePayload {
+        filename: "prestaged_receptor.pdbqt".to_string(),
+        content: "ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00  0.00     0.000 N\n"
+            .to_string(),
+    });
+    let prestaged_err = kite_studio_core::apex::water_sensitivity::run_water_sensitivity_analysis(
+        &core,
+        &prestaged_spec,
+        &[],
+    )
+    .expect_err("pre-staged vina_receptor_pdbqt must be rejected by water sensitivity analysis");
+    assert!(
+        prestaged_err.to_string().contains("vina_receptor_pdbqt"),
+        "unexpected water sensitivity error: {prestaged_err}"
+    );
 
     // 3. Verify 3D pharmacophore sphere + excluded volume + conserved-core RMSD constraint evaluation
     let mk_lig = |elem: &str, xyz: [f64; 3], donor: bool, acc: bool, arom: bool| PreppedAtom {

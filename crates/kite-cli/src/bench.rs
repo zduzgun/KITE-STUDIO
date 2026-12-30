@@ -463,6 +463,48 @@ pub fn summarize_multiseed_reports(
     (agg, per_seed_summaries, per_complex_summary)
 }
 
+fn compute_single_protocol_fingerprint(report: &BenchReport) -> String {
+    let ids = report
+        .complexes
+        .iter()
+        .map(|c| c.complex_id.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
+    let preimage = format!(
+        "schema={}|suite={}|engine={}|prep={}|protonation={}|seed={}|exh={}|pad={:.2}|ids={ids}",
+        report.schema,
+        report.suite,
+        report.scoring_function,
+        report.prep_protocol_version,
+        report.protonation_mode,
+        report.seed,
+        report.exhaustiveness,
+        report.padding_angstrom,
+    );
+    sha256_hex(preimage.as_bytes())
+}
+
+fn compute_multiseed_protocol_fingerprint(report: &MultiSeedBenchReport) -> String {
+    let seeds_csv = report
+        .seeds
+        .iter()
+        .map(u64::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let preimage = format!(
+        "schema={}|suite={}|engine={}|prep={}|protonation={}|seeds={seeds_csv}|exh={}|pad={:.2}|n={}",
+        report.schema,
+        report.suite,
+        report.scoring_function,
+        report.prep_protocol_version,
+        report.protonation_mode,
+        report.exhaustiveness,
+        report.padding_angstrom,
+        report.aggregate.total_complexes,
+    );
+    sha256_hex(preimage.as_bytes())
+}
+
 /// Validates a `BenchReport` against strict scientific accounting & schema invariants.
 pub fn validate_bench_report(report: &BenchReport) -> Result<(), String> {
     if report.schema != BENCH_SCHEMA_VERSION {
@@ -487,6 +529,16 @@ pub fn validate_bench_report(report: &BenchReport) -> Result<(), String> {
     }
     if report.complexes.is_empty() {
         return Err("bench report must contain at least one complex".to_string());
+    }
+    let expected_fp = compute_single_protocol_fingerprint(report);
+    if !report
+        .protocol_fingerprint_sha256
+        .eq_ignore_ascii_case(&expected_fp)
+    {
+        return Err(format!(
+            "protocol_fingerprint_sha256 mismatch: reported '{}', expected '{expected_fp}'",
+            report.protocol_fingerprint_sha256
+        ));
     }
     if report.aggregate.total_complexes != report.complexes.len() {
         return Err(format!(
@@ -534,6 +586,26 @@ pub fn validate_bench_report(report: &BenchReport) -> Result<(), String> {
                         c.complex_id, c.top5_success_le_2a, c.top5_best_rmsd_angstrom
                     ));
                 }
+                if let Some(ref st) = c.top1_pose_trust_status {
+                    if !matches!(st.as_str(), "valid" | "caution" | "invalid") {
+                        return Err(format!(
+                            "{}: invalid top1_pose_trust_status '{st}' (expected valid|caution|invalid)",
+                            c.complex_id
+                        ));
+                    }
+                    let expected_pb = Some(st == "valid");
+                    if c.top1_pb_valid != expected_pb {
+                        return Err(format!(
+                            "{}: top1_pose_trust_status='{st}' disagrees with top1_pb_valid={:?}",
+                            c.complex_id, c.top1_pb_valid
+                        ));
+                    }
+                } else if c.top1_pb_valid.is_some() {
+                    return Err(format!(
+                        "{}: top1_pb_valid={:?} present without top1_pose_trust_status",
+                        c.complex_id, c.top1_pb_valid
+                    ));
+                }
                 if let Some(pb) = c.top1_pb_valid {
                     let expected_joint = Some(pb && c.top1_success_le_2a);
                     if c.top1_pb_valid_and_le_2a != expected_joint {
@@ -555,6 +627,7 @@ pub fn validate_bench_report(report: &BenchReport) -> Result<(), String> {
                     || c.top5_success_le_2a
                     || c.top1_pb_valid == Some(true)
                     || c.top1_pb_valid_and_le_2a == Some(true)
+                    || c.top1_pose_trust_status.as_deref() == Some("valid")
                 {
                     return Err(format!(
                         "{}: failed complex cannot be marked as a redocking or Pose Trust success",
@@ -581,11 +654,13 @@ pub fn validate_bench_report(report: &BenchReport) -> Result<(), String> {
         || report.aggregate.top5_success_count != expected.top5_success_count
         || (report.aggregate.top1_success_rate - expected.top1_success_rate).abs() > 1e-6
         || (report.aggregate.top5_success_rate - expected.top5_success_rate).abs() > 1e-6
+        || report.aggregate.pb_valid_top1_count != expected.pb_valid_top1_count
         || !opt_close(
             report.aggregate.pb_valid_top1_rate,
             expected.pb_valid_top1_rate,
             1e-4,
         )
+        || report.aggregate.pb_valid_and_le_2a_count != expected.pb_valid_and_le_2a_count
         || !opt_close(
             report.aggregate.pb_valid_and_le_2a_rate,
             expected.pb_valid_and_le_2a_rate,
@@ -608,6 +683,16 @@ pub fn validate_multiseed_report(report: &MultiSeedBenchReport) -> Result<(), St
             "unsupported multiseed bench schema '{}', expected '{BENCH_MULTISEED_SCHEMA_VERSION}'",
             report.schema
         ));
+    }
+    if report.protocol_fingerprint_sha256.len() != 64
+        || !report
+            .protocol_fingerprint_sha256
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(
+            "multiseed protocol_fingerprint_sha256 must be a 64-char hex SHA-256".to_string(),
+        );
     }
     if report.seed_reports.is_empty() || report.seed_reports.len() != report.seeds.len() {
         return Err("seed_reports length must match seeds length and be non-empty".to_string());
@@ -672,7 +757,11 @@ pub fn validate_multiseed_report(report: &MultiSeedBenchReport) -> Result<(), St
         || report.aggregate.total_failed_runs != expected_agg.total_failed_runs
         || (report.aggregate.mean_top1_success_rate - expected_agg.mean_top1_success_rate).abs()
             > 1e-4
+        || (report.aggregate.std_top1_success_rate - expected_agg.std_top1_success_rate).abs()
+            > 1e-4
         || (report.aggregate.mean_top5_success_rate - expected_agg.mean_top5_success_rate).abs()
+            > 1e-4
+        || (report.aggregate.std_top5_success_rate - expected_agg.std_top5_success_rate).abs()
             > 1e-4
         || !opt_close(
             report.aggregate.mean_pb_valid_top1_rate,
@@ -684,8 +773,23 @@ pub fn validate_multiseed_report(report: &MultiSeedBenchReport) -> Result<(), St
             expected_agg.mean_pb_valid_and_le_2a_rate,
             1e-4,
         )
+        || !opt_close(
+            report.aggregate.mean_median_top1_rmsd_angstrom,
+            expected_agg.mean_median_top1_rmsd_angstrom,
+            2e-3,
+        )
     {
         return Err("multiseed aggregate summary does not match seed_reports".to_string());
+    }
+    let expected_ms_fp = compute_multiseed_protocol_fingerprint(report);
+    if !report
+        .protocol_fingerprint_sha256
+        .eq_ignore_ascii_case(&expected_ms_fp)
+    {
+        return Err(format!(
+            "multiseed protocol_fingerprint_sha256 mismatch: reported '{}', expected '{expected_ms_fp}'",
+            report.protocol_fingerprint_sha256
+        ));
     }
     if report.per_seed_summaries.len() != expected_per_seed.len() {
         return Err("per_seed_summaries length does not match seed_reports".to_string());
@@ -1903,7 +2007,7 @@ mod tests {
     #[test]
     fn bench_validator_rejects_malformed_reports_and_accepts_valid() {
         let items = vec![sample_ok("2HYY", 1.1, 0.9), sample_failed("1HSG")];
-        let valid = BenchReport {
+        let mut valid = BenchReport {
             schema: BENCH_SCHEMA_VERSION.to_string(),
             suite: "smoke".to_string(),
             engine: "AutoDock Vina (vina)".to_string(),
@@ -1914,10 +2018,11 @@ mod tests {
             seed: 42,
             exhaustiveness: 8,
             padding_angstrom: 4.0,
-            protocol_fingerprint_sha256: sha256_hex(b"test-protocol"),
+            protocol_fingerprint_sha256: String::new(),
             aggregate: summarize_bench_results(&items),
             complexes: items,
         };
+        valid.protocol_fingerprint_sha256 = compute_single_protocol_fingerprint(&valid);
         assert!(validate_bench_report(&valid).is_ok());
 
         let mut bad_denom = valid.clone();
@@ -1931,6 +2036,54 @@ mod tests {
         let mut bad_r5 = valid.clone();
         bad_r5.complexes[0].top5_best_rmsd_angstrom = Some(2.5);
         assert!(validate_bench_report(&bad_r5).is_err());
+
+        // P1-A tampering probes: pose_trust_status vs pb_valid, pb_valid_top1_count, protocol fingerprint
+        let mut bad_pt_status = valid.clone();
+        bad_pt_status.complexes[0].top1_pose_trust_status = Some("invalid".to_string());
+        assert!(validate_bench_report(&bad_pt_status).is_err());
+
+        let mut bad_pb_cnt = valid.clone();
+        bad_pb_cnt.aggregate.pb_valid_top1_count = Some(0);
+        assert!(validate_bench_report(&bad_pb_cnt).is_err());
+
+        let mut bad_fp = valid.clone();
+        bad_fp.protocol_fingerprint_sha256 = "0".repeat(64);
+        assert!(validate_bench_report(&bad_fp).is_err());
+
+        // MultiSeed tampering probes: std_top1_success_rate, mean_median_top1_rmsd_angstrom, multiseed fingerprint
+        let seed_reports = vec![valid.clone()];
+        let (agg, per_seed, per_complex) = summarize_multiseed_reports(&seed_reports);
+        let mut valid_ms = MultiSeedBenchReport {
+            schema: BENCH_MULTISEED_SCHEMA_VERSION.to_string(),
+            suite: valid.suite.clone(),
+            engine: valid.engine.clone(),
+            engine_version: valid.engine_version.clone(),
+            scoring_function: valid.scoring_function.clone(),
+            prep_protocol_version: valid.prep_protocol_version.clone(),
+            protonation_mode: valid.protonation_mode.clone(),
+            seeds: vec![42],
+            exhaustiveness: valid.exhaustiveness,
+            padding_angstrom: valid.padding_angstrom,
+            protocol_fingerprint_sha256: String::new(),
+            aggregate: agg,
+            per_seed_summaries: per_seed,
+            per_complex_summary: per_complex,
+            seed_reports,
+        };
+        valid_ms.protocol_fingerprint_sha256 = compute_multiseed_protocol_fingerprint(&valid_ms);
+        assert!(validate_multiseed_report(&valid_ms).is_ok());
+
+        let mut bad_std = valid_ms.clone();
+        bad_std.aggregate.std_top1_success_rate = 0.5;
+        assert!(validate_multiseed_report(&bad_std).is_err());
+
+        let mut bad_med = valid_ms.clone();
+        bad_med.aggregate.mean_median_top1_rmsd_angstrom = Some(99.0);
+        assert!(validate_multiseed_report(&bad_med).is_err());
+
+        let mut bad_ms_fp = valid_ms.clone();
+        bad_ms_fp.protocol_fingerprint_sha256 = "0".repeat(64);
+        assert!(validate_multiseed_report(&bad_ms_fp).is_err());
     }
 
     #[test]

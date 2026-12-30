@@ -754,6 +754,7 @@ async function bootstrap() {
   function buildMethodsSessionSnapshot() {
     return {
       complexId: activeComplex,
+      transportMode: bridge.transportKind || null,
       fetchedPdbIds: Array.from(sessionMethodsLedger.fetchedPdbIds),
       fetchedAlphafoldIds: Array.from(sessionMethodsLedger.fetchedAlphafoldIds),
       uploadedReceptorNames: Array.from(sessionMethodsLedger.uploadedReceptorNames),

@@ -16,6 +16,44 @@ use crate::{ApexPipeline, GridBox, PrepConfig};
 /// Frozen canonical workflow recipe schema identifier.
 pub const KITE_RECIPE_SCHEMA_VERSION: &str = "kite-recipe-v1";
 
+/// Binary64 canonical grid-box representation inside `kite-recipe-v1` so cross-language JSON
+/// serialization (Rust `f64` <-> Python `float`) preserves exact coordinates without `f32` drift.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecipeGridBox {
+    pub center: [f64; 3],
+    pub size: [f64; 3],
+    #[serde(default = "default_padding")]
+    pub padding_angstrom: f64,
+}
+
+impl RecipeGridBox {
+    pub fn to_grid_box(&self) -> GridBox {
+        GridBox {
+            center: [self.center[0] as f32, self.center[1] as f32, self.center[2] as f32],
+            size: [self.size[0] as f32, self.size[1] as f32, self.size[2] as f32],
+            padding_angstrom: self.padding_angstrom as f32,
+        }
+    }
+}
+
+impl From<GridBox> for RecipeGridBox {
+    fn from(gb: GridBox) -> Self {
+        Self {
+            center: [
+                f64::from(gb.center[0]),
+                f64::from(gb.center[1]),
+                f64::from(gb.center[2]),
+            ],
+            size: [
+                f64::from(gb.size[0]),
+                f64::from(gb.size[1]),
+                f64::from(gb.size[2]),
+            ],
+            padding_angstrom: f64::from(gb.padding_angstrom),
+        }
+    }
+}
+
 /// Typed step inside a canonical `KiteRecipeV1` workflow.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -46,7 +84,7 @@ pub enum RecipeStep {
         #[serde(default = "default_padding")]
         padding_angstrom: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        grid_box: Option<GridBox>,
+        grid_box: Option<RecipeGridBox>,
     },
     Dock {
         complex_id: String,

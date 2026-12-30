@@ -53,6 +53,25 @@ pub fn run_water_sensitivity_analysis(
     base_spec: &DockingJobSpec,
     explicit_water_ids: &[String],
 ) -> Result<WaterSensitivityReport, CoreError> {
+    // Fail closed if caller supplied a pre-staged receptor PDBQT, because a fixed pre-staged
+    // receptor would bypass stripped vs retained structural-water regeneration!
+    if base_spec
+        .prepared_inputs
+        .vina_receptor_pdbqt
+        .as_ref()
+        .is_some_and(|p| !p.content.trim().is_empty())
+        || base_spec
+            .prepared_inputs
+            .ga_receptor_pdbqt
+            .as_ref()
+            .is_some_and(|p| !p.content.trim().is_empty())
+    {
+        return Err(CoreError::InvalidDockingConfig {
+            field: "prepared_inputs.vina_receptor_pdbqt".to_string(),
+            reason: "Structural-water sensitivity analysis requires fresh stripped vs retained receptor preparation and cannot be combined with a pre-staged vina_receptor_pdbqt or ga_receptor_pdbqt".to_string(),
+        });
+    }
+
     // Resolve water tokens strictly to unique canonical receptor water identities
     // `(model, chain, res_seq, ins_code)`: reject missing OR ambiguous multi-chain matches,
     // deduplicate aliases (`A:701` == `A:HOH:701`), and verify exact retained sets on both arms.
@@ -129,28 +148,82 @@ pub fn run_water_sensitivity_analysis(
     spec_retained.prep.water_retention = WaterRetention::RetainBridging;
     spec_retained.prep.explicit_water_ids = canonical_explicit.clone();
 
-    let stripped_prep_info =
-        core.inspect_receptor_prep_with_config(&base_spec.complex_id, &spec_stripped.prep)?;
-    if stripped_prep_info.retained_waters != 0 {
+    let stripped_snapshot = crate::apex::prep::prepare_receptor_snapshot(
+        &bundle.complex,
+        &bundle.aux,
+        &spec_stripped.grid_box,
+        &spec_stripped.prep,
+    )?;
+    let stripped_water_keys: BTreeSet<(String, i32, char)> = stripped_snapshot
+        .receptor_atoms
+        .iter()
+        .filter(|a| a.res_name.eq_ignore_ascii_case("HOH"))
+        .map(|a| {
+            (
+                a.residue_key.0.trim().to_ascii_uppercase(),
+                a.residue_key.1,
+                a.residue_key.2,
+            )
+        })
+        .collect();
+    if stripped_snapshot.base_report.retained_waters != 0 || !stripped_water_keys.is_empty() {
         return Err(CoreError::InvalidDockingConfig {
             field: "water_retention".to_string(),
             reason: format!(
-                "Stripped control arm on '{}' unexpectedly retained {} water(s)",
-                base_spec.complex_id, stripped_prep_info.retained_waters
+                "Stripped control arm on '{}' unexpectedly retained {} water residue(s) in prepared receptor atoms",
+                base_spec.complex_id,
+                stripped_water_keys
+                    .len()
+                    .max(stripped_snapshot.base_report.retained_waters)
             ),
         });
     }
-    let prep_info =
-        core.inspect_receptor_prep_with_config(&base_spec.complex_id, &spec_retained.prep)?;
-    if !canonical_explicit.is_empty() && prep_info.retained_waters != canonical_explicit.len() {
+    let retained_snapshot = crate::apex::prep::prepare_receptor_snapshot(
+        &bundle.complex,
+        &bundle.aux,
+        &spec_retained.grid_box,
+        &spec_retained.prep,
+    )?;
+    let prep_info = &retained_snapshot.base_report;
+    let retained_water_keys: BTreeSet<(String, i32, char)> = retained_snapshot
+        .receptor_atoms
+        .iter()
+        .filter(|a| a.res_name.eq_ignore_ascii_case("HOH"))
+        .map(|a| {
+            (
+                a.residue_key.0.trim().to_ascii_uppercase(),
+                a.residue_key.1,
+                a.residue_key.2,
+            )
+        })
+        .collect();
+    if !canonical_explicit.is_empty() {
+        let expected_residue_keys: BTreeSet<(String, i32, char)> = seen_canon_keys
+            .iter()
+            .map(|(_, ch, seq, ins)| (ch.clone(), *seq, *ins))
+            .collect();
+        if retained_water_keys != expected_residue_keys
+            || prep_info.retained_waters != expected_residue_keys.len()
+        {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "explicit_water_ids".to_string(),
+                reason: format!(
+                    "Explicit water retention verification failed on '{}': requested exact canonical set ({}), but prepared receptor atoms retained {} water residue(s) (report={})",
+                    base_spec.complex_id,
+                    canonical_explicit.join(", "),
+                    retained_water_keys.len(),
+                    prep_info.retained_waters
+                ),
+            });
+        }
+    } else if prep_info.retained_waters != retained_water_keys.len() {
         return Err(CoreError::InvalidDockingConfig {
-            field: "explicit_water_ids".to_string(),
+            field: "water_retention".to_string(),
             reason: format!(
-                "Explicit water retention verification failed on '{}': requested exact set of {} canonical water(s) ({}), but receptor preparation retained {}",
+                "Bridging-water retention accounting mismatch on '{}': prep report listed {} retained waters, but prepared receptor atoms contained {} HOH residue(s)",
                 base_spec.complex_id,
-                canonical_explicit.len(),
-                canonical_explicit.join(", "),
-                prep_info.retained_waters
+                prep_info.retained_waters,
+                retained_water_keys.len()
             ),
         });
     }

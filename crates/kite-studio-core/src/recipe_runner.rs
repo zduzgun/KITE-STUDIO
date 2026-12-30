@@ -175,6 +175,8 @@ pub fn execute_kite_recipe_v1_with_output(
     let mut last_dock_complex_id: Option<String> = None;
     let mut last_loaded_complex_id: Option<String> = None;
     let mut last_interactions: Option<(String, Vec<InteractionRow>)> = None;
+    let mut seen_export_targets: std::collections::BTreeSet<String> =
+        std::collections::BTreeSet::new();
     let mut outcomes = Vec::with_capacity(recipe.steps.len());
 
     for (idx, step) in recipe.steps.iter().enumerate() {
@@ -337,7 +339,17 @@ pub fn execute_kite_recipe_v1_with_output(
                 grid_box,
             } => {
                 let gb = if let Some(explicit) = grid_box {
-                    explicit.clone()
+                    if !explicit.center.iter().all(|v| v.is_finite())
+                        || !explicit.size.iter().all(|v| v.is_finite())
+                        || !explicit.padding_angstrom.is_finite()
+                    {
+                        return Err(CoreError::InvalidDockingConfig {
+                            field: "grid_box".to_string(),
+                            reason: "Explicit recipe grid_box coordinates and padding must be finite"
+                                .to_string(),
+                        });
+                    }
+                    explicit.to_grid_box()
                 } else if mode.eq_ignore_ascii_case("blind") {
                     core.whole_receptor_grid_box(complex_id, *padding_angstrom as f32)?
                 } else {
@@ -738,58 +750,72 @@ pub fn execute_kite_recipe_v1_with_output(
                                     .collect::<String>()
                             })
                             .unwrap_or(default_name);
-                        let digest = sha256_hex(content.as_bytes());
-                        if let Some(dir) = export_dir {
-                            std::fs::create_dir_all(dir).map_err(|source| CoreError::Io {
-                                path: dir.display().to_string(),
-                                source,
-                            })?;
-                            let out_file = dir.join(&chosen_name);
-                            std::fs::write(&out_file, content.as_bytes()).map_err(|source| {
-                                CoreError::Io {
-                                    path: out_file.display().to_string(),
-                                    source,
-                                }
-                            })?;
-                            let written = std::fs::read(&out_file).map_err(|source| {
-                                CoreError::Io {
-                                    path: out_file.display().to_string(),
-                                    source,
-                                }
-                            })?;
-                            if sha256_hex(&written) != digest {
-                                return Err(CoreError::InvalidDockingConfig {
-                                    field: "export".to_string(),
-                                    reason: format!(
-                                        "Exported artifact '{}' failed post-write SHA-256 verification",
-                                        out_file.display()
-                                    ),
-                                });
+                        let norm_target_key = chosen_name.to_ascii_lowercase();
+                        if !seen_export_targets.insert(norm_target_key) {
+                            metrics.insert("output_name".to_string(), chosen_name.clone());
+                            RecipeStepOutcome {
+                                step_index: idx,
+                                op: "export".to_string(),
+                                ok: false,
+                                summary: format!(
+                                    "Duplicate export target '{chosen_name}': refusing to silently overwrite an earlier exported artifact; specify distinct output_name values"
+                                ),
+                                metrics,
                             }
-                            metrics.insert("written_to_disk".to_string(), "true".to_string());
-                            metrics.insert("delivery_mode".to_string(), "persisted".to_string());
                         } else {
-                            metrics.insert("written_to_disk".to_string(), "false".to_string());
-                            metrics.insert("delivery_mode".to_string(), "digest_only".to_string());
-                        }
-                        metrics.insert("output_name".to_string(), chosen_name.clone());
-                        metrics.insert("artifact_bytes".to_string(), content.len().to_string());
-                        metrics.insert("artifact_sha256".to_string(), digest.clone());
-                        let verb = if export_dir.is_some() {
-                            "Exported and persisted"
-                        } else {
-                            "Generated digest-only"
-                        };
-                        RecipeStepOutcome {
-                            step_index: idx,
-                            op: "export".to_string(),
-                            ok: true,
-                            summary: format!(
-                                "{verb} {norm_kind} artifact '{chosen_name}' ({} bytes, sha256={}...)",
-                                content.len(),
-                                &digest[..12]
-                            ),
-                            metrics,
+                            let digest = sha256_hex(content.as_bytes());
+                            if let Some(dir) = export_dir {
+                                std::fs::create_dir_all(dir).map_err(|source| CoreError::Io {
+                                    path: dir.display().to_string(),
+                                    source,
+                                })?;
+                                let out_file = dir.join(&chosen_name);
+                                std::fs::write(&out_file, content.as_bytes()).map_err(|source| {
+                                    CoreError::Io {
+                                        path: out_file.display().to_string(),
+                                        source,
+                                    }
+                                })?;
+                                let written = std::fs::read(&out_file).map_err(|source| {
+                                    CoreError::Io {
+                                        path: out_file.display().to_string(),
+                                        source,
+                                    }
+                                })?;
+                                if sha256_hex(&written) != digest {
+                                    return Err(CoreError::InvalidDockingConfig {
+                                        field: "export".to_string(),
+                                        reason: format!(
+                                            "Exported artifact '{}' failed post-write SHA-256 verification",
+                                            out_file.display()
+                                        ),
+                                    });
+                                }
+                                metrics.insert("written_to_disk".to_string(), "true".to_string());
+                                metrics.insert("delivery_mode".to_string(), "persisted".to_string());
+                            } else {
+                                metrics.insert("written_to_disk".to_string(), "false".to_string());
+                                metrics.insert("delivery_mode".to_string(), "digest_only".to_string());
+                            }
+                            metrics.insert("output_name".to_string(), chosen_name.clone());
+                            metrics.insert("artifact_bytes".to_string(), content.len().to_string());
+                            metrics.insert("artifact_sha256".to_string(), digest.clone());
+                            let verb = if export_dir.is_some() {
+                                "Exported and persisted"
+                            } else {
+                                "Generated digest-only"
+                            };
+                            RecipeStepOutcome {
+                                step_index: idx,
+                                op: "export".to_string(),
+                                ok: true,
+                                summary: format!(
+                                    "{verb} {norm_kind} artifact '{chosen_name}' ({} bytes, sha256={}...)",
+                                    content.len(),
+                                    &digest[..12]
+                                ),
+                                metrics,
+                            }
                         }
                     }
                     Err(reason) => RecipeStepOutcome {

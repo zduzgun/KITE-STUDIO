@@ -1048,6 +1048,383 @@ where
     run_batch_docking_for_session_impl(core, spec, &session, on_progress)
 }
 
+fn hash_file_required(path: &Path) -> Result<String, CoreError> {
+    let bytes = std::fs::read(path).map_err(|source| CoreError::Io {
+        path: path.display().to_string(),
+        source,
+    })?;
+    Ok(crate::sha256::sha256_hex(&bytes))
+}
+
+fn hash_path_or_dir_required(
+    field: &str,
+    label: &str,
+    raw: &str,
+    digest_parts: &mut Vec<String>,
+) -> Result<(), CoreError> {
+    let p = Path::new(raw);
+    if p.is_file() {
+        digest_parts.push(format!("{label}={}", hash_file_required(p)?));
+        Ok(())
+    } else if p.is_dir() {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(p)
+            .map_err(|source| CoreError::Io {
+                path: p.display().to_string(),
+                source,
+            })?
+            .filter_map(|e| e.ok().map(|de| de.path()))
+            .filter(|ep| ep.is_file())
+            .collect();
+        entries.sort();
+        for ep in entries {
+            let fname = ep.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            digest_parts.push(format!("{label}:{fname}={}", hash_file_required(&ep)?));
+        }
+        Ok(())
+    } else {
+        Err(CoreError::InvalidDockingConfig {
+            field: field.to_string(),
+            reason: format!("Configured {field} '{raw}' does not exist"),
+        })
+    }
+}
+
+/// Resolves and cryptographically hashes EVERY executable and scientific auxiliary asset
+/// (including every subordinate binary planned for `KiteProfile::Custom`, `autogrid4`,
+/// calibration files, Stage B affinity executables/weights/MSA files, CNN models, and MMFF94)
+/// that will participate in executing `spec`. Fails closed if any required executable or asset
+/// cannot be resolved or read.
+pub fn resolve_batch_engine_binary_digest(
+    core: &StudioCore,
+    spec: &BatchDockingSpec,
+) -> Result<String, CoreError> {
+    let mut digest_parts: Vec<String> = Vec::new();
+    let wants_aff = spec.affinity.as_ref().is_some_and(|a| a.enabled);
+
+    let hash_calibration_if_enabled = |parts: &mut Vec<String>| -> Result<(), CoreError> {
+        if spec.runtime.use_calibration {
+            let cal_path = spec
+                .runtime
+                .calibration_file
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(default_calibration_cache_path);
+            parts.push(format!("calibration={}", hash_file_required(&cal_path)?));
+        }
+        Ok(())
+    };
+
+    match spec.pipeline {
+        ApexPipeline::AutoDockVina => {
+            let b = crate::apex::vina::resolve_vina_binary(
+                spec.execution.vina_bin_path.as_deref(),
+                core.bundled_bin_dir(),
+            )?;
+            digest_parts.push(format!("vina={}", hash_file_required(&b.path)?));
+        }
+        ApexPipeline::QuickVina2
+        | ApexPipeline::QuickVinaW
+        | ApexPipeline::Smina
+        | ApexPipeline::GninaStandalone => {
+            let b = crate::apex::vina_family::resolve_family_binary(
+                core,
+                spec.pipeline,
+                &spec.execution,
+            )?;
+            digest_parts.push(format!("family={}", hash_file_required(&b.binary_path)?));
+        }
+        ApexPipeline::AutoDockGpu => {
+            let b = crate::apex::autodock_gpu::resolve_autodock_gpu_binary(core, &spec.execution)?;
+            digest_parts.push(format!(
+                "autodock_gpu={}",
+                hash_file_required(&b.binary_path)?
+            ));
+            let ag = crate::apex::autodock_gpu::resolve_autogrid4_binary(
+                spec.runtime.autogrid_bin_path.as_deref(),
+                &b.binary_path,
+                core.bundled_bin_dir(),
+                b.execution_mode,
+            )?;
+            digest_parts.push(format!("autogrid4={}", hash_file_required(&ag)?));
+        }
+        ApexPipeline::Dock if spec.profile == KiteProfile::Custom => {
+            let plan = crate::apex::custom::plan_custom_subruns(spec.search);
+            if plan.is_empty() {
+                return Err(CoreError::InvalidDockingConfig {
+                    field: "search".to_string(),
+                    reason: "select at least one search component (KITE3, QVina2, GNINA, KITE-GA, or KITE2)"
+                        .to_string(),
+                });
+            }
+            if plan.len() == 1 {
+                if let crate::apex::custom::CustomSubRun::NamedDock(named) = plan[0] {
+                    let b = resolve_kite_binary_for_job(
+                        spec.execution.kite_bin_path.as_deref(),
+                        named,
+                        wants_aff,
+                    )?;
+                    digest_parts.push(format!("kite={}", hash_file_required(&b.path)?));
+                    hash_calibration_if_enabled(&mut digest_parts)?;
+                } else {
+                    // Single non-named custom component (solo QVina2, solo KITE3, solo GNINA, solo KITE2)
+                    for step in &plan {
+                        match *step {
+                            crate::apex::custom::CustomSubRun::NamedDock(named) => {
+                                let b = resolve_kite_binary_for_job(
+                                    spec.execution.kite_bin_path.as_deref(),
+                                    named,
+                                    false,
+                                )?;
+                                digest_parts.push(format!(
+                                    "custom:named({named:?})={}",
+                                    hash_file_required(&b.path)?
+                                ));
+                                hash_calibration_if_enabled(&mut digest_parts)?;
+                            }
+                            crate::apex::custom::CustomSubRun::DockNative => {
+                                let b = resolve_kite_binary_for_job(
+                                    spec.execution.kite_bin_path.as_deref(),
+                                    KiteProfile::Apex,
+                                    false,
+                                )?;
+                                digest_parts.push(format!(
+                                    "custom:dock_native={}",
+                                    hash_file_required(&b.path)?
+                                ));
+                            }
+                            crate::apex::custom::CustomSubRun::GninaOriginal => {
+                                let b = resolve_kite_binary_for_job(
+                                    spec.execution.kite_bin_path.as_deref(),
+                                    KiteProfile::Apex,
+                                    false,
+                                )?;
+                                digest_parts.push(format!(
+                                    "custom:gnina_original={}",
+                                    hash_file_required(&b.path)?
+                                ));
+                            }
+                            crate::apex::custom::CustomSubRun::QuickVina2 => {
+                                let b = crate::apex::vina_family::resolve_family_binary(
+                                    core,
+                                    ApexPipeline::QuickVina2,
+                                    &spec.execution,
+                                )?;
+                                digest_parts.push(format!(
+                                    "custom:qvina2={}",
+                                    hash_file_required(&b.binary_path)?
+                                ));
+                            }
+                            crate::apex::custom::CustomSubRun::Kite2Diffusion => {
+                                let b = resolve_affinity_binary_with_fallback(
+                                    spec.execution.kite_bin_path.as_deref(),
+                                    core.bundled_bin_dir(),
+                                )?;
+                                digest_parts.push(format!(
+                                    "custom:kite2_diffusion={}",
+                                    hash_file_required(&b.path)?
+                                ));
+                                if let Some(wp) = spec
+                                    .affinity
+                                    .as_ref()
+                                    .and_then(|a| a.weights_path.as_deref())
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                {
+                                    hash_path_or_dir_required(
+                                        "affinity.weights_path",
+                                        "custom:kite2_weights",
+                                        wp,
+                                        &mut digest_parts,
+                                    )?;
+                                }
+                            }
+                        }
+                    }
+                    // Unified 3-CNN ONNX scoring binary optionally used by `custom.rs` when pooling poses
+                    if let Some(classic) = crate::apex::discovery::resolve_classic_kite_binary(
+                        spec.execution.kite_bin_path.as_deref(),
+                    ) {
+                        digest_parts.push(format!(
+                            "custom:classic_cnn={}",
+                            hash_file_required(&classic.path)?
+                        ));
+                    } else {
+                        digest_parts.push("custom:classic_cnn=none".to_string());
+                    }
+                }
+            } else {
+                for step in &plan {
+                    match *step {
+                        crate::apex::custom::CustomSubRun::NamedDock(named) => {
+                            let b = resolve_kite_binary_for_job(
+                                spec.execution.kite_bin_path.as_deref(),
+                                named,
+                                false,
+                            )?;
+                            digest_parts.push(format!(
+                                "custom:named({named:?})={}",
+                                hash_file_required(&b.path)?
+                            ));
+                            hash_calibration_if_enabled(&mut digest_parts)?;
+                        }
+                        crate::apex::custom::CustomSubRun::DockNative => {
+                            let b = resolve_kite_binary_for_job(
+                                spec.execution.kite_bin_path.as_deref(),
+                                KiteProfile::Apex,
+                                false,
+                            )?;
+                            digest_parts.push(format!(
+                                "custom:dock_native={}",
+                                hash_file_required(&b.path)?
+                            ));
+                        }
+                        crate::apex::custom::CustomSubRun::GninaOriginal => {
+                            let b = resolve_kite_binary_for_job(
+                                spec.execution.kite_bin_path.as_deref(),
+                                KiteProfile::Apex,
+                                false,
+                            )?;
+                            digest_parts.push(format!(
+                                "custom:gnina_original={}",
+                                hash_file_required(&b.path)?
+                            ));
+                        }
+                        crate::apex::custom::CustomSubRun::QuickVina2 => {
+                            let b = crate::apex::vina_family::resolve_family_binary(
+                                core,
+                                ApexPipeline::QuickVina2,
+                                &spec.execution,
+                            )?;
+                            digest_parts.push(format!(
+                                "custom:qvina2={}",
+                                hash_file_required(&b.binary_path)?
+                            ));
+                        }
+                        crate::apex::custom::CustomSubRun::Kite2Diffusion => {
+                            let b = resolve_affinity_binary_with_fallback(
+                                spec.execution.kite_bin_path.as_deref(),
+                                core.bundled_bin_dir(),
+                            )?;
+                            digest_parts.push(format!(
+                                "custom:kite2_diffusion={}",
+                                hash_file_required(&b.path)?
+                            ));
+                            if let Some(wp) = spec
+                                .affinity
+                                .as_ref()
+                                .and_then(|a| a.weights_path.as_deref())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            {
+                                hash_path_or_dir_required(
+                                    "affinity.weights_path",
+                                    "custom:kite2_weights",
+                                    wp,
+                                    &mut digest_parts,
+                                )?;
+                            }
+                        }
+                    }
+                }
+                if let Some(classic) = crate::apex::discovery::resolve_classic_kite_binary(
+                    spec.execution.kite_bin_path.as_deref(),
+                ) {
+                    digest_parts.push(format!(
+                        "custom:classic_cnn={}",
+                        hash_file_required(&classic.path)?
+                    ));
+                } else {
+                    digest_parts.push("custom:classic_cnn=none".to_string());
+                }
+            }
+        }
+        ApexPipeline::Dock | ApexPipeline::DockNative | ApexPipeline::GninaOriginal => {
+            let b = resolve_kite_binary_for_job(
+                spec.execution.kite_bin_path.as_deref(),
+                spec.profile,
+                wants_aff,
+            )?;
+            digest_parts.push(format!("kite={}", hash_file_required(&b.path)?));
+            if spec.pipeline == ApexPipeline::Dock {
+                hash_calibration_if_enabled(&mut digest_parts)?;
+            }
+        }
+    }
+
+    if let Some(aff_cfg) = spec.affinity.as_ref().filter(|a| a.enabled) {
+        let mut aff_bin = resolve_affinity_binary_with_fallback(
+            spec.execution.kite_bin_path.as_deref(),
+            core.bundled_bin_dir(),
+        )?;
+        // Mirror Stage B's exact AutoMmseqs2 companion AffinityOnly binary upgrade
+        if aff_cfg.msa_mode == AffinityMsaMode::AutoMmseqs2
+            && aff_bin.tier != ApexBinaryTier::AffinityOnly
+        {
+            if let Some(companion) = discover_affinity_binaries(core.bundled_bin_dir())
+                .into_iter()
+                .find(|b| b.tier == ApexBinaryTier::AffinityOnly)
+            {
+                if let Ok(resolved) =
+                    resolve_affinity_binary(Some(&companion.path), core.bundled_bin_dir())
+                {
+                    aff_bin = resolved;
+                }
+            }
+        }
+        digest_parts.push(format!("affinity_bin={}", hash_file_required(&aff_bin.path)?));
+        if let Some(wp) = aff_cfg
+            .weights_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            hash_path_or_dir_required(
+                "affinity.weights_path",
+                "affinity_weights",
+                wp,
+                &mut digest_parts,
+            )?;
+        }
+        if aff_cfg.msa_mode == AffinityMsaMode::LocalA3m {
+            for (idx, p_str) in aff_cfg.msa_paths.iter().enumerate() {
+                let trimmed = p_str.trim();
+                if !trimmed.is_empty() {
+                    digest_parts.push(format!(
+                        "affinity_msa_path:{idx}={}",
+                        hash_file_required(Path::new(trimmed))?
+                    ));
+                }
+            }
+        }
+    }
+
+    if let Some(cnn_dir) = spec
+        .runtime
+        .cnn_model_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        hash_path_or_dir_required("runtime.cnn_model_dir", "cnn", cnn_dir, &mut digest_parts)?;
+    }
+    if let Some(mmff_path) = spec
+        .runtime
+        .mmff94_data_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        digest_parts.push(format!(
+            "mmff94={}",
+            hash_file_required(Path::new(mmff_path))?
+        ));
+    }
+
+    Ok(crate::sha256::sha256_hex(digest_parts.join("|").as_bytes()))
+}
+
 pub(crate) fn run_batch_docking_for_session_impl<F>(
     core: &StudioCore,
     spec: BatchDockingSpec,
@@ -1063,7 +1440,7 @@ where
         .map(str::trim)
         .is_some_and(|s| !s.is_empty());
     if !has_checkpoint {
-        return run_batch_docking_for_session_inner(core, spec, session, on_progress);
+        return run_batch_docking_for_session_inner(core, spec, session, true, on_progress);
     }
 
     core.ensure_project_session_current(session, "run_batch_docking")?;
@@ -1099,158 +1476,92 @@ where
         .map(|(i, id)| (id.clone(), i))
         .collect();
 
+    let wants_affinity = spec.affinity.as_ref().is_some_and(|a| a.enabled);
     let receptor_sha256 = crate::project::manifest::receptor_sha256_for_complex(core, &spec.complex_id);
-    let engine_binary_sha256 = if spec
-        .checkpoint_dir
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .is_some()
-    {
-        if receptor_sha256.is_empty() {
-            return Err(CoreError::InvalidDockingConfig {
-                field: "checkpoint_dir".to_string(),
-                reason: format!(
-                    "Cannot initialize checkpoint: failed to compute SHA-256 digest for receptor '{}'",
-                    spec.complex_id
-                ),
-            });
-        }
-        let hash_file_required = |path: &std::path::Path| -> Result<String, CoreError> {
-            let bytes = std::fs::read(path).map_err(|source| CoreError::Io {
-                path: path.display().to_string(),
-                source,
-            })?;
-            Ok(crate::sha256::sha256_hex(&bytes))
-        };
-        let mut digest_parts: Vec<String> = Vec::new();
-        match spec.pipeline {
-            ApexPipeline::AutoDockVina => {
-                let b = crate::apex::vina::resolve_vina_binary(
-                    spec.execution.vina_bin_path.as_deref(),
-                    core.bundled_bin_dir(),
-                )?;
-                digest_parts.push(format!("vina={}", hash_file_required(&b.path)?));
-            }
-            ApexPipeline::QuickVina2
-            | ApexPipeline::QuickVinaW
-            | ApexPipeline::Smina
-            | ApexPipeline::GninaStandalone => {
-                let b = crate::apex::vina_family::resolve_family_binary(
-                    core,
-                    spec.pipeline,
-                    &spec.execution,
-                )?;
-                digest_parts.push(format!("family={}", hash_file_required(&b.binary_path)?));
-            }
-            ApexPipeline::AutoDockGpu => {
-                let b = crate::apex::autodock_gpu::resolve_autodock_gpu_binary(
-                    core,
-                    &spec.execution,
-                )?;
-                digest_parts.push(format!(
-                    "autodock_gpu={}",
-                    hash_file_required(&b.binary_path)?
-                ));
-                let ag = crate::apex::autodock_gpu::resolve_autogrid4_binary(
-                    spec.runtime.autogrid_bin_path.as_deref(),
-                    &b.binary_path,
-                    core.bundled_bin_dir(),
-                    b.execution_mode,
-                )?;
-                digest_parts.push(format!("autogrid4={}", hash_file_required(&ag)?));
-            }
-            ApexPipeline::Dock | ApexPipeline::DockNative | ApexPipeline::GninaOriginal => {
-                // Uses the exact same KITE binary resolver as execution (`resolve_kite_binary_for_job`).
-                let wants_aff = spec.affinity.as_ref().is_some_and(|a| a.enabled);
-                let b = crate::apex::discovery::resolve_kite_binary_for_job(
-                    spec.execution.kite_bin_path.as_deref(),
-                    spec.profile,
-                    wants_aff,
-                )?;
-                digest_parts.push(format!("kite={}", hash_file_required(&b.path)?));
-                if spec.pipeline == ApexPipeline::Dock && spec.runtime.use_calibration {
-                    let cal_path = spec
-                        .runtime
-                        .calibration_file
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(std::path::PathBuf::from)
-                        .unwrap_or_else(default_calibration_cache_path);
-                    digest_parts.push(format!("calibration={}", hash_file_required(&cal_path)?));
-                }
-            }
-        }
-        if spec.affinity.as_ref().is_some_and(|a| a.enabled) {
-            let aff_bin = resolve_affinity_binary_with_fallback(
-                spec.execution.kite_bin_path.as_deref(),
-                core.bundled_bin_dir(),
-            )?;
-            digest_parts.push(format!("affinity_bin={}", hash_file_required(&aff_bin.path)?));
-        }
-        if let Some(cnn_dir) = spec
-            .runtime
-            .cnn_model_dir
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let p = std::path::Path::new(cnn_dir);
-            if p.is_file() {
-                digest_parts.push(format!("cnn_model={}", hash_file_required(p)?));
-            } else if p.is_dir() {
-                let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(p)
-                    .map_err(|source| CoreError::Io {
-                        path: p.display().to_string(),
-                        source,
-                    })?
-                    .filter_map(|e| e.ok().map(|de| de.path()))
-                    .filter(|ep| ep.is_file())
-                    .collect();
-                entries.sort();
-                for ep in entries {
-                    let fname = ep.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                    digest_parts.push(format!("cnn:{fname}={}", hash_file_required(&ep)?));
-                }
-            } else {
-                return Err(CoreError::InvalidDockingConfig {
-                    field: "runtime.cnn_model_dir".to_string(),
-                    reason: format!("Configured cnn_model_dir '{cnn_dir}' does not exist"),
-                });
-            }
-        }
-        if let Some(mmff_path) = spec
-            .runtime
-            .mmff94_data_path
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            digest_parts.push(format!(
-                "mmff94={}",
-                hash_file_required(std::path::Path::new(mmff_path))?
-            ));
-        }
-        crate::sha256::sha256_hex(digest_parts.join("|").as_bytes())
-    } else {
-        String::new()
-    };
+    if receptor_sha256.is_empty() {
+        return Err(CoreError::InvalidDockingConfig {
+            field: "checkpoint_dir".to_string(),
+            reason: format!(
+                "Cannot initialize checkpoint: failed to compute SHA-256 digest for receptor '{}'",
+                spec.complex_id
+            ),
+        });
+    }
+    let engine_binary_sha256 = resolve_batch_engine_binary_digest(core, &spec)?;
     let prepared = crate::apex::checkpoint::prepare_single_batch_checkpoint_with_digests(
         &spec,
         &stored_ligands,
         &receptor_sha256,
         &engine_binary_sha256,
     )?;
-    let Some(cp_handle) = prepared.handle else {
-        return run_batch_docking_for_session_inner(core, spec, session, on_progress);
+    let Some(mut cp_handle) = prepared.handle else {
+        return run_batch_docking_for_session_inner(core, spec, session, true, on_progress);
     };
     let cp_path_str = cp_handle.path.display().to_string();
     let resumed_results = prepared.resumed_results;
     let resumed_count = resumed_results.len();
 
-    // Fast path: 100% of requested ligands already completed in the verified checkpoint!
+    // Fast path: 100% of requested ligands already completed Stage A in the verified checkpoint!
     if prepared.remaining_ligand_ids.is_empty() {
+        if wants_affinity {
+            if let (Some(sb_results), Some(sb_meta)) =
+                (prepared.stage_b_cached_results, prepared.stage_b_metadata)
+            {
+                // Stage A AND global Stage B already completed for this exact ligand membership!
+                let completed_ligands = sb_results
+                    .iter()
+                    .filter(|r| r.status == BatchItemStatus::Completed)
+                    .count();
+                let failed_ligands = sb_results
+                    .iter()
+                    .filter(|r| r.status == BatchItemStatus::Failed)
+                    .count();
+                let batch_id = next_batch_id(&spec);
+                let report = BatchDockingReport {
+                    batch_id: batch_id.clone(),
+                    complex_id: bundle.complex.summary.id.clone(),
+                    status: BatchJobStatus::Completed,
+                    engine_mode: format!("{:?}:resumed", spec.pipeline).to_ascii_lowercase(),
+                    pipeline: spec.pipeline,
+                    profile: spec.profile,
+                    scoring_function: spec.scoring.scoring_function,
+                    grid_box: spec.grid_box.clone(),
+                    prep: spec.prep.clone(),
+                    ligand_centroid: [
+                        bundle.complex.centroid[0] as f32,
+                        bundle.complex.centroid[1] as f32,
+                        bundle.complex.centroid[2] as f32,
+                    ],
+                    seed: spec.seed,
+                    total_ligands: original_total,
+                    completed_ligands,
+                    failed_ligands,
+                    elapsed_ms: t_start.elapsed().as_millis() as u64,
+                    results: sb_results,
+                    boltz2_affinity_enabled: sb_meta.boltz2_affinity_enabled,
+                    boltz2_rescored_count: sb_meta.boltz2_rescored_count,
+                    boltz2_gpu_device: sb_meta.boltz2_gpu_device,
+                    boltz2_error: sb_meta.boltz2_error,
+                    resumed_ligands: resumed_count,
+                    checkpoint_path: Some(cp_path_str),
+                    ..Default::default()
+                };
+                core.store_batch_report_for_session(session, report.clone())?;
+                on_progress(BatchProgressEvent {
+                    batch_id,
+                    status: BatchJobStatus::Completed,
+                    total_ligands: original_total,
+                    completed_ligands,
+                    failed_ligands,
+                    current_ligand_id: None,
+                    current_ligand_name: None,
+                    latest_result: None,
+                    elapsed_ms: report.elapsed_ms,
+                });
+                return Ok(report);
+            }
+        }
+
         let mut harvested = BTreeMap::new();
         for res in resumed_results {
             let idx = orig_order
@@ -1269,7 +1580,7 @@ where
             .filter(|r| r.status == BatchItemStatus::Failed)
             .count();
         let batch_id = next_batch_id(&spec);
-        let report = BatchDockingReport {
+        let stage_a_report = BatchDockingReport {
             batch_id: batch_id.clone(),
             complex_id: bundle.complex.summary.id.clone(),
             status: BatchJobStatus::Completed,
@@ -1291,10 +1602,24 @@ where
             elapsed_ms: t_start.elapsed().as_millis() as u64,
             results,
             resumed_ligands: resumed_count,
-            checkpoint_path: Some(cp_path_str),
+            checkpoint_path: Some(cp_path_str.clone()),
             ..Default::default()
         };
-        core.store_batch_report_for_session(session, report.clone())?;
+        core.store_batch_report_for_session(session, stage_a_report.clone())?;
+        if wants_affinity && completed_ligands > 0 {
+            let mut final_report = finalize_stage_a_with_optional_stage_b(
+                core,
+                session,
+                stage_a_report,
+                &spec,
+                &mut on_progress,
+            )?;
+            final_report.resumed_ligands = resumed_count;
+            final_report.checkpoint_path = Some(cp_path_str);
+            cp_handle.flush_with_stage_b(&final_report, &spec.ligand_ids)?;
+            core.store_batch_report_for_session(session, final_report.clone())?;
+            return Ok(final_report);
+        }
         on_progress(BatchProgressEvent {
             batch_id,
             status: BatchJobStatus::Completed,
@@ -1304,9 +1629,9 @@ where
             current_ligand_id: None,
             current_ligand_name: None,
             latest_result: None,
-            elapsed_ms: report.elapsed_ms,
+            elapsed_ms: stage_a_report.elapsed_ms,
         });
-        return Ok(report);
+        return Ok(stage_a_report);
     }
 
     let mut inner_spec = spec.clone();
@@ -1316,20 +1641,24 @@ where
 
     let cp_mutex = Mutex::new(cp_handle);
     let cp_write_errors: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    let mut inner_report = run_batch_docking_for_session_inner(core, inner_spec, session, |mut ev| {
-        if let Some(ref latest) = ev.latest_result {
-            if let Ok(mut guard) = cp_mutex.lock() {
-                if let Err(err) = guard.record_item(latest) {
-                    if let Ok(mut errs) = cp_write_errors.lock() {
-                        errs.push(err.to_string());
+    // Run Stage A ONLY inside the inner subset executor (`run_stage_b = false`), persisting each
+    // Stage A ligand atomically to `campaign_checkpoint.jsonl`. Global Stage B runs below ONLY
+    // after merging resumed + newly docked Stage A hits into the complete campaign!
+    let mut inner_report =
+        run_batch_docking_for_session_inner(core, inner_spec, session, false, |mut ev| {
+            if let Some(ref latest) = ev.latest_result {
+                if let Ok(mut guard) = cp_mutex.lock() {
+                    if let Err(err) = guard.record_item(latest) {
+                        if let Ok(mut errs) = cp_write_errors.lock() {
+                            errs.push(err.to_string());
+                        }
                     }
                 }
             }
-        }
-        ev.total_ligands = original_total;
-        ev.completed_ligands = (ev.completed_ligands + resumed_count).min(original_total);
-        on_progress(ev);
-    })?;
+            ev.total_ligands = original_total;
+            ev.completed_ligands = (ev.completed_ligands + resumed_count).min(original_total);
+            on_progress(ev);
+        })?;
 
     let mut merged_harvested: BTreeMap<usize, BatchLigandResult> = BTreeMap::new();
     for res in resumed_results {
@@ -1356,9 +1685,11 @@ where
         .filter(|r| r.status == BatchItemStatus::Failed)
         .count();
 
-    if let Ok(mut guard) = cp_mutex.into_inner() {
-        guard.flush_all(&merged_results)?;
-    }
+    let mut cp_handle = cp_mutex.into_inner().map_err(|_| CoreError::Parse {
+        id: bundle.complex.summary.id.clone(),
+        reason: "checkpoint mutex poisoned".to_string(),
+    })?;
+    cp_handle.flush_all(&merged_results)?;
     if let Ok(errs) = cp_write_errors.into_inner() {
         if !errs.is_empty() {
             return Err(CoreError::Io {
@@ -1377,8 +1708,24 @@ where
     inner_report.failed_ligands = merged_failed;
     inner_report.results = merged_results;
     inner_report.resumed_ligands = resumed_count;
-    inner_report.checkpoint_path = Some(cp_path_str);
+    inner_report.checkpoint_path = Some(cp_path_str.clone());
     core.store_batch_report_for_session(session, inner_report.clone())?;
+
+    if wants_affinity && inner_report.status != BatchJobStatus::Cancelled && merged_completed > 0 {
+        let mut final_report = finalize_stage_a_with_optional_stage_b(
+            core,
+            session,
+            inner_report,
+            &spec,
+            &mut on_progress,
+        )?;
+        final_report.resumed_ligands = resumed_count;
+        final_report.checkpoint_path = Some(cp_path_str);
+        cp_handle.flush_with_stage_b(&final_report, &spec.ligand_ids)?;
+        core.store_batch_report_for_session(session, final_report.clone())?;
+        return Ok(final_report);
+    }
+
     Ok(inner_report)
 }
 
@@ -1386,6 +1733,7 @@ fn run_batch_docking_for_session_inner<F>(
     core: &StudioCore,
     mut spec: BatchDockingSpec,
     session: &crate::ProjectSessionToken,
+    run_stage_b: bool,
     mut on_progress: F,
 ) -> Result<BatchDockingReport, CoreError>
 where
@@ -1521,13 +1869,16 @@ where
             &mut on_progress,
         )?;
         idem_guard.committed = true;
-        return finalize_stage_a_with_optional_stage_b(
-            core,
-            session,
-            stage_a_report,
-            &spec,
-            on_progress,
-        );
+        if run_stage_b {
+            return finalize_stage_a_with_optional_stage_b(
+                core,
+                session,
+                stage_a_report,
+                &spec,
+                on_progress,
+            );
+        }
+        return Ok(stage_a_report);
     }
 
     if spec.pipeline.is_vina_family_external() {
@@ -1547,13 +1898,16 @@ where
             &mut on_progress,
         )?;
         idem_guard.committed = true;
-        return finalize_stage_a_with_optional_stage_b(
-            core,
-            session,
-            stage_a_report,
-            &spec,
-            on_progress,
-        );
+        if run_stage_b {
+            return finalize_stage_a_with_optional_stage_b(
+                core,
+                session,
+                stage_a_report,
+                &spec,
+                on_progress,
+            );
+        }
+        return Ok(stage_a_report);
     }
 
     if spec.pipeline == ApexPipeline::AutoDockGpu {
@@ -1573,13 +1927,16 @@ where
             &mut on_progress,
         )?;
         idem_guard.committed = true;
-        return finalize_stage_a_with_optional_stage_b(
-            core,
-            session,
-            stage_a_report,
-            &spec,
-            on_progress,
-        );
+        if run_stage_b {
+            return finalize_stage_a_with_optional_stage_b(
+                core,
+                session,
+                stage_a_report,
+                &spec,
+                on_progress,
+            );
+        }
+        return Ok(stage_a_report);
     }
 
     if spec.pipeline == ApexPipeline::Dock && spec.profile == KiteProfile::Custom {
@@ -1602,13 +1959,16 @@ where
                 &mut on_progress,
             )?;
             idem_guard.committed = true;
-            return finalize_stage_a_with_optional_stage_b(
-                core,
-                session,
-                stage_a_report,
-                &spec,
-                on_progress,
-            );
+            if run_stage_b {
+                return finalize_stage_a_with_optional_stage_b(
+                    core,
+                    session,
+                    stage_a_report,
+                    &spec,
+                    on_progress,
+                );
+            }
+            return Ok(stage_a_report);
         }
     }
 
@@ -2375,7 +2735,10 @@ where
     core.store_batch_report_for_session(session, report.clone())?;
     idem_guard.committed = true;
 
-    if spec.affinity.as_ref().is_some_and(|a| a.enabled) && !was_cancelled && completed_ligands > 0
+    if run_stage_b
+        && spec.affinity.as_ref().is_some_and(|a| a.enabled)
+        && !was_cancelled
+        && completed_ligands > 0
     {
         return finalize_stage_a_with_optional_stage_b(
             core,
@@ -3541,43 +3904,81 @@ where
     let mut engine_mode = String::new();
     let mut any_cancelled = false;
 
-    let multi_cp_dir: Option<PathBuf> = if let Some(raw_dir) = spec
+    let multi_complex_ids: Vec<String> = resolved_targets
+        .iter()
+        .map(|t| t.complex_id.clone())
+        .collect();
+    let (multi_cp_dir, multi_receptor_digests, multi_engine_digest): (
+        Option<PathBuf>,
+        Vec<String>,
+        String,
+    ) = if let Some(raw_dir) = spec
         .checkpoint_dir
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
         let dir = crate::apex::checkpoint::resolve_checkpoint_dir(raw_dir, true)?;
-        let complex_ids: Vec<String> = resolved_targets
-            .iter()
-            .map(|t| t.complex_id.clone())
-            .collect();
+        let mut rec_digests = Vec::with_capacity(multi_complex_ids.len());
+        for cid in &multi_complex_ids {
+            let d = crate::project::manifest::receptor_sha256_for_complex(core, cid);
+            if d.is_empty() {
+                return Err(CoreError::InvalidDockingConfig {
+                    field: "checkpoint_dir".to_string(),
+                    reason: format!(
+                        "Cannot initialize multi-protein checkpoint: failed to compute SHA-256 digest for receptor '{cid}'"
+                    ),
+                });
+            }
+            rec_digests.push(d);
+        }
+        let proxy_batch = BatchDockingSpec {
+            complex_id: multi_complex_ids[0].clone(),
+            ligand_ids: resolved_targets[0].ligand_ids.clone(),
+            grid_box: resolved_targets[0].grid_box.clone(),
+            pipeline: spec.pipeline,
+            num_modes: spec.num_modes,
+            export_all_poses: spec.export_all_poses,
+            parallel_jobs: spec.parallel_jobs,
+            exhaustiveness: spec.exhaustiveness,
+            seed: spec.seed,
+            profile: spec.profile,
+            search: spec.search,
+            scoring: spec.scoring,
+            runtime: spec.runtime.clone(),
+            prep: spec.prep.clone(),
+            execution: spec.execution.clone(),
+            affinity: spec.affinity.clone(),
+            idempotency_key: None,
+            checkpoint_dir: None,
+            resume_from_checkpoint: false,
+        };
+        let eng_digest = resolve_batch_engine_binary_digest(core, &proxy_batch)?;
         if spec.resume_from_checkpoint {
             if let Some(existing) = crate::apex::checkpoint::load_checkpoint_file(&dir)? {
-                let expected_fp = crate::apex::checkpoint::multi_protein_protocol_fingerprint(
-                    &spec,
-                    &complex_ids,
-                );
+                let expected_fp =
+                    crate::apex::checkpoint::multi_protein_protocol_fingerprint_with_digests(
+                        &spec,
+                        &multi_complex_ids,
+                        &rec_digests,
+                        &eng_digest,
+                    );
                 if existing.kind != "multi_protein"
                     || existing.protocol_fingerprint_sha256 != expected_fp
                 {
                     return Err(CoreError::InvalidDockingConfig {
                         field: "checkpoint_dir".to_string(),
-                        reason: "existing multi-protein checkpoint protocol mismatch (targets, engine, prep, seed, or exhaustiveness differs); start in a new checkpoint folder or match original campaign settings".to_string(),
+                        reason: "existing multi-protein checkpoint protocol mismatch (targets, receptor/engine digests, prep, seed, or exhaustiveness differs); start in a new checkpoint folder or match original campaign settings".to_string(),
                     });
                 }
             }
         }
-        Some(dir)
+        (Some(dir), rec_digests, eng_digest)
     } else {
-        None
+        (None, Vec::new(), String::new())
     };
     let mut multi_cp_items: BTreeMap<String, crate::apex::checkpoint::CheckpointLigandRecord> =
         BTreeMap::new();
-    let multi_complex_ids: Vec<String> = resolved_targets
-        .iter()
-        .map(|t| t.complex_id.clone())
-        .collect();
     let ligand_hash_by_id: HashMap<String, String> = selected_ligands
         .iter()
         .map(|l| (l.ligand_id.clone(), l.fnv1a_hex.clone()))
@@ -3674,10 +4075,12 @@ where
                             );
                         }
                     }
-                    let p = crate::apex::checkpoint::write_multi_protein_checkpoint(
+                    let p = crate::apex::checkpoint::write_multi_protein_checkpoint_with_digests(
                         base_dir,
                         &spec,
                         &multi_complex_ids,
+                        &multi_receptor_digests,
+                        &multi_engine_digest,
                         total_pairs,
                         multi_cp_items.clone(),
                     )?;
