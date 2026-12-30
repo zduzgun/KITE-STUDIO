@@ -584,7 +584,7 @@ fn parse_smiles(raw_smiles: &str) -> Result<ParsedSmilesMol, CoreError> {
         };
     }
 
-    let small_rings = find_small_rings(n, &adj, 7);
+    let small_rings = find_small_rings(n, &adj, 20);
 
     Ok(ParsedSmilesMol {
         atoms,
@@ -2712,6 +2712,182 @@ pub fn generate_3d_conformer(
         pose_trust,
         elapsed_ms,
         added_ligand_id: None,
+    })
+}
+
+/// One RMSD-pruned conformer inside a diverse multi-conformer ensemble (`v0.7.0`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ConformerEnsembleMember {
+    pub conformer_index: usize,
+    pub seed: u64,
+    pub energy: f64,
+    pub sdf: String,
+    pub pose_trust_status: String,
+    pub chirality_inverted_count: usize,
+}
+
+/// Output of RMSD-pruned diverse conformer ensemble generation (`v0.7.0`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ConformerEnsembleResponse {
+    pub name: String,
+    pub smiles: String,
+    pub multi_sdf: String,
+    pub conformers_requested: usize,
+    pub conformers_retained: usize,
+    pub rmsd_cutoff_angstrom: f64,
+    pub max_ring_size_perceived: usize,
+    pub members: Vec<ConformerEnsembleMember>,
+}
+
+fn parse_heavy_coords_from_sdf(sdf: &str, heavy_count: usize) -> Vec<[f64; 3]> {
+    let lines: Vec<&str> = sdf.lines().collect();
+    let mut out = Vec::with_capacity(heavy_count);
+    for idx in 0..heavy_count {
+        if let Some(ln) = lines.get(4 + idx) {
+            let toks: Vec<&str> = ln.split_whitespace().collect();
+            if toks.len() >= 3 {
+                if let (Ok(x), Ok(y), Ok(z)) = (
+                    toks[0].parse::<f64>(),
+                    toks[1].parse::<f64>(),
+                    toks[2].parse::<f64>(),
+                ) {
+                    out.push([x, y, z]);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn centroid_aligned_rmsd(a: &[[f64; 3]], b: &[[f64; 3]]) -> f64 {
+    let n = a.len().min(b.len());
+    if n == 0 {
+        return 0.0;
+    }
+    let nf = n as f64;
+    let mut ca = [0.0; 3];
+    let mut cb = [0.0; 3];
+    for i in 0..n {
+        for k in 0..3 {
+            ca[k] += a[i][k] / nf;
+            cb[k] += b[i][k] / nf;
+        }
+    }
+    // Distance-matrix RMSD is rotation/translation invariant and fast for pruning
+    let mut sum_sq = 0.0_f64;
+    let mut pairs = 0usize;
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let da = norm3(sub3(a[i], a[j]));
+            let db = norm3(sub3(b[i], b[j]));
+            let diff = da - db;
+            sum_sq += diff * diff;
+            pairs += 1;
+        }
+    }
+    if pairs == 0 {
+        let mut s = 0.0;
+        for i in 0..n {
+            for k in 0..3 {
+                let d = (a[i][k] - ca[k]) - (b[i][k] - cb[k]);
+                s += d * d;
+            }
+        }
+        (s / nf).sqrt()
+    } else {
+        (sum_sq / (pairs as f64)).sqrt()
+    }
+}
+
+/// Generates an RMSD-pruned diverse 3D conformer ensemble (`<= max_out` conformers, preserving
+/// all specified SMILES `@`/`@@` stereocenters and supporting 3–20 member ring perception).
+pub fn generate_conformer_ensemble(
+    req: &GenerateConformerRequest,
+    rmsd_cutoff_angstrom: f64,
+    max_out: usize,
+) -> Result<ConformerEnsembleResponse, CoreError> {
+    let mol = parse_smiles(&req.smiles)?;
+    let max_ring_size_perceived = mol.small_rings.iter().map(Vec::len).max().unwrap_or(0);
+    let max_keep = max_out.clamp(1, 20);
+    let trials = req.num_conformers.clamp(max_keep, 32);
+    let cutoff = rmsd_cutoff_angstrom.max(0.0);
+
+    let mut candidates: Vec<(GenerateConformerResponse, u64, Vec<[f64; 3]>)> =
+        Vec::with_capacity(trials);
+    for t in 0..trials {
+        let seed_t = req.seed.wrapping_add((t as u64).wrapping_mul(7919));
+        let single_req = GenerateConformerRequest {
+            smiles: req.smiles.clone(),
+            name: req.name.clone(),
+            seed: seed_t,
+            num_conformers: 2,
+            add_explicit_hydrogens: req.add_explicit_hydrogens,
+            add_to_library: false,
+        };
+        if let Ok(resp) = generate_3d_conformer(&single_req) {
+            if resp.pose_trust.chirality_inverted_count == 0
+                && resp.pose_trust.status != "invalid"
+            {
+                let pts = parse_heavy_coords_from_sdf(&resp.sdf, resp.heavy_atom_count);
+                candidates.push((resp, seed_t, pts));
+            }
+        }
+    }
+    if candidates.is_empty() {
+        let fallback = generate_3d_conformer(req)?;
+        let pts = parse_heavy_coords_from_sdf(&fallback.sdf, fallback.heavy_atom_count);
+        candidates.push((fallback, req.seed, pts));
+    }
+
+    candidates.sort_by(|a, b| a.0.best_energy.total_cmp(&b.0.best_energy));
+
+    let mut retained_pts: Vec<Vec<[f64; 3]>> = Vec::new();
+    let mut members: Vec<ConformerEnsembleMember> = Vec::new();
+    let mut multi_sdf = String::new();
+
+    for (resp, seed_t, pts) in candidates {
+        if members.len() >= max_keep {
+            break;
+        }
+        let is_distinct = retained_pts
+            .iter()
+            .all(|prev| centroid_aligned_rmsd(prev, &pts) >= cutoff);
+        if !retained_pts.is_empty() && !is_distinct {
+            continue;
+        }
+        let idx = members.len() + 1;
+        multi_sdf.push_str(&resp.sdf);
+        if !multi_sdf.ends_with('\n') {
+            multi_sdf.push('\n');
+        }
+        retained_pts.push(pts);
+        members.push(ConformerEnsembleMember {
+            conformer_index: idx,
+            seed: seed_t,
+            energy: resp.best_energy,
+            sdf: resp.sdf,
+            pose_trust_status: resp.pose_trust.status,
+            chirality_inverted_count: resp.pose_trust.chirality_inverted_count as usize,
+        });
+    }
+
+    let base_name = req
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("ensemble")
+        .to_string();
+
+    Ok(ConformerEnsembleResponse {
+        name: base_name,
+        smiles: req.smiles.clone(),
+        multi_sdf,
+        conformers_requested: trials,
+        conformers_retained: members.len(),
+        rmsd_cutoff_angstrom: cutoff,
+        max_ring_size_perceived,
+        members,
     })
 }
 

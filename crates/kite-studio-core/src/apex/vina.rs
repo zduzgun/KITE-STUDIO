@@ -57,7 +57,7 @@ pub struct GeneratedLigandPdbqt {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ParsedVinaPose {
+pub struct ParsedVinaPose {
     pub affinity_kcal: f32,
     pub rmsd_lb: f32,
     pub rmsd_ub: f32,
@@ -613,6 +613,168 @@ pub fn write_vina_receptor_pdbqt(
     out.push_str("TER\n");
     fs::write(path, out)
         .map_err(|source| working_dir_io_error("Write staged receptor PDBQT", path, source))
+}
+
+/// Splits the receptor into `rigid_path` (backbone + rigid residues) and `flex_path`
+/// (`BEGIN_RES` / `ROOT` (`CA`) / `BRANCH` (`CB`..side-chain) / `ENDBRANCH` / `END_RES`)
+/// for authentic AutoDock Vina `--flex` execution (`v0.7.0`).
+/// Returns the list of residue keys actually written into `flex_path`.
+pub fn write_vina_split_rigid_and_flex_pdbqt(
+    rigid_path: &Path,
+    flex_path: &Path,
+    inputs: &PreppedDockingInputs,
+    centroid: [f64; 3],
+) -> Result<Vec<String>, CoreError> {
+    let mut flex_keys: BTreeSet<(String, i32, char)> = BTreeSet::new();
+    for h in &inputs.flexible_hinges {
+        if let Some(anchor) = inputs.receptor_atoms.get(h.anchor_idx) {
+            // GLY, ALA, PRO have no rotatable χ1 side chain
+            if !matches!(anchor.res_name.as_str(), "GLY" | "ALA" | "PRO") {
+                flex_keys.insert(anchor.residue_key.clone());
+            }
+        }
+    }
+    if flex_keys.is_empty() {
+        write_vina_receptor_pdbqt(rigid_path, inputs, centroid)?;
+        return Ok(Vec::new());
+    }
+
+    // Group atoms of each flexible residue; require both CA and CB + >=1 distal side-chain atom
+    let mut by_flex_res: BTreeMap<(String, i32, char), Vec<usize>> = BTreeMap::new();
+    for (idx, a) in inputs.receptor_atoms.iter().enumerate() {
+        if !a.is_hetatm && !a.is_metal && flex_keys.contains(&a.residue_key) {
+            by_flex_res.entry(a.residue_key.clone()).or_default().push(idx);
+        }
+    }
+
+    let mut validated_flex_keys: BTreeSet<(String, i32, char)> = BTreeSet::new();
+    let mut flex_out = String::new();
+    let mut emitted_labels: Vec<String> = Vec::new();
+
+    for (rkey, idxs) in &by_flex_res {
+        let Some(ca_i) = idxs
+            .iter()
+            .copied()
+            .find(|&i| inputs.receptor_atoms[i].atom_name == "CA")
+        else {
+            continue;
+        };
+        let Some(cb_i) = idxs
+            .iter()
+            .copied()
+            .find(|&i| inputs.receptor_atoms[i].atom_name == "CB")
+        else {
+            continue;
+        };
+        let side_atoms: Vec<usize> = idxs
+            .iter()
+            .copied()
+            .filter(|&i| {
+                !matches!(
+                    inputs.receptor_atoms[i].atom_name.as_str(),
+                    "N" | "CA" | "C" | "O" | "OXT" | "CB"
+                )
+            })
+            .collect();
+        if side_atoms.is_empty() {
+            continue;
+        }
+        validated_flex_keys.insert(rkey.clone());
+        let rname = &inputs.receptor_atoms[ca_i].res_name;
+        let chain_ch = rkey.0.chars().next().unwrap_or('A');
+        let label = format!("{rname} {chain_ch}:{}", rkey.1);
+        emitted_labels.push(label);
+
+        flex_out.push_str(&format!(
+            "BEGIN_RES {rname:<3} {chain_ch}{:>4}\nROOT\n",
+            rkey.1
+        ));
+        let mut serial = 1usize;
+        let emit_atom = |out: &mut String, a: &PreppedAtom, ser: &mut usize| -> Result<usize, CoreError> {
+            let ad: &str = if !a.ad4_type.is_empty() && a.ad4_type != "UNSUPPORTED" {
+                a.ad4_type.as_str()
+            } else {
+                vina_receptor_ad4_type(a).map_err(|bad_elem| CoreError::InvalidDockingConfig {
+                    field: "receptor".to_string(),
+                    reason: format!("Unsupported AD4 flexible-residue element '{bad_elem}'"),
+                })?
+            };
+            let assigned = *ser;
+            out.push_str(&format_pdbqt_atom_line(PdbqtAtomLine {
+                rec: "ATOM  ",
+                serial: assigned,
+                atom_name: &a.atom_name,
+                res_name: &a.res_name,
+                chain: chain_ch,
+                res_seq: rkey.1,
+                ins_code: rkey.2,
+                xyz: [a.x + centroid[0], a.y + centroid[1], a.z + centroid[2]],
+                charge: a.charge,
+                ad_type: ad,
+            }));
+            out.push('\n');
+            *ser += 1;
+            Ok(assigned)
+        };
+
+        let ca_ser = emit_atom(&mut flex_out, &inputs.receptor_atoms[ca_i], &mut serial)?;
+        flex_out.push_str("ENDROOT\n");
+        // χ1 rotatable branch anchored at CA -> CB containing the movable side-chain atoms
+        let cb_ser = serial;
+        flex_out.push_str(&format!("BRANCH {ca_ser:>3} {cb_ser:>3}\n"));
+        emit_atom(&mut flex_out, &inputs.receptor_atoms[cb_i], &mut serial)?;
+        for &si in &side_atoms {
+            let a = &inputs.receptor_atoms[si];
+            emit_atom(&mut flex_out, a, &mut serial)?;
+            if a.is_donor && matches!(a.elem.as_str(), "N" | "O" | "S") {
+                let cb_a = &inputs.receptor_atoms[cb_i];
+                let dir = normalized_polar_h_dir(
+                    [a.x, a.y, a.z],
+                    &[[cb_a.x, cb_a.y, cb_a.z]],
+                    None,
+                );
+                let bl = polar_h_bond_length(&a.elem);
+                flex_out.push_str(&format_pdbqt_atom_line(PdbqtAtomLine {
+                    rec: "ATOM  ",
+                    serial,
+                    atom_name: "HD",
+                    res_name: &a.res_name,
+                    chain: chain_ch,
+                    res_seq: rkey.1,
+                    ins_code: rkey.2,
+                    xyz: [
+                        a.x + centroid[0] + dir[0] * bl,
+                        a.y + centroid[1] + dir[1] * bl,
+                        a.z + centroid[2] + dir[2] * bl,
+                    ],
+                    charge: 0.200,
+                    ad_type: "HD",
+                }));
+                flex_out.push('\n');
+                serial += 1;
+            }
+        }
+        flex_out.push_str(&format!("ENDBRANCH {ca_ser:>3} {cb_ser:>3}\n"));
+        flex_out.push_str(&format!("END_RES {rname:<3} {chain_ch}{:>4}\n", rkey.1));
+    }
+
+    if validated_flex_keys.is_empty() {
+        write_vina_receptor_pdbqt(rigid_path, inputs, centroid)?;
+        return Ok(Vec::new());
+    }
+
+    // Build rigid receptor subset excluding CA + side-chain atoms moved into `flex_path`
+    let mut rigid_inputs = inputs.clone();
+    rigid_inputs.receptor_atoms.retain(|a| {
+        a.is_hetatm
+            || a.is_metal
+            || !validated_flex_keys.contains(&a.residue_key)
+            || matches!(a.atom_name.as_str(), "N" | "C" | "O" | "OXT")
+    });
+    write_vina_receptor_pdbqt(rigid_path, &rigid_inputs, centroid)?;
+    fs::write(flex_path, flex_out)
+        .map_err(|source| working_dir_io_error("Write staged flexible receptor PDBQT", flex_path, source))?;
+    Ok(emitted_labels)
 }
 
 fn is_edge_in_cycle(n: usize, adj: &[Vec<usize>], u: usize, v: usize) -> bool {
@@ -1236,7 +1398,7 @@ fn is_pdbqt_hydrogen_line(line: &str) -> bool {
 
 /// Parses multi-`MODEL` AutoDock Vina output `.pdbqt` coordinates and `REMARK VINA RESULT` lines,
 /// un-permuting reordered heavy atoms back into canonical `0..expected_heavy` indexing.
-pub(crate) fn parse_vina_output_pdbqt(
+pub fn parse_vina_output_pdbqt(
     pdbqt_text: &str,
     expected_heavy: usize,
     heavy_index_order: Option<&[usize]>,
@@ -1244,6 +1406,7 @@ pub(crate) fn parse_vina_output_pdbqt(
 ) -> Result<Vec<ParsedVinaPose>, CoreError> {
     let mut poses = Vec::new();
     let mut in_model = false;
+    let mut in_flex_res = false;
     let mut affinity_kcal: Option<f32> = None;
     let mut rmsd_lb: f32 = 0.0;
     let mut rmsd_ub: f32 = 0.0;
@@ -1298,15 +1461,25 @@ pub(crate) fn parse_vina_output_pdbqt(
         let trimmed = line.trim_start();
         if trimmed.starts_with("MODEL") {
             in_model = true;
+            in_flex_res = false;
             affinity_kcal = None;
             rmsd_lb = 0.0;
             rmsd_ub = 0.0;
             raw_coords.clear();
             continue;
         }
+        if trimmed.starts_with("BEGIN_RES") {
+            in_flex_res = true;
+            continue;
+        }
+        if trimmed.starts_with("END_RES") {
+            in_flex_res = false;
+            continue;
+        }
         if trimmed.starts_with("ENDMDL") {
             flush_model(&mut poses, affinity_kcal, rmsd_lb, rmsd_ub, &raw_coords)?;
             in_model = false;
+            in_flex_res = false;
             raw_coords.clear();
             continue;
         }
@@ -1327,7 +1500,7 @@ pub(crate) fn parse_vina_output_pdbqt(
             }
             continue;
         }
-        if trimmed.starts_with("ATOM") || trimmed.starts_with("HETATM") {
+        if !in_flex_res && (trimmed.starts_with("ATOM") || trimmed.starts_with("HETATM")) {
             if is_pdbqt_hydrogen_line(line) {
                 continue;
             }
@@ -1690,17 +1863,30 @@ where
 
     let temp_guard = TempDirGuard::create("kite_studio_vina")?;
     let rec_pdbqt = temp_guard.path.join("receptor.pdbqt");
+    let flex_pdbqt = temp_guard.path.join("receptor_flex.pdbqt");
     let lig_pdbqt = temp_guard.path.join("ligand.pdbqt");
     let cfg_path = temp_guard.path.join("config.txt");
     let out_pdbqt = temp_guard.path.join("poses.pdbqt");
 
-    if let Some(ref payload) = spec.prepared_inputs.vina_receptor_pdbqt {
-        fs::write(&rec_pdbqt, &payload.content).map_err(|source| {
-            working_dir_io_error("Write staged receptor PDBQT", &rec_pdbqt, source)
-        })?;
-    } else {
-        write_vina_receptor_pdbqt(&rec_pdbqt, &target.inputs, target.complex.centroid)?;
-    }
+    let executed_flex_residues: Vec<String> =
+        if let Some(ref payload) = spec.prepared_inputs.vina_receptor_pdbqt {
+            fs::write(&rec_pdbqt, &payload.content).map_err(|source| {
+                working_dir_io_error("Write staged receptor PDBQT", &rec_pdbqt, source)
+            })?;
+            Vec::new()
+        } else if !target.inputs.flexible_hinges.is_empty()
+            && spec.prep.flexible_side_chains.mode != kite_proto::FlexibleSideChainMode::Rigid
+        {
+            write_vina_split_rigid_and_flex_pdbqt(
+                &rec_pdbqt,
+                &flex_pdbqt,
+                &target.inputs,
+                target.complex.centroid,
+            )?
+        } else {
+            write_vina_receptor_pdbqt(&rec_pdbqt, &target.inputs, target.complex.centroid)?;
+            Vec::new()
+        };
 
     let empty_h: &[[f64; 3]] = &[];
     let vina_explicit_h = if spec.prep.ligand.strip_explicit_h {
@@ -1827,7 +2013,7 @@ where
         detail: None,
     });
 
-    let args = vec![
+    let mut args = vec![
         "--receptor".to_string(),
         rec_pdbqt.display().to_string(),
         "--ligand".to_string(),
@@ -1839,6 +2025,10 @@ where
         "--out".to_string(),
         out_pdbqt.display().to_string(),
     ];
+    if !executed_flex_residues.is_empty() {
+        args.push("--flex".to_string());
+        args.push(flex_pdbqt.display().to_string());
+    }
     run_vina_subprocess_with_progress(&bin.path, &args, spec.execution.timeout_secs, start, &mut on_progress)?;
 
     on_progress(DockingProgressEvent {
@@ -1952,9 +2142,16 @@ where
         String::from("pose_id,source_engine,affinity_kcal,rmsd_lb,rmsd_ub,ligand_efficiency,hbond_count\n")
     };
     let mut results_txt = format!(
-        "# AutoDock Vina Docking Results\n# Engine: {} ({scoring_arg})\n# Exhaustiveness: {} | CPU: {cpu} | Seed: {}\n\n",
+        "# AutoDock Vina Docking Results\n# Engine: {} ({scoring_arg})\n# Exhaustiveness: {} | CPU: {cpu} | Seed: {}\n",
         bin.version, spec.exhaustiveness, spec.seed
     );
+    if !executed_flex_residues.is_empty() {
+        results_txt.push_str(&format!(
+            "# Flexible Side Chains (--flex): {}\n",
+            executed_flex_residues.join(", ")
+        ));
+    }
+    results_txt.push('\n');
     for p in &poses {
         if let Some(cry_rmsd) = p.crystal_rmsd_angstrom {
             results_csv.push_str(&format!(
@@ -1998,6 +2195,7 @@ where
         "seed": spec.seed,
         "pose_count": pool_size,
         "elapsed_seconds": (elapsed_ms as f64) / 1000.0,
+        "executed_flex_residues": executed_flex_residues,
     }))
     .ok();
 

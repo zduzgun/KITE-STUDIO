@@ -5055,8 +5055,8 @@ export function createWorkbenchUI({
 
   function engineSupportsFlexibleSideChains(pipeline) {
     const p = String(pipeline || dockPipeline || '').toLowerCase();
-    // Upgraded to true for vina/smina/gnina once real _flex.pdbqt + --flex execution lands in v0.7.0.
-    return p === 'dock_flex_enabled';
+    // AutoDock Vina desktop supports real _flex.pdbqt + --flex execution (v0.7.0).
+    return p === 'vina' && !isWasmWeb;
   }
 
   function syncFlexResiduesState() {

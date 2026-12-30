@@ -835,13 +835,18 @@ function formatPrepClauses(prepConfig, citeFn = null) {
     prepConfig.flexible_side_chains.mode &&
     prepConfig.flexible_side_chains.mode !== 'rigid'
   ) {
-    if (prepConfig.flexible_side_chains.executed_by_engine === true) {
-      const res = Array.isArray(prepConfig.flexible_side_chains.residues)
-        ? prepConfig.flexible_side_chains.residues.filter(Boolean)
-        : [];
+    const executedFlexFromRun = Array.isArray(prepConfig.flexible_side_chains.executed_residues)
+      ? prepConfig.flexible_side_chains.executed_residues.filter(Boolean)
+      : [];
+    if (prepConfig.flexible_side_chains.executed_by_engine === true || executedFlexFromRun.length > 0) {
+      const res = executedFlexFromRun.length > 0
+        ? executedFlexFromRun
+        : Array.isArray(prepConfig.flexible_side_chains.residues)
+          ? prepConfig.flexible_side_chains.residues.filter(Boolean)
+          : [];
       prepBits.push(
         res.length > 0
-          ? `flexible receptor side chains executed (${res.join(', ')})`
+          ? `flexible receptor side chains executed via AutoDock Vina --flex (${res.join(', ')})`
           : `flexible receptor side-chain mode executed (${prepConfig.flexible_side_chains.mode})`
       );
     } else {

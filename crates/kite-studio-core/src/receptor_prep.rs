@@ -137,11 +137,11 @@ pub fn engine_capability_matrix() -> Vec<EngineCapabilityEntry> {
     vec![
         EngineCapabilityEntry {
             pipeline: "vina".to_string(),
-            supports_flexible_side_chains: false, // Upgraded to true in v0.7.0 once real --flex ships
+            supports_flexible_side_chains: true, // Real _flex.pdbqt + --flex enabled in v0.7.0
             supports_charge_overrides: true,
             supports_water_sensitivity: true,
-            supports_pharmacophore_constraints: false,
-            supports_ensemble_docking: false,
+            supports_pharmacophore_constraints: true,
+            supports_ensemble_docking: true,
             runs_in_browser_wasm: true,
         },
         EngineCapabilityEntry {

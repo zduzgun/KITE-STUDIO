@@ -1827,3 +1827,117 @@ pub fn bond_order_map_from_graph(g: &MolGraph) -> BTreeMap<(usize, usize), u8> {
     }
     map
 }
+
+/// Bounded rule-based tautomer / coupled microstate candidate (`v0.7.0`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MicrostateCandidate {
+    pub rank: usize,
+    pub smiles: String,
+    pub rule_applied: String,
+    pub net_formal_charge: i8,
+}
+
+/// Enumerates bounded rule-based tautomers & coupled microstates (max `max_states`, default 3)
+/// covering 2-pyridone/2-hydroxypyridine, beta-diketone keto-enol, 1,2,4-triazole/imidazole
+/// prototropism, and amidine/carboxylate ionization microstates.
+pub fn enumerate_ligand_microstates(smiles: &str, max_states: usize) -> Vec<MicrostateCandidate> {
+    let cap = max_states.clamp(1, 8);
+    let trimmed = smiles.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut out: Vec<MicrostateCandidate> = Vec::new();
+
+    let mut push_state = |smi: String, rule: &str, fc: i8| {
+        if out.len() < cap && seen.insert(smi.clone()) {
+            out.push(MicrostateCandidate {
+                rank: out.len() + 1,
+                smiles: smi,
+                rule_applied: rule.to_string(),
+                net_formal_charge: fc,
+            });
+        }
+    };
+
+    push_state(trimmed.to_string(), "canonical_input", 0);
+
+    // 1. 2-Pyridone <-> 2-Hydroxypyridine lactam-lactim tautomerism
+    if trimmed.contains("O=c1cccc[nH]1") {
+        push_state(
+            trimmed.replacen("O=c1cccc[nH]1", "Oc1ccccn1", 1),
+            "lactam_to_lactim_2hydroxypyridine",
+            0,
+        );
+    } else if trimmed.contains("Oc1ccccn1") {
+        push_state(
+            trimmed.replacen("Oc1ccccn1", "O=c1cccc[nH]1", 1),
+            "lactim_to_lactam_2pyridone",
+            0,
+        );
+    }
+
+    // 2. Beta-diketone keto <-> enol tautomerism (e.g. acetylacetone CC(=O)CC(=O)C)
+    if trimmed.contains("C(=O)CC(=O)") {
+        push_state(
+            trimmed.replacen("C(=O)CC(=O)", "C(O)=CC(=O)", 1),
+            "beta_diketone_keto_to_enol",
+            0,
+        );
+    } else if trimmed.contains("C(O)=CC(=O)") {
+        push_state(
+            trimmed.replacen("C(O)=CC(=O)", "C(=O)CC(=O)", 1),
+            "beta_diketone_enol_to_keto",
+            0,
+        );
+    }
+
+    // 3. 1,2,4-Triazole 1H <-> 4H prototropism
+    if trimmed.contains("c1nc[nH]n1") {
+        push_state(
+            trimmed.replacen("c1nc[nH]n1", "c1nn[nH]c1", 1),
+            "triazole_1H_to_4H_tautomer",
+            0,
+        );
+    } else if trimmed.contains("c1nn[nH]c1") {
+        push_state(
+            trimmed.replacen("c1nn[nH]c1", "c1nc[nH]n1", 1),
+            "triazole_4H_to_1H_tautomer",
+            0,
+        );
+    }
+
+    // 4. Imidazole N1-H <-> N3-H tautomer + imidazolium (+1) microstate
+    if trimmed.contains("c1cnc[nH]1") {
+        push_state(
+            trimmed.replacen("c1cnc[nH]1", "c1[nH]cnc1", 1),
+            "imidazole_n1_n3_tautomer",
+            0,
+        );
+        push_state(
+            trimmed.replacen("c1cnc[nH]1", "c1c[nH+]c[nH]1", 1),
+            "imidazole_protonated_microstate",
+            1,
+        );
+    }
+
+    // 5. Amidine neutral <-> protonated (+1) microstate
+    if trimmed.contains("C(=N)N") {
+        push_state(
+            trimmed.replacen("C(=N)N", "C(=[NH2+])N", 1),
+            "amidine_ph74_protonated_microstate",
+            1,
+        );
+    }
+
+    // 6. Carboxylic acid neutral <-> carboxylate (-1) microstate
+    if trimmed.contains("C(=O)O") && !trimmed.contains("C(=O)[O-]") {
+        push_state(
+            trimmed.replacen("C(=O)O", "C(=O)[O-]", 1),
+            "carboxylic_acid_ph74_deprotonated_microstate",
+            -1,
+        );
+    }
+
+    out
+}
