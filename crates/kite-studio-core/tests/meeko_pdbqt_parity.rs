@@ -178,6 +178,7 @@ fn stage6_meeko_150_ligands_ad4_pdbqt_parity() {
             explicit_h: &lig.explicit_h,
             allow_torsions: true,
             centroid: [0.0, 0.0, 0.0],
+            prep_config: Some(&prep_as_is),
         });
         assert!(
             pdbqt_a1.unsupported_elements.is_empty(),

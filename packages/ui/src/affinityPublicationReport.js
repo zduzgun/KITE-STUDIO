@@ -136,6 +136,17 @@ function resolveOrientedScore(pt, method) {
  * from Rust-labeled active/inactive benchmark points.
  */
 export function computeRocCurvePoints(points, method) {
+  if (Array.isArray(method?.roc_curve) && method.roc_curve.length >= 2) {
+    const coords = method.roc_curve
+      .filter((pt) => Array.isArray(pt) && pt.length >= 2 && Number.isFinite(Number(pt[0])) && Number.isFinite(Number(pt[1])))
+      .map((pt) => ({ fpr: Number(pt[0]), tpr: Number(pt[1]) }));
+    if (coords.length >= 2) {
+      const positives = Number(method.n_actives ?? 0);
+      const negatives = Number(method.n_inactives ?? 0);
+      const auc = finiteOrNull(method.roc_auc);
+      return { coords, auc: auc ?? 0, positives, negatives, source: 'rust' };
+    }
+  }
   const scored = [];
   let positives = 0;
   let negatives = 0;
@@ -156,7 +167,7 @@ export function computeRocCurvePoints(points, method) {
   let i = 0;
   while (i < scored.length) {
     const curScore = scored[i].score;
-    while (i < scored.length && scored[i].score === curScore) {
+    while (i < scored.length && Math.abs(scored[i].score - curScore) <= 1e-12) {
       if (scored[i].active) tp += 1;
       else fp += 1;
       i += 1;
@@ -169,7 +180,7 @@ export function computeRocCurvePoints(points, method) {
     const avgY = 0.5 * (coords[k].tpr + coords[k - 1].tpr);
     auc += dx * avgY;
   }
-  return { coords, auc, positives, negatives };
+  return { coords, auc, positives, negatives, source: 'fallback' };
 }
 
 /**

@@ -879,7 +879,7 @@ fn run_single_complex(
             let pt = top1.and_then(|p| p.pose_trust.as_ref());
             let pt_status = pt.map(|t| t.status.clone());
             let pt_passed = pt.map(|t| t.passed_checks);
-            let pb_valid = pt.map(|t| t.status != "invalid");
+            let pb_valid = pt.map(|t| t.status == "valid");
 
             if let Some(r1) = top1_rmsd {
                 let r5 = top5_best.unwrap_or(r1);
@@ -1130,6 +1130,8 @@ fn compare_bench_reports(base_path: &Path, cand_path: &Path) -> Result<(), Strin
     let mut ties = 0usize;
     let mut losses = 0usize;
     let mut deltas = Vec::new();
+    let mut paired_pass_a: Vec<f64> = Vec::new();
+    let mut paired_pass_b: Vec<f64> = Vec::new();
     let mut regressions = Vec::new();
     let mut improvements = Vec::new();
 
@@ -1138,6 +1140,8 @@ fn compare_bench_reports(base_path: &Path, cand_path: &Path) -> Result<(), Strin
             continue;
         };
         let (pa1, pb1) = (&entry_a.pass_top1, &entry_b.pass_top1);
+        paired_pass_a.push(if *pa1 { 1.0 } else { 0.0 });
+        paired_pass_b.push(if *pb1 { 1.0 } else { 0.0 });
         if let (Some(ra), Some(rb)) = (entry_a.mean_top1_rmsd, entry_b.mean_top1_rmsd) {
             let d = round3(rb - ra);
             deltas.push(d);
@@ -1175,16 +1179,32 @@ fn compare_bench_reports(base_path: &Path, cand_path: &Path) -> Result<(), Strin
         round3(deltas.iter().sum::<f64>() / deltas.len() as f64)
     };
     let med_delta = compute_median(deltas);
+    let bootstrap_seed: u64 = 2026_1230;
+    let bootstrap_resamples: usize = 10_000;
+    let (boot_lo, boot_hi) = paired_bootstrap_ci(
+        &paired_pass_b,
+        &paired_pass_a,
+        bootstrap_resamples,
+        bootstrap_seed,
+    );
 
     let out = serde_json::json!({
         "suite_baseline": suite_a,
         "suite_candidate": suite_b,
         "prep_baseline": prep_a,
         "prep_candidate": prep_b,
-        "paired_complexes": map_a.keys().filter(|k| map_b.contains_key(*k)).count(),
+        "paired_complexes": paired_pass_a.len(),
         "top1_success_rate_baseline": t1_a,
         "top1_success_rate_candidate": t1_b,
         "top1_success_rate_delta": round4(t1_b - t1_a),
+        "top1_paired_bootstrap_ci95": {
+            "resamples": bootstrap_resamples,
+            "seed": bootstrap_seed,
+            "unit": "complex",
+            "lower": round4(boot_lo),
+            "upper": round4(boot_hi),
+            "excludes_zero": boot_lo > 0.0 || boot_hi < 0.0,
+        },
         "top5_success_rate_baseline": t5_a,
         "top5_success_rate_candidate": t5_b,
         "top5_success_rate_delta": round4(t5_b - t5_a),
@@ -1202,6 +1222,37 @@ fn compare_bench_reports(base_path: &Path, cand_path: &Path) -> Result<(), Strin
         serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
     );
     Ok(())
+}
+
+/// Deterministic paired complex-level percentile bootstrap 95% confidence interval (`n_resamples >= 10_000`).
+fn paired_bootstrap_ci(cand: &[f64], base: &[f64], n_resamples: usize, seed: u64) -> (f64, f64) {
+    let n = cand.len().min(base.len());
+    if n == 0 || n_resamples == 0 {
+        return (0.0, 0.0);
+    }
+    let diffs: Vec<f64> = (0..n).map(|i| cand[i] - base[i]).collect();
+    let mut rng = seed;
+    let mut next_u64 = || -> u64 {
+        rng = rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = rng;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    let mut samples = Vec::with_capacity(n_resamples);
+    let inv_n = 1.0 / (n as f64);
+    for _ in 0..n_resamples {
+        let mut sum = 0.0_f64;
+        for _ in 0..n {
+            let idx = (next_u64() as usize) % n;
+            sum += diffs[idx];
+        }
+        samples.push(sum * inv_n);
+    }
+    samples.sort_by(f64::total_cmp);
+    let lo_idx = ((n_resamples as f64) * 0.025).floor() as usize;
+    let hi_idx = (((n_resamples as f64) * 0.975).ceil() as usize).min(n_resamples - 1);
+    (samples[lo_idx], samples[hi_idx])
 }
 
 fn print_bench_usage() {

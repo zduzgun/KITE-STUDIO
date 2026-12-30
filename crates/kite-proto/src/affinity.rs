@@ -772,6 +772,8 @@ pub struct AffinityMethodStats {
     pub ols_intercept: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roc_auc: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roc_curve: Vec<[f64; 2]>,
     pub n_actives: usize,
     pub n_inactives: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]

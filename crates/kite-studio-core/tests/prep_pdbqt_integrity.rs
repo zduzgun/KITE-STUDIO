@@ -98,6 +98,7 @@ fn run_fixture(
         explicit_h,
         allow_torsions: true,
         centroid: [0.0, 0.0, 0.0],
+        prep_config: Some(prep),
     });
     let parsed = parse_pdbqt_atoms(&pdbqt.pdbqt_text);
     if pdbqt.unsupported_elements.is_empty() {
@@ -704,6 +705,7 @@ fn fixture_15_real_crystal_complexes_attach_prep_provenance_and_chemical_audit()
         explicit_h: &[],
         allow_torsions: true,
         centroid: cpx_4dfr.centroid,
+        prep_config: None,
     });
     let q_4dfr = net_pdbqt_charge(&parse_pdbqt_atoms(&pdbqt_4dfr.pdbqt_text));
     assert!(
@@ -739,6 +741,7 @@ fn fixture_15_real_crystal_complexes_attach_prep_provenance_and_chemical_audit()
         explicit_h: &[],
         allow_torsions: true,
         centroid: cpx_2hyy.centroid,
+        prep_config: None,
     });
     let q_2hyy = net_pdbqt_charge(&parse_pdbqt_atoms(&pdbqt_2hyy.pdbqt_text));
     assert!(
@@ -849,5 +852,86 @@ fn fixture_18_imidazole_ph55_protonates_symmetrically_conserving_plus_one_charge
     assert!(
         (net_q - 1.0).abs() < 0.015,
         "imidazolium at pH 5.5 must conserve +1.00 charge, got {net_q:.4}"
+    );
+}
+
+#[test]
+fn fixture_19_explicit_bond_order_sdf_mol2_preserves_user_atom_charge_overrides() {
+    // Acetic acid with EXPLICIT bond orders (SDF/MOL2 path where explicit_orders.is_some()).
+    // At pH 7.4 deprotonated carboxylate has net charge -1.00; overriding O2 (idx 2) to 0
+    // MUST propagate into emitted PDBQT partial charges (net 0.00) and polar HD count (1 HD).
+    let atoms = vec![
+        lig_atom(0, "C1", "C", [0.0, 0.0, 0.0]),
+        lig_atom(1, "C2", "C", [1.51, 0.0, 0.0]),
+        lig_atom(2, "O1", "O", [2.15, 1.08, 0.0]),
+        lig_atom(3, "O2", "O", [2.15, -1.08, 0.0]),
+    ];
+    let bonds = vec![(0, 1), (1, 2), (1, 3)];
+    let orders = vec![1, 2, 1];
+
+    let base_prep = PrepConfig::default();
+    let (_audit_base, _pdbqt_base, parsed_base) =
+        run_fixture("acetate_sdf_base", &atoms, &bonds, Some(&orders), &[], &base_prep);
+    let q_base = net_pdbqt_charge(&parsed_base);
+    assert!(
+        (q_base - (-1.0)).abs() < 0.02,
+        "default pH 7.4 acetate SDF must have net -1.00, got {q_base:.4}"
+    );
+
+    let mut ov_prep = PrepConfig::default();
+    ov_prep.ligand.atom_charge_overrides.insert(3, 0);
+    let (_audit_ov, _pdbqt_ov, parsed_ov) =
+        run_fixture("acetate_sdf_override", &atoms, &bonds, Some(&orders), &[], &ov_prep);
+    let q_ov = net_pdbqt_charge(&parsed_ov);
+    assert!(
+        q_ov.abs() < 0.02,
+        "user formal-charge override (O2 -> 0) MUST survive explicit_orders SDF/MOL2 PDBQT generation (expected 0.00, got {q_ov:.4})"
+    );
+    assert!(
+        count_ad_type(&parsed_ov, "HD") >= 1,
+        "overriding carboxylate O2 to neutral 0 must restore polar HD in SDF/MOL2 PDBQT"
+    );
+}
+
+#[test]
+fn fixture_20_wasm_vina_explicitly_rejects_boron_without_silent_carbon_fallback() {
+    let fdir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let core = StudioCore::new(fdir);
+    let boronic_sdf = "\
+boronic_acid
+  KITE3D
+
+  2  1  0  0  0  0  0  0  0  0999 V2000
+   15.0000   16.0000   17.0000 B   0  0  0  0  0  0  0  0  0  0  0  0
+   16.4000   16.0000   17.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0  0  0  0
+M  END
+$$$$
+";
+    let up = core
+        .register_ligands(kite_proto::UploadLigandsRequest {
+            filename: "boronic_acid.sdf".to_string(),
+            content: boronic_sdf.to_string(),
+            format: Some(kite_proto::LigandFormat::Sdf),
+        })
+        .expect("register boronic ligand");
+    let lid = up.added[0].ligand_id.clone();
+    let grid_box = core.auto_grid_box("2HYY", 4.0).expect("autobox");
+    let spec = kite_proto::DockingJobSpec {
+        complex_id: "2HYY".to_string(),
+        ligand_id: Some(lid),
+        grid_box,
+        pipeline: kite_proto::ApexPipeline::AutoDockVina,
+        exhaustiveness: 1,
+        num_modes: 1,
+        seed: 42,
+        ..Default::default()
+    };
+    let err = kite_studio_core::apex::vina_wasm::run_wasm_vina_docking(&core, spec)
+        .expect_err("WASM Vina must fail closed on unsupported boron atom type");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("Unsupported") || msg.contains("boron") || msg.contains("'B'"),
+        "unexpected error message: {msg}"
     );
 }

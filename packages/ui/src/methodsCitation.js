@@ -835,14 +835,20 @@ function formatPrepClauses(prepConfig, citeFn = null) {
     prepConfig.flexible_side_chains.mode &&
     prepConfig.flexible_side_chains.mode !== 'rigid'
   ) {
-    const res = Array.isArray(prepConfig.flexible_side_chains.residues)
-      ? prepConfig.flexible_side_chains.residues.filter(Boolean)
-      : [];
-    prepBits.push(
-      res.length > 0
-        ? `flexible receptor side chains enabled (${res.join(', ')})`
-        : `flexible side-chain mode (${prepConfig.flexible_side_chains.mode})`
-    );
+    if (prepConfig.flexible_side_chains.executed_by_engine === true) {
+      const res = Array.isArray(prepConfig.flexible_side_chains.residues)
+        ? prepConfig.flexible_side_chains.residues.filter(Boolean)
+        : [];
+      prepBits.push(
+        res.length > 0
+          ? `flexible receptor side chains executed (${res.join(', ')})`
+          : `flexible receptor side-chain mode executed (${prepConfig.flexible_side_chains.mode})`
+      );
+    } else {
+      prepBits.push(
+        'rigid receptor docking executed (flexible side-chain selection was not supported by the active engine)'
+      );
+    }
   }
   return prepBits;
 }

@@ -249,11 +249,11 @@ Connected KITE's RDKit-verified `medchem::build_mol_graph` into interaction perc
 | Metric (Protocol: AutoDock Vina `v1.2.7`, `exh=8`, `pad=4.0 Å`, `pH 7.4`) | `v0.3.24` (`prep-v1-heuristic`) | `v0.4.0` (`prep-v2-chemgraph`) | Paired Delta (`v2 − v1`) |
 | --- | --- | --- | --- |
 | **Completed / Total Runs (Denominator Always `85`)** | `252 / 255` (`84 / 85` complexes; `1` fail-closed `1YV3`) | `252 / 255` (`84 / 85` complexes; `1` fail-closed `1YV3`) | Identical denominator (zero inflation) |
-| **Top-1 RMSD `≤ 2.0 Å` (`mean ± std`, 3 seeds)** | `73.3% ± 0.57%` (`~62.3 / 85`) | **`76.5% ± 0.00%`** (`65 / 85` on all 3 seeds; `77.4%` of 84 Vina-supported) | **`+3.2 pp`** (**Gate G3 PASS**) |
-| **Top-5 RMSD `≤ 2.0 Å` (`mean ± std`, 3 seeds)** | `93.70% ± 1.13%` | **`93.33% ± 1.08%`** | `-0.37 pp` |
+| **Top-1 RMSD `≤ 2.0 Å` (`mean ± std`, 3 seeds)** | `73.3% ± 0.57%` (`~62.3 / 85`) | **`76.5% ± 0.00%`** (`65 / 85` on all 3 seeds; `77.4%` of 84 Vina-supported) | **`+3.2 pp`** (`95% complex bootstrap CI: −1.6 to +8.6 pp, n=85`; not individually significant at `n=85`, **Gate G3 non-regression PASS**) |
+| **Top-5 RMSD `≤ 2.0 Å` (`mean ± std`, 3 seeds)** | `93.70% ± 1.13%` | **`93.33% ± 1.08%`** | `-0.37 pp` *(43/57 = 75.4% of completed Top-1 failures are rescued inside Top-5)* |
 | **Median Top-1 RMSD (Mean Across 3 Seeds)** | `0.776 Å` | **`0.718 Å`** (`0.746` / `0.699` / `0.710 Å`) | **`-0.058 Å`** |
-| **Pose Trust `PB-Valid` (Top-1, 7 Physical Checks)** | *n/a* | **`98.8%`** (`252 / 252 = 100.0%` of completed poses) | New in `v0.4.0` |
-| **Joint `PB-Valid & RMSD ≤ 2.0 Å` (Top-1)** | *n/a* | **`76.5%`** (`65 / 85`) | New in `v0.4.0` |
+| **Internal KITE Pose Trust Valid (Top-1, 7 Physical Checks)** | *n/a* | **`98.8%`** (`252 / 252 = 100.0%` of completed poses; distinct from external PoseBusters) | New in `v0.4.0` |
+| **Joint Internal Pose Trust Valid & `RMSD ≤ 2.0 Å` (Top-1)** | *n/a* | **`76.5%`** (`65 / 85`) | New in `v0.4.0` |
 | **Paired Complex Outcome (`kite-cli bench --compare`)** | — | **`8` Wins · `73` Ties · `3` Losses** (`Mean ΔRMSD = −0.061 Å`) | **`4` FAIL→PASS vs `1` PASS→FAIL** |
 
 ### Transparent Fail-Closed & Regression Root-Cause Audit

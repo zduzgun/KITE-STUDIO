@@ -1359,6 +1359,7 @@ export function createWorkbenchUI({
                       <label for="prep-flex-residues">Flex Residues</label>
                       <input id="prep-flex-residues" class="kite-text-input mono" type="text" placeholder="A:25, B:82" disabled />
                     </div>
+                    <div id="prep-flex-capability-note" class="kite-callout warn" style="display:none;grid-column:1 / -1;font-size:10px;line-height:1.35;margin-top:2px;"></div>
                     <div class="kite-field" style="grid-column:1 / -1;">
                       <label for="prep-lig-coord-mode">Ligand Coords</label>
                       <select id="prep-lig-coord-mode" class="kite-select-sm" title="Controls whether input ligand Cartesian coordinates are kept unchanged or shifted to the GridBox center before docking">
@@ -5052,9 +5053,28 @@ export function createWorkbenchUI({
 
   Object.values(gbControls).forEach(wireAxisPair);
 
+  function engineSupportsFlexibleSideChains(pipeline) {
+    const p = String(pipeline || dockPipeline || '').toLowerCase();
+    // Upgraded to true for vina/smina/gnina once real _flex.pdbqt + --flex execution lands in v0.7.0.
+    return p === 'dock_flex_enabled';
+  }
+
   function syncFlexResiduesState() {
     const isExplicit = prepFlexMode.value === 'explicit_residues';
     prepFlexResidues.disabled = !isExplicit;
+    const noteEl = mount.querySelector('#prep-flex-capability-note');
+    if (noteEl) {
+      const wantsFlex = prepFlexMode.value && prepFlexMode.value !== 'rigid';
+      const supported = engineSupportsFlexibleSideChains(dockPipeline);
+      if (wantsFlex && !supported) {
+        noteEl.style.display = 'block';
+        noteEl.textContent =
+          'Engine Capability Notice: Flexible receptor side chains are not executed by the active engine yet — rigid receptor docking will be run and recorded honestly in Methods.';
+      } else {
+        noteEl.style.display = 'none';
+        noteEl.textContent = '';
+      }
+    }
   }
 
   function readPrepConfig() {

@@ -6342,7 +6342,8 @@ END\n";
         assert_eq!(prep_2hyy.water_count, 51);
         assert!(prep_2hyy.metal_cofactors.is_empty());
         assert_eq!(prep_2hyy.warnings.len(), 1);
-        assert!(prep_2hyy.warnings[0].contains("Clean receptor confirmed"));
+        assert!(prep_2hyy.warnings[0].contains("No catalytic metals or biological cofactors detected"));
+        assert!(prep_2hyy.warnings[0].contains("Scope note:"));
 
         let prep_4dfr = core
             .inspect_receptor_prep("4DFR")

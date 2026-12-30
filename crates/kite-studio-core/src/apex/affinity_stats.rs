@@ -4237,6 +4237,41 @@ pub fn kendall_tau_b(xs: &[f64], ys: &[f64]) -> Option<f64> {
     Some(((concordant - discordant) / denom).clamp(-1.0, 1.0))
 }
 
+/// Computes canonical empirical ROC step-curve coordinates `[[fpr, tpr], ...]` using the exact
+/// same `1e-12` tie tolerance as [`roc_auc`], eliminating JavaScript tie-handling discrepancies.
+pub fn roc_curve_points(scores_higher_better: &[f64], is_active: &[bool]) -> Vec<[f64; 2]> {
+    let n = scores_higher_better.len();
+    if n == 0 || is_active.len() != n {
+        return Vec::new();
+    }
+    let n_pos = is_active.iter().filter(|&&a| a).count();
+    let n_neg = n.saturating_sub(n_pos);
+    if n_pos == 0 || n_neg == 0 {
+        return Vec::new();
+    }
+    let mut idx: Vec<usize> = (0..n).collect();
+    idx.sort_by(|&a, &b| scores_higher_better[b].total_cmp(&scores_higher_better[a]));
+
+    let mut coords = Vec::with_capacity(n + 1);
+    coords.push([0.0_f64, 0.0_f64]);
+    let mut tp = 0usize;
+    let mut fp = 0usize;
+    let mut i = 0usize;
+    while i < n {
+        let cur = scores_higher_better[idx[i]];
+        while i < n && (scores_higher_better[idx[i]] - cur).abs() <= 1e-12 {
+            if is_active[idx[i]] {
+                tp += 1;
+            } else {
+                fp += 1;
+            }
+            i += 1;
+        }
+        coords.push([(fp as f64) / (n_neg as f64), (tp as f64) / (n_pos as f64)]);
+    }
+    coords
+}
+
 /// Computes binary ROC-AUC via Mann-Whitney U with exact 0.5 tie credit.
 pub fn roc_auc(scores_higher_better: &[f64], is_active: &[bool]) -> Option<(f64, usize, usize)> {
     let n_pos = is_active.iter().filter(|&&a| a).count();
@@ -4354,6 +4389,7 @@ where
     let n_actives = actives.iter().filter(|&&a| a).count();
     let n_inactives = n_matched.saturating_sub(n_actives);
     let roc = roc_auc(&corr_preds, &actives).map(|(auc, _, _)| auc);
+    let roc_curve = roc_curve_points(&corr_preds, &actives);
     let (ef1, ef5, ef10) = if n_matched >= 2 {
         (
             enrichment_factor(&corr_preds, &actives, 0.01),
@@ -4379,6 +4415,7 @@ where
         ols_slope,
         ols_intercept,
         roc_auc: roc,
+        roc_curve,
         n_actives,
         n_inactives,
         ef_1pct: ef1,

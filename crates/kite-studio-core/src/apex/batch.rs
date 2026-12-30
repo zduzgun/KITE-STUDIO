@@ -1173,10 +1173,15 @@ where
     inner_spec.resume_from_checkpoint = false;
 
     let cp_mutex = Mutex::new(cp_handle);
+    let cp_write_errors: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let mut inner_report = run_batch_docking_for_session_inner(core, inner_spec, session, |mut ev| {
         if let Some(ref latest) = ev.latest_result {
             if let Ok(mut guard) = cp_mutex.lock() {
-                guard.record_item(latest);
+                if let Err(err) = guard.record_item(latest) {
+                    if let Ok(mut errs) = cp_write_errors.lock() {
+                        errs.push(err.to_string());
+                    }
+                }
             }
         }
         ev.total_ligands = original_total;
@@ -1210,7 +1215,19 @@ where
         .count();
 
     if let Ok(mut guard) = cp_mutex.into_inner() {
-        guard.flush_all(&merged_results);
+        guard.flush_all(&merged_results)?;
+    }
+    if let Ok(errs) = cp_write_errors.into_inner() {
+        if !errs.is_empty() {
+            return Err(CoreError::Io {
+                path: cp_path_str,
+                source: std::io::Error::other(format!(
+                    "Incremental checkpoint persistence failed ({} write error(s)): {}",
+                    errs.len(),
+                    errs[0]
+                )),
+            });
+        }
     }
 
     inner_report.total_ligands = original_total;

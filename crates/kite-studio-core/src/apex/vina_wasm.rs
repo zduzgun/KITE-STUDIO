@@ -324,48 +324,46 @@ impl PairLut {
     }
 }
 
-fn ad4_to_xs(ad_type: &str, is_polar_carbon: bool, has_polar_h: bool, is_metal: bool) -> XsType {
+fn ad4_to_xs(
+    ad_type: &str,
+    is_polar_carbon: bool,
+    has_polar_h: bool,
+    is_metal: bool,
+) -> Result<XsType, CoreError> {
     if is_metal {
-        return XsType::MetD;
+        return Ok(XsType::MetD);
     }
     match ad_type {
-        "C" | "A" => {
-            if is_polar_carbon {
-                XsType::CP
-            } else {
-                XsType::CH
-            }
-        }
-        "N" => {
-            if has_polar_h {
-                XsType::ND
-            } else {
-                XsType::NP
-            }
-        }
-        "NA" => {
-            if has_polar_h {
-                XsType::NDA
-            } else {
-                XsType::NA
-            }
-        }
-        "OA" | "O" => {
-            if has_polar_h {
-                XsType::ODA
-            } else {
-                XsType::OA
-            }
-        }
-        "S" | "SA" => XsType::SP,
-        "P" => XsType::PP,
-        "F" => XsType::FH,
-        "Cl" => XsType::ClH,
-        "Br" => XsType::BrH,
-        "I" => XsType::IH,
+        "C" | "A" => Ok(if is_polar_carbon {
+            XsType::CP
+        } else {
+            XsType::CH
+        }),
+        "N" => Ok(if has_polar_h { XsType::ND } else { XsType::NP }),
+        "NA" => Ok(if has_polar_h {
+            XsType::NDA
+        } else {
+            XsType::NA
+        }),
+        "OA" | "O" => Ok(if has_polar_h {
+            XsType::ODA
+        } else {
+            XsType::OA
+        }),
+        "S" | "SA" => Ok(XsType::SP),
+        "P" => Ok(XsType::PP),
+        "F" => Ok(XsType::FH),
+        "Cl" => Ok(XsType::ClH),
+        "Br" => Ok(XsType::BrH),
+        "I" => Ok(XsType::IH),
         "Zn" | "Mg" | "Mn" | "Ca" | "Fe" | "Cu" | "Ni" | "Co" | "Cd" | "Na" | "K" | "Li"
-        | "Ba" => XsType::MetD,
-        _ => XsType::CP,
+        | "Ba" => Ok(XsType::MetD),
+        other => Err(CoreError::InvalidDockingConfig {
+            field: "ligand".to_string(),
+            reason: format!(
+                "Unsupported AutoDock4 atom type '{other}' for pure-Rust WASM Vina/Vinardo scoring (silent fallback to polar carbon is disabled)"
+            ),
+        }),
     }
 }
 
@@ -446,7 +444,7 @@ fn build_typed_receptor_atoms(
             }
         }
         let has_polar_h = !a.is_metal && a.is_donor && matches!(a.elem.as_str(), "N" | "O" | "S");
-        let xs = ad4_to_xs(ad, is_polar_c, has_polar_h, a.is_metal);
+        let xs = ad4_to_xs(ad, is_polar_c, has_polar_h, a.is_metal)?;
         out.push(ReceptorAtomTyped {
             xyz: [wx, wy, wz],
             xs,
@@ -620,7 +618,7 @@ fn build_ligand_model_from_pdbqt(
             ad,
             "Zn" | "Mg" | "Mn" | "Ca" | "Fe" | "Cu" | "Ni" | "Co" | "Cd" | "Na" | "K" | "Li" | "Ba"
         );
-        xs_types.push(ad4_to_xs(ad, is_polar_c, has_polar_h[i], is_metal));
+        xs_types.push(ad4_to_xs(ad, is_polar_c, has_polar_h[i], is_metal)?);
     }
 
     // Unique XS types present in ligand -> compact grid slots.
@@ -1590,6 +1588,7 @@ impl WasmVinaSession {
             explicit_h: vina_explicit_h,
             allow_torsions: spec.prep.ligand.allow_torsion_sampling,
             centroid: target.complex.centroid,
+            prep_config: Some(&spec.prep),
         });
         if !lig_gen.unsupported_elements.is_empty() {
             return Err(CoreError::InvalidDockingConfig {

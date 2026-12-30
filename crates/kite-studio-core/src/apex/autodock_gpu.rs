@@ -722,6 +722,7 @@ where
             explicit_h: explicit_h_slice,
             allow_torsions: spec.prep.ligand.allow_torsion_sampling,
             centroid: target.complex.centroid,
+            prep_config: Some(&spec.prep),
         });
         if !lig_gen.unsupported_elements.is_empty() {
             return Err(CoreError::InvalidDockingConfig {
@@ -1211,6 +1212,7 @@ where
                     },
                     allow_torsions: spec.prep.ligand.allow_torsion_sampling,
                     centroid: bundle.complex.centroid,
+                    prep_config: Some(&spec.prep),
                 });
                 if !lig_gen.unsupported_elements.is_empty() {
                     let msg = format!(

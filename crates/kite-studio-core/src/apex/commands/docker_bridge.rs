@@ -209,6 +209,7 @@ where
                 explicit_h: &target.explicit_h,
                 allow_torsions: req.prep.ligand.allow_torsion_sampling,
                 centroid: target.complex.centroid,
+                prep_config: Some(&req.prep),
             });
             if !gen.unsupported_elements.is_empty() {
                 return Err(CoreError::InvalidDockingConfig {

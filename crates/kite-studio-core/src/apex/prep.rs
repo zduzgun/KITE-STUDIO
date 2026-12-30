@@ -1158,11 +1158,11 @@ pub fn prepare_receptor_snapshot(
         ));
     } else if water_count > 0 {
         warnings.push(format!(
-            "Clean receptor confirmed: no metal/organic cofactors detected ({water_count} crystallographic HOH waters flagged for standard stripping)."
+            "No catalytic metals or biological cofactors detected ({water_count} crystallographic HOH waters flagged for standard stripping). Scope note: altloc occupancies, His tautomer/flip states, disulfides, and missing side-chain atoms require full receptor audit."
         ));
     } else {
         warnings.push(
-            "Clean receptor confirmed: no metal/organic cofactors, crystallographic waters, or buffers detected."
+            "No catalytic metals, organic cofactors, crystallographic waters, or buffers detected. Scope note: altloc occupancies, His tautomer/flip states, disulfides, and missing side-chain atoms require full receptor audit."
                 .to_string(),
         );
     }

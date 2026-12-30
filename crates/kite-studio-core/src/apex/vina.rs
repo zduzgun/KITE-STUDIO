@@ -681,6 +681,7 @@ pub struct VinaLigandPdbqtInput<'a> {
     pub explicit_h: &'a [[f64; 3]],
     pub allow_torsions: bool,
     pub centroid: [f64; 3],
+    pub prep_config: Option<&'a kite_proto::PrepConfig>,
 }
 
 /// Builds an AutoDock Vina `.pdbqt` for a ligand with AD4 atom types, synthesized polar `HD` atoms,
@@ -695,6 +696,7 @@ pub fn build_vina_ligand_pdbqt(input: VinaLigandPdbqtInput<'_>) -> GeneratedLiga
         explicit_h,
         allow_torsions,
         centroid,
+        prep_config,
     } = input;
     let n = atoms.len();
     if n == 0 {
@@ -714,19 +716,26 @@ pub fn build_vina_ligand_pdbqt(input: VinaLigandPdbqtInput<'_>) -> GeneratedLiga
     } else {
         Some(bonds)
     };
-    let mut effective_prep = kite_proto::PrepConfig::default();
-    if let Some(first) = prepped_atoms.first() {
-        effective_prep.protonation_mode = first.protonation_mode;
-        let caller_disabled_charges = prepped_atoms
-            .iter()
-            .all(|p| p.charge == 0.0 && p.polar_h_charge == 0.0)
-            && n > 1
-            && prepped_atoms.iter().any(|p| p.elem != first.elem);
-        if caller_disabled_charges {
-            effective_prep.ligand.assign_partial_charges = false;
+    let effective_prep = if let Some(cfg) = prep_config {
+        cfg.clone()
+    } else {
+        let mut fallback = kite_proto::PrepConfig::default();
+        if let Some(first) = prepped_atoms.first() {
+            fallback.protonation_mode = first.protonation_mode;
+            let caller_disabled_charges = prepped_atoms
+                .iter()
+                .all(|p| p.charge == 0.0 && p.polar_h_charge == 0.0)
+                && n > 1
+                && prepped_atoms.iter().any(|p| p.elem != first.elem);
+            if caller_disabled_charges {
+                fallback.ligand.assign_partial_charges = false;
+            }
         }
-    }
+        fallback
+    };
+    let has_user_overrides = !effective_prep.ligand.atom_charge_overrides.is_empty();
     let reuse_prepped = explicit_orders.is_none()
+        && !has_user_overrides
         && prepped_atoms.len() == n
         && prepped_atoms.first().is_some_and(|p| !p.ad4_type.is_empty());
 
@@ -1712,6 +1721,7 @@ where
                 explicit_h: vina_explicit_h,
                 allow_torsions: spec.prep.ligand.allow_torsion_sampling,
                 centroid: target.complex.centroid,
+                prep_config: Some(&spec.prep),
             });
             if !lig_gen.unsupported_elements.is_empty() {
                 return Err(CoreError::InvalidDockingConfig {
@@ -2213,6 +2223,7 @@ where
                     },
                     allow_torsions: spec.prep.ligand.allow_torsion_sampling,
                     centroid: bundle.complex.centroid,
+                    prep_config: Some(&spec.prep),
                 });
                 if !lig_gen.unsupported_elements.is_empty() {
                     let msg = format!(
@@ -2658,6 +2669,7 @@ mod tests {
                 explicit_h: &bundle.aux.explicit_ligand_h,
                 allow_torsions: true,
                 centroid: bundle.complex.centroid,
+                prep_config: None,
             });
             let (branches, atom_lines) = validate_pdbqt_branch_nesting(&gen.pdbqt_text);
             assert_eq!(branches, gen.active_torsions);
@@ -2691,6 +2703,7 @@ mod tests {
                 explicit_h: &bundle.aux.explicit_ligand_h,
                 allow_torsions: false,
                 centroid: bundle.complex.centroid,
+                prep_config: None,
             });
             assert_eq!(rigid.active_torsions, 0);
             assert!(rigid.pdbqt_text.contains("TORSDOF 0"));
@@ -2713,6 +2726,7 @@ mod tests {
                 explicit_h: &lig.explicit_h,
                 allow_torsions: true,
                 centroid: [0.0, 0.0, 0.0],
+                prep_config: None,
             });
             let (branches, _) = validate_pdbqt_branch_nesting(&gen.pdbqt_text);
             assert_eq!(branches, gen.active_torsions);

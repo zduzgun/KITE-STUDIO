@@ -95,8 +95,16 @@ fn fmt_box(gb: &GridBox) -> String {
 }
 
 fn fmt_prep(prep: &PrepConfig) -> String {
+    let ov_sig = prep
+        .ligand
+        .atom_charge_overrides
+        .iter()
+        .map(|(idx, fc)| format!("{idx}:{fc}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let flex_res = prep.flexible_side_chains.residues.join(",");
     format!(
-        "{PREP_PROTOCOL_VERSION}|{:?}|{:?}|{:?}|{:?}|stripH={}|chg={}|tor={}|coord={:?}",
+        "{PREP_PROTOCOL_VERSION}|{:?}|{:?}|{:?}|{:?}|stripH={}|chg={}|tor={}|coord={:?}|ov=[{ov_sig}]|flex={:?}:[{flex_res}]:{}",
         prep.water_retention,
         prep.cofactor_retention,
         prep.metal_retention,
@@ -104,7 +112,9 @@ fn fmt_prep(prep: &PrepConfig) -> String {
         prep.ligand.strip_explicit_h,
         prep.ligand.assign_partial_charges,
         prep.ligand.allow_torsion_sampling,
-        prep.ligand.coordinate_mode
+        prep.ligand.coordinate_mode,
+        prep.flexible_side_chains.mode,
+        prep.flexible_side_chains.max_residues,
     )
 }
 
@@ -377,12 +387,12 @@ pub fn prepare_single_batch_checkpoint(
 
 impl SingleBatchCheckpointHandle {
     /// Atomically persists a single completed or failed ligand outcome to `campaign_checkpoint.json`.
-    pub fn record_item(&mut self, result: &BatchLigandResult) {
+    pub fn record_item(&mut self, result: &BatchLigandResult) -> Result<(), CoreError> {
         if matches!(
             result.status,
             BatchItemStatus::Pending | BatchItemStatus::Running | BatchItemStatus::Skipped
         ) {
-            return;
+            return Ok(());
         }
         let hash = self
             .ligand_hashes
@@ -398,11 +408,12 @@ impl SingleBatchCheckpointHandle {
             },
         );
         self.state.updated_at_ms = current_epoch_ms();
-        let _ = write_checkpoint_atomic(&self.dir, &self.state);
+        write_checkpoint_atomic(&self.dir, &self.state)?;
+        Ok(())
     }
 
     /// Flushes the complete merged ligand results into `campaign_checkpoint.json`.
-    pub fn flush_all(&mut self, results: &[BatchLigandResult]) {
+    pub fn flush_all(&mut self, results: &[BatchLigandResult]) -> Result<(), CoreError> {
         for r in results {
             if matches!(
                 r.status,
@@ -424,7 +435,8 @@ impl SingleBatchCheckpointHandle {
             }
         }
         self.state.updated_at_ms = current_epoch_ms();
-        let _ = write_checkpoint_atomic(&self.dir, &self.state);
+        write_checkpoint_atomic(&self.dir, &self.state)?;
+        Ok(())
     }
 }
 
