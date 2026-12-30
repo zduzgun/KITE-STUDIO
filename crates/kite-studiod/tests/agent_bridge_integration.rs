@@ -306,6 +306,38 @@ async fn agent_bridge_enforces_auth_security_bounds_compact_replies_and_live_ws_
     assert!(p2.starts_with(fs::canonicalize(&art_guard.0).unwrap()));
     assert_ne!(p1, p2, "colliding artifact filenames must increment cleanly");
 
+    // Fail-closed unknown parameter check on kite_render (e.g. mistyped `engine` instead of `backend`)
+    let (st_bad_key, err_bad_key, _) = http_req(
+        addr,
+        "POST",
+        "/api/agent/call",
+        Some(&agent_tok),
+        Some(&json!({ "tool": "kite_render", "arguments": { "engine": "workbench_capture" } }).to_string()),
+    )
+    .await;
+    assert_eq!(st_bad_key, 400);
+    let env_bad_key: ErrorEnvelope = serde_json::from_value(err_bad_key).expect("error envelope");
+    assert_eq!(env_bad_key.error.code, KiteErrorCode::InvalidDockingConfig);
+    assert_eq!(env_bad_key.error.field.as_deref(), Some("engine"));
+    assert!(
+        env_bad_key.error.message.contains("use 'backend'"),
+        "expected actionable backend hint, got: {}",
+        env_bad_key.error.message
+    );
+
+    let (st_typo_key, err_typo_key, _) = http_req(
+        addr,
+        "POST",
+        "/api/agent/call",
+        Some(&agent_tok),
+        Some(&json!({ "tool": "kite_render", "arguments": { "backend": "studio_webgpu", "sample": 8 } }).to_string()),
+    )
+    .await;
+    assert_eq!(st_typo_key, 400);
+    let env_typo_key: ErrorEnvelope = serde_json::from_value(err_typo_key).expect("error envelope");
+    assert_eq!(env_typo_key.error.code, KiteErrorCode::InvalidDockingConfig);
+    assert_eq!(env_typo_key.error.field.as_deref(), Some("sample"));
+
     // Live-only call when no window connected -> 428 REQUIRES_LIVE_WINDOW
     let (st_no_ui, err_no_ui, _) = http_req(
         addr,

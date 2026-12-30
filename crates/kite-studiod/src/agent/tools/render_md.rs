@@ -419,6 +419,48 @@ pub(crate) async fn tool_render(
     if let Some(forbidden) = contains_forbidden_override_keys(&args) {
         return Err(forbidden_override_response(forbidden));
     }
+    const ALLOWED_KEYS: &[&str] = &[
+        "complex_id",
+        "backend",
+        "preset",
+        "width",
+        "height",
+        "samples",
+        "name",
+        "wait_secs",
+    ];
+    match &args {
+        Value::Null => {}
+        Value::Object(map) => {
+            for key in map.keys() {
+                if !ALLOWED_KEYS.contains(&key.as_str()) {
+                    let msg = if key == "engine" {
+                        "Unknown parameter 'engine'; use 'backend' (studio_webgpu, workbench_capture, blender_cycles, or blender_eevee).".to_string()
+                    } else {
+                        format!(
+                            "Unknown parameter '{key}' for kite_render. Allowed parameters: {}.",
+                            ALLOWED_KEYS.join(", ")
+                        )
+                    };
+                    return Err(bad_req(key, msg));
+                }
+            }
+        }
+        _ => {
+            return Err(bad_req(
+                "arguments",
+                "kite_render arguments must be a JSON object.",
+            ));
+        }
+    }
+    if let Some(raw_backend) = args.get("backend") {
+        if !raw_backend.is_null() && raw_backend.as_str().is_none() {
+            return Err(bad_req(
+                "backend",
+                "Expected a string render backend (studio_webgpu, workbench_capture, blender_cycles, or blender_eevee).",
+            ));
+        }
+    }
     let backend = arg_str(&args, "backend")
         .unwrap_or("studio_webgpu")
         .to_string();

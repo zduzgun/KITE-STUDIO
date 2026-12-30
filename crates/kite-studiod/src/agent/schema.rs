@@ -556,6 +556,7 @@ pub fn agent_tool_definitions() -> Value {
             "description": "Render an accepted scene via WebGPU+OIDN Studio, Blender Cycles/EEVEE, or Workbench capture in the connected live window and write PNG safely to artifact_dir.",
             "inputSchema": {
                 "type": "object",
+                "additionalProperties": false,
                 "properties": {
                     "complex_id": { "type": "string" },
                     "backend": { "type": "string", "enum": ["studio_webgpu", "workbench_capture", "blender_cycles", "blender_eevee"], "default": "studio_webgpu" },

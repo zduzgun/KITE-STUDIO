@@ -9819,6 +9819,17 @@ export class StudioEngine {
       if (this.activeSceneGroup) this._renderWebGLNow();
       return Promise.resolve(this.getState());
     }
+    const emptySceneError = () => {
+      if (this._sceneBusy) return null;
+      if (this.triangles === 0 || !this.pathTracer?.scene) {
+        return new Error('Studio scene has no visible geometry to render (0 triangles).');
+      }
+      return null;
+    };
+    const initialEmptyErr = emptySceneError();
+    if (initialEmptyErr) {
+      return Promise.reject(initialEmptyErr);
+    }
     if (!this._pointerDragging && !this._wheelActive) {
       if (this._pendingCameraSettle) {
         this._flushInteractionSettle();
@@ -9876,6 +9887,11 @@ export class StudioEngine {
         fallbackTimer = setTimeout(() => {
           fallbackTimer = null;
           if (settled || this._disposed || this._deviceLost || signal?.aborted) return;
+          const emptyErr = emptySceneError();
+          if (emptyErr) {
+            finish(reject, emptyErr);
+            return;
+          }
           if (isDone()) {
             finish(resolve, this.getState());
             return;
@@ -9913,6 +9929,11 @@ export class StudioEngine {
         }
         if (signal?.aborted) {
           finish(reject, new Error(cancelMessage));
+          return;
+        }
+        const emptyErr = emptySceneError();
+        if (emptyErr) {
+          finish(reject, emptyErr);
           return;
         }
         if (isDone()) {
@@ -9953,7 +9974,7 @@ export class StudioEngine {
       if (this.activeSceneGroup) this._renderWebGLNow();
       return Promise.resolve(this.getState());
     }
-    if (this.triangles === 0 || !this.pathTracer?.scene) {
+    if (!this._sceneBusy && (this.triangles === 0 || !this.pathTracer?.scene)) {
       return Promise.resolve(this.getState());
     }
     if (!this._pointerDragging && !this._wheelActive) {

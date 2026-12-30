@@ -1848,6 +1848,8 @@ dependencies = [
  "kite-proto",
  "kite-studio-core",
  "kite-studiod",
+ "objc2",
+ "objc2-foundation",
  "rfd",
  "serde",
  "serde_json",

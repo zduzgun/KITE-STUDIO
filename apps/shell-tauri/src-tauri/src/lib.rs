@@ -60,6 +60,59 @@ use single_instance::{
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request, Response};
 use tauri::{Emitter, Manager};
 
+#[cfg(target_os = "macos")]
+mod macos_app_nap {
+    use objc2::rc::Retained;
+    use objc2::runtime::{NSObjectProtocol, ProtocolObject};
+    use objc2_foundation::{ns_string, NSActivityOptions, NSProcessInfo};
+
+    /// RAII guard holding an NSProcessInfo activity assertion so macOS App Nap does not
+    /// throttle background WKWebView timers or WebGPU rendering while AI Bridge is ON.
+    pub(crate) struct AppNapGuard {
+        token: Retained<ProtocolObject<dyn NSObjectProtocol>>,
+    }
+
+    // SAFETY: Apple documents that the opaque activity token returned by
+    // `-[NSProcessInfo beginActivityWithOptions:reason:]` is safe to retain
+    // and end via `-[NSProcessInfo endActivity:]` from any thread.
+    unsafe impl Send for AppNapGuard {}
+
+    impl AppNapGuard {
+        pub(crate) fn begin_ai_bridge() -> Self {
+            let info = NSProcessInfo::processInfo();
+            let options = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep
+                | NSActivityOptions::LatencyCritical;
+            let token = info.beginActivityWithOptions_reason(
+                options,
+                ns_string!("KITE Studio AI Bridge active"),
+            );
+            Self { token }
+        }
+    }
+
+    impl Drop for AppNapGuard {
+        fn drop(&mut self) {
+            let info = NSProcessInfo::processInfo();
+            // SAFETY: `self.token` was obtained from `beginActivityWithOptions_reason`
+            // on the shared `NSProcessInfo` instance and is ended once on Drop.
+            unsafe {
+                info.endActivity(&self.token);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod macos_app_nap {
+    pub(crate) struct AppNapGuard;
+
+    impl AppNapGuard {
+        pub(crate) fn begin_ai_bridge() -> Self {
+            Self
+        }
+    }
+}
+
 struct AppState {
     core: StudioCore,
     agent_broker: Arc<kite_studiod::agent::AgentBroker>,
@@ -69,6 +122,7 @@ struct AppState {
     blender_viewer_state: std::sync::RwLock<serde_json::Value>,
     ai_bridge_enabled: std::sync::atomic::AtomicBool,
     ai_bridge_record: tokio::sync::Mutex<Option<kite_proto::AgentSessionRecord>>,
+    ai_bridge_app_nap_guard: std::sync::Mutex<Option<macos_app_nap::AppNapGuard>>,
     startup_files: std::sync::Mutex<Vec<PathBuf>>,
     frontend_ready: AtomicBool,
     previous_crash_detected: bool,
@@ -669,6 +723,11 @@ async fn set_ai_bridge_enabled(
             });
         }
         state.ai_bridge_enabled.store(true, Ordering::SeqCst);
+        if let Ok(mut app_nap) = state.ai_bridge_app_nap_guard.lock() {
+            if app_nap.is_none() {
+                *app_nap = Some(macos_app_nap::AppNapGuard::begin_ai_bridge());
+            }
+        }
         *rec_guard = Some(record);
         Ok(build_ai_bridge_status_info(
             true,
@@ -677,6 +736,9 @@ async fn set_ai_bridge_enabled(
         ))
     } else {
         state.ai_bridge_enabled.store(false, Ordering::SeqCst);
+        if let Ok(mut app_nap) = state.ai_bridge_app_nap_guard.lock() {
+            *app_nap = None;
+        }
         *rec_guard = None;
         if let Some(daemon) = daemon_guard.as_ref() {
             daemon.disable_agent_bridge();
@@ -3177,6 +3239,7 @@ pub fn run() {
                 blender_viewer_state: std::sync::RwLock::new(serde_json::json!({ "status": "idle" })),
                 ai_bridge_enabled: AtomicBool::new(false),
                 ai_bridge_record: tokio::sync::Mutex::new(None),
+                ai_bridge_app_nap_guard: std::sync::Mutex::new(None),
                 startup_files: std::sync::Mutex::new(startup_files),
                 frontend_ready: AtomicBool::new(false),
                 previous_crash_detected,
@@ -3235,6 +3298,9 @@ pub fn run() {
             {
                 let state = window.app_handle().state::<AppState>();
                 state.ai_bridge_enabled.store(false, Ordering::SeqCst);
+                if let Ok(mut app_nap) = state.ai_bridge_app_nap_guard.lock() {
+                    *app_nap = None;
+                }
                 let _ = state.copilot_broker.cancel_active_turn();
                 state.agent_broker.disable();
                 kite_studiod::agent::remove_agent_session_file_if_owned(
@@ -3491,5 +3557,14 @@ mod tests {
         assert!(resolved[0].ends_with("kite_resolve_startup_test.kiteproj"));
         #[cfg(windows)]
         assert!(!resolved[0].display().to_string().starts_with(r"\\?\"));
+    }
+
+    #[test]
+    fn ai_bridge_app_nap_guard_begins_and_drops_cleanly_across_threads() {
+        let guard = super::macos_app_nap::AppNapGuard::begin_ai_bridge();
+        let handle = std::thread::spawn(move || {
+            let _guard = guard;
+        });
+        handle.join().expect("AppNapGuard drop thread must not panic");
     }
 }

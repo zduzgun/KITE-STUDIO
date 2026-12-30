@@ -111,8 +111,46 @@ async function testResizeResetsWithoutCameraRayFnHandle() {
   assert.equal(updateCameraCalled, false, 'must guard updateCamera when _cameraRayFnHandle is unset');
 }
 
+async function testWaitForRenderCompleteRejectsImmediatelyOnEmptyScene() {
+  const engine = new StudioEngine();
+  engine.renderBackend = 'webgpu';
+  engine.triangles = 0;
+  engine._sceneBusy = false;
+  engine.pathTracer = { scene: {}, complete: false, renderSample() {} };
+
+  const t0 = performance.now();
+  await assert.rejects(
+    engine.waitForRenderComplete({ timeoutMs: 30000 }),
+    /no visible geometry to render/i,
+    'waitForRenderComplete must reject immediately when triangles === 0 instead of spinning to timeoutMs'
+  );
+  assert.ok(performance.now() - t0 < 500, 'empty-scene rejection must be immediate');
+}
+
+async function testWaitForRenderCompleteRejectsWhenBusyBuildEndsEmpty() {
+  const engine = new StudioEngine();
+  engine.renderBackend = 'webgpu';
+  engine.triangles = 0;
+  engine._sceneBusy = true;
+  engine.pathTracer = { scene: null, complete: false, renderSample() {} };
+
+  setTimeout(() => {
+    engine._sceneBusy = false;
+  }, 30);
+
+  const t0 = performance.now();
+  await assert.rejects(
+    engine.waitForRenderComplete({ timeoutMs: 30000, fallbackPumpIntervalMs: 10 }),
+    /no visible geometry to render/i,
+    'waitForRenderComplete must fail fast once a busy scene build finishes empty'
+  );
+  assert.ok(performance.now() - t0 < 1000, 'busy-to-empty rejection must not wait for timeoutMs');
+}
+
 await testWaitForRenderCompleteReconcilesMissedCompleteEvent();
 await testWaitForFirstSamplePumpsWhenRafStalled();
 await testResizeResetsWithoutCameraRayFnHandle();
+await testWaitForRenderCompleteRejectsImmediatelyOnEmptyScene();
+await testWaitForRenderCompleteRejectsWhenBusyBuildEndsEmpty();
 hooks.deregister?.();
-console.log('[PASS] StudioEngine renderWait & epoch reconciliation regression tests passed (3/3)');
+console.log('[PASS] StudioEngine renderWait & epoch reconciliation regression tests passed (5/5)');
