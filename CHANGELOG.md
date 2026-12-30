@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.0.0-alpha.3] - 2026-12-30
+
+### 1.0 Alpha · Blok 3A & 3B (Guided Virtual-Cursor Tutorials `T0`–`T6`, Export Provenance Guard & Native Single-Docking Cancellation)
+- **Lazy Virtual-Cursor Guided Tutorial Engine (`packages/ui/src/tutorial/`, `apps/shell-tauri/src/controllers/tutorialController.js`, `apps/shell-tauri/vite.config.js`):** Added a zero-install, lazy-loaded (`kite-tutorial` chunk `78.2 / 150 KiB`, strictly outside the eager JS graph) interactive tutorial system with animated SVG cursor, `pointer-events: none` spotlight (preserving free 3D Mol\* camera rotation), `EN/TR` live bilingual switching, `Next →`-only completion invariant, `isTrusted` user-click auto-pause, modal-aware `Esc` pause + confirmation, `prefers-reduced-motion`, and an authoritative `getWorkspaceDisposition()` pre-flight guard (*Save `.kiteproj` First / Discard & Start / Cancel*).
+- **Six Guided Curated Scenarios (`T0`, `T1`, `T2`, `T3`, `T4`, `T6`):**
+  - **`T0` (90s Quick Tour · `3HTB`):** End-to-end 7-step tour across Mol\* 3D, pocket contacts, 2D SVG, Connolly SES/SASA, and Studio Render.
+  - **`T1` (Live Vina Redocking & 7-Check Pose Trust · `3HTB + JZ4`):** Runs live local AutoDock Vina (Desktop `v1.2.7` / Browser pure-Rust WASM, Tutorial Profile `exh=4, seed=42`, explicit Astex85 `out_of_scope` disclosure) with Crystal Overlay RMSD (`0.39 Å`) and 7/7 Pose Trust checks.
+  - **`T2` (Chemistry Before Compute · `4DFR + MTX`):** Live `pH 7.4 (Net -2)` vs `Crystal As-Is (Net 0)` comparison inside the 33-atom Chemical Prep Inspector + documented `REFERENCE` `6.94 Å → 1.27 Å` ablation.
+  - **`T3` (From Binding Pocket to Publication Figure · `2HYY + Imatinib`):** `MET318` hinge contacts, 2D SVG, Connolly SES, Tab 3 Studio Render (`WebGPU + OIDN` / `WebGL2`), and auto-cited `Methods & Citations`.
+  - **`T4` (Virtual Screening, Hit Triage, Booktabs & Live Tab 5 Affinity · `2HYY`):** Transparently labeled `ILLUSTRATIVE` 4-hit triage showcase + **live pure-Rust `evaluateAffinityBenchmark()`** (`AffinityValidationRequest.predicted_entries`, computing Pearson $r$, Spearman $\rho$, Kendall $\tau_b$, RMSE, and ROC-AUC locally).
+  - **`T6` (Reproducible Science · `KITE Script` & `.kiteproj`):** Live Rust selection (`byres around 4.5 of ligand`), `MET318` hinge distance (`2.94 Å`), 100% offline Rust `SMILES → 3D` (`Aspirin_Tutorial`, `7/7`), Methods audit, and SHA-256 `RunManifest`.
+- **Unified Welcome Screen & Topbar Launchers (`workbenchTemplate.js`, `projectPanel.js`, `sampleStudies.js`, `sequenceDiagramController.js`):** Added the top **Guided Virtual-Cursor Tours** banner (`T0`–`T6`), per-card `▶ Guide` pills on all 4 curated Sample Studies, 1-click `Project ▾` tour menu items, and wired `CURATED_TEACHING_LABS` `starterScript` directly into the KITE Script console.
+- **Export-Propagated Provenance Guard (`dockingReportTable.js`, `hitTriage.js`, `methodsCitation.js`, `crates/kite-proto/src/project.rs`, `projectAndNavController.js`):** Propagates `ILLUSTRATIVE` / `REFERENCE` disclosure into LaTeX Booktabs (`% KITE-PROVENANCE:` header + `\caption`), Triage CSV (`# provenance_tier=`), `Methods & Citations` (`Data Provenance Disclosure`), and `.kiteproj` (`ProjectViewBookmark.provenance_tier`) so illustrative fixtures can never be misquoted as live research data.
+- **Native Single-Docking Subprocess Cancellation (`crates/kite-studio-core/src/{lib.rs,apex/vina.rs,apex/vina_family.rs,apex/external.rs}`, `apps/shell-tauri/src-tauri/src/lib.rs`, `tauriTransport.js`):** Added RAII cancellation scope (`StudioCore::cancel_docking_job` + Tauri `cancel_docking_job`) terminating active Desktop Vina / external subprocesses cleanly with `BATCH_CANCELLED` parity alongside Browser WASM.
+- **CI Hard Gates (`scripts/check_tour_targets.mjs`, `scripts/check_arch_budgets.mjs`, `packages/ui/test/tutorial-engine.test.mjs`):** Automated Node verification across both Desktop (`tauri-ipc`) and Web App (`wasm-local`) confirming `34/34` unique visible `data-tour-id` targets, lazy-chunk boundary (`≤ 150 KiB`), and headless `--assert` verification of all 6 scenarios + export provenance guard.
+
 ## [1.0.0-alpha.2] - 2026-12-30
 
 ### 1.0 Alpha · Blok 2 (Web App Private Bug Reporting, Hardened `/admin` Feedback Inbox & Windows Prerelease Packaging Fix)

@@ -2989,7 +2989,7 @@ export function createWorkbenchUI({
     mount,
     onSaveExportFile,
     getSessionSnapshot: () => {
-      const appVer = appUpdateModal?.getState?.()?.currentVersion || '1.0.0-alpha.2';
+      const appVer = appUpdateModal?.getState?.()?.currentVersion || '1.0.0-alpha.3';
       const externalSnap =
         typeof getMethodsSessionSnapshot === 'function' ? getMethodsSessionSnapshot() || {} : {};
       const dockCfg = readDockingConfig();
