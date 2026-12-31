@@ -533,7 +533,7 @@
         <div class="hero-badges">
           <a class="pill accent" href="https://github.com/zduzgun/KITE-STUDIO/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0 · Zero-GPL</a>
           <a class="pill teal" href="https://doi.org/10.5281/zenodo.25691064" target="_blank" rel="noopener">Zenodo DOI: 10.5281/zenodo.25691064</a>
-          <a class="pill" href="#cite">bioRxiv Preprint · Cite</a>
+          <a class="pill" href="https://doi.org/10.26434/chemrxiv.15015297/v1" target="_blank" rel="noopener">ChemRxiv Preprint</a>
           <span class="pill ok">Windows · macOS Universal · Linux · Browser WASM</span>
           <span class="pill">Rust + Tauri v2 + Mol* + WebGPU/OIDN</span>
         </div>
@@ -743,33 +743,34 @@
         <div class="sec-head">
           <div class="sec-kicker">Academic Attribution</div>
           <h2>Cite KITE Studio</h2>
-          <p>If you use KITE Studio in academic work, please cite the <strong>bioRxiv preprint</strong> (manuscript <code>BIORXIV/2026/776865</code>; public bioRxiv DOI will be linked here upon posting) alongside the permanent Zenodo Concept DOI (<a href="https://doi.org/10.5281/zenodo.25691064" target="_blank" rel="noopener"><code>10.5281/zenodo.25691064</code></a>; <code>v0.3.23</code> archive <a href="https://doi.org/10.5281/zenodo.25754045" target="_blank" rel="noopener"><code>10.5281/zenodo.25754045</code></a>) and the upstream scientific engines used in your workflow.</p>
+          <p>If you use KITE Studio in academic work, please cite the <strong>ChemRxiv preprint</strong> (<a href="https://doi.org/10.26434/chemrxiv.15015297/v1" target="_blank" rel="noopener"><code>10.26434/chemrxiv.15015297/v1</code></a>, 30 December 2026, not peer reviewed) alongside the permanent Zenodo Concept DOI (<a href="https://doi.org/10.5281/zenodo.25691064" target="_blank" rel="noopener"><code>10.5281/zenodo.25691064</code></a>; <code>v1.0.0-beta.1</code> archive, evaluated in the preprint: <a href="https://doi.org/10.5281/zenodo.25802878" target="_blank" rel="noopener"><code>10.5281/zenodo.25802878</code></a>) and the upstream scientific engines used in your workflow.</p>
         </div>
 
         <div class="bibtex-box">
           <div class="cite-header">
             <div class="cite-tabs" role="tablist" aria-label="Citation format">
-              <button class="cite-tab active" type="button" role="tab" aria-selected="true" data-cite-tab="preprint">bioRxiv Preprint (Primary)</button>
+              <button class="cite-tab active" type="button" role="tab" aria-selected="true" data-cite-tab="preprint">ChemRxiv Preprint (Primary)</button>
               <button class="cite-tab" type="button" role="tab" aria-selected="false" data-cite-tab="software">Software Archive (Zenodo)</button>
             </div>
-            <span class="cite-status" id="cite-status-badge">BIORXIV/2026/776865 · DOI pending screening</span>
+            <span class="cite-status" id="cite-status-badge">ChemRxiv DOI: 10.26434/chemrxiv.15015297/v1</span>
           </div>
 
-          <p class="cite-plain" id="cite-plain-text">Düzgün, Z. (2026). KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering. bioRxiv (manuscript BIORXIV/2026/776865; DOI pending screening). Software archive: https://doi.org/10.5281/zenodo.25691064</p>
+          <p class="cite-plain" id="cite-plain-text">Düzgün, Z. (2026). KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories. ChemRxiv. https://doi.org/10.26434/chemrxiv.15015297/v1</p>
 
           <pre id="bibtex-code">@article{duzgun_kite_studio_2026,
-  title   = {KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering},
+  title   = {KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories},
   author  = {Düzgün, Zekeriya},
-  journal = {bioRxiv},
+  journal = {ChemRxiv},
   year    = {2026},
-  note    = {Submitted preprint (BIORXIV/2026/776865; bioRxiv DOI pending screening). Software archive DOI: 10.5281/zenodo.25691064},
-  url     = {https://kitestudio.duzgunlab.com}
+  doi     = {10.26434/chemrxiv.15015297/v1},
+  url     = {https://doi.org/10.26434/chemrxiv.15015297/v1},
+  note    = {Preprint}
 }</pre>
           <div class="bibtex-actions">
             <button id="btn-copy-bibtex" class="btn primary" type="button">Copy Preprint BibTeX</button>
             <button id="btn-copy-plain" class="btn soft" type="button">Copy Plain Citation</button>
             <a class="btn" href="https://github.com/zduzgun/KITE-STUDIO/blob/main/CITATION.cff" target="_blank" rel="noopener">CITATION.cff</a>
-            <a class="btn" href="https://zenodo.org/records/25748629" target="_blank" rel="noopener">Zenodo Record</a>
+            <a class="btn" href="https://doi.org/10.5281/zenodo.25691064" target="_blank" rel="noopener">Zenodo Record</a>
             <a class="btn" href="https://github.com/zduzgun/KITE-STUDIO/issues" target="_blank" rel="noopener">Report Issue on GitHub</a>
           </div>
         </div>
@@ -831,30 +832,31 @@
       lb?.addEventListener('click', (e) => { if (e.target === lb) closeLb(); });
       document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLb(); });
 
-      // Citation switcher (bioRxiv Preprint primary + Zenodo Software Archive)
+      // Citation switcher (ChemRxiv Preprint primary + Zenodo Software Archive)
       const CITATIONS = {
         preprint: {
-          status: 'BIORXIV/2026/776865 · DOI pending screening',
+          status: 'ChemRxiv DOI: 10.26434/chemrxiv.15015297/v1',
           btnLabel: 'Copy Preprint BibTeX',
-          plain: 'Düzgün, Z. (2026). KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering. bioRxiv (manuscript BIORXIV/2026/776865; DOI pending screening). Software archive: https://doi.org/10.5281/zenodo.25691064',
+          plain: 'Düzgün, Z. (2026). KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories. ChemRxiv. https://doi.org/10.26434/chemrxiv.15015297/v1',
           bibtex: `@article{duzgun_kite_studio_2026,
-  title   = {KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering},
+  title   = {KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories},
   author  = {Düzgün, Zekeriya},
-  journal = {bioRxiv},
+  journal = {ChemRxiv},
   year    = {2026},
-  note    = {Submitted preprint (BIORXIV/2026/776865; bioRxiv DOI pending screening). Software archive DOI: 10.5281/zenodo.25691064},
-  url     = {https://kitestudio.duzgunlab.com}
+  doi     = {10.26434/chemrxiv.15015297/v1},
+  url     = {https://doi.org/10.26434/chemrxiv.15015297/v1},
+  note    = {Preprint}
 }`,
         },
         software: {
           status: 'Zenodo Concept DOI: 10.5281/zenodo.25691064',
           btnLabel: 'Copy Software BibTeX',
-          plain: 'Düzgün, Z. (2026). KITE Studio (v1.0.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25691064',
+          plain: 'Düzgün, Z. (2026). KITE Studio (v1.0.0-beta.2) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25691064',
           bibtex: `@software{kite_studio_2026,
   title   = {KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering},
   author  = {Düzgün, Zekeriya},
   year    = {2026},
-  version = {1.0.0},
+  version = {1.0.0-beta.2},
   license = {Apache-2.0},
   doi     = {10.5281/zenodo.25691064},
   url     = {https://github.com/zduzgun/KITE-STUDIO}

@@ -8,6 +8,7 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-0b63ce.svg)](LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25691064.svg)](https://doi.org/10.5281/zenodo.25691064)
+[![Preprint](https://img.shields.io/badge/Preprint-ChemRxiv-b45309.svg)](https://doi.org/10.26434/chemrxiv.15015297/v1)
 [![Website](https://img.shields.io/badge/Website-kitestudio.duzgunlab.com-118a7e.svg)](https://kitestudio.duzgunlab.com)
 [![Core: Rust + Tauri v2](https://img.shields.io/badge/Core-Rust%20%2B%20Tauri%20v2-16202e.svg)](Cargo.toml)
 [![Zero-GPL Dependency Graph](https://img.shields.io/badge/Dependencies-Zero--GPL%20Graph-16a34a.svg)](scripts/audit_licenses.mjs)
@@ -459,14 +460,24 @@ npm run audit:licenses
 
 ## Citation & References
 
-If you use KITE Studio in academic work, please cite [`CITATION.cff`](CITATION.cff) (Zenodo Concept DOI for all versions: [`10.5281/zenodo.25691064`](https://doi.org/10.5281/zenodo.25691064); `v0.3.23` archive: [`10.5281/zenodo.25754045`](https://doi.org/10.5281/zenodo.25754045)) alongside upstream scientific engines and methods (see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for PDB DOIs and component notices):
+If you use KITE Studio in academic work, please cite the [ChemRxiv preprint](https://doi.org/10.26434/chemrxiv.15015297/v1) (30 December 2026, not peer reviewed) and the software archive ([`CITATION.cff`](CITATION.cff); Zenodo Concept DOI for all versions: [`10.5281/zenodo.25691064`](https://doi.org/10.5281/zenodo.25691064); `v1.0.0-beta.1` archive, evaluated in the preprint: [`10.5281/zenodo.25802878`](https://doi.org/10.5281/zenodo.25802878)) alongside upstream scientific engines and methods (see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for PDB DOIs and component notices):
 
 ```bibtex
+@article{duzgun_kite_studio_2026,
+  title   = {KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories},
+  author  = {Düzgün, Zekeriya},
+  journal = {ChemRxiv},
+  year    = {2026},
+  doi     = {10.26434/chemrxiv.15015297/v1},
+  url     = {https://doi.org/10.26434/chemrxiv.15015297/v1},
+  note    = {Preprint}
+}
+
 @software{kite_studio_2026,
   title   = {KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering},
   author  = {Düzgün, Zekeriya},
   year    = {2026},
-  version = {1.0.0},
+  version = {1.0.0-beta.2},
   license = {Apache-2.0},
   doi     = {10.5281/zenodo.25691064},
   url     = {https://github.com/zduzgun/KITE-STUDIO}
