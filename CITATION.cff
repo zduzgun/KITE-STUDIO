@@ -1,17 +1,17 @@
 cff-version: 1.2.0
 title: "KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering"
-message: "If you use KITE Studio in academic work, please cite this software and the upstream scientific engines used in your workflow."
+message: "If you use KITE Studio in academic work, please cite the ChemRxiv preprint, this software and the upstream scientific engines used in your workflow."
 type: software
-version: "1.0.0-alpha.4"
-date-released: "2026-12-30"
-doi: "10.5281/zenodo.25798013"
+version: "1.0.0-beta.2"
+date-released: "2026-12-31"
+doi: "10.5281/zenodo.25827093"
 identifiers:
   - type: doi
     value: "10.5281/zenodo.25691064"
     description: "Zenodo Concept DOI representing all versions of KITE Studio"
   - type: doi
-    value: "10.5281/zenodo.25798013"
-    description: "Zenodo Version DOI for KITE Studio v1.0.0-alpha.4"
+    value: "10.5281/zenodo.25827093"
+    description: "Zenodo Version DOI for KITE Studio v1.0.0-beta.2"
 license: Apache-2.0
 repository-code: "https://github.com/zduzgun/KITE-STUDIO"
 url: "https://github.com/zduzgun/KITE-STUDIO"
@@ -30,6 +30,21 @@ keywords:
   - rust
   - tauri
   - cheminformatics
+preferred-citation:
+  type: article
+  status: preprint
+  title: "KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories"
+  authors:
+    - family-names: "Düzgün"
+      given-names: "Zekeriya"
+      orcid: "https://orcid.org/0000-0001-6420-6292"
+      affiliation: "Department of Medical Biology, Faculty of Medicine, Giresun University, Giresun, Türkiye"
+  journal: "ChemRxiv"
+  date-published: "2026-12-30"
+  year: 2026
+  month: 12
+  doi: "10.26434/chemrxiv.15015297/v1"
+  url: "https://doi.org/10.26434/chemrxiv.15015297/v1"
 references:
   - type: article
     title: "AutoDock Vina 1.2.0: New Docking Methods, Expanded Force Field, and Python Bindings"

@@ -28,6 +28,11 @@
   ],
   "related_identifiers": [
     {
+      "identifier": "10.26434/chemrxiv.15015297/v1",
+      "relation": "isSupplementTo",
+      "resource_type": "publication-preprint"
+    },
+    {
       "identifier": "https://github.com/zduzgun/KITE-STUDIO",
       "relation": "isSupplementTo",
       "resource_type": "software"
