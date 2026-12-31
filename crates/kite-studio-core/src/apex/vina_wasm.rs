@@ -1594,20 +1594,13 @@ impl WasmVinaSession {
         )?;
 
         let scoring_mode = VinaScoringMode::from_scoring_function(spec.scoring.scoring_function);
-        let empty_h: &[[f64; 3]] = &[];
-        let vina_explicit_h = if spec.prep.ligand.strip_explicit_h {
-            empty_h
-        } else {
-            target.explicit_h.as_slice()
-        };
-
         let lig_gen = build_vina_ligand_pdbqt(VinaLigandPdbqtInput {
             mol_name: &target.mol_name,
             atoms: &target.complex.ligand_atoms,
             prepped_atoms: &target.inputs.ligand_atoms,
             bonds: &target.inputs.ligand_bonds,
             explicit_orders: target.explicit_orders.as_deref(),
-            explicit_h: vina_explicit_h,
+            explicit_h: target.explicit_h.as_slice(),
             allow_torsions: spec.prep.ligand.allow_torsion_sampling,
             centroid: target.complex.centroid,
             prep_config: Some(&spec.prep),

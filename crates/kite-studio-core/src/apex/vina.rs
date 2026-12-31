@@ -26,7 +26,7 @@ use super::batch::{
 };
 use super::external::{
     clean_display_path, configure_kite_command, run_command_with_timeout, working_dir_io_error,
-    write_ligand_kekule_sdf, TempDirGuard,
+    TempDirGuard,
 };
 use super::prep::{
     covalent_radius, prepare_batch_ligand_inputs_from_snapshot_with_orders, PreppedAtom,
@@ -1042,23 +1042,27 @@ pub fn build_vina_ligand_pdbqt(input: VinaLigandPdbqtInput<'_>) -> GeneratedLiga
         }
     }
 
-    // Map any explicit ligand H atoms nearest to their parent heavy atom (within 1.30 A).
+    // Map any explicit ligand H atoms nearest to their parent heavy atom (within 1.30 A)
+    // ONLY when input explicit-H emission is not stripped; chemical perception above still
+    // receives full `explicit_h` occupancy regardless of `strip_explicit_h`.
     let mut explicit_h_for_atom: Vec<Vec<[f64; 3]>> = vec![Vec::new(); n];
-    for &hp in explicit_h {
-        let mut best = None;
-        let mut best_d2 = 1.30 * 1.30;
-        for (i, a) in atoms.iter().enumerate() {
-            let dx = hp[0] - f64::from(a.x);
-            let dy = hp[1] - f64::from(a.y);
-            let dz = hp[2] - f64::from(a.z);
-            let d2 = dx * dx + dy * dy + dz * dz;
-            if d2 < best_d2 {
-                best_d2 = d2;
-                best = Some(i);
+    if !effective_prep.ligand.strip_explicit_h {
+        for &hp in explicit_h {
+            let mut best = None;
+            let mut best_d2 = 1.30 * 1.30;
+            for (i, a) in atoms.iter().enumerate() {
+                let dx = hp[0] - f64::from(a.x);
+                let dy = hp[1] - f64::from(a.y);
+                let dz = hp[2] - f64::from(a.z);
+                let d2 = dx * dx + dy * dy + dz * dz;
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best = Some(i);
+                }
             }
-        }
-        if let Some(idx) = best {
-            explicit_h_for_atom[idx].push(hp);
+            if let Some(idx) = best {
+                explicit_h_for_atom[idx].push(hp);
+            }
         }
     }
 
@@ -2124,19 +2128,21 @@ pub(crate) fn vina_citations(scoring_arg: &str) -> Vec<ApexCitation> {
     cites
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_vina_multi_pose_sdf(
     temp_dir: &Path,
     mol_name: &str,
     complex: &ParsedComplex,
     ligand_bonds: &[(usize, usize)],
     explicit_orders: Option<&[u8]>,
+    explicit_h: &[[f64; 3]],
     scoring_arg: &str,
     poses: &[DockingPoseRow],
 ) -> Result<String, CoreError> {
     let mut out = String::new();
     let scratch = temp_dir.join("pose_tmp.sdf");
     for pose in poses {
-        write_ligand_kekule_sdf(
+        super::writers::write_ligand_kekule_sdf_with_meta(
             &scratch,
             mol_name,
             &complex.ligand_atoms,
@@ -2144,6 +2150,10 @@ pub(crate) fn build_vina_multi_pose_sdf(
             explicit_orders,
             complex.centroid,
             Some(&pose.coords_centered),
+            super::writers::SdfWriteMeta {
+                explicit_h: Some(explicit_h),
+                ..Default::default()
+            },
         )?;
         let raw = fs::read_to_string(&scratch).map_err(|source| CoreError::Io {
             path: scratch.display().to_string(),
@@ -2461,13 +2471,6 @@ where
             Vec::new()
         };
 
-    let empty_h: &[[f64; 3]] = &[];
-    let vina_explicit_h = if spec.prep.ligand.strip_explicit_h {
-        empty_h
-    } else {
-        target.explicit_h.as_slice()
-    };
-
     let heavy_order_opt: Option<Vec<usize>> =
         if let Some(ref payload) = spec.prepared_inputs.vina_ligand_pdbqt {
             validate_prestaged_ligand_pdbqt(
@@ -2487,7 +2490,7 @@ where
                 prepped_atoms: &target.inputs.ligand_atoms,
                 bonds: &target.inputs.ligand_bonds,
                 explicit_orders: target.explicit_orders.as_deref(),
-                explicit_h: vina_explicit_h,
+                explicit_h: target.explicit_h.as_slice(),
                 allow_torsions: spec.prep.ligand.allow_torsion_sampling,
                 centroid: target.complex.centroid,
                 prep_config: Some(&spec.prep),
@@ -2745,6 +2748,7 @@ where
         &target.complex,
         &target.inputs.ligand_bonds,
         target.explicit_orders.as_deref(),
+        &target.explicit_h,
         scoring_arg,
         &poses,
     )?;
@@ -3167,7 +3171,6 @@ where
     let mut failed_ligands = 0usize;
     let mut staging_timed_out = false;
 
-    let empty_h: &[[f64; 3]] = &[];
     for (orig_idx, stored) in stored_ligands.iter().enumerate() {
         if cancel_flag.load(Ordering::Relaxed) || Instant::now() >= deadline {
             if !cancel_flag.load(Ordering::Relaxed) {
@@ -3264,11 +3267,7 @@ where
                     prepped_atoms: &lig_inputs.ligand_atoms,
                     bonds: &lig_inputs.ligand_bonds,
                     explicit_orders,
-                    explicit_h: if spec.prep.ligand.strip_explicit_h {
-                        empty_h
-                    } else {
-                        &placed.explicit_h_centered
-                    },
+                    explicit_h: &placed.explicit_h_centered,
                     allow_torsions: spec.prep.ligand.allow_torsion_sampling,
                     centroid: bundle.complex.centroid,
                     prep_config: Some(&spec.prep),

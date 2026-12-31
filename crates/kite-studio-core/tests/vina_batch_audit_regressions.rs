@@ -597,18 +597,39 @@ fn audit_p0_1_and_p0_3_and_p1_5_chem_graph_diene_benzene_and_explicit_orders() {
         "Explicitly declared single C-C bond must stay rotatable in PrepReport even if coplanar"
     );
 
-    // 4. Flat CH-CH with explicit H passed to PrepReport (no explicit orders) must stay rotatable
+    // 4. Flat CH-CH with explicit H passed to PrepReport AND Vina PDBQT builder (even under
+    //    default strip_explicit_h=true!) must stay rotatable in both!
+    let mut strip_prep = PrepConfig::default();
+    strip_prep.ligand.strip_explicit_h = true;
     let prepped_with_h = prepare_batch_ligand_inputs_from_snapshot_with_orders(
         &snap,
         &flat_ch_atoms,
         Some(&flat_ch_bonds),
         None,
         &flat_h,
-        &PrepConfig::default(),
+        &strip_prep,
     );
     assert_eq!(
         prepped_with_h.prep_report.ligand_rotatable_bonds, 1,
         "Flat CH-CH with explicit H coordinates must remain rotatable in PrepReport"
+    );
+    let pdbqt_with_h = kite_studio_core::apex::vina::build_vina_ligand_pdbqt(
+        kite_studio_core::apex::vina::VinaLigandPdbqtInput {
+            mol_name: "FLAT",
+            atoms: &flat_ch_atoms,
+            prepped_atoms: &prepped_with_h.ligand_atoms,
+            bonds: &flat_ch_bonds,
+            explicit_orders: None,
+            explicit_h: &flat_h,
+            allow_torsions: true,
+            centroid: [0.0, 0.0, 0.0],
+            prep_config: Some(&strip_prep),
+        },
+    );
+    assert_eq!(
+        pdbqt_with_h.active_torsions, 1,
+        "Flat CH-CH with explicit H must stay rotatable in Vina PDBQT even when strip_explicit_h=true: {}",
+        pdbqt_with_h.pdbqt_text
     );
 
     // 5. Strict ENDMDL parser must reject both EOF-truncated MODEL and nested unterminated MODEL!

@@ -712,12 +712,6 @@ where
         write_vina_receptor_pdbqt(&rec_pdbqt, &target.inputs, target.complex.centroid)?;
     }
 
-    let empty_h: &[[f64; 3]] = &[];
-    let explicit_h_slice = if spec.prep.ligand.strip_explicit_h {
-        empty_h
-    } else {
-        target.explicit_h.as_slice()
-    };
     let heavy_order_opt = if let Some(ref payload) = spec.prepared_inputs.vina_ligand_pdbqt {
         crate::apex::vina::validate_prestaged_ligand_pdbqt(
             &payload.content,
@@ -736,7 +730,7 @@ where
             prepped_atoms: &target.inputs.ligand_atoms,
             bonds: &target.inputs.ligand_bonds,
             explicit_orders: target.explicit_orders.as_deref(),
-            explicit_h: explicit_h_slice,
+            explicit_h: target.explicit_h.as_slice(),
             allow_torsions: spec.prep.ligand.allow_torsion_sampling,
             centroid: target.complex.centroid,
             prep_config: Some(&spec.prep),
@@ -986,6 +980,7 @@ where
         &target.complex,
         &target.inputs.ligand_bonds,
         target.explicit_orders.as_deref(),
+        &target.explicit_h,
         "autodock_gpu",
         &poses,
     )?;
@@ -1169,7 +1164,6 @@ where
     let mut union_ligand_types: BTreeSet<String> = BTreeSet::new();
     let mut completed_ligands = 0usize;
     let mut failed_ligands = 0usize;
-    let empty_h: &[[f64; 3]] = &[];
 
     for (orig_idx, stored) in stored_ligands.iter().enumerate() {
         let t0 = Instant::now();
@@ -1223,11 +1217,7 @@ where
                     prepped_atoms: &lig_inputs.ligand_atoms,
                     bonds: &lig_inputs.ligand_bonds,
                     explicit_orders,
-                    explicit_h: if spec.prep.ligand.strip_explicit_h {
-                        empty_h
-                    } else {
-                        &placed.explicit_h_centered
-                    },
+                    explicit_h: &placed.explicit_h_centered,
                     allow_torsions: spec.prep.ligand.allow_torsion_sampling,
                     centroid: bundle.complex.centroid,
                     prep_config: Some(&spec.prep),
