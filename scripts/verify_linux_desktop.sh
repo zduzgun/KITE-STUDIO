@@ -16,7 +16,7 @@ KITE_CLI="${KITE_CLI:-kite-cli}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --artifacts-dir)
-      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+      if [[ $# -lt 2 || -z "${2:-}" || "${2:-}" == --* ]]; then
         echo "ERROR: --artifacts-dir requires a non-empty directory path." >&2
         exit 2
       fi
@@ -28,7 +28,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --kite-cli)
-      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+      if [[ $# -lt 2 || -z "${2:-}" || "${2:-}" == --* ]]; then
         echo "ERROR: --kite-cli requires a non-empty executable path." >&2
         exit 2
       fi
@@ -36,7 +36,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,10p' "$0"
+      sed -n '2,8p' "$0"
       exit 0
       ;;
     *)
@@ -78,7 +78,7 @@ if [[ -n "$ARTIFACTS_DIR" ]]; then
     exit 1
   fi
   (
-    cd "$ARTIFACTS_DIR"
+    CDPATH= cd -- "$ARTIFACTS_DIR"
     checked=0
     linux_checked=0
     manifest_files=()
@@ -152,7 +152,7 @@ PY
 
   echo "Running 3HTB AutoDock Vina v1.2.7 redocking..."
   dock_json="$("$KITE_CLI" ctl --session live call kite_dock --json '{"complex_id":"3HTB","pipeline":"vina","scoring":"vina","exhaustiveness":8,"seed":42,"wait_secs":25}')"
-  # If Vina is still running after initial 25s window, poll kite_job up to 90s total.
+  # If Vina is still running after initial 25s window, poll kite_job up to 105s total (25 + 4x20s).
   for _poll in 1 2 3 4; do
     job_id="$(python3 -I - "$dock_json" <<'PY'
 import json, sys
@@ -178,7 +178,7 @@ if status != "completed":
 if res.get("is_redocking") is not True:
     raise SystemExit(f"Expected is_redocking=true for 3HTB redock, got: {res}")
 engine_mode = res.get("engine_mode")
-if not isinstance(engine_mode, str) or engine_mode.strip().lower() != "vina:vina":
+if not isinstance(engine_mode, str) or engine_mode != "vina:vina":
     raise SystemExit(f"Expected exact engine_mode='vina:vina' for 3HTB redock, got: {engine_mode!r}")
 poses = res.get("top_poses") or res.get("poses") or []
 if len(poses) == 0:
@@ -191,9 +191,11 @@ top_rmsd_f = float(top_rmsd)
 if not math.isfinite(top_rmsd_f) or top_rmsd_f < 0.0 or top_rmsd_f >= 1.5:
     raise SystemExit(f"Unexpected 3HTB top-1 redock RMSD (expected finite [0, 1.5)): {top_rmsd_f}")
 aff = top.get("affinity_kcal")
+if isinstance(aff, bool) or not isinstance(aff, (int, float)) or not math.isfinite(float(aff)):
+    raise SystemExit(f"Missing or non-finite top-1 affinity_kcal: {aff!r}")
 best_rmsd = res.get("best_crystal_rmsd_angstrom")
 extra = f", best_of_N={best_rmsd} A" if best_rmsd is not None else ""
-print(f"[PASS] 3HTB Vina redock: affinity={aff} kcal/mol, top1_crystal_rmsd={top_rmsd_f:.3f} A{extra}")
+print(f"[PASS] 3HTB Vina redock: affinity={float(aff):.3f} kcal/mol, top1_crystal_rmsd={top_rmsd_f:.3f} A{extra}")
 PY
 
   echo "Checking fail-closed kite_render parameter validation..."
@@ -209,7 +211,7 @@ PY
 import json, sys
 raw = sys.argv[1].strip()
 # Parse complete JSON payloads (including pretty-printed multi-line JSON or prefixed stderr)
-# and strictly require structured error.field == "engine" (zero loose keyword fallback).
+# and strictly require a structured {"error": {"field": "engine", ...}} wrapper.
 dec = json.JSONDecoder()
 matched = False
 idx = 0
@@ -223,14 +225,14 @@ while idx < len(raw):
         idx = brace + 1
         continue
     if isinstance(obj, dict):
-        err = obj.get("error") if isinstance(obj.get("error"), dict) else obj
+        err = obj.get("error")
         if isinstance(err, dict) and err.get("field") == "engine":
             matched = True
             break
     idx = end
 if not matched:
-    raise SystemExit(f"kite_render did not return a structured validation error with field=='engine': {raw}")
-print("[PASS] kite_render rejected unknown parameter 'engine' with structured validation error (field='engine').")
+    raise SystemExit(f"kite_render did not return a structured validation error with error.field=='engine': {raw}")
+print("[PASS] kite_render rejected unknown parameter 'engine' with structured validation error (error.field='engine').")
 PY
 
   echo "Capturing live workbench PNG..."
