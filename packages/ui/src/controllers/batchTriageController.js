@@ -1053,6 +1053,7 @@ export function createBatchTriageController($c) {
   const mdMoviePanel = $c.attachMdMoviePanel($c.mount, {
     onRenderMdMovie: $c.onRenderMdMovie,
     onCancelMdMovie: $c.onCancelMdMovie,
+    onProbeCapability: $c.onProbeMdMovieCapability,
     onOpenScenarioWizard: () => {
       $c.mdChartTab = 'storyboard';
       if ($c.mdDockHeight < 300) $c.applyMdDockHeight(310);

@@ -13,8 +13,9 @@ function isScrollableOverflow(val) {
 }
 
 /**
- * Opens any collapsed ancestor <details> elements and explicit reveal selectors so hidden
- * targets become measurable before cursor animation.
+ * Opens any collapsed ancestor <details>, collapsed MD inspector cards (`data-md-card-collapsed="1"`),
+ * hidden Storyboard subdock tabs, and explicit reveal selectors so hidden targets become measurable
+ * before cursor animation.
  */
 export function revealTargetAncestors(root, el, extraRevealSelectors = []) {
   for (const sel of extraRevealSelectors || []) {
@@ -27,10 +28,28 @@ export function revealTargetAncestors(root, el, extraRevealSelectors = []) {
       // Ignore malformed optional selectors cleanly.
     }
   }
-  let cur = el?.parentElement || null;
+  let cur = el || null;
   while (cur && cur !== root) {
     if (cur.tagName === 'DETAILS' && !cur.open) {
       cur.open = true;
+    }
+    if (cur.dataset?.mdCardCollapsed === '1') {
+      cur.dataset.mdCardCollapsed = '0';
+      const toggleBtn = cur.querySelector?.('#btn-md-movie-toggle, [aria-expanded="false"]');
+      if (toggleBtn) {
+        toggleBtn.setAttribute('aria-expanded', 'true');
+        if (toggleBtn.id === 'btn-md-movie-toggle') {
+          toggleBtn.textContent = 'Hide';
+        }
+      }
+    }
+    if (cur.id === 'md-storyboard-host' && cur.style?.display === 'none') {
+      const sbTabBtn = root.querySelector?.('[data-md-chart="storyboard"]');
+      if (sbTabBtn && typeof sbTabBtn.click === 'function') {
+        sbTabBtn.click();
+      } else {
+        cur.style.display = '';
+      }
     }
     cur = cur.parentElement;
   }
@@ -158,7 +177,7 @@ export function observeTargetRect(el, onRect) {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['style', 'hidden', 'class', 'open'],
+      attributeFilter: ['style', 'hidden', 'class', 'open', 'data-md-card-collapsed'],
     });
   }
   const win = globalThis.window;

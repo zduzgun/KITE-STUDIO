@@ -147,10 +147,72 @@ async function testWaitForRenderCompleteRejectsWhenBusyBuildEndsEmpty() {
   assert.ok(performance.now() - t0 < 1000, 'busy-to-empty rejection must not wait for timeoutMs');
 }
 
+async function testWaitForRenderCompleteRejectsOnWebgl2EmptyScene() {
+  const engine = new StudioEngine();
+  engine.renderBackend = 'webgl2';
+  engine.triangles = 0;
+  engine._sceneBusy = false;
+  engine.pathTracer = null;
+
+  const t0 = performance.now();
+  await assert.rejects(
+    engine.waitForRenderComplete({ timeoutMs: 30000 }),
+    /no visible geometry to render/i,
+    'WebGL2 fallback must reject identically to WebGPU when triangles === 0'
+  );
+  assert.ok(performance.now() - t0 < 500, 'WebGL2 empty-scene rejection must be immediate');
+}
+
+async function testWaitForRenderCompleteWebgl2WaitsForBusyThenRejectsEmpty() {
+  const engine = new StudioEngine();
+  engine.renderBackend = 'webgl2';
+  engine.triangles = 0;
+  engine._sceneBusy = true;
+  engine.pathTracer = null;
+
+  setTimeout(() => {
+    engine._sceneBusy = false;
+  }, 30);
+
+  const t0 = performance.now();
+  await assert.rejects(
+    engine.waitForRenderComplete({ timeoutMs: 30000, fallbackPumpIntervalMs: 10 }),
+    /no visible geometry to render/i,
+    'WebGL2 waitForRenderComplete must wait while _sceneBusy is true and reject once finished empty'
+  );
+  const elapsed = performance.now() - t0;
+  assert.ok(elapsed >= 20 && elapsed < 1000, `Expected 20..1000ms wait before empty reject, got ${elapsed}ms`);
+}
+
+async function testEvictCachedComplexDisposesGeometriesAndMaterials() {
+  const engine = new StudioEngine();
+  let disposedRibbon = 0;
+  let disposedSurface = 0;
+  let disposedHbond = 0;
+  const fakeBundle = {
+    ribbonsByChain: new Map([['A', { dispose: () => { disposedRibbon += 1; } }]]),
+    surfaceCache: new Map([['ses', { geometry: { boundsTree: {}, dispose: () => { disposedSurface += 1; } } }]]),
+    hbondGeometry: { dispose: () => { disposedHbond += 1; } },
+  };
+  engine.cachedBundles = new Map([['__md_movie__', fakeBundle]]);
+  engine.complexKey = '__md_movie__';
+  engine.triangles = 9000;
+  engine.evictCachedComplex('__md_movie__');
+  assert.equal(engine.cachedBundles.has('__md_movie__'), false);
+  assert.equal(engine.complexKey, null);
+  assert.equal(engine.triangles, 0);
+  assert.equal(disposedRibbon, 1);
+  assert.equal(disposedSurface, 1);
+  assert.equal(disposedHbond, 1);
+}
+
 await testWaitForRenderCompleteReconcilesMissedCompleteEvent();
 await testWaitForFirstSamplePumpsWhenRafStalled();
 await testResizeResetsWithoutCameraRayFnHandle();
 await testWaitForRenderCompleteRejectsImmediatelyOnEmptyScene();
 await testWaitForRenderCompleteRejectsWhenBusyBuildEndsEmpty();
+await testWaitForRenderCompleteRejectsOnWebgl2EmptyScene();
+await testWaitForRenderCompleteWebgl2WaitsForBusyThenRejectsEmpty();
+await testEvictCachedComplexDisposesGeometriesAndMaterials();
 hooks.deregister?.();
-console.log('[PASS] StudioEngine renderWait & epoch reconciliation regression tests passed (5/5)');
+console.log('[PASS] StudioEngine renderWait & epoch reconciliation regression tests passed (8/8)');

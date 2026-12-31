@@ -150,6 +150,7 @@ pub(crate) async fn tool_project_save(
             residue_overrides: ui.residue_overrides,
             scene_appearance: ui.scene_appearance,
             residue_label_config: ui.residue_label_config,
+            md_storyboard: None,
             measurements: Vec::new(),
         }
     });

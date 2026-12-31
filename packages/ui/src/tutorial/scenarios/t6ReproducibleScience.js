@@ -9,7 +9,7 @@ export const T6_REPRODUCIBLE_SCIENCE = Object.freeze({
   durationSec: 150,
   localeKey: 't6',
   provenance: 'LIVE',
-  nextScenarioId: null,
+  nextScenarioId: 't7-md-movie',
   steps: [
     {
       id: 'load',
@@ -25,7 +25,7 @@ export const T6_REPRODUCIBLE_SCIENCE = Object.freeze({
       postTargetId: 'script.consolePanel',
       provenance: 'LIVE',
       action: { type: 'openScriptConsole' },
-      expect: { type: 'complexLoaded', complexId: '2HYY' },
+      expect: { type: 'scriptConsoleOpen', open: true },
       checkpoint: { tab: 'analyze', complexId: '2HYY', scriptOpen: true },
     },
     {
@@ -67,7 +67,7 @@ export const T6_REPRODUCIBLE_SCIENCE = Object.freeze({
       targetId: 'topbar.scriptConsole',
       provenance: 'LIVE',
       action: { type: 'closeScriptConsole' },
-      expect: { type: 'complexLoaded', complexId: '2HYY' },
+      expect: { type: 'scriptConsoleOpen', open: false },
       checkpoint: { tab: 'analyze', complexId: '2HYY', scriptOpen: false },
     },
     {
@@ -75,7 +75,7 @@ export const T6_REPRODUCIBLE_SCIENCE = Object.freeze({
       targetId: 'topbar.exportMenu',
       provenance: 'LIVE',
       action: { type: 'openMethodsWriter' },
-      expect: { type: 'complexLoaded', complexId: '2HYY' },
+      expect: { type: 'modalVisible', modal: 'methods' },
       checkpoint: { tab: 'analyze', complexId: '2HYY' },
     },
     {
@@ -83,7 +83,7 @@ export const T6_REPRODUCIBLE_SCIENCE = Object.freeze({
       targetId: 'topbar.projectMenu',
       provenance: 'LIVE',
       action: { type: 'openProjectAudit' },
-      expect: { type: 'complexLoaded', complexId: '2HYY' },
+      expect: { type: 'modalVisible', modal: 'project' },
       checkpoint: { tab: 'analyze', complexId: '2HYY' },
     },
     {

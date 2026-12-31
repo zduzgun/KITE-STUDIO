@@ -55,7 +55,7 @@ export const T5_MD_TRAJECTORY = Object.freeze({
       tab: 'md',
       provenance: 'LIVE',
       action: { type: 'seekMdDemoFrame', frameIndex: 31 },
-      expect: { type: 'hasMdSession' },
+      expect: { type: 'mdFrameIndex', frameIndex: 31 },
       checkpoint: { tab: 'md', mdDemo: true, mdAnalyzed: true, mdFrameIndex: 31 },
     },
     {
@@ -64,8 +64,8 @@ export const T5_MD_TRAJECTORY = Object.freeze({
       tab: 'md',
       provenance: 'LIVE',
       action: { type: 'selectMdChartTab', chart: 'rmsf' },
-      expect: { type: 'hasMdReport' },
-      checkpoint: { tab: 'md', mdDemo: true, mdAnalyzed: true, mdChart: 'rmsf' },
+      expect: { type: 'mdChartActive', chart: 'rmsf' },
+      checkpoint: { tab: 'md', mdDemo: true, mdAnalyzed: true, mdFrameIndex: 31, mdChart: 'rmsf' },
     },
     {
       id: 'rmsf3dHeatmap',
@@ -73,8 +73,8 @@ export const T5_MD_TRAJECTORY = Object.freeze({
       tab: 'md',
       provenance: 'LIVE',
       action: { type: 'toggleMdRmsf3d', enabled: true },
-      expect: { type: 'hasMdReport' },
-      checkpoint: { tab: 'md', mdDemo: true, mdAnalyzed: true, mdChart: 'rmsf' },
+      expect: { type: 'mdRmsfHeatmap', enabled: true },
+      checkpoint: { tab: 'md', mdDemo: true, mdAnalyzed: true, mdFrameIndex: 31, mdChart: 'rmsf', mdRmsf3d: true },
     },
     {
       id: 'sidContacts',
@@ -82,8 +82,8 @@ export const T5_MD_TRAJECTORY = Object.freeze({
       tab: 'md',
       provenance: 'LIVE',
       action: { type: 'selectMdChartTab', chart: 'contacts' },
-      expect: { type: 'hasMdReport' },
-      checkpoint: { tab: 'md', mdDemo: true, mdAnalyzed: true, mdChart: 'contacts' },
+      expect: { type: 'mdChartActive', chart: 'contacts' },
+      checkpoint: { tab: 'md', mdDemo: true, mdAnalyzed: true, mdFrameIndex: 31, mdChart: 'contacts', mdRmsf3d: true },
     },
     {
       id: 'clustersChart',
@@ -91,8 +91,8 @@ export const T5_MD_TRAJECTORY = Object.freeze({
       tab: 'md',
       provenance: 'LIVE',
       action: { type: 'selectMdChartTab', chart: 'clusters' },
-      expect: { type: 'hasMdReport' },
-      checkpoint: { tab: 'md', mdDemo: true, mdAnalyzed: true, mdChart: 'clusters' },
+      expect: { type: 'mdChartActive', chart: 'clusters' },
+      checkpoint: { tab: 'md', mdDemo: true, mdAnalyzed: true, mdFrameIndex: 31, mdChart: 'clusters', mdRmsf3d: true },
     },
     {
       id: 'complete',
@@ -101,8 +101,8 @@ export const T5_MD_TRAJECTORY = Object.freeze({
       provenance: 'LIVE',
       action: { type: 'toggleMdRmsf3d', enabled: false },
       challengeAction: { type: 'openMdPubStudio' },
-      expect: { type: 'hasMdReport' },
-      checkpoint: { tab: 'md', mdDemo: true, mdAnalyzed: true },
+      expect: { type: 'mdRmsfHeatmap', enabled: false },
+      checkpoint: { tab: 'md', mdDemo: true, mdAnalyzed: true, mdFrameIndex: 31, mdChart: 'clusters', mdRmsf3d: false },
     },
   ],
 });

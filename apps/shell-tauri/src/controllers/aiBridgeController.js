@@ -8,6 +8,13 @@ export function createAiBridgeController($c) {
       const detailPart = err.detail ? ` — ${err.detail}` : '';
       return `[${err.code}] ${err.message || 'Backend request failed'}${fieldPart}${detailPart}`;
     }
+    if (err && typeof err === 'object' && typeof err.message === 'string' && err.message) {
+      const header = err.name && !err.message.startsWith(err.name) ? `${err.name}: ${err.message}` : err.message;
+      if (typeof err.stack === 'string' && err.stack) {
+        return err.stack.includes(err.message) ? err.stack : `${header}\n${err.stack}`;
+      }
+      return header;
+    }
     return err?.stack || err?.message || String(err);
   }
 

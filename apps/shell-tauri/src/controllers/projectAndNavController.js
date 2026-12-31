@@ -65,13 +65,42 @@ export function createProjectAndNavController($c) {
       residue_overrides: $c.normalizeResidueOverrides($c.activeSceneAppearance?.residueOverrides),
       scene_appearance: $c.prepareSceneAppearanceForProjectSave($c.activeSceneAppearance),
       residue_label_config: $c.normalizeResidueLabelConfig($c.activeResidueLabelConfig),
+      md_storyboard:
+        Array.isArray($c.mdStoryboard?.shots) && $c.mdStoryboard.shots.length > 0
+          ? {
+              version: Number($c.mdStoryboard.version || 1),
+              title: String($c.mdStoryboard.title || 'MD Scenario'),
+              templateId: $c.mdStoryboard.templateId || null,
+              autoFramed: Boolean($c.mdStoryboard.autoFramed),
+              provenanceTier: $c.resolveConservativeProvenanceTier
+                ? $c.resolveConservativeProvenanceTier(
+                    $c.mdStoryboard.provenanceTier,
+                    $c.mdSession?.provenance_tier,
+                    $c.mdReport?.provenance_tier,
+                    mdProv,
+                    provenanceTier
+                  )
+                : $c.mdStoryboard.provenanceTier || mdProv || provenanceTier,
+              alignMode: $c.mdStoryboard.alignMode || $c.mdActiveAlignMode || null,
+              referenceFrame:
+                $c.mdStoryboard.referenceFrame !== undefined && $c.mdStoryboard.referenceFrame !== null
+                  ? $c.mdStoryboard.referenceFrame
+                  : Number($c.mdActiveRefFrame ?? 0),
+              shots: $c.mdStoryboard.shots.map(({ thumbnail: _thumb, ...rest }) => rest),
+            }
+          : null,
       measurements: [...$c.activeMeasurements],
     };
   }
 
   async function applyLoadedProjectResponse(resp, { tabSeqAtOpen = $c.userTabSwitchSeq } = {}) {
     if (!resp) return null;
+    $c.workspaceResetEpoch = Number($c.workspaceResetEpoch ?? 0) + 1;
     $c.ui.setWelcomeVisible?.(false);
+    $c.ui.resetMdAdvancedPanels?.();
+    $c.mdBindingEnergyReport = null;
+    $c.mdThermodynamicsReport = null;
+    $c.mdComparisonReport = null;
     $c.invalidateWorkContext('project', { clearTab5: true });
     $c.activeBatchRowFailed = null;
     $c.syncAnalyzeLigandTargetGuard();
@@ -259,6 +288,7 @@ export function createProjectAndNavController($c) {
       }
     } else if ($c.mdSession || $c.mdActiveViewMode || $c.mdTopologyPdb || $c.mdReport) {
       $c.stopMdStoryboardPreview();
+      $c.workspaceResetEpoch = Number($c.workspaceResetEpoch ?? 0) + 1;
       $c.mdSession = null;
       $c.mdActiveViewMode = false;
       $c.mdSyncedFrameKey = '';
@@ -282,6 +312,17 @@ export function createProjectAndNavController($c) {
       $c.ui.setMdSession?.(null);
       $c.ui.setMdStoryboard?.($c.mdStoryboard);
       $c.ui.setMdStoryboardKeyMoments?.([]);
+    }
+
+    if (bookmark?.md_storyboard && Array.isArray(bookmark.md_storyboard.shots) && bookmark.md_storyboard.shots.length > 0) {
+      try {
+        const totalFrames = Math.max(1, Number($c.mdSession?.frame_count ?? 1));
+        const fallbackCamera = $c.molstarInitialized ? $c.molstar.getCameraSnapshot?.([0, 0, 0]) : null;
+        $c.mdStoryboard = $c.parseMdStoryboardJson(bookmark.md_storyboard, { totalFrames, fallbackCamera });
+        $c.ui.setMdStoryboard?.($c.mdStoryboard);
+      } catch {
+        // Ignore malformed legacy storyboard entries
+      }
     }
 
     if (resp.manifest?.hit_triage && typeof resp.manifest.hit_triage === 'object') {
@@ -406,6 +447,11 @@ export function createProjectAndNavController($c) {
         hit_triage: opts.hit_triage !== undefined ? opts.hit_triage : $c.ui.getHitTriageSnapshot?.() ?? {},
       };
       const res = await $c.bridge.saveProject(req);
+      if (res?.saved === false && !res?.cancelled) {
+        const err = new Error(res.error || 'Failed to save .kiteproj archive.');
+        $c.reportError(err);
+        return res;
+      }
       if (!res?.cancelled) {
         await refreshProjectAudit();
       }
@@ -438,8 +484,11 @@ export function createProjectAndNavController($c) {
   }
 
   async function clearWorkspace() {
-    if ($c.mdMovieRendering) {
-      $c.reportError(new Error('Cannot clear scene while MD video rendering is in progress.'));
+    const activeOps = typeof $c.getActiveBlockingOperations === 'function'
+      ? $c.getActiveBlockingOperations()
+      : ($c.mdMovieRendering ? ['MD movie rendering in progress'] : []);
+    if (activeOps.length > 0) {
+      $c.reportError(new Error(`Cannot clear scene while operation is active: ${activeOps.join('; ')}.`));
       return false;
     }
     try {
@@ -493,6 +542,7 @@ export function createProjectAndNavController($c) {
       $c.ligandStyleManuallyChosen = false;
       $c.ligandStyleAutoRedock = false;
 
+      $c.workspaceResetEpoch = Number($c.workspaceResetEpoch ?? 0) + 1;
       $c.mdSession = null;
       $c.mdActiveViewMode = false;
       $c.mdSyncedFrameKey = '';
@@ -510,6 +560,9 @@ export function createProjectAndNavController($c) {
       $c.mdPendingSeekIndex = null;
       $c.mdGeometryReport = null;
       $c.md2dOccupancyDiagram = null;
+      $c.mdBindingEnergyReport = null;
+      $c.mdThermodynamicsReport = null;
+      $c.mdComparisonReport = null;
       $c.mdRmsfHeatmapActive = false;
       $c.mdRmsfPrevResidueColors = null;
       $c.mdStoryboard = { version: 1, title: 'MD Scenario', templateId: null, shots: [], totalDurationSec: 0 };

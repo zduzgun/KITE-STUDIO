@@ -270,6 +270,12 @@ fn kiteproj_full_round_trip_with_run_manifest_batch_and_md_policies() {
                     "scope": "interacting",
                     "showInStudio": true
                 })),
+                md_storyboard: Some(serde_json::json!({
+                    "version": 1,
+                    "title": "2HYY Key Motion",
+                    "templateId": "fly-in-dynamics",
+                    "shots": [{ "id": "shot_1", "kind": "hold", "durationSec": 2.0, "mdStartFrame": 0, "mdEndFrame": 0 }]
+                })),
                 measurements: Vec::new(),
             }),
             campaign: None,
@@ -305,6 +311,14 @@ fn kiteproj_full_round_trip_with_run_manifest_batch_and_md_policies() {
     assert_eq!(
         bm.residue_label_config.as_ref().and_then(|v| v.get("scope")).and_then(|v| v.as_str()),
         Some("interacting")
+    );
+    assert_eq!(
+        bm.md_storyboard.as_ref().and_then(|v| v.get("templateId")).and_then(|v| v.as_str()),
+        Some("fly-in-dynamics")
+    );
+    assert_eq!(
+        bm.md_storyboard.as_ref().and_then(|v| v.get("shots")).and_then(|v| v.as_array()).map(|a| a.len()),
+        Some(1)
     );
 
     let loaded = core_b

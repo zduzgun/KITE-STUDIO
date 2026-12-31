@@ -1920,8 +1920,23 @@ export function buildWorkbenchPublicApi($c) {
     getMdMovieConfig() {
       return $c.mdMoviePanel?.getConfig?.() || null;
     },
+    setMdMovieConfig(patch) {
+      return $c.mdMoviePanel?.setConfig?.(patch) || null;
+    },
+    setMdMovieCollapsed(collapsed) {
+      $c.mdMoviePanel?.setCollapsed?.(Boolean(collapsed));
+    },
+    setMdMovieCapability(probe) {
+      $c.mdMoviePanel?.setFormatCapability?.(probe);
+    },
     setMdMovieProgress(state) {
       $c.mdMoviePanel?.setProgress?.(state);
+    },
+    resetMdAdvancedPanels(opts = {}) {
+      $c.mdAdvancedPanel?.resetWorkspaceState?.(opts);
+      $c.mdGeometryAnd2dPanel?.setSession?.(null);
+      $c.mdGeometryAnd2dPanel?.setGeometryReport?.(null);
+      $c.mdGeometryAnd2dPanel?.set2dOccupancyDiagram?.(null);
     },
     setMdStoryboard(sb, opts = {}) {
       $c.mdStoryboardPanel?.setStoryboard?.(sb, opts);
@@ -2445,6 +2460,7 @@ export function buildWorkbenchPublicApi($c) {
       this.setDiagram2dReport(null);
       this.clearSuperposeResult();
       this.setMdSession(null);
+      this.resetMdAdvancedPanels();
       this.setProjectAuditSnapshot(null);
       $c.resetAllAnalysisPanels({ scope: 'complex' });
       $c.tab5AffinityPanel.resetSessionState({

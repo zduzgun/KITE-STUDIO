@@ -1861,3 +1861,96 @@ test('WasmTransport unwraps _rpc data for generate3dConformer & runKiteScript an
   assert.equal(scriptRep.lines[0].matched_atoms, 37);
   assert.equal(rpcCalls.length, 2);
 });
+
+test('Beta.2 WasmTransport saveProject & saveExportedFile return honest bytes_written and save_outcome and fail closed when download unavailable', async () => {
+  const { WasmTransport } = await import('../src/transports/wasmTransport.js');
+  const transport = new WasmTransport({ wasmSource: 'mock.wasm' });
+  transport._rpc = async (method) => {
+    if (method === 'save_project') {
+      return {
+        data: { filename: 'demo.kiteproj', manifest_sha256: 'abc123' },
+        bin: new Uint8Array([80, 75, 3, 4, 1, 2, 3, 4]),
+      };
+    }
+    throw new Error(`Unexpected RPC ${method}`);
+  };
+
+  // Without DOM (document undefined), browser download fails cleanly (never fakes saved:true!)
+  const failExport = await transport.saveExportedFile({
+    filename: 'clip.mp4',
+    bytes: new Uint8Array([1, 2, 3]),
+  });
+  assert.equal(failExport.saved, false);
+  assert.equal(failExport.cancelled, false);
+  assert.equal(failExport.bytes_written, 0);
+  assert.equal(failExport.save_outcome, 'failed');
+
+  const failProj = await transport.saveProject({ title: 'Demo' });
+  assert.equal(failProj.saved, false);
+  assert.equal(failProj.cancelled, false);
+  assert.equal(failProj.bytes_written, 0);
+  assert.equal(failProj.save_outcome, 'failed');
+
+  // With minimal DOM anchor + URL stub, reports browser_download_started + real byte length
+  const origDoc = globalThis.document;
+  const origCreateObj = URL.createObjectURL;
+  const origRevokeObj = URL.revokeObjectURL;
+  let clicked = 0;
+  globalThis.document = {
+    body: {
+      appendChild() {},
+      removeChild() {},
+    },
+    createElement() {
+      return {
+        style: {},
+        click() {
+          clicked += 1;
+        },
+      };
+    },
+  };
+  URL.createObjectURL = () => 'blob:kite-test';
+  URL.revokeObjectURL = () => {};
+  try {
+    const okExport = await transport.saveExportedFile({
+      filename: 'clip.mp4',
+      bytes: new Uint8Array([1, 2, 3, 4, 5]),
+    });
+    assert.equal(okExport.saved, true);
+    assert.equal(okExport.persisted_confirmed, false);
+    assert.equal(okExport.cancelled, false);
+    assert.equal(okExport.bytes_written, 5);
+    assert.equal(okExport.save_outcome, 'browser_download_started');
+
+    const okProj = await transport.saveProject({ title: 'Demo' });
+    assert.equal(okProj.saved, true);
+    assert.equal(okProj.persisted_confirmed, false);
+    assert.equal(okProj.bytes_written, 8);
+    assert.equal(okProj.save_outcome, 'browser_download_started');
+    assert.equal(clicked, 2);
+
+    // WsTransport.saveProject reports identical honest browser-download metadata
+    const { WsTransport } = await import('../src/transports/wsTransport.js');
+    const ws = new WsTransport('http://127.0.0.1:9999');
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+      ok: true,
+      headers: { get: () => 'attachment; filename="demo.kiteproj"' },
+      arrayBuffer: async () => new Uint8Array([9, 8, 7, 6]).buffer,
+    });
+    try {
+      const wsProj = await ws.saveProject({ title: 'Demo' });
+      assert.equal(wsProj.saved, true);
+      assert.equal(wsProj.persisted_confirmed, false);
+      assert.equal(wsProj.bytes_written, 4);
+      assert.equal(wsProj.save_outcome, 'browser_download_started');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  } finally {
+    globalThis.document = origDoc;
+    URL.createObjectURL = origCreateObj;
+    URL.revokeObjectURL = origRevokeObj;
+  }
+});

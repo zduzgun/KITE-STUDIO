@@ -289,6 +289,7 @@ export function createDockingHandlers($c) {
       $c.reportError(new Error('Please open a receptor structure (.pdb / .cif) first.'));
       return null;
     }
+    const releaseDockBusy = $c.beginBusyOp?.('docking') || (() => {});
     try {
       $c.ui.clearError();
       $c.invalidatePendingStereoConfirm('starting new docking run', { showNotice: false });
@@ -307,6 +308,7 @@ export function createDockingHandlers($c) {
       if (!explicitLigand && !effectiveLigandHint && receptorIsApo) {
         const selectedIds = $c.ui.getSelectedLigandIds?.() || [];
         if (selectedIds.length > 1) {
+          releaseDockBusy();
           $c.ui.setDockingBusy(false);
           return await runBatchDocking({ ...opts, ligand_ids: selectedIds });
         }
@@ -398,11 +400,13 @@ export function createDockingHandlers($c) {
         dockErr._kiteHandled = true;
         throw dockErr;
       } finally {
+        releaseDockBusy();
         if ($c.dockingGuard.isCurrent(dockRev) && $c.isWorkContextCurrent(dockCtx, 'complex')) {
           $c.ui.setDockingBusy(false);
         }
       }
     } catch (err) {
+      releaseDockBusy();
       if (!err?._kiteHandled) {
         $c.reportError(err);
         $c.ui.setDockingBusy(false);
@@ -576,6 +580,7 @@ export function createDockingHandlers($c) {
   }
 
   async function runBatchDocking(opts = {}) {
+    const releaseBatchBusy = $c.beginBusyOp?.('batch') || (() => {});
     try {
       $c.ui.clearError();
       $c.invalidatePendingStereoConfirm('starting batch docking', { showNotice: false });
@@ -643,6 +648,7 @@ export function createDockingHandlers($c) {
       $c.reportError(err);
       throw err;
     } finally {
+      releaseBatchBusy();
       $c.ui.setBatchBusy(false);
     }
   }
@@ -856,6 +862,8 @@ export function createDockingHandlers($c) {
   }
 
   async function runMultiProteinBatchDocking(opts = {}) {
+    const releaseMultiBusy = $c.beginBusyOp?.('multi_protein') || (() => {});
+    const startResetEpoch = Number($c.workspaceResetEpoch ?? 0);
     try {
       $c.ui.clearError();
       $c.invalidatePendingStereoConfirm('starting multi-protein batch docking', { showNotice: false });
@@ -908,10 +916,14 @@ export function createDockingHandlers($c) {
       });
       const report = await $c.bridge.runMultiProteinBatchDocking(merged, {
         onProgress: (evt) => {
+          if (Number($c.workspaceResetEpoch ?? 0) !== startResetEpoch) return;
           if (evt?.matrix_id) $c.activeMultiProteinMatrixId = evt.matrix_id;
           $c.ui.setMultiProteinProgress?.(evt);
         },
       });
+      if (Number($c.workspaceResetEpoch ?? 0) !== startResetEpoch) {
+        return null;
+      }
       $c.activeMultiProteinReport = report;
       $c.activeMultiProteinMatrixId = report.matrix_id;
       for (const t of report.targets || []) {
@@ -953,6 +965,7 @@ export function createDockingHandlers($c) {
       $c.reportError(err);
       throw err;
     } finally {
+      releaseMultiBusy();
       $c.ui.setMultiProteinBusy?.(false);
     }
   }
@@ -1401,6 +1414,7 @@ export function createDockingHandlers($c) {
   async function runBatchRescoreTop(opts = {}) {
     const ctx = $c.snapshotWorkContext();
     const rev = $c.batchGuard.next();
+    const releaseBatchBusy = $c.beginBusyOp?.('batch') || (() => {});
     try {
       $c.ui.clearError();
       $c.ui.setBatchBusy(true);
@@ -1431,6 +1445,7 @@ export function createDockingHandlers($c) {
       if ($c.batchGuard.isCurrent(rev) && $c.isWorkContextCurrent(ctx, 'complex')) $c.reportError(err);
       throw err;
     } finally {
+      releaseBatchBusy();
       if ($c.batchGuard.isCurrent(rev) && $c.isWorkContextCurrent(ctx, 'complex')) {
         $c.ui.setBatchBusy(false);
       }
@@ -1472,6 +1487,7 @@ export function createDockingHandlers($c) {
   async function runTab5ApexPlus(opts = {}) {
     const ctx = $c.snapshotWorkContext();
     const rev = $c.tab5OpGuard.next();
+    const releaseTab5Busy = $c.beginBusyOp?.('docking') || (() => {});
     $c.activeTab5Op = { rev, kind: 'apex' };
     let failed = false;
     let errorMessage = '';
@@ -1503,6 +1519,7 @@ export function createDockingHandlers($c) {
       if ($c.tab5OpGuard.isCurrent(rev) && $c.isWorkContextCurrent(ctx, 'complex')) $c.reportError(err);
       throw err;
     } finally {
+      releaseTab5Busy();
       if ($c.tab5OpGuard.isCurrent(rev) && $c.isWorkContextCurrent(ctx, 'complex')) {
         $c.activeTab5Op = null;
         $c.ui.setTab5Busy?.(false, '', failed ? { failed: true, errorMessage } : {});
@@ -1513,6 +1530,7 @@ export function createDockingHandlers($c) {
   async function runTab5UniversalScoreBatch(opts = {}) {
     const ctx = $c.snapshotWorkContext();
     const rev = $c.tab5OpGuard.next();
+    const releaseBatchBusy = $c.beginBusyOp?.('batch') || (() => {});
     $c.activeTab5Op = { rev, kind: 'universal' };
     let failed = false;
     let errorMessage = '';
@@ -1540,6 +1558,7 @@ export function createDockingHandlers($c) {
       $c.reportError(err);
       throw err;
     } finally {
+      releaseBatchBusy();
       if ($c.tab5OpGuard.isCurrent(rev) && $c.isWorkContextCurrent(ctx, 'complex')) {
         $c.activeTab5Op = null;
         $c.ui.setTab5Busy?.(false, '', failed ? { failed: true, errorMessage } : {});
@@ -1550,6 +1569,7 @@ export function createDockingHandlers($c) {
   async function runTab5Kite2Diffusion(opts = {}) {
     const ctx = $c.snapshotWorkContext();
     const rev = $c.tab5OpGuard.next();
+    const releaseTab5Busy = $c.beginBusyOp?.('docking') || (() => {});
     $c.activeTab5Op = { rev, kind: 'kite2' };
     let failed = false;
     let errorMessage = '';
@@ -1588,6 +1608,7 @@ export function createDockingHandlers($c) {
       $c.reportError(err);
       throw err;
     } finally {
+      releaseTab5Busy();
       if ($c.tab5OpGuard.isCurrent(rev) && $c.isWorkContextCurrent(ctx, 'complex')) {
         $c.activeTab5Op = null;
         $c.ui.setTab5Busy?.(false, '', failed ? { failed: true, errorMessage } : {});
@@ -1598,6 +1619,7 @@ export function createDockingHandlers($c) {
   async function runTab5ExternalDocker(opts = {}) {
     const ctx = $c.snapshotWorkContext();
     const rev = $c.tab5OpGuard.next();
+    const releaseTab5Busy = $c.beginBusyOp?.('docking') || (() => {});
     $c.activeTab5Op = { rev, kind: 'docker' };
     let failed = false;
     let errorMessage = '';
@@ -1635,6 +1657,7 @@ export function createDockingHandlers($c) {
       $c.reportError(err);
       throw err;
     } finally {
+      releaseTab5Busy();
       if ($c.tab5OpGuard.isCurrent(rev) && $c.isWorkContextCurrent(ctx, 'complex')) {
         $c.activeTab5Op = null;
         $c.ui.setTab5Busy?.(false, '', failed ? { failed: true, errorMessage } : {});
@@ -1645,6 +1668,7 @@ export function createDockingHandlers($c) {
   async function evaluateTab5Benchmark(opts = {}) {
     const ctx = $c.snapshotWorkContext();
     const rev = $c.tab5OpGuard.next();
+    const releaseTab5Busy = $c.beginBusyOp?.('docking') || (() => {});
     $c.activeTab5Op = { rev, kind: 'validate' };
     let failed = false;
     let errorMessage = '';
@@ -1667,6 +1691,7 @@ export function createDockingHandlers($c) {
       }
       throw err;
     } finally {
+      releaseTab5Busy();
       if ($c.tab5OpGuard.isCurrent(rev) && $c.isWorkContextCurrent(ctx, 'complex')) {
         $c.activeTab5Op = null;
         $c.ui.setTab5Busy?.(false, '', failed ? { failed: true, errorMessage } : {});

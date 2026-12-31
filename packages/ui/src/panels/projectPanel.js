@@ -80,6 +80,10 @@ export function renderProjectTopbarControlsHtml({ desktopOnly = '' } = {}) {
                 <span class="kite-menu-item-title">&#9654; T6: KITE Script &amp; .kiteproj</span>
                 <span class="kite-menu-item-sub">Selection script, offline SMILES→3D &amp; SHA-256</span>
               </button>
+              <button id="btn-menu-tour-t7" class="kite-topbar-menu-item" role="menuitem" type="button" data-welcome-tour="t7-md-movie" title="Start MD Movie &amp; Multi-Shot Storyboard Guided Tutorial">
+                <span class="kite-menu-item-title">&#9654; T7: MD Movie &amp; Storyboard</span>
+                <span class="kite-menu-item-sub">Multi-shot camera, live preview &amp; watermarked clip</span>
+              </button>
               <div class="kite-topbar-menu-sep" role="separator"></div>
               <button id="btn-clear-workspace" class="kite-topbar-menu-item kite-topbar-menu-danger" role="menuitem" type="button" title="Clear Scene — remove all loaded PDBs, ligands, docking poses, MD sessions &amp; overlays">
                 <span class="kite-menu-item-title">Clear Scene</span>

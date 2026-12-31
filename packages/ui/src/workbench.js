@@ -504,6 +504,7 @@ export function createWorkbenchUI({
   onMdSnapshotToAnalyze,
   onRenderMdMovie,
   onCancelMdMovie,
+  onProbeMdMovieCapability,
   onMdStoryboardApplyTemplate,
   onMdStoryboardCaptureShot,
   onMdStoryboardSelectShot,
@@ -1341,6 +1342,7 @@ export function createWorkbenchUI({
     get onRemoveMeasurement() { return onRemoveMeasurement; }, set onRemoveMeasurement(v) { onRemoveMeasurement = v; },
     get onRenderHighResStudioPng() { return onRenderHighResStudioPng; }, set onRenderHighResStudioPng(v) { onRenderHighResStudioPng = v; },
     get onRenderMdMovie() { return onRenderMdMovie; }, set onRenderMdMovie(v) { onRenderMdMovie = v; },
+    get onProbeMdMovieCapability() { return onProbeMdMovieCapability; },
     get onRepresentationChange() { return onRepresentationChange; }, set onRepresentationChange(v) { onRepresentationChange = v; },
     get onResidueLabelConfigChange() { return onResidueLabelConfigChange; }, set onResidueLabelConfigChange(v) { onResidueLabelConfigChange = v; },
     get onResidueOverridesChange() { return onResidueOverridesChange; }, set onResidueOverridesChange(v) { onResidueOverridesChange = v; },
@@ -2949,6 +2951,7 @@ export function createWorkbenchUI({
         activeTab: activeTab || 'unknown',
         operation: extra.operation || 'unknown',
         engine: pipelineToEngineId(dockPipeline) || null,
+        errorCode: extra.errorCode || null,
       };
     },
     onPreviewDiagnostics,

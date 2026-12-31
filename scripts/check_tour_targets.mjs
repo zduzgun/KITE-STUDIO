@@ -6,13 +6,15 @@
 // unique, and is not statically hidden on either target platform.
 
 import { mountWorkbenchShellTemplate } from '../packages/ui/src/controllers/workbenchTemplate.js';
+import { renderMdMovieCardHtml } from '../packages/ui/src/panels/mdMoviePanel.js';
+import { renderMdStoryboardDockHtml } from '../packages/ui/src/panels/mdStoryboardPanel.js';
 import { renderProjectTopbarControlsHtml } from '../packages/ui/src/panels/projectPanel.js';
 import { renderScriptConsoleHtml } from '../packages/ui/src/panels/scriptConsolePanel.js';
 import { renderTab5InspectorHtml } from '../packages/ui/src/panels/tab5AffinityPanel.js';
 import { CURATED_SAMPLE_STUDIES, CURATED_TEACHING_LABS } from '../packages/ui/src/sampleStudies.js';
 import {
   TUTORIAL_SCENARIOS,
-  collectScenarioTargetIds,
+  collectScenarioTargetIdsAsync,
 } from '../packages/ui/src/tutorial/scenarios/index.js';
 
 function escapeHtml(s) {
@@ -52,6 +54,8 @@ function renderVariantHtml(transportKind) {
     renderProjectTopbarControlsHtml,
     renderScriptConsoleHtml,
     renderTab5InspectorHtml,
+    renderMdMovieCardHtml,
+    renderMdStoryboardDockHtml,
     DIAGRAM_2D_THEME_LIST: [{ id: 'pastel', label: 'Pastel', subtitle: 'Pastel' }],
     diagram2dThemeId: 'pastel',
     LIGAND_STYLE_OPTIONS: [{ id: 'sticks', label: 'Sticks' }],
@@ -114,7 +118,7 @@ function renderVariantHtml(transportKind) {
   return mount.innerHTML;
 }
 
-const requiredTargets = collectScenarioTargetIds();
+const requiredTargets = await collectScenarioTargetIdsAsync();
 const failures = [];
 
 for (const variant of ['tauri-ipc', 'wasm-local']) {

@@ -192,3 +192,44 @@ test('WasmTransport PubChem query classifier, URL builder, and desalt helper mat
     'https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/SDF?smiles=C%2FC%3DC%2FC%23N&record_type=3d'
   );
 });
+
+test('WasmTransport._ensureWasm clears cached failure on transient network error and falls back from instantiateStreaming', async () => {
+  const { WasmTransport } = await import('../../bridge/src/transports/wasmTransport.js');
+  // Minimal valid empty WASM module header (\0asm v1)
+  const minimalWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+  const prevFetch = globalThis.fetch;
+  const prevStream = WebAssembly.instantiateStreaming;
+  let fetchCalls = 0;
+  let streamCalls = 0;
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    if (fetchCalls === 1) {
+      throw new TypeError('Load failed');
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/wasm' },
+      arrayBuffer: async () => minimalWasm.buffer.slice(0),
+    };
+  };
+  WebAssembly.instantiateStreaming = async () => {
+    streamCalls += 1;
+    throw new TypeError('Safari streaming compile rejected');
+  };
+  try {
+    const tr = new WasmTransport('./wasm/kite_wasm.wasm');
+    await assert.rejects(
+      () => tr._ensureWasm(),
+      (err) => err?.code === 'NETWORK_TIMEOUT'
+    );
+    assert.equal(tr._exportsPromise, null, 'failed WASM load must clear cached promise so retries recover');
+    const exportsObj = await tr._ensureWasm();
+    assert.ok(exportsObj && typeof exportsObj === 'object', 'retry must succeed via ArrayBuffer fallback');
+    assert.equal(streamCalls, 1, 'should attempt instantiateStreaming once then fall back');
+    assert.equal(fetchCalls, 3, '1 failed initial fetch + 1 streaming fetch + 1 fallback ArrayBuffer fetch');
+  } finally {
+    globalThis.fetch = prevFetch;
+    WebAssembly.instantiateStreaming = prevStream;
+  }
+});

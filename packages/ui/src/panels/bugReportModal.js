@@ -100,6 +100,17 @@ export function extractStructuredErrorCode(rawMessage = '', explicitCode = null)
   if (m) {
     return tryCode(m[1]) || 'UNCLASSIFIED';
   }
+  // Classify well-known unbracketed browser/GPU/network errors into closed allowlist codes
+  // without ever transmitting any raw message text.
+  if (/\b(?:webgpu\s+device\s+lost|webgl2?\s*context\s*lost|molstarviewer\s+failed\s+to\s+initialize\s+webgl2)\b/i.test(str)) {
+    return 'RENDER_DEVICE_LOST';
+  }
+  if (/\b(?:webgpu\s+(?:renderer|init|adapter|device|is\s+unavailable)|navigator\.gpu)\b/i.test(str)) {
+    return 'WEBGPU_INIT_FAILED';
+  }
+  if (/\b(?:load\s+failed|failed\s+to\s+fetch|networkerror|network\s+error|timed?\s*out)\b/i.test(str)) {
+    return 'NETWORK_TIMEOUT';
+  }
   return 'UNCLASSIFIED';
 }
 
@@ -423,7 +434,12 @@ export function bindBugReportModal({
       active_tab: activeContext.activeTab ?? activeContext.active_tab ?? baseCtx.activeTab ?? 'unknown',
       operation: activeContext.operation ?? baseCtx.operation ?? 'unknown',
       engine: activeContext.engine ?? baseCtx.engine ?? null,
-      error_code: activeContext.errorCode ?? activeContext.error_code ?? null,
+      error_code:
+        activeContext.errorCode ??
+        activeContext.error_code ??
+        baseCtx.errorCode ??
+        baseCtx.error_code ??
+        null,
       include_installed_engines: includeInstalledEngines,
     };
 
@@ -501,7 +517,12 @@ export function bindBugReportModal({
       active_tab: activeContext.activeTab ?? activeContext.active_tab ?? baseCtx.activeTab ?? 'unknown',
       operation: activeContext.operation ?? baseCtx.operation ?? 'unknown',
       engine: activeContext.engine ?? baseCtx.engine ?? null,
-      error_code: activeContext.errorCode ?? activeContext.error_code ?? null,
+      error_code:
+        activeContext.errorCode ??
+        activeContext.error_code ??
+        baseCtx.errorCode ??
+        baseCtx.error_code ??
+        null,
       idempotency_key: pendingIdempotencyKey,
     };
   }

@@ -261,35 +261,72 @@ export class WasmTransport {
 
   async _ensureWasm() {
     if (this._exportsPromise) return this._exportsPromise;
-    this._exportsPromise = (async () => {
-      let instance;
-      if (this._wasmSource instanceof Uint8Array || this._wasmSource instanceof ArrayBuffer) {
-        const res = await WebAssembly.instantiate(this._wasmSource, {});
-        instance = res.instance || res;
-      } else {
-        const resp = await fetch(String(this._wasmSource), { cache: 'no-cache' });
-        if (!resp.ok) {
-          throw new KiteStudioError({
-            code: KiteErrorCode.InternalError,
-            message: `Failed to load KITE Studio WebAssembly engine (${resp.status})`,
-            detail: String(this._wasmSource),
-          });
-        }
-        if (
-          typeof WebAssembly.instantiateStreaming === 'function' &&
-          (resp.headers?.get?.('content-type') || '').includes('application/wasm')
-        ) {
-          const res = await WebAssembly.instantiateStreaming(resp, {});
-          instance = res.instance;
+    const loadPromise = (async () => {
+      try {
+        let instance;
+        if (this._wasmSource instanceof Uint8Array || this._wasmSource instanceof ArrayBuffer) {
+          const res = await WebAssembly.instantiate(this._wasmSource, {});
+          instance = res.instance || res;
         } else {
-          const bytes = await resp.arrayBuffer();
-          const res = await WebAssembly.instantiate(bytes, {});
-          instance = res.instance;
+          const url = String(this._wasmSource);
+          const fetchWasm = async () => {
+            try {
+              return await fetch(url, { cache: 'no-cache' });
+            } catch (err) {
+              throw new KiteStudioError({
+                code: 'NETWORK_TIMEOUT',
+                message: `Network error while downloading KITE Studio WebAssembly engine: ${err?.message || err}`,
+                detail: url,
+              });
+            }
+          };
+          const resp = await fetchWasm();
+          if (!resp.ok) {
+            throw new KiteStudioError({
+              code: KiteErrorCode.InternalError,
+              message: `Failed to load KITE Studio WebAssembly engine (${resp.status})`,
+              detail: url,
+            });
+          }
+          if (
+            typeof WebAssembly.instantiateStreaming === 'function' &&
+            (resp.headers?.get?.('content-type') || '').includes('application/wasm')
+          ) {
+            try {
+              const res = await WebAssembly.instantiateStreaming(resp, {});
+              instance = res.instance;
+            } catch (_streamErr) {
+              // Safari/iOS WebKit can reject instantiateStreaming on transient or SW-proxied responses;
+              // fall back to full ArrayBuffer download + WebAssembly.instantiate.
+              const retryResp = await fetchWasm();
+              if (!retryResp.ok) {
+                throw new KiteStudioError({
+                  code: KiteErrorCode.InternalError,
+                  message: `Failed to load KITE Studio WebAssembly engine (${retryResp.status})`,
+                  detail: url,
+                });
+              }
+              const bytes = await retryResp.arrayBuffer();
+              const res = await WebAssembly.instantiate(bytes, {});
+              instance = res.instance;
+            }
+          } else {
+            const bytes = await resp.arrayBuffer();
+            const res = await WebAssembly.instantiate(bytes, {});
+            instance = res.instance;
+          }
         }
+        return instance.exports;
+      } catch (err) {
+        // Clear cached rejection so transient mobile network / WebKit glitches can recover on retry.
+        if (this._exportsPromise === loadPromise) {
+          this._exportsPromise = null;
+        }
+        throw err;
       }
-      return instance.exports;
     })();
-    return this._exportsPromise;
+    this._exportsPromise = loadPromise;
+    return loadPromise;
   }
 
   async _rpc(cmd, reqObj = {}, binBytes = null) {
@@ -1209,8 +1246,30 @@ export class WasmTransport {
       .replace(/[^A-Za-z0-9._-]+/g, '_')
       .slice(0, 48) || 'kite_project';
     const filename = safeTitle.endsWith('.kiteproj') ? safeTitle : `${safeTitle}.kiteproj`;
-    triggerBrowserDownload(filename, 'application/vnd.kite-studio.project+zip', bytes);
-    return { saved: true, cancelled: false, path: filename, summary, bytes };
+    const payloadBytes = toUint8Array(bytes);
+    const ok = triggerBrowserDownload(filename, 'application/vnd.kite-studio.project+zip', payloadBytes);
+    if (!ok) {
+      return {
+        saved: false,
+        persisted_confirmed: false,
+        cancelled: false,
+        save_outcome: 'failed',
+        bytes_written: 0,
+        path: filename,
+        summary,
+        error: 'Browser download initiation failed.',
+      };
+    }
+    return {
+      saved: true,
+      persisted_confirmed: false,
+      cancelled: false,
+      save_outcome: 'browser_download_started',
+      bytes_written: payloadBytes.byteLength,
+      path: filename,
+      summary,
+      bytes: payloadBytes,
+    };
   }
 
   async inspectProject(fileOrBytes) {
@@ -1245,8 +1304,17 @@ export class WasmTransport {
   }
 
   async saveExportedFile({ filename, bytes, mimeType = 'application/octet-stream' } = {}) {
-    const ok = triggerBrowserDownload(filename, mimeType, bytes);
-    return { saved: ok, cancelled: !ok, path: filename || 'export.bin' };
+    const payloadBytes = toUint8Array(bytes);
+    const ok = triggerBrowserDownload(filename, mimeType, payloadBytes);
+    return {
+      saved: ok,
+      persisted_confirmed: false,
+      cancelled: false,
+      save_outcome: ok ? 'browser_download_started' : 'failed',
+      bytes_written: ok ? payloadBytes.byteLength : 0,
+      path: filename || 'export.bin',
+      ...(ok ? {} : { error: 'Browser download initiation failed.' }),
+    };
   }
 
   async openExternalUrl(url) {

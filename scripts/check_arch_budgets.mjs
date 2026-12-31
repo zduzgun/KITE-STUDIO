@@ -5,7 +5,10 @@
 // Enforces:
 //   1. `packages/ui/src/workbench.js` <= 4,000 LOC
 //   2. `apps/shell-tauri/src/main.js` <= 3,000 LOC
-//   3. Complete eager web JS import graph (HTML script + modulepreload + transitive static imports) <= 5.0 MiB
+//   3. Complete eager web JS import graph <= 5.0 MiB (zero tutorial leakage)
+//   4. Dual tutorial chunk budget (graph-discovered, independent of chunk filenames):
+//      - Aggregate tutorial JS <= 150 KiB
+//      - Max single-user cold-load path (core + 1 locale + 1 scenario) <= 110 KiB
 //
 // Pass `--require-dist` (enforced in CI) to fail closed when dist/index.html has not been built.
 
@@ -18,7 +21,10 @@ const REQUIRE_DIST = process.argv.includes('--require-dist');
 const WORKBENCH_MAX_LOC = 4000;
 const MAIN_MAX_LOC = 3000;
 const EAGER_JS_MAX_BYTES = 5.0 * 1024 * 1024; // 5.0 MiB
-const TUTORIAL_CHUNK_MAX_BYTES = 150 * 1024; // 150 KiB uncompressed lazy chunk budget
+const TUTORIAL_AGGREGATE_MAX_BYTES = 150 * 1024; // 150 KiB aggregate ceiling
+const TUTORIAL_COLD_LOAD_MAX_BYTES = 110 * 1024; // 110 KiB single-user cold-load path (core + 1 locale + 1 scenario)
+const TUTORIAL_CORE_WARN_BYTES = 60 * 1024;
+const TUTORIAL_SINGLE_WARN_BYTES = 30 * 1024;
 
 function walkJsFiles(dir, out = []) {
   if (!fs.existsSync(dir)) return out;
@@ -31,6 +37,28 @@ function walkJsFiles(dir, out = []) {
       walkJsFiles(full, out);
     } else if (ent.isFile() && /\.(?:m?js|cjs)$/.test(ent.name)) {
       out.push(full);
+    }
+  }
+  return out;
+}
+
+function collectStaticImportTargets(absFile) {
+  const code = fs.readFileSync(absFile, 'utf8');
+  const out = [];
+  for (const m of code.matchAll(/\bimport(?:\s+[^'"]*?\s+from)?\s*["'](\.\.?\/[^"']+\.js)["']/g)) {
+    out.push(path.resolve(path.dirname(absFile), m[1]));
+  }
+  return out;
+}
+
+function collectDynamicImportTargets(absFile) {
+  const code = fs.readFileSync(absFile, 'utf8');
+  const out = [];
+  // Match `import("./foo.js")` as well as Vite's preload helper `() => import("./foo.js")` and string tables
+  for (const m of code.matchAll(/["'](\.\.?\/(?:assets\/)?[A-Za-z0-9._-]+\.js)["']/g)) {
+    const resolved = path.resolve(path.dirname(absFile), m[1]);
+    if (fs.existsSync(resolved)) {
+      out.push(resolved);
     }
   }
   return out;
@@ -104,10 +132,7 @@ if (distIndex) {
       failures.push(`Referenced eager JS asset missing on disk: ${path.relative(ROOT, abs)}`);
       continue;
     }
-    const code = fs.readFileSync(abs, 'utf8');
-    // Match static `import ... from "./chunk.js"` and `import "./chunk.js"`
-    for (const m of code.matchAll(/\bimport(?:\s+[^'"]*?\s+from)?\s*["'](\.\.?\/[^"']+\.js)["']/g)) {
-      const target = path.resolve(path.dirname(abs), m[1]);
+    for (const target of collectStaticImportTargets(abs)) {
       if (!visited.has(target)) queue.push(target);
     }
   }
@@ -125,39 +150,145 @@ if (distIndex) {
     failures.push(`Eager JS import graph ${eagerMib.toFixed(2)} MiB exceeds 5.00 MiB budget`);
   }
 
-  // Lazy tutorial chunk CI invariants:
-  // 1) assets/kite-tutorial-*.js exists
-  // 2) NOT in eager `visited` graph
-  // 3) Combined tutorial JS size <= 150 KiB
+  // Authoritative Module-Graph Dual Lazy Tutorial Invariants:
+  // Consume Rollup/Rolldown's emitted `.kite-chunk-graph.json` so chunk classification is driven
+  // strictly by source module paths (`packages/ui/src/tutorial/...`) and is 100% immune to chunk renames.
+  const graphPath = path.join(distDir, '.kite-chunk-graph.json');
   const assetsDir = path.join(distDir, 'assets');
-  const tutorialChunks = fs.existsSync(assetsDir)
-    ? fs
-        .readdirSync(assetsDir)
-        .filter((name) => /^kite-tutorial-.*\.js$/.test(name))
-        .map((name) => path.join(assetsDir, name))
-    : [];
-  evaluated.push('lazy kite-tutorial chunk');
-  if (tutorialChunks.length === 0) {
-    failures.push(`Expected lazy tutorial chunk matching assets/kite-tutorial-*.js in ${assetsDir}`);
-  } else {
-    let tutorialBytes = 0;
-    for (const chunkPath of tutorialChunks) {
-      tutorialBytes += fs.statSync(chunkPath).size;
-      if (visited.has(chunkPath)) {
+  let chunkGraph = null;
+  if (fs.existsSync(graphPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(graphPath, 'utf8'));
+      if (parsed && parsed.chunks && typeof parsed.chunks === 'object') {
+        chunkGraph = parsed.chunks;
+      }
+    } catch (err) {
+      failures.push(`Failed to parse ${path.relative(ROOT, graphPath)}: ${err?.message || err}`);
+    }
+  } else if (REQUIRE_DIST) {
+    failures.push(
+      `Bundler module graph missing at ${path.relative(ROOT, graphPath)}; rebuild dist with kite-chunk-graph plugin.`
+    );
+  }
+
+  evaluated.push('dual lazy tutorial budget (module-graph aggregate <= 150 KiB & cold-load <= 110 KiB)');
+  if (chunkGraph) {
+    // Cross-verify eager static closure via bundler chunk.imports too
+    const eagerRelNames = new Set(
+      [...visited].map((abs) => path.relative(distDir, abs).replace(/\\/g, '/'))
+    );
+    const eagerQueue = [...eagerRelNames];
+    while (eagerQueue.length > 0) {
+      const rel = eagerQueue.shift();
+      const meta = chunkGraph[rel];
+      if (!meta) continue;
+      for (const imp of meta.imports || []) {
+        if (!eagerRelNames.has(imp)) {
+          eagerRelNames.add(imp);
+          eagerQueue.push(imp);
+        }
+      }
+    }
+
+    const isTutorialModule = (m) => /(?:^|\/)packages\/ui\/src\/tutorial\//.test(m);
+    const isLocaleModule = (m) => /(?:^|\/)packages\/ui\/src\/tutorial\/locales\/(en|tr)\.js$/.test(m);
+    const isScenarioModule = (m) =>
+      /(?:^|\/)packages\/ui\/src\/tutorial\/scenarios\/t\d+[A-Za-z0-9_-]*\.js$/.test(m);
+
+    const tutorialChunkNames = new Set();
+    for (const [relName, meta] of Object.entries(chunkGraph)) {
+      const mods = Array.isArray(meta.modules) ? meta.modules : [];
+      if (mods.some(isTutorialModule)) {
+        tutorialChunkNames.add(relName);
+      }
+    }
+    // Include any non-eager helper chunks statically imported by tutorial chunks
+    const extraQueue = [...tutorialChunkNames];
+    while (extraQueue.length > 0) {
+      const rel = extraQueue.shift();
+      const meta = chunkGraph[rel];
+      if (!meta) continue;
+      for (const imp of meta.imports || []) {
+        if (!eagerRelNames.has(imp) && !tutorialChunkNames.has(imp) && chunkGraph[imp]) {
+          tutorialChunkNames.add(imp);
+          extraQueue.push(imp);
+        }
+      }
+    }
+
+    if (tutorialChunkNames.size === 0) {
+      failures.push(`Expected lazy tutorial chunk(s) in ${path.relative(ROOT, graphPath)}`);
+    } else {
+      let aggregateBytes = 0;
+      const coreChunks = [];
+      const localeChunks = [];
+      const scenarioChunks = [];
+
+      for (const relName of [...tutorialChunkNames].sort()) {
+        const abs = path.join(distDir, relName);
+        const sz = fs.existsSync(abs) ? fs.statSync(abs).size : Number(chunkGraph[relName]?.bytes || 0);
+        aggregateBytes += sz;
+        if (eagerRelNames.has(relName)) {
+          failures.push(`Lazy tutorial module leaked into eager import graph: ${relName}`);
+        }
+        const mods = (chunkGraph[relName]?.modules || []).filter(isTutorialModule);
+        if (mods.length > 0 && mods.every(isLocaleModule)) {
+          localeChunks.push({ relName, sz });
+        } else if (mods.length > 0 && mods.every(isScenarioModule)) {
+          scenarioChunks.push({ relName, sz });
+        } else {
+          coreChunks.push({ relName, sz });
+        }
+      }
+
+      const coreBytes = coreChunks.reduce((a, c) => a + c.sz, 0);
+      if (coreBytes === 0) {
+        failures.push('Tutorial core entry chunk was not discovered in module graph (coreBytes === 0).');
+      }
+      if (localeChunks.length < 2) {
+        failures.push(`Expected >= 2 lazy locale chunks (en, tr), found ${localeChunks.length}`);
+      }
+      if (scenarioChunks.length < 8) {
+        failures.push(`Expected >= 8 lazy scenario chunks (T0–T7), found ${scenarioChunks.length}`);
+      }
+      const maxLocaleBytes = localeChunks.reduce((m, c) => Math.max(m, c.sz), 0);
+      const maxScenarioBytes = scenarioChunks.reduce((m, c) => Math.max(m, c.sz), 0);
+      const coldLoadBytes = coreBytes + maxLocaleBytes + maxScenarioBytes;
+      const maxSingleChild = Math.max(maxLocaleBytes, maxScenarioBytes);
+
+      const aggKib = aggregateBytes / 1024;
+      const coldKib = coldLoadBytes / 1024;
+      const coreKib = coreBytes / 1024;
+
+      console.log(
+        `[arch-budget] lazy tutorial aggregate (${tutorialChunkNames.size} module-graph chunk(s): ${coreChunks.length} core, ${localeChunks.length} locale, ${scenarioChunks.length} scenario): ${aggKib.toFixed(1)} / ${(TUTORIAL_AGGREGATE_MAX_BYTES / 1024).toFixed(0)} KiB (outside eager graph)`
+      );
+      console.log(
+        `[arch-budget] lazy tutorial max cold-load path (core ${coreKib.toFixed(1)} KiB + max locale ${(maxLocaleBytes / 1024).toFixed(1)} KiB + max scenario ${(maxScenarioBytes / 1024).toFixed(1)} KiB): ${coldKib.toFixed(1)} / ${(TUTORIAL_COLD_LOAD_MAX_BYTES / 1024).toFixed(0)} KiB`
+      );
+      if (coreBytes > TUTORIAL_CORE_WARN_BYTES) {
+        console.warn(
+          `  [advisory] tutorial core (${coreKib.toFixed(1)} KiB) exceeds soft target ${(TUTORIAL_CORE_WARN_BYTES / 1024).toFixed(0)} KiB`
+        );
+      }
+      if (maxSingleChild > TUTORIAL_SINGLE_WARN_BYTES) {
+        console.warn(
+          `  [advisory] largest tutorial locale/scenario chunk (${(maxSingleChild / 1024).toFixed(1)} KiB) exceeds soft target ${(TUTORIAL_SINGLE_WARN_BYTES / 1024).toFixed(0)} KiB`
+        );
+      }
+      if (aggregateBytes > TUTORIAL_AGGREGATE_MAX_BYTES) {
         failures.push(
-          `Lazy tutorial chunk leaked into eager import graph: ${path.relative(distDir, chunkPath)}`
+          `Lazy tutorial aggregate ${aggKib.toFixed(1)} KiB exceeds ${(TUTORIAL_AGGREGATE_MAX_BYTES / 1024).toFixed(0)} KiB ceiling`
+        );
+      }
+      if (coldLoadBytes > TUTORIAL_COLD_LOAD_MAX_BYTES) {
+        failures.push(
+          `Lazy tutorial single-user cold-load path ${coldKib.toFixed(1)} KiB exceeds ${(TUTORIAL_COLD_LOAD_MAX_BYTES / 1024).toFixed(0)} KiB budget`
         );
       }
     }
-    const tutKib = tutorialBytes / 1024;
-    console.log(
-      `[arch-budget] lazy kite-tutorial chunk (${tutorialChunks.length} file(s)): ${tutKib.toFixed(1)} / ${(TUTORIAL_CHUNK_MAX_BYTES / 1024).toFixed(0)} KiB (outside eager graph)`
-    );
-    if (tutorialBytes > TUTORIAL_CHUNK_MAX_BYTES) {
-      failures.push(
-        `Lazy tutorial chunk ${tutKib.toFixed(1)} KiB exceeds ${(TUTORIAL_CHUNK_MAX_BYTES / 1024).toFixed(0)} KiB budget`
-      );
-    }
+  } else if (fs.existsSync(assetsDir)) {
+    failures.push(`Bundler module graph missing at ${path.relative(ROOT, graphPath)}`);
   }
 } else if (REQUIRE_DIST) {
   failures.push('dist/index.html is missing (--require-dist enforced); run npm run build first');

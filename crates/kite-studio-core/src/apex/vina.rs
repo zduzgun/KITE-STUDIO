@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+pub(crate) const VINA_ZERO_POSES_DETAIL: &str = "VINA_ZERO_POSES";
+
 use kite_proto::{
     ApexCitation, ApexPipeline, ApexRunArtifacts, BatchDockingReport, BatchDockingSpec,
     BatchItemStatus, BatchJobStatus, BatchLigandResult, BatchProgressEvent, DiscoveredApexBinary,
@@ -1503,25 +1505,89 @@ fn is_pdbqt_hydrogen_line(line: &str) -> bool {
     false
 }
 
+/// Unscored or scored PDBQT pose model parsed from coordinate blocks (used by external
+/// scoring/rescoring batch pipelines where input `.pdbqt` poses may legitimately lack
+/// `REMARK VINA RESULT:` score remarks).
+#[derive(Debug, Clone)]
+pub struct ParsedPdbqtPose {
+    pub affinity_kcal: Option<f32>,
+    pub rmsd_lb: f32,
+    pub rmsd_ub: f32,
+    pub coords_centered: Vec<f32>,
+    pub flex_receptor_coords: Vec<FlexReceptorAtomCoord>,
+}
+
+/// Parses multi-`MODEL` PDBQT coordinates without requiring `REMARK VINA RESULT:` score lines.
+pub fn parse_pdbqt_poses_allow_unscored(
+    pdbqt_text: &str,
+    expected_heavy: usize,
+    heavy_index_order: Option<&[usize]>,
+    centroid: [f64; 3],
+) -> Result<Vec<ParsedPdbqtPose>, CoreError> {
+    parse_pdbqt_models_inner(
+        pdbqt_text,
+        expected_heavy,
+        heavy_index_order,
+        centroid,
+        false,
+    )
+}
+
 /// Parses multi-`MODEL` AutoDock Vina output `.pdbqt` coordinates and `REMARK VINA RESULT` lines,
 /// un-permuting reordered heavy atoms back into canonical `0..expected_heavy` indexing.
+/// Strictly requires a finite positional affinity token in `REMARK VINA RESULT:` for every MODEL.
 pub fn parse_vina_output_pdbqt(
     pdbqt_text: &str,
     expected_heavy: usize,
     heavy_index_order: Option<&[usize]>,
     centroid: [f64; 3],
 ) -> Result<Vec<ParsedVinaPose>, CoreError> {
-    let mut poses = Vec::new();
+    let raw = parse_pdbqt_models_inner(
+        pdbqt_text,
+        expected_heavy,
+        heavy_index_order,
+        centroid,
+        true,
+    )?;
+    raw.into_iter()
+        .map(|p| {
+            let Some(aff) = p.affinity_kcal.filter(|v| v.is_finite()) else {
+                return Err(CoreError::ExternalBinaryFailed {
+                    message: "AutoDock Vina output MODEL is missing a valid finite REMARK VINA RESULT affinity score".to_string(),
+                    detail: Some("VINA_MISSING_AFFINITY".to_string()),
+                });
+            };
+            Ok(ParsedVinaPose {
+                affinity_kcal: aff,
+                rmsd_lb: p.rmsd_lb,
+                rmsd_ub: p.rmsd_ub,
+                coords_centered: p.coords_centered,
+                flex_receptor_coords: p.flex_receptor_coords,
+            })
+        })
+        .collect()
+}
+
+fn parse_pdbqt_models_inner(
+    pdbqt_text: &str,
+    expected_heavy: usize,
+    heavy_index_order: Option<&[usize]>,
+    centroid: [f64; 3],
+    require_affinity: bool,
+) -> Result<Vec<ParsedPdbqtPose>, CoreError> {
+    let mut poses: Vec<ParsedPdbqtPose> = Vec::new();
     let mut in_model = false;
     let mut in_flex_res = false;
     let mut affinity_kcal: Option<f32> = None;
+    let mut malformed_vina_remark = false;
     let mut rmsd_lb: f32 = 0.0;
     let mut rmsd_ub: f32 = 0.0;
     let mut raw_coords: Vec<[f32; 3]> = Vec::new();
     let mut flex_coords: Vec<FlexReceptorAtomCoord> = Vec::new();
 
-    let flush_model = |poses: &mut Vec<ParsedVinaPose>,
+    let flush_model = |poses: &mut Vec<ParsedPdbqtPose>,
                        affinity: Option<f32>,
+                       malformed_remark: bool,
                        rmsd_lb: f32,
                        rmsd_ub: f32,
                        raw: &[[f32; 3]],
@@ -1529,6 +1595,12 @@ pub fn parse_vina_output_pdbqt(
      -> Result<(), CoreError> {
         if raw.is_empty() {
             return Ok(());
+        }
+        if malformed_remark {
+            return Err(CoreError::ExternalBinaryFailed {
+                message: "AutoDock Vina output MODEL has a malformed REMARK VINA RESULT affinity token".to_string(),
+                detail: Some("VINA_MALFORMED_AFFINITY".to_string()),
+            });
         }
         if raw.len() != expected_heavy {
             return Err(CoreError::ExternalBinaryFailed {
@@ -1557,8 +1629,14 @@ pub fn parse_vina_output_pdbqt(
                 }
             }
         }
-        poses.push(ParsedVinaPose {
-            affinity_kcal: affinity.unwrap_or(0.0),
+        if require_affinity && affinity.filter(|v| v.is_finite()).is_none() {
+            return Err(CoreError::ExternalBinaryFailed {
+                message: "AutoDock Vina output MODEL is missing a valid finite REMARK VINA RESULT affinity score".to_string(),
+                detail: Some("VINA_MISSING_AFFINITY".to_string()),
+            });
+        }
+        poses.push(ParsedPdbqtPose {
+            affinity_kcal: affinity.filter(|v| v.is_finite()),
             rmsd_lb,
             rmsd_ub,
             coords_centered: centered,
@@ -1573,6 +1651,7 @@ pub fn parse_vina_output_pdbqt(
             in_model = true;
             in_flex_res = false;
             affinity_kcal = None;
+            malformed_vina_remark = false;
             rmsd_lb = 0.0;
             rmsd_ub = 0.0;
             raw_coords.clear();
@@ -1591,6 +1670,7 @@ pub fn parse_vina_output_pdbqt(
             flush_model(
                 &mut poses,
                 affinity_kcal,
+                malformed_vina_remark,
                 rmsd_lb,
                 rmsd_ub,
                 &raw_coords,
@@ -1604,18 +1684,25 @@ pub fn parse_vina_output_pdbqt(
         }
         if trimmed.starts_with("REMARK VINA RESULT:") {
             let rest = trimmed.trim_start_matches("REMARK VINA RESULT:").trim();
-            let vals: Vec<f32> = rest
-                .split_whitespace()
-                .filter_map(|t| t.parse::<f32>().ok())
-                .collect();
-            if let Some(&aff) = vals.first() {
-                affinity_kcal = Some(aff);
-            }
-            if let Some(&lb) = vals.get(1) {
-                rmsd_lb = lb;
-            }
-            if let Some(&ub) = vals.get(2) {
-                rmsd_ub = ub;
+            let mut toks = rest.split_whitespace();
+            match toks.next().and_then(|t| t.parse::<f32>().ok()) {
+                Some(aff) if aff.is_finite() => {
+                    affinity_kcal = Some(aff);
+                    rmsd_lb = toks
+                        .next()
+                        .and_then(|t| t.parse::<f32>().ok())
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(0.0);
+                    rmsd_ub = toks
+                        .next()
+                        .and_then(|t| t.parse::<f32>().ok())
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(0.0);
+                }
+                _ => {
+                    affinity_kcal = None;
+                    malformed_vina_remark = true;
+                }
             }
             continue;
         }
@@ -1664,6 +1751,7 @@ pub fn parse_vina_output_pdbqt(
         flush_model(
             &mut poses,
             affinity_kcal,
+            malformed_vina_remark,
             rmsd_lb,
             rmsd_ub,
             &raw_coords,
@@ -1674,7 +1762,7 @@ pub fn parse_vina_output_pdbqt(
     if poses.is_empty() {
         return Err(CoreError::ExternalBinaryFailed {
             message: "AutoDock Vina produced zero binding poses".to_string(),
-            detail: None,
+            detail: Some(VINA_ZERO_POSES_DETAIL.to_string()),
         });
     }
 
@@ -3344,5 +3432,48 @@ ENDMDL
         assert!((poses[0].coords_centered[3] - 1.0).abs() < 1e-4);
         assert!((poses[0].coords_centered[4] - 1.0).abs() < 1e-4);
         assert!((poses[0].coords_centered[6] - 2.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn parse_vina_output_pdbqt_rejects_missing_affinity_and_tags_zero_poses() {
+        let missing_score = "\
+MODEL 1
+ROOT
+HETATM    1  C1  LIG     1      10.000  20.000  30.000  1.00  0.00    +0.000 C
+ENDROOT
+ENDMDL
+";
+        let err = parse_vina_output_pdbqt(missing_score, 1, None, [10.0, 20.0, 30.0])
+            .expect_err("MODEL missing REMARK VINA RESULT must never fabricate 0.0 kcal/mol");
+        assert!(err.to_string().contains("missing a valid finite REMARK VINA RESULT"));
+
+        let zero_err = parse_vina_output_pdbqt("", 1, None, [0.0, 0.0, 0.0])
+            .expect_err("empty output must return tagged zero-pose error");
+        match zero_err {
+            CoreError::ExternalBinaryFailed { detail, .. } => {
+                assert_eq!(detail.as_deref(), Some(VINA_ZERO_POSES_DETAIL));
+            }
+            other => panic!("expected ExternalBinaryFailed(VINA_ZERO_POSES), got {other:?}"),
+        }
+
+        // Malformed positional affinity token MUST NOT shift RMSD (0.000) into affinity!
+        let bad_tok = "\
+MODEL 1
+REMARK VINA RESULT:   BAD    0.000    0.000
+ROOT
+HETATM    1  C1  LIG     1      10.000  20.000  30.000  1.00  0.00    +0.000 C
+ENDROOT
+ENDMDL
+";
+        let bad_err = parse_vina_output_pdbqt(bad_tok, 1, None, [10.0, 20.0, 30.0])
+            .expect_err("malformed affinity token must be rejected, never shifted to RMSD");
+        assert!(bad_err.to_string().contains("malformed REMARK VINA RESULT"));
+
+        // External score-only PDBQT coordinate import preserves coordinates with affinity_kcal: None
+        let unscored = parse_pdbqt_poses_allow_unscored(missing_score, 1, None, [10.0, 20.0, 30.0])
+            .expect("unscored PDBQT coordinate import must preserve coordinates");
+        assert_eq!(unscored.len(), 1);
+        assert_eq!(unscored[0].affinity_kcal, None);
+        assert_eq!(unscored[0].coords_centered.len(), 3);
     }
 }

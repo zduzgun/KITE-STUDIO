@@ -9797,6 +9797,31 @@ export class StudioEngine {
    * (or immediately for synchronous WebGL2 PBR fallback).
    * Immediately rejects if the WebGPU device is lost so callers never hang (KS-43).
    */
+  evictCachedComplex(key) {
+    if (!key) return false;
+    const isActive = this.complexKey === key;
+    if (isActive) {
+      try {
+        this._disposeActiveMaterials?.();
+      } catch {}
+    }
+    const entry = this.cachedBundles?.get?.(key);
+    if (entry) {
+      try {
+        this._disposeBundle(entry);
+      } catch {}
+      this.cachedBundles.delete(key);
+    }
+    if (isActive) {
+      this.complexKey = null;
+      this.triangles = 0;
+      this.complete = false;
+      this.oidnComplete = false;
+      this.oidnProgress = 0;
+    }
+    return Boolean(entry);
+  }
+
   waitForRenderComplete({
     timeoutMs = 120000,
     signal = null,
@@ -9815,13 +9840,13 @@ export class StudioEngine {
     if (signal?.aborted) {
       return Promise.reject(new Error(cancelMessage));
     }
-    if (this.renderBackend === 'webgl2') {
-      if (this.activeSceneGroup) this._renderWebGLNow();
-      return Promise.resolve(this.getState());
-    }
     const emptySceneError = () => {
       if (this._sceneBusy) return null;
-      if (this.triangles === 0 || !this.pathTracer?.scene) {
+      const missingScene =
+        this.renderBackend === 'webgl2'
+          ? !this.activeSceneGroup
+          : !this.pathTracer?.scene;
+      if (this.triangles === 0 || missingScene) {
         return new Error('Studio scene has no visible geometry to render (0 triangles).');
       }
       return null;
@@ -9830,7 +9855,11 @@ export class StudioEngine {
     if (initialEmptyErr) {
       return Promise.reject(initialEmptyErr);
     }
-    if (!this._pointerDragging && !this._wheelActive) {
+    if (this.renderBackend === 'webgl2' && !this._sceneBusy) {
+      if (this.activeSceneGroup) this._renderWebGLNow?.();
+      return Promise.resolve(this.getState());
+    }
+    if (this.renderBackend !== 'webgl2' && !this._pointerDragging && !this._wheelActive) {
       if (this._pendingCameraSettle) {
         this._flushInteractionSettle();
       }
@@ -9838,6 +9867,13 @@ export class StudioEngine {
     }
     const isDone = () => {
       if (this._sceneBusy) return false;
+      if (this.renderBackend === 'webgl2') {
+        if (this.activeSceneGroup && this.triangles > 0) {
+          this._renderWebGLNow?.();
+          return true;
+        }
+        return false;
+      }
       // Reconcile against authoritative pathTracer.complete so a missed one-shot 'complete' event
       // (e.g. during epoch/camera sync) can never cause a 240s spin-wait.
       if (!this.complete && this.pathTracer?.complete && this.triangles > 0) {

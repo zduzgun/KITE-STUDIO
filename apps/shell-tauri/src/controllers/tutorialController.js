@@ -17,13 +17,71 @@ const T4_TUTORIAL_EXPERIMENTAL_CSV = [
   'DEMO_DEC_04,5.40',
 ].join('\n');
 
+function sleepAbortable(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted || ms <= 0) return resolve();
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+  });
+}
+
+function isFiniteNum(v) {
+  return v !== null && v !== undefined && v !== '' && typeof v !== 'boolean' && Number.isFinite(Number(v));
+}
+
+function fmtNum(v, digits = 2) {
+  return isFiniteNum(v) ? Number(v).toFixed(digits) : '—';
+}
+
+function isElementVisible(el) {
+  if (!el || el.hidden) return false;
+  const disp = el.style?.display;
+  if (disp === 'none') return false;
+  return true;
+}
+
+function qs(sel) {
+  return typeof document !== 'undefined' && typeof document.querySelector === 'function'
+    ? document.querySelector(sel)
+    : null;
+}
+
+function formatFailureToken(evt) {
+  const sc = String(evt?.scenarioId || 'TOUR')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .toUpperCase()
+    .slice(0, 20);
+  const kind = String(evt?.kind || 'ERROR')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .toUpperCase()
+    .slice(0, 24);
+  const code = `TOUR_${sc}_${kind}`.replace(/_+/g, '_').slice(0, 64);
+  return /^[A-Z0-9_]{3,64}$/.test(code) ? code : 'TOUR_STEP_ERROR';
+}
+
 export function createTutorialController($c, actions = {}) {
   let activePlayer = null;
   let playerInitPromise = null;
+  let tutorialModRef = null;
   let dockingBusy = false;
+  let mdMovieBusy = false;
   let lastTutorialFingerprint = null;
   let lastAffinityValidation = null;
   let lastScriptReport = null;
+  let lastMdMovieResult = null;
+  let lastMdChartTab = 'rmsd';
+  let lastScriptConsoleOpen = false;
+  let lastMdMovieExpanded = false;
+  let lastOpenModal = null;
+  let lastTutorialFailureCode = null;
+  let lastMdMovieProbe = null;
 
   function computeWorkspaceFingerprint() {
     const inv = Array.isArray($c.complexInventory)
@@ -59,13 +117,17 @@ export function createTutorialController($c, actions = {}) {
             .sort()
             .map((k) => [k, triageSnap[k]])
         : [];
-    const storyboardShots = Array.isArray($c.mdStoryboard?.shots)
+    const rawSbShots = Array.isArray($c.mdStoryboard?.shots)
       ? $c.mdStoryboard.shots
       : Array.isArray($c.mdStoryboardShots)
         ? $c.mdStoryboardShots
         : [];
-    const safeCloneList = (list) =>
-      Array.isArray(list) ? list : [];
+    const storyboard = rawSbShots.map((s) => {
+      if (!s || typeof s !== 'object') return s;
+      const { thumbnail: _omitThumb, ...rest } = s;
+      return rest;
+    });
+    const safeCloneList = (list) => (Array.isArray(list) ? list : []);
     return JSON.stringify({
       inv,
       activeComplex: $c.activeComplex ? String($c.activeComplex).toUpperCase() : null,
@@ -104,7 +166,25 @@ export function createTutorialController($c, actions = {}) {
             prov: $c.mdSession.provenance_tier || null,
           }
         : null,
-      storyboard: storyboardShots,
+      mdRep: $c.mdReport
+        ? {
+            rev: $c.mdReport.report_revision ?? null,
+            frames: $c.mdReport.analyzed_frames ?? 0,
+            prov: $c.mdReport.provenance_tier || null,
+          }
+        : null,
+      mdGeom: $c.mdGeometryReport
+        ? { kind: $c.mdGeometryReport.kind ?? null, label: $c.mdGeometryReport.label ?? null }
+        : null,
+      mdDg: $c.mdBindingEnergyReport
+        ? {
+            engine: $c.mdBindingEnergyReport.engine ?? null,
+            samples: $c.mdBindingEnergyReport.samples?.length || $c.mdBindingEnergyReport.sample_count || 0,
+          }
+        : null,
+      mdThermo: Boolean($c.mdThermodynamicsReport),
+      mdCmp: Boolean($c.mdComparisonReport),
+      storyboard,
       meas: safeCloneList($c.activeMeasurements),
       labels: safeCloneList($c.activeResidueLabels),
       pinned: safeCloneList($c.activeResidueLabelConfig?.pinnedKeys),
@@ -114,13 +194,14 @@ export function createTutorialController($c, actions = {}) {
   const callAction = (name) => actions[name] || $c[name];
 
   function closeTutorialModals() {
+    lastOpenModal = null;
     $c.ui?.closeDockingTableModal?.();
     $c.ui?.closeMethodsWriterModal?.();
     $c.ui?.closePublicationFigureModal?.();
     $c.ui?.closeMdPubStudioModal?.();
-    const projModal = document.querySelector('#project-audit-modal');
+    const projModal = qs('#project-audit-modal');
     if (projModal && projModal.style.display !== 'none') {
-      document.querySelector('#btn-close-project-modal')?.click?.();
+      qs('#btn-close-project-modal')?.click?.();
     }
   }
 
@@ -138,14 +219,37 @@ export function createTutorialController($c, actions = {}) {
 
   function getWorkspaceDisposition() {
     const reasons = [];
-    const blockingOperations = [];
+    const blockingSet = new Set();
 
-    if ($c.mdMovieRendering) {
-      blockingOperations.push('MD movie rendering in progress');
+    const sharedBlocking =
+      typeof $c.getActiveBlockingOperations === 'function'
+        ? $c.getActiveBlockingOperations()
+        : [];
+    for (const op of Array.isArray(sharedBlocking) ? sharedBlocking : []) {
+      if (op) blockingSet.add(String(op));
     }
-    if (dockingBusy) {
-      blockingOperations.push('Docking calculation in progress');
+    if ($c.mdMovieRendering || mdMovieBusy) {
+      blockingSet.add('MD movie rendering in progress');
     }
+    if (dockingBusy || $c.activeDockingBusy) {
+      blockingSet.add('Docking calculation in progress');
+    }
+    if ($c.activeBatchBusy) {
+      blockingSet.add('Batch docking campaign in progress');
+    }
+    if ($c.activeMultiProteinBusy) {
+      blockingSet.add('Multi-protein selectivity docking in progress');
+    }
+    if ($c.activeMdBusy) {
+      blockingSet.add('MD trajectory analysis in progress');
+    }
+    if ($c.highResPngAbortController) {
+      blockingSet.add('Studio high-resolution render in progress');
+    }
+    if ($c.activeBlenderBusy) {
+      blockingSet.add('Blender render in progress');
+    }
+    const blockingOperations = Array.from(blockingSet);
 
     // Check ALL loaded complexes (including inactive imported receptors)
     const inventory = Array.isArray($c.complexInventory) ? $c.complexInventory : [];
@@ -157,7 +261,8 @@ export function createTutorialController($c, actions = {}) {
     }
 
     const activeComplex = $c.activeComplex;
-    const isWelcomeHidden = typeof $c.ui?.isWelcomeVisible === 'function' ? !$c.ui.isWelcomeVisible() : Boolean(activeComplex);
+    const isWelcomeHidden =
+      typeof $c.ui?.isWelcomeVisible === 'function' ? !$c.ui.isWelcomeVisible() : Boolean(activeComplex);
     if (activeComplex && isWelcomeHidden) {
       if (
         !BUILTIN_IDS.has(String(activeComplex).toUpperCase()) &&
@@ -205,6 +310,18 @@ export function createTutorialController($c, actions = {}) {
     if ($c.mdSession) {
       reasons.push(`MD trajectory session (${$c.mdSession.frame_count || 0} frame(s))`);
     }
+    if ($c.mdGeometryReport) {
+      reasons.push('MD geometry time-series report');
+    }
+    if ($c.mdBindingEnergyReport) {
+      reasons.push('MD binding energy (ΔG) report');
+    }
+    if ($c.mdThermodynamicsReport) {
+      reasons.push('MD thermodynamics report');
+    }
+    if ($c.mdComparisonReport) {
+      reasons.push('MD run comparison report');
+    }
     const storyboardShots = Array.isArray($c.mdStoryboard?.shots)
       ? $c.mdStoryboard.shots
       : Array.isArray($c.mdStoryboardShots)
@@ -230,6 +347,36 @@ export function createTutorialController($c, actions = {}) {
     };
   }
 
+  function buildPoseFacts() {
+    const poses = Array.isArray($c.activeDockingResult?.poses) ? $c.activeDockingResult.poses : [];
+    const top = poses[0];
+    if (!top) return [];
+    const facts = [];
+    if (isFiniteNum(top.affinity_kcal)) {
+      facts.push({ label: 'Top-1 Score', value: `${fmtNum(top.affinity_kcal, 2)} kcal/mol` });
+    }
+    if (isFiniteNum(top.ligand_efficiency)) {
+      facts.push({ label: 'LE', value: fmtNum(top.ligand_efficiency, 2) });
+    }
+    if (isFiniteNum(top.crystal_rmsd_angstrom)) {
+      facts.push({ label: 'Crystal RMSD', value: `${fmtNum(top.crystal_rmsd_angstrom, 2)} Å` });
+    }
+    const pt = top.pose_trust;
+    if (pt && typeof pt === 'object') {
+      const checks = Array.isArray(pt.checks) ? pt.checks : [];
+      const total = isFiniteNum(pt.total_checks) ? Number(pt.total_checks) : checks.length || 7;
+      const passed = isFiniteNum(pt.passed_checks)
+        ? Number(pt.passed_checks)
+        : checks.length > 0
+          ? checks.filter((c) => c?.passed === true || c?.status === 'pass').length
+          : pt.all_passed
+            ? total
+            : 0;
+      facts.push({ label: 'Pose Trust', value: `${passed}/${total} pass` });
+    }
+    return facts;
+  }
+
   function createHostAdapter() {
     return {
       getMountRoot() {
@@ -238,13 +385,33 @@ export function createTutorialController($c, actions = {}) {
       getWorkspaceDisposition,
       async saveCurrentProject() {
         const res = await callAction('saveProject')?.();
-        return Boolean(res && !res.cancelled);
+        if (!res || res.cancelled || res.saved !== true) {
+          return {
+            saved: false,
+            confirmedOnDisk: false,
+            saveOutcome: res?.cancelled ? 'cancelled' : res?.save_outcome || 'failed',
+          };
+        }
+        const isBrowserDownload =
+          res.save_outcome === 'browser_download_started' || res.persisted_confirmed === false;
+        return {
+          saved: true,
+          confirmedOnDisk: !isBrowserDownload,
+          saveOutcome: isBrowserDownload ? 'browser_download_started' : res.save_outcome || 'saved',
+        };
       },
       async clearWorkspace() {
         const fn = callAction('clearWorkspace');
         if (typeof fn !== 'function') return false;
         const ok = await fn();
         if (ok === false) return false;
+        lastAffinityValidation = null;
+        lastScriptReport = null;
+        lastMdMovieResult = null;
+        lastMdChartTab = 'rmsd';
+        lastScriptConsoleOpen = false;
+        lastMdMovieExpanded = false;
+        lastOpenModal = null;
         // Explicitly restore single-docking UI mode so T4 -> T1 never hides the single-dock target
         $c.ui?.setDockWorkflowMode?.('single');
         lastTutorialFingerprint = computeWorkspaceFingerprint();
@@ -254,13 +421,19 @@ export function createTutorialController($c, actions = {}) {
         lastTutorialFingerprint = owned ? computeWorkspaceFingerprint() : null;
       },
       async cancelActiveDocking() {
-        // Only cancel tutorial-owned docking so entering/exiting a tour never kills unrelated MCP/agent jobs
-        if (!dockingBusy) return false;
-        try {
-          return await $c.bridge?.cancelDockingJob?.();
-        } catch {
-          return false;
+        let cancelled = false;
+        if (mdMovieBusy) {
+          try {
+            cancelled = Boolean(callAction('cancelMdMovie')?.()) || cancelled;
+          } catch {}
         }
+        // Only cancel tutorial-owned docking so entering/exiting a tour never kills unrelated MCP/agent jobs
+        if (dockingBusy) {
+          try {
+            cancelled = Boolean(await $c.bridge?.cancelDockingJob?.()) || cancelled;
+          } catch {}
+        }
+        return cancelled;
       },
       async executeCommand(action, { signal } = {}) {
         if (!action || action.type === 'noop') return null;
@@ -269,122 +442,83 @@ export function createTutorialController($c, actions = {}) {
         const wasUnmodified =
           lastTutorialFingerprint !== null &&
           computeWorkspaceFingerprint() === lastTutorialFingerprint;
+        const startUserMutationSeq = Number($c.userWorkspaceMutationSeq ?? 0);
+        const startFpBeforeCmd = computeWorkspaceFingerprint();
         try {
-        switch (action.type) {
-          case 'loadComplex': {
-            await $c.selectComplex(action.complexId);
-            return true;
-          }
-          case 'loadComplexForDocking': {
-            await $c.selectComplex(action.complexId);
-            await $c.switchTab('docking');
-            $c.ui?.setDockWorkflowMode?.('single');
-            return true;
-          }
-          case 'switchTab': {
-            await $c.switchTab(action.tab);
-            return true;
-          }
-          case 'setAnalyzeSection': {
-            $c.ui?.setAnalyzeSection?.(action.section || 'view');
-            return true;
-          }
-          case 'focusLigand': {
-            await $c.focusLigand?.();
-            return true;
-          }
-          case 'openContactsAndRefresh': {
-            await $c.switchTab('analyze');
-            $c.ui?.setAnalyzeSection?.('contacts');
-            await $c.refreshInteractions?.();
-            await $c.refreshDiagram2d?.();
-            return true;
-          }
-          case 'setSurfaceMode': {
-            const nextMode = action.mode || 'ses';
-            const nextApp = {
-              ...$c.activeSceneAppearance,
-              surfaceMode: nextMode,
-              components: {
-                ...$c.activeSceneAppearance?.components,
-                surface: {
-                  ...$c.activeSceneAppearance?.components?.surface,
-                  visible: nextMode !== 'off',
+          switch (action.type) {
+            case 'loadComplex': {
+              await $c.selectComplex(action.complexId);
+              return true;
+            }
+            case 'loadComplexForDocking': {
+              await $c.selectComplex(action.complexId);
+              await $c.switchTab('docking');
+              $c.ui?.setDockWorkflowMode?.('single');
+              return true;
+            }
+            case 'switchTab': {
+              await $c.switchTab(action.tab);
+              return true;
+            }
+            case 'setAnalyzeSection': {
+              $c.ui?.setAnalyzeSection?.(action.section || 'view');
+              return true;
+            }
+            case 'focusLigand': {
+              await $c.focusLigand?.();
+              return true;
+            }
+            case 'openContactsAndRefresh': {
+              await $c.switchTab('analyze');
+              $c.ui?.setAnalyzeSection?.('contacts');
+              await $c.refreshInteractions?.();
+              await $c.refreshDiagram2d?.();
+              return true;
+            }
+            case 'setSurfaceMode': {
+              const nextMode = action.mode || 'ses';
+              const nextApp = {
+                ...$c.activeSceneAppearance,
+                surfaceMode: nextMode,
+                components: {
+                  ...$c.activeSceneAppearance?.components,
+                  surface: {
+                    ...$c.activeSceneAppearance?.components?.surface,
+                    visible: nextMode !== 'off',
+                  },
                 },
-              },
-            };
-            await $c.updateSceneAppearance?.(nextApp);
-            return true;
-          }
-          case 'openStudioPreview': {
-            await $c.switchTab('studio');
-            if (action.preset) {
-              await $c.selectPreset?.(action.preset);
+              };
+              await $c.updateSceneAppearance?.(nextApp);
+              return true;
             }
-            return true;
-          }
-          case 'inspectPrep': {
-            await callAction('refreshReceptorPrep')?.();
-            if (action.expandCard) {
-              const prepCard = document.querySelector('#card-dock-prep');
-              const toggleBtn = document.querySelector('#btn-prep-details-toggle');
-              if (prepCard?.dataset?.prepCollapsed === '1' && toggleBtn) {
-                toggleBtn.click();
+            case 'openStudioPreview': {
+              await $c.switchTab('studio');
+              if (action.preset) {
+                await $c.selectPreset?.(action.preset);
               }
+              return true;
             }
-            return true;
-          }
-          case 'autoGridBox': {
-            await callAction('runAutoBox')?.(Number(action.padding ?? 4.0));
-            return true;
-          }
-          case 'configureTutorialVina': {
-            const exh = Number(action.exhaustiveness ?? 4);
-            const topN = Number(action.topN ?? 5);
-            const seed = Number(action.seed ?? 42);
-            $c.ui?.setDockWorkflowMode?.('single');
-            $c.ui?.setDockingConfig?.({
-              pipeline: 'vina',
-              scoring: {
-                scoring_function: 'vina_empirical',
-                vdw_dispersion: true,
-                hbond: true,
-                hydrophobic: true,
-                electrostatic: true,
-                metal_coordination: true,
-                torsional_penalty: true,
-              },
-              exhaustiveness: exh,
-              num_modes: topN,
-              seed,
-            });
-            const scoringSel = document.querySelector('#dock-vina-scoring-select');
-            if (scoringSel) {
-              scoringSel.value = 'vina_empirical';
-              scoringSel.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-            // Ensure benchmark scope pill recomputes on live DOM inputs
-            const exhInput = document.querySelector('#dock-exhaustiveness-input');
-            if (exhInput) {
-              exhInput.value = String(exh);
-              exhInput.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-            const seedInput = document.querySelector('#dock-seed-input');
-            if (seedInput) {
-              seedInput.value = String(seed);
-              seedInput.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-            return true;
-          }
-          case 'runLiveVinaDocking': {
-            dockingBusy = true;
-            try {
-              const runFn = callAction('runDocking');
-              if (typeof runFn !== 'function') {
-                throw new Error('Docking handler unavailable');
+            case 'inspectPrep': {
+              await callAction('refreshReceptorPrep')?.();
+              if (action.expandCard) {
+                const prepCard = qs('#card-dock-prep');
+                const toggleBtn = qs('#btn-prep-details-toggle');
+                if (prepCard?.dataset?.prepCollapsed === '1' && toggleBtn) {
+                  toggleBtn.click();
+                }
               }
-              const res = await runFn({
-                complex_id: action.complexId || $c.activeComplex,
+              return true;
+            }
+            case 'autoGridBox': {
+              await callAction('runAutoBox')?.(Number(action.padding ?? 4.0));
+              return true;
+            }
+            case 'configureTutorialVina': {
+              const exh = Number(action.exhaustiveness ?? 4);
+              const topN = Number(action.topN ?? 5);
+              const seed = Number(action.seed ?? 42);
+              $c.ui?.setDockWorkflowMode?.('single');
+              $c.ui?.setDockingConfig?.({
                 pipeline: 'vina',
                 scoring: {
                   scoring_function: 'vina_empirical',
@@ -395,352 +529,786 @@ export function createTutorialController($c, actions = {}) {
                   metal_coordination: true,
                   torsional_penalty: true,
                 },
-                exhaustiveness: Number(action.exhaustiveness ?? 4),
-                num_modes: Number(action.topN ?? 5),
-                seed: Number(action.seed ?? 42),
+                exhaustiveness: exh,
+                num_modes: topN,
+                seed,
               });
+              const scoringSel = qs('#dock-vina-scoring-select');
+              if (scoringSel) {
+                scoringSel.value = 'vina_empirical';
+                scoringSel.dispatchEvent(new Event('change', { bubbles: true }));
+              }
+              const exhInput = qs('#dock-exhaustiveness-input');
+              if (exhInput) {
+                exhInput.value = String(exh);
+                exhInput.dispatchEvent(new Event('change', { bubbles: true }));
+              }
+              const seedInput = qs('#dock-seed-input');
+              if (seedInput) {
+                seedInput.value = String(seed);
+                seedInput.dispatchEvent(new Event('change', { bubbles: true }));
+              }
+              return true;
+            }
+            case 'runLiveVinaDocking': {
+              dockingBusy = true;
+              try {
+                const runFn = callAction('runDocking');
+                if (typeof runFn !== 'function') {
+                  throw new Error('Docking handler unavailable');
+                }
+                const res = await runFn({
+                  complex_id: action.complexId || $c.activeComplex,
+                  pipeline: 'vina',
+                  scoring: {
+                    scoring_function: 'vina_empirical',
+                    vdw_dispersion: true,
+                    hbond: true,
+                    hydrophobic: true,
+                    electrostatic: true,
+                    metal_coordination: true,
+                    torsional_penalty: true,
+                  },
+                  exhaustiveness: Number(action.exhaustiveness ?? 4),
+                  num_modes: Number(action.topN ?? 5),
+                  seed: Number(action.seed ?? 42),
+                });
+                if (signal?.aborted || !res) {
+                  throw new Error('Docking cancelled');
+                }
+                return res;
+              } finally {
+                dockingBusy = false;
+              }
+            }
+            case 'selectDockingPose': {
+              await callAction('selectPose')?.(Number(action.poseId ?? 1));
+              return true;
+            }
+            case 'setCrystalOverlay': {
+              await callAction('setCrystalOverlayVisible')?.(Boolean(action.visible));
+              return true;
+            }
+            case 'togglePrepAtomInspector': {
+              const drawer = qs('#prep-atom-inspector-drawer');
+              if (drawer) drawer.open = Boolean(action.open ?? true);
+              return true;
+            }
+            case 'openDetails': {
+              const node = action.selector ? qs(action.selector) : null;
+              if (node && node.tagName === 'DETAILS') {
+                node.open = Boolean(action.open ?? true);
+              }
+              return true;
+            }
+            case 'setProtonationMode': {
+              const sel = qs('#prep-protonation-mode');
+              const details = qs('#prep-advanced-details');
+              if (details) details.open = true;
+              if (sel && action.mode) {
+                sel.value = String(action.mode);
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+              }
+              await callAction('refreshReceptorPrep')?.();
+              return true;
+            }
+            case 'seedCuratedTriageShowcase': {
+              const { batchReport, triageMap } = buildCuratedTriageShowcaseStudy();
+              $c.activeBatchReport = batchReport;
+              $c.activeBatchId = batchReport.batch_id;
+              await $c.switchTab('docking');
+              $c.ui?.setDockWorkflowMode?.('batch');
+              $c.ui?.setBatchScreeningMode?.('single');
+              const batchCard = qs('#card-dock-batch');
+              if (batchCard) batchCard.hidden = false;
+              $c.ui?.setHitTriageSnapshot?.(triageMap);
+              $c.ui?.setBatchReport?.(batchReport, batchReport.results?.[0]?.ligand_id ?? null);
+              return true;
+            }
+            case 'setBatchTriageFilter': {
+              const filt = String(action.filter || 'all').toLowerCase();
+              const btn = qs(`#btn-triage-filter-${filt}`);
+              btn?.click?.();
+              return true;
+            }
+            case 'openDockingTableModal': {
+              closeTutorialModals();
+              lastOpenModal = 'dockingTable';
+              $c.ui?.openDockingTableModal?.(action.source || 'batch');
+              return true;
+            }
+            case 'openMethodsWriter': {
+              closeTutorialModals();
+              lastOpenModal = 'methods';
+              $c.ui?.openMethodsWriterModal?.();
+              return true;
+            }
+            case 'openPublicationFigure': {
+              closeTutorialModals();
+              lastOpenModal = 'pubFigure';
+              $c.ui?.openPublicationFigureModal?.();
+              return true;
+            }
+            case 'openProjectAudit': {
+              closeTutorialModals();
+              lastOpenModal = 'project';
+              await $c.refreshProjectAudit?.();
+              qs('#btn-project-audit')?.click?.();
+              return true;
+            }
+            case 'closeModals': {
+              closeTutorialModals();
+              return true;
+            }
+            case 'runLiveTutorialAffinityBenchmark': {
+              const expArea = qs('#aff5-exp-textarea');
+              if (expArea) {
+                expArea.value = T4_TUTORIAL_EXPERIMENTAL_CSV;
+                expArea.dispatchEvent(new Event('input', { bubbles: true }));
+              }
+              const sourceRows = Array.isArray($c.activeBatchReport?.results)
+                ? $c.activeBatchReport.results
+                : buildCuratedTriageShowcaseStudy().batchReport.results;
+              const predictedEntries = sourceRows.map((r) => ({
+                compound_id: r.ligand_id,
+                ligand_id: r.ligand_id,
+                native_score_kcal: Number(r.best_affinity_kcal),
+                source_engine: r.best_source_engine || 'vina',
+              }));
+              const evalFn = callAction('evaluateTab5Benchmark');
+              if (typeof evalFn !== 'function') {
+                throw new Error('Tab 5 benchmark evaluator unavailable');
+              }
+              const res = await evalFn({
+                batch_id: null,
+                experimental_csv: T4_TUTORIAL_EXPERIMENTAL_CSV,
+                active_cutoff_pk: 7.0,
+                predicted_entries: predictedEntries,
+                provenance_tier: 'ILLUSTRATIVE',
+              });
+              if (signal?.aborted) return null;
+              if (res && typeof res === 'object' && !res.provenance_tier) {
+                res.provenance_tier = 'ILLUSTRATIVE';
+              }
+              lastAffinityValidation = res;
+              return lastAffinityValidation;
+            }
+            case 'openScriptConsole': {
+              closeTutorialModals();
+              $c.ui?.openScriptConsole?.();
+              lastScriptConsoleOpen = true;
+              return true;
+            }
+            case 'closeScriptConsole': {
+              $c.ui?.closeScriptConsole?.();
+              lastScriptConsoleOpen = false;
+              return true;
+            }
+            case 'runKiteScript': {
+              $c.ui?.openScriptConsole?.();
+              lastScriptConsoleOpen = true;
+              const scriptText = String(action.script || '').trim();
+              const inp = qs('#script-console-input');
+              if (inp) inp.value = scriptText;
+              lastScriptReport = await $c.ui?.runKiteScript?.(scriptText);
+              return lastScriptReport;
+            }
+            case 'loadBundledMdDemo': {
+              const [groRes, xtcRes, provRes] = await Promise.all([
+                fetch('./samples/md/pocket_demo.gro', { signal }),
+                fetch('./samples/md/pocket_demo.xtc', { signal }),
+                fetch('./samples/md/provenance.json', { signal }).catch(() => null),
+              ]);
+              if (signal?.aborted) return null;
+              if (!groRes.ok || !xtcRes.ok) {
+                throw new Error(
+                  `Failed to load bundled MD demo fixture (gro=${groRes.status}, xtc=${xtcRes.status})`
+                );
+              }
+              const [groText, xtcBuf, provMeta] = await Promise.all([
+                groRes.text(),
+                xtcRes.arrayBuffer(),
+                provRes && provRes.ok ? provRes.json().catch(() => null) : Promise.resolve(null),
+              ]);
+              if (signal?.aborted) return null;
+              const provenanceTier = String(provMeta?.provenance_tier || 'ILLUSTRATIVE')
+                .trim()
+                .toUpperCase();
+              const provenanceNote = String(
+                provMeta?.note ||
+                  'Compact deterministic collective-mode teaching trajectory (3HTB L99A/M102Q + JZ4).'
+              );
+              const xtcBytes = new Uint8Array(xtcBuf);
+              const uploadFn = callAction('uploadMdSession');
+              if (typeof uploadFn !== 'function') {
+                throw new Error('MD session uploader unavailable');
+              }
+              await $c.switchTab('md');
+              if (signal?.aborted) return null;
+              const summary = await uploadFn({
+                topology_filename: 'pocket_demo.gro',
+                topology_content: groText,
+                trajectory_filename: 'pocket_demo.xtc',
+                trajectory_base64: bytesToBase64(xtcBytes),
+                trajectory_bytes: xtcBytes,
+                strip_solvent: true,
+                ligand_res: 'JZ4',
+                provenance_tier: provenanceTier,
+                provenance_note: provenanceNote,
+              });
+              const uploadedSessionId = summary?.session_id || null;
               if (signal?.aborted) {
-                throw new Error('Docking cancelled');
+                if (uploadedSessionId) {
+                  await $c.bridge?.closeMdSession?.(uploadedSessionId).catch(() => {});
+                }
+                return null;
               }
-              if (!res) {
-                throw new Error('Docking cancelled');
+              if (
+                uploadedSessionId &&
+                $c.mdSession &&
+                typeof $c.mdSession === 'object' &&
+                $c.mdSession.session_id === uploadedSessionId
+              ) {
+                $c.mdSession.provenance_tier = provenanceTier;
+                $c.mdSession.provenance_note = provenanceNote;
               }
-              return res;
-            } finally {
-              dockingBusy = false;
+              if (summary && typeof summary === 'object') {
+                summary.provenance_tier = provenanceTier;
+                summary.provenance_note = provenanceNote;
+              }
+              return summary;
             }
-          }
-          case 'selectDockingPose': {
-            await callAction('selectPose')?.(Number(action.poseId ?? 1));
-            return true;
-          }
-          case 'setCrystalOverlay': {
-            await callAction('setCrystalOverlayVisible')?.(Boolean(action.visible));
-            return true;
-          }
-          case 'togglePrepAtomInspector': {
-            const drawer = document.querySelector('#prep-atom-inspector-drawer');
-            if (drawer) drawer.open = Boolean(action.open ?? true);
-            return true;
-          }
-          case 'openDetails': {
-            const node = action.selector ? document.querySelector(action.selector) : null;
-            if (node && node.tagName === 'DETAILS') {
-              node.open = Boolean(action.open ?? true);
+            case 'runLiveMdAnalytics': {
+              const analyzeFn = callAction('analyzeMdTrajectory');
+              if (typeof analyzeFn !== 'function') {
+                throw new Error('MD analytics runner unavailable');
+              }
+              const report = await analyzeFn({
+                align_mode: 'backbone',
+                reference_frame: 0,
+                stride: 1,
+                start_frame: 0,
+                hbond_cutoff_angstrom: 3.5,
+                metal_cutoff_angstrom: 2.8,
+                compute_sasa: true,
+                sasa_max_samples: 20,
+                compute_advanced_dynamics: true,
+                cluster_cutoff_angstrom: 1.0,
+                fel_temperature_k: 300.0,
+              });
+              if (signal?.aborted) return null;
+              const mdProv = $c.mdSession?.provenance_tier || null;
+              if (mdProv && $c.mdReport && typeof $c.mdReport === 'object') {
+                $c.mdReport.provenance_tier = mdProv;
+              }
+              if (mdProv && report && typeof report === 'object') {
+                report.provenance_tier = mdProv;
+              }
+              return report;
             }
-            return true;
-          }
-          case 'setProtonationMode': {
-            const sel = document.querySelector('#prep-protonation-mode');
-            const details = document.querySelector('#prep-advanced-details');
-            if (details) details.open = true;
-            if (sel && action.mode) {
-              sel.value = String(action.mode);
-              sel.dispatchEvent(new Event('change', { bubbles: true }));
+            case 'seekMdDemoFrame': {
+              const seekFn = callAction('seekMdFrame');
+              if (typeof seekFn === 'function') {
+                await seekFn(Number(action.frameIndex ?? 0));
+              }
+              return true;
             }
-            await callAction('refreshReceptorPrep')?.();
-            return true;
-          }
-          case 'seedCuratedTriageShowcase': {
-            const { batchReport, triageMap } = buildCuratedTriageShowcaseStudy();
-            $c.activeBatchReport = batchReport;
-            $c.activeBatchId = batchReport.batch_id;
-            await $c.switchTab('docking');
-            $c.ui?.setDockWorkflowMode?.('batch');
-            $c.ui?.setBatchScreeningMode?.('single');
-            const batchCard = document.querySelector('#card-dock-batch');
-            if (batchCard) batchCard.hidden = false;
-            $c.ui?.setHitTriageSnapshot?.(triageMap);
-            $c.ui?.setBatchReport?.(batchReport, batchReport.results?.[0]?.ligand_id ?? null);
-            return true;
-          }
-          case 'setBatchTriageFilter': {
-            const filt = String(action.filter || 'all').toLowerCase();
-            const btn = document.querySelector(`#btn-triage-filter-${filt}`);
-            btn?.click?.();
-            return true;
-          }
-          case 'openDockingTableModal': {
-            closeTutorialModals();
-            $c.ui?.openDockingTableModal?.(action.source || 'batch');
-            return true;
-          }
-          case 'openMethodsWriter': {
-            closeTutorialModals();
-            $c.ui?.openMethodsWriterModal?.();
-            return true;
-          }
-          case 'openPublicationFigure': {
-            closeTutorialModals();
-            $c.ui?.openPublicationFigureModal?.();
-            return true;
-          }
-          case 'openProjectAudit': {
-            closeTutorialModals();
-            await $c.refreshProjectAudit?.();
-            document.querySelector('#btn-project-audit')?.click?.();
-            return true;
-          }
-          case 'closeModals': {
-            closeTutorialModals();
-            return true;
-          }
-          case 'runLiveTutorialAffinityBenchmark': {
-            const expArea = document.querySelector('#aff5-exp-textarea');
-            if (expArea) {
-              expArea.value = T4_TUTORIAL_EXPERIMENTAL_CSV;
-              expArea.dispatchEvent(new Event('input', { bubbles: true }));
+            case 'selectMdChartTab': {
+              const chart = String(action.chart || 'rmsd');
+              lastMdChartTab = chart;
+              $c.ui?.setMdChartTab?.(chart);
+              const btn = qs(`[data-md-chart="${chart}"]`);
+              btn?.click?.();
+              return true;
             }
-            const sourceRows = Array.isArray($c.activeBatchReport?.results)
-              ? $c.activeBatchReport.results
-              : buildCuratedTriageShowcaseStudy().batchReport.results;
-            const predictedEntries = sourceRows.map((r) => ({
-              compound_id: r.ligand_id,
-              ligand_id: r.ligand_id,
-              native_score_kcal: Number(r.best_affinity_kcal),
-              source_engine: r.best_source_engine || 'vina',
-            }));
-            const evalFn = callAction('evaluateTab5Benchmark');
-            if (typeof evalFn !== 'function') {
-              throw new Error('Tab 5 benchmark evaluator unavailable');
+            case 'toggleMdRmsf3d': {
+              const fn = callAction('setMdRmsfHeatmap');
+              if (typeof fn === 'function') {
+                await fn(Boolean(action.enabled));
+              }
+              return true;
             }
-            const res = await evalFn({
-              batch_id: null,
-              experimental_csv: T4_TUTORIAL_EXPERIMENTAL_CSV,
-              active_cutoff_pk: 7.0,
-              predicted_entries: predictedEntries,
-              provenance_tier: 'ILLUSTRATIVE',
-            });
-            if (signal?.aborted) return null;
-            if (res && typeof res === 'object' && !res.provenance_tier) {
-              res.provenance_tier = 'ILLUSTRATIVE';
+            case 'openMdPubStudio': {
+              closeTutorialModals();
+              lastOpenModal = 'mdPubStudio';
+              $c.ui?.openMdPubStudioModal?.();
+              return true;
             }
-            lastAffinityValidation = res;
-            return lastAffinityValidation;
-          }
-          case 'openScriptConsole': {
-            closeTutorialModals();
-            $c.ui?.openScriptConsole?.();
-            return true;
-          }
-          case 'closeScriptConsole': {
-            $c.ui?.closeScriptConsole?.();
-            return true;
-          }
-          case 'runKiteScript': {
-            $c.ui?.openScriptConsole?.();
-            const scriptText = String(action.script || '').trim();
-            const inp = document.querySelector('#script-console-input');
-            if (inp) inp.value = scriptText;
-            lastScriptReport = await $c.ui?.runKiteScript?.(scriptText);
-            return lastScriptReport;
-          }
-          case 'loadBundledMdDemo': {
-            const [groRes, xtcRes, provRes] = await Promise.all([
-              fetch('./samples/md/pocket_demo.gro', { signal }),
-              fetch('./samples/md/pocket_demo.xtc', { signal }),
-              fetch('./samples/md/provenance.json', { signal }).catch(() => null),
-            ]);
-            if (signal?.aborted) return null;
-            if (!groRes.ok || !xtcRes.ok) {
-              throw new Error(
-                `Failed to load bundled MD demo fixture (gro=${groRes.status}, xtc=${xtcRes.status})`
+            case 'applyMdStoryboardTemplate': {
+              const fn = callAction('applyMdStoryboardTemplate');
+              if (typeof fn !== 'function') {
+                throw new Error('MD storyboard template action unavailable');
+              }
+              lastMdChartTab = 'storyboard';
+              // Never destructively replace existing user-authored storyboard shots!
+              const existingShots = Array.isArray($c.mdStoryboard?.shots) ? $c.mdStoryboard.shots : [];
+              if (!wasUnmodified && existingShots.length > 0) {
+                return $c.mdStoryboard;
+              }
+              return await fn(action.templateId || 'fly-in-dynamics', { fromTutorial: true });
+            }
+            case 'captureMdStoryboardShot': {
+              const fn = callAction('captureMdStoryboardShot');
+              if (typeof fn !== 'function') {
+                throw new Error('MD storyboard capture action unavailable');
+              }
+              lastMdChartTab = 'storyboard';
+              return await fn(
+                {
+                  label: action.label || 'Pocket Inspection Shot',
+                  durationSec: Number(action.durationSec ?? 2.5),
+                },
+                { fromTutorial: true }
               );
             }
-            const [groText, xtcBuf, provMeta] = await Promise.all([
-              groRes.text(),
-              xtcRes.arrayBuffer(),
-              provRes && provRes.ok ? provRes.json().catch(() => null) : Promise.resolve(null),
-            ]);
-            if (signal?.aborted) return null;
-            const provenanceTier = String(provMeta?.provenance_tier || 'ILLUSTRATIVE')
-              .trim()
-              .toUpperCase();
-            const provenanceNote = String(
-              provMeta?.note ||
-                'Compact deterministic collective-mode teaching trajectory (3HTB L99A/M102Q + JZ4).'
-            );
-            const xtcBytes = new Uint8Array(xtcBuf);
-            const uploadFn = callAction('uploadMdSession');
-            if (typeof uploadFn !== 'function') {
-              throw new Error('MD session uploader unavailable');
+            case 'previewMdStoryboardBriefly': {
+              const startFn = callAction('previewMdStoryboard');
+              const stopFn = callAction('stopMdStoryboardPreview');
+              if (typeof startFn === 'function') {
+                await startFn();
+                await sleepAbortable(Math.min(1200, Number(action.durationMs ?? 800)), signal);
+                stopFn?.({ restoreCamera: false });
+              }
+              return true;
             }
-            await $c.switchTab('md');
-            if (signal?.aborted) return null;
-            const summary = await uploadFn({
-              topology_filename: 'pocket_demo.gro',
-              topology_content: groText,
-              trajectory_filename: 'pocket_demo.xtc',
-              trajectory_base64: bytesToBase64(xtcBytes),
-              trajectory_bytes: xtcBytes,
-              strip_solvent: true,
-              ligand_res: 'JZ4',
-              provenance_tier: provenanceTier,
-              provenance_note: provenanceNote,
-            });
-            const uploadedSessionId = summary?.session_id || null;
-            if (signal?.aborted) {
-              if (uploadedSessionId) {
-                await $c.bridge?.closeMdSession?.(uploadedSessionId).catch(() => {});
+            case 'prepareTutorialMdMovie': {
+              $c.ui?.setMdMovieCollapsed?.(false);
+              lastMdMovieExpanded = true;
+              const probeCfg = {
+                engine: action.engine || 'molstar',
+                resolution: action.resolution || '720p',
+                fps: Number(action.fps ?? 15),
+                stride: Number(action.stride ?? 4),
+                useStoryboard: Boolean(action.useStoryboard),
+                showHud: true,
+                showRmsdPlot: true,
+              };
+              const probeFn = callAction('probeMdMovieCapability');
+              if (typeof probeFn === 'function') {
+                lastMdMovieProbe = await probeFn(probeCfg).catch(() => null);
+              } else if (typeof $c.detectWebCodecsMp4Support === 'function') {
+                lastMdMovieProbe = await $c
+                  .detectWebCodecsMp4Support({
+                    width: 1280,
+                    height: 720,
+                    fps: probeCfg.fps,
+                    bitrate: 6_500_000,
+                  })
+                  .catch(() => null);
+                if (lastMdMovieProbe) {
+                  $c.ui?.setMdMovieCapability?.(lastMdMovieProbe);
+                }
+              }
+              $c.ui?.setMdMovieConfig?.(probeCfg);
+              return true;
+            }
+            case 'renderTutorialMdMovieClip': {
+              const renderFn = callAction('renderMdMovie');
+              if (typeof renderFn !== 'function') {
+                throw new Error('MD movie renderer unavailable');
+              }
+              $c.ui?.setMdMovieCollapsed?.(false);
+              lastMdMovieExpanded = true;
+              mdMovieBusy = true;
+              const onAbort = () => {
+                try {
+                  callAction('cancelMdMovie')?.();
+                } catch {}
+              };
+              signal?.addEventListener?.('abort', onAbort, { once: true });
+              try {
+                const res = await renderFn(
+                  {
+                    engine: action.engine || 'molstar',
+                    resolution: action.resolution || '720p',
+                    fps: Number(action.fps ?? 15),
+                    stride: Number(action.stride ?? 5),
+                    useStoryboard: Boolean(action.useStoryboard),
+                    showHud: true,
+                    showRmsdPlot: true,
+                  },
+                  { skipDownload: true }
+                );
+                if (signal?.aborted || !res || res.cancelled) {
+                  throw new Error('MD movie rendering cancelled');
+                }
+                lastMdMovieResult = res;
+                return res;
+              } finally {
+                signal?.removeEventListener?.('abort', onAbort);
+                mdMovieBusy = false;
+              }
+            }
+            case 'saveMdStoryboardRecipe': {
+              const fn = callAction('saveMdStoryboardJson');
+              if (typeof fn === 'function') {
+                return await fn();
               }
               return null;
             }
-            if (
-              uploadedSessionId &&
-              $c.mdSession &&
-              typeof $c.mdSession === 'object' &&
-              $c.mdSession.session_id === uploadedSessionId
-            ) {
-              $c.mdSession.provenance_tier = provenanceTier;
-              $c.mdSession.provenance_note = provenanceNote;
+            case 'restoreCheckpoint': {
+              closeTutorialModals();
+              const cp = action.checkpoint || {};
+              if (cp.complexId && $c.activeComplex !== cp.complexId) {
+                await $c.selectComplex(cp.complexId);
+              }
+              if (cp.tab) {
+                await $c.switchTab(cp.tab);
+              }
+              if (cp.analyzeSection) {
+                $c.ui?.setAnalyzeSection?.(cp.analyzeSection);
+              }
+              if (cp.surfaceMode) {
+                await this.executeCommand({ type: 'setSurfaceMode', mode: cp.surfaceMode }, { signal });
+              }
+              if (cp.protonationMode) {
+                await this.executeCommand({ type: 'setProtonationMode', mode: cp.protonationMode }, { signal });
+              }
+              if (cp.autoBox && !($c.activeGridBox?.size?.[0] > 1)) {
+                await this.executeCommand({ type: 'autoGridBox', padding: 4.0 }, { signal });
+              }
+              if (cp.tutorialProfile) {
+                await this.executeCommand({ type: 'configureTutorialVina', exhaustiveness: 4, topN: 5, seed: 42 }, { signal });
+              }
+              if (typeof cp.crystalOverlay === 'boolean') {
+                await this.executeCommand({ type: 'setCrystalOverlay', visible: cp.crystalOverlay }, { signal });
+              }
+              if (cp.showcaseBatch && !$c.activeBatchReport) {
+                await this.executeCommand({ type: 'seedCuratedTriageShowcase' }, { signal });
+              }
+              if (cp.triageFilter) {
+                await this.executeCommand({ type: 'setBatchTriageFilter', filter: cp.triageFilter }, { signal });
+              }
+              if (cp.mdDemo && !$c.mdSession) {
+                await this.executeCommand({ type: 'loadBundledMdDemo' }, { signal });
+              }
+              if (cp.mdAnalyzed && $c.mdSession && !$c.mdReport) {
+                await this.executeCommand({ type: 'runLiveMdAnalytics' }, { signal });
+              }
+              if (isFiniteNum(cp.mdFrameIndex) && $c.mdSession) {
+                await this.executeCommand({ type: 'seekMdDemoFrame', frameIndex: Number(cp.mdFrameIndex) }, { signal });
+              }
+              if (cp.mdChart) {
+                await this.executeCommand({ type: 'selectMdChartTab', chart: cp.mdChart }, { signal });
+              }
+              if (typeof cp.mdRmsf3d === 'boolean' && $c.mdReport) {
+                await this.executeCommand({ type: 'toggleMdRmsf3d', enabled: cp.mdRmsf3d }, { signal });
+              }
+              if (cp.mdStoryboardTemplate && wasUnmodified && !($c.mdStoryboard?.shots?.length > 0)) {
+                await this.executeCommand(
+                  { type: 'applyMdStoryboardTemplate', templateId: cp.mdStoryboardTemplate },
+                  { signal }
+                );
+              }
+              if (typeof cp.mdMovieExpanded === 'boolean') {
+                $c.ui?.setMdMovieCollapsed?.(!cp.mdMovieExpanded);
+                lastMdMovieExpanded = cp.mdMovieExpanded;
+              }
+              if (cp.scriptOpen === true) {
+                $c.ui?.openScriptConsole?.();
+                lastScriptConsoleOpen = true;
+              } else if (cp.scriptOpen === false) {
+                $c.ui?.closeScriptConsole?.();
+                lastScriptConsoleOpen = false;
+              }
+              return true;
             }
-            if (summary && typeof summary === 'object') {
-              summary.provenance_tier = provenanceTier;
-              summary.provenance_note = provenanceNote;
-            }
-            return summary;
+            default:
+              throw new Error(`Unsupported tutorial command: ${action.type}`);
           }
-          case 'runLiveMdAnalytics': {
-            const analyzeFn = callAction('analyzeMdTrajectory');
-            if (typeof analyzeFn !== 'function') {
-              throw new Error('MD analytics runner unavailable');
-            }
-            const report = await analyzeFn({
-              align_mode: 'backbone',
-              reference_frame: 0,
-              stride: 1,
-              start_frame: 0,
-              hbond_cutoff_angstrom: 3.5,
-              metal_cutoff_angstrom: 2.8,
-              compute_sasa: true,
-              sasa_max_samples: 20,
-              compute_advanced_dynamics: true,
-              cluster_cutoff_angstrom: 1.0,
-              fel_temperature_k: 300.0,
-            });
-            if (signal?.aborted) return null;
-            const mdProv = $c.mdSession?.provenance_tier || null;
-            if (mdProv && $c.mdReport && typeof $c.mdReport === 'object') {
-              $c.mdReport.provenance_tier = mdProv;
-            }
-            if (mdProv && report && typeof report === 'object') {
-              report.provenance_tier = mdProv;
-            }
-            return report;
-          }
-          case 'seekMdDemoFrame': {
-            const seekFn = callAction('seekMdFrame');
-            if (typeof seekFn === 'function') {
-              await seekFn(Number(action.frameIndex ?? 0));
-            }
-            return true;
-          }
-          case 'selectMdChartTab': {
-            const chart = String(action.chart || 'rmsd');
-            const btn = document.querySelector(`[data-md-chart="${chart}"]`);
-            btn?.click?.();
-            return true;
-          }
-          case 'toggleMdRmsf3d': {
-            const fn = callAction('setMdRmsfHeatmap');
-            if (typeof fn === 'function') {
-              await fn(Boolean(action.enabled));
-            }
-            return true;
-          }
-          case 'openMdPubStudio': {
-            closeTutorialModals();
-            $c.ui?.openMdPubStudioModal?.();
-            return true;
-          }
-          case 'restoreCheckpoint': {
-            closeTutorialModals();
-            const cp = action.checkpoint || {};
-            if (cp.complexId && $c.activeComplex !== cp.complexId) {
-              await $c.selectComplex(cp.complexId);
-            }
-            if (cp.tab) {
-              await $c.switchTab(cp.tab);
-            }
-            if (cp.analyzeSection) {
-              $c.ui?.setAnalyzeSection?.(cp.analyzeSection);
-            }
-            if (cp.surfaceMode) {
-              await this.executeCommand({ type: 'setSurfaceMode', mode: cp.surfaceMode });
-            }
-            if (cp.protonationMode) {
-              await this.executeCommand({ type: 'setProtonationMode', mode: cp.protonationMode });
-            }
-            if (cp.showcaseBatch && !$c.activeBatchReport) {
-              await this.executeCommand({ type: 'seedCuratedTriageShowcase' });
-            }
-            if (cp.triageFilter) {
-              await this.executeCommand({ type: 'setBatchTriageFilter', filter: cp.triageFilter });
-            }
-            if (cp.scriptOpen === true) {
-              $c.ui?.openScriptConsole?.();
-            } else if (cp.scriptOpen === false) {
-              $c.ui?.closeScriptConsole?.();
-            }
-            return true;
-          }
-          default:
-            throw new Error(`Unsupported tutorial command: ${action.type}`);
-        }
         } finally {
-          if (wasUnmodified && !signal?.aborted) {
+          const userMutatedDuringAwait = Number($c.userWorkspaceMutationSeq ?? 0) !== startUserMutationSeq;
+          const isReadOnlyComputeCmd =
+            action.type === 'renderTutorialMdMovieClip' ||
+            action.type === 'previewMdStoryboardBriefly' ||
+            action.type === 'prepareTutorialMdMovie';
+          const mutatedDuringReadOnlyCmd =
+            isReadOnlyComputeCmd && computeWorkspaceFingerprint() !== startFpBeforeCmd;
+          if (wasUnmodified && !signal?.aborted && !userMutatedDuringAwait && !mutatedDuringReadOnlyCmd) {
             lastTutorialFingerprint = computeWorkspaceFingerprint();
           }
         }
       },
       async evaluateCondition(cond) {
-        if (!cond) return true;
+        if (!cond) return { ok: true, facts: [] };
         switch (cond.type) {
-          case 'complexLoaded':
-            return String($c.activeComplex || '').toUpperCase() === String(cond.complexId || '').toUpperCase();
-          case 'tabActive':
-            return $c.activeTab === cond.tab;
-          case 'hasInteractions':
-            return Array.isArray($c.activeInteractions) && $c.activeInteractions.length > 0;
-          case 'hasGridBox':
-            return Array.isArray($c.activeGridBox?.size) && Number($c.activeGridBox.size[0]) > 1;
-          case 'benchmarkScopeOutOfScope': {
-            const pill = document.querySelector('#prep-audit-benchmark-pill');
-            if (pill?.dataset?.benchmarkScope) {
-              return pill.dataset.benchmarkScope === 'out_of_scope';
+          case 'complexLoaded': {
+            const want = String(cond.complexId || '').toUpperCase();
+            const got = String($c.activeComplex || '').toUpperCase();
+            const ok = got === want;
+            const facts = ok ? [{ label: 'Complex', value: got }] : [];
+            if (ok && $c.activePrepSummary?.ligand_formula) {
+              facts.push({ label: 'Ligand', value: String($c.activePrepSummary.ligand_formula) });
             }
-            const exhVal = Number(document.querySelector('#dock-exhaustiveness-input')?.value ?? 8);
-            return exhVal < 8;
+            return { ok, facts };
           }
-          case 'hasDockingPoses':
-            return Array.isArray($c.activeDockingResult?.poses) && $c.activeDockingResult.poses.length > 0;
-          case 'crystalOverlayVisible':
-            return Boolean($c.showCrystalOverlay);
-          case 'hasPoseTrust':
-            return Boolean($c.activeDockingResult?.poses?.[0]?.pose_trust);
+          case 'tabActive': {
+            const ok = $c.activeTab === cond.tab;
+            return { ok, facts: ok ? [{ label: 'Tab', value: String(cond.tab).toUpperCase() }] : [] };
+          }
+          case 'hasInteractions': {
+            const list = Array.isArray($c.activeInteractions) ? $c.activeInteractions : [];
+            const ok = list.length > 0;
+            const hb = list.filter((x) => String(x?.kind || x?.type || '').toLowerCase().includes('hbond')).length;
+            const facts = ok
+              ? [
+                  { label: 'Contacts', value: String(list.length) },
+                  { label: 'H-bonds', value: String(hb) },
+                ]
+              : [];
+            return { ok, facts };
+          }
+          case 'hasGridBox': {
+            const sz = $c.activeGridBox?.size;
+            const ok = Array.isArray(sz) && Number(sz[0]) > 1;
+            const facts = ok
+              ? [{ label: 'GridBox', value: `${fmtNum(sz[0], 1)} × ${fmtNum(sz[1], 1)} × ${fmtNum(sz[2], 1)} Å` }]
+              : [];
+            return { ok, facts };
+          }
+          case 'benchmarkScopeOutOfScope': {
+            const pill = qs('#prep-audit-benchmark-pill');
+            const exhVal = Number(qs('#dock-exhaustiveness-input')?.value ?? 8);
+            const ok = pill?.dataset?.benchmarkScope
+              ? pill.dataset.benchmarkScope === 'out_of_scope'
+              : exhVal < 8;
+            return {
+              ok,
+              facts: ok
+                ? [
+                    { label: 'Protocol', value: `exh=${exhVal}, seed=42` },
+                    { label: 'Scope', value: 'Tutorial (exh < 8)' },
+                  ]
+                : [],
+            };
+          }
+          case 'hasDockingPoses': {
+            const poses = Array.isArray($c.activeDockingResult?.poses) ? $c.activeDockingResult.poses : [];
+            return { ok: poses.length > 0, facts: poses.length > 0 ? buildPoseFacts() : [] };
+          }
+          case 'crystalOverlayVisible': {
+            const ok = Boolean($c.showCrystalOverlay);
+            return { ok, facts: ok ? buildPoseFacts() : [] };
+          }
+          case 'hasPoseTrust': {
+            const ok = Boolean($c.activeDockingResult?.poses?.[0]?.pose_trust);
+            return { ok, facts: ok ? buildPoseFacts() : [] };
+          }
           case 'protonationMode': {
-            const sel = document.querySelector('#prep-protonation-mode');
-            return Boolean(sel && sel.value === String(cond.mode || ''));
+            const sel = qs('#prep-protonation-mode');
+            const ok = Boolean(sel && sel.value === String(cond.mode || ''));
+            const facts = ok ? [{ label: 'Protonation', value: String(cond.mode) }] : [];
+            const netQ = $c.activePrepSummary?.ligand_net_formal_charge;
+            if (ok && isFiniteNum(netQ)) {
+              facts.push({ label: 'Ligand Charge', value: `${Number(netQ) > 0 ? '+' : ''}${netQ}` });
+            }
+            return { ok, facts };
           }
-          case 'hasBatchReport':
-            return Array.isArray($c.activeBatchReport?.results) && $c.activeBatchReport.results.length > 0;
-          case 'hasAffinityValidation':
-            return Boolean(lastAffinityValidation && Number(lastAffinityValidation.matched_count || 0) > 0);
-          case 'hasScriptOutput':
-            return Boolean(
-              lastScriptReport &&
-                lastScriptReport.ok !== false &&
-                !lastScriptReport.error &&
-                Array.isArray(lastScriptReport.lines) &&
-                lastScriptReport.lines.length > 0 &&
-                !lastScriptReport.lines.some((l) => String(l?.level || l?.kind || '').toLowerCase() === 'error')
+          case 'hasBatchReport': {
+            const rows = Array.isArray($c.activeBatchReport?.results) ? $c.activeBatchReport.results : [];
+            const ok = rows.length > 0;
+            const triageSnap = $c.ui?.getHitTriageSnapshot?.() || {};
+            const keepCount = Object.values(triageSnap).filter((v) => String(v?.status || v) === 'keep').length;
+            return {
+              ok,
+              facts: ok
+                ? [
+                    { label: 'Ligands', value: String(rows.length) },
+                    ...(keepCount > 0 ? [{ label: 'Keep Shortlist', value: String(keepCount) }] : []),
+                    { label: 'Provenance', value: String($c.activeBatchReport?.provenance_tier || 'LIVE') },
+                  ]
+                : [],
+            };
+          }
+          case 'hasAffinityValidation': {
+            const v = lastAffinityValidation;
+            const ok = Boolean(v && Number(v.matched_count || 0) > 0);
+            const primary = Array.isArray(v?.methods) ? v.methods[0] : v;
+            const facts = ok
+              ? [
+                  { label: 'Matched', value: String(v.matched_count) },
+                  ...(isFiniteNum(primary?.spearman_rho)
+                    ? [{ label: 'Spearman ρ', value: fmtNum(primary.spearman_rho, 2) }]
+                    : []),
+                  ...(isFiniteNum(primary?.roc_auc)
+                    ? [{ label: 'ROC-AUC', value: fmtNum(primary.roc_auc, 2) }]
+                    : []),
+                ]
+              : [];
+            return { ok, facts };
+          }
+          case 'hasScriptOutput': {
+            const r = lastScriptReport;
+            const ok = Boolean(
+              r &&
+                r.ok !== false &&
+                !r.error &&
+                Array.isArray(r.lines) &&
+                r.lines.length > 0 &&
+                !r.lines.some((l) => String(l?.level || l?.kind || '').toLowerCase() === 'error')
             );
-          case 'hasMdSession':
-            return Boolean($c.mdSession && Number($c.mdSession.frame_count || 0) > 0);
-          case 'hasMdReport':
-            return Boolean($c.mdReport && Number($c.mdReport.analyzed_frames || 0) > 0);
+            const lastText = ok
+              ? String(r.lines[r.lines.length - 1]?.text || r.lines[r.lines.length - 1] || '').slice(0, 44)
+              : '';
+            return {
+              ok,
+              facts: ok
+                ? [
+                    { label: 'Log Lines', value: String(r.lines.length) },
+                    ...(lastText ? [{ label: 'Result', value: lastText }] : []),
+                  ]
+                : [],
+            };
+          }
+          case 'scriptConsoleOpen': {
+            const want = Boolean(cond.open ?? true);
+            const el = qs('#kite-script-console, [data-tour-id="script.consolePanel"]');
+            const isOpen = el ? isElementVisible(el) : Boolean(lastScriptConsoleOpen);
+            return {
+              ok: isOpen === want,
+              facts: [{ label: 'KITE Script', value: isOpen ? 'Open' : 'Closed' }],
+            };
+          }
+          case 'modalVisible': {
+            const map = {
+              methods: '#methods-writer-modal',
+              project: '#project-audit-modal',
+              dockingTable: '#docking-table-modal',
+              pubFigure: '#pub-figure-modal',
+              mdPubStudio: '#md-pubstudio-modal',
+            };
+            const modalKey = String(cond.modal || '');
+            const sel = map[modalKey];
+            if (!sel) {
+              throw new Error(`Unknown tutorial modal condition target: ${cond.modal}`);
+            }
+            const node = qs(sel);
+            const ok = node ? isElementVisible(node) : typeof document === 'undefined' && lastOpenModal === modalKey;
+            return { ok, facts: ok ? [{ label: 'Modal', value: modalKey }] : [] };
+          }
+          case 'hasMdSession': {
+            const s = $c.mdSession;
+            const ok = Boolean(s && Number(s.frame_count || 0) > 0);
+            const durNs = s
+              ? ((Number(s.end_time_ps ?? 0) - Number(s.start_time_ps ?? 0)) / 1000).toFixed(2)
+              : '0.00';
+            return {
+              ok,
+              facts: ok
+                ? [
+                    { label: 'Frames', value: String(s.frame_count) },
+                    { label: 'Span', value: `${durNs} ns` },
+                    { label: 'Provenance', value: String(s.provenance_tier || 'LIVE') },
+                  ]
+                : [],
+            };
+          }
+          case 'hasMdReport': {
+            const r = $c.mdReport;
+            const ok = Boolean(r && Number(r.analyzed_frames || 0) > 0);
+            const facts = ok ? [{ label: 'Analyzed', value: `${r.analyzed_frames} frames` }] : [];
+            if (ok && isFiniteNum(r.mean_backbone_rmsd_angstrom)) {
+              facts.push({ label: 'BB RMSD', value: `${fmtNum(r.mean_backbone_rmsd_angstrom, 2)} Å` });
+            }
+            if (ok && isFiniteNum(r.mean_ligand_rmsd_angstrom)) {
+              facts.push({ label: 'Lig RMSD', value: `${fmtNum(r.mean_ligand_rmsd_angstrom, 2)} Å` });
+            }
+            return { ok, facts };
+          }
+          case 'mdFrameIndex': {
+            const want = Number(cond.frameIndex ?? 0);
+            const got = Number($c.mdFrameIndex ?? -1);
+            const ok = got === want;
+            const timePs = $c.mdReport?.frames?.[got]?.time_ps;
+            return {
+              ok,
+              facts: ok
+                ? [
+                    { label: 'Frame', value: `#${got + 1} / ${$c.mdSession?.frame_count || 60}` },
+                    ...(isFiniteNum(timePs) ? [{ label: 'Time', value: `${fmtNum(timePs, 1)} ps` }] : []),
+                  ]
+                : [],
+            };
+          }
+          case 'mdChartActive': {
+            const want = String(cond.chart || 'rmsd');
+            const btn = qs(`[data-md-chart="${want}"]`);
+            const ok = btn
+              ? btn.classList.contains('active') || btn.getAttribute('aria-selected') === 'true'
+              : lastMdChartTab === want;
+            return { ok, facts: ok ? [{ label: 'MD Panel', value: want.toUpperCase() }] : [] };
+          }
+          case 'mdRmsfHeatmap': {
+            const want = Boolean(cond.enabled);
+            const ok = Boolean($c.mdRmsfHeatmapActive) === want;
+            return { ok, facts: [{ label: '3D RMSF Map', value: want ? 'Active' : 'Off' }] };
+          }
+          case 'hasMdStoryboard': {
+            const shots = Array.isArray($c.mdStoryboard?.shots) ? $c.mdStoryboard.shots : [];
+            const minShots = Math.max(1, Number(cond.minShots ?? 1));
+            const ok = shots.length >= minShots;
+            const totalDur = Number($c.mdStoryboard?.totalDurationSec ?? 0);
+            return {
+              ok,
+              facts: ok
+                ? [
+                    { label: 'Shots', value: String(shots.length) },
+                    { label: 'Duration', value: `${fmtNum(totalDur, 1)} s` },
+                  ]
+                : [],
+            };
+          }
+          case 'mdMovieExpanded': {
+            const card = qs('#md-movie-card');
+            const ok = card ? card.dataset.mdCardCollapsed !== '1' : Boolean(lastMdMovieExpanded);
+            const fmtLabel =
+              lastMdMovieProbe?.supported === false ? 'PNG-ZIP (no H.264)' : 'MP4 H.264 / PNG-ZIP';
+            return {
+              ok,
+              facts: ok
+                ? [
+                    { label: 'Engine', value: 'Mol* (Fast)' },
+                    { label: 'Codec', value: fmtLabel },
+                  ]
+                : [],
+            };
+          }
+          case 'hasMdMoviePreview': {
+            const res = lastMdMovieResult;
+            const fmt = String(res?.actualFormat || '').toLowerCase();
+            const tier = String(res?.provenanceTier || '').trim().toUpperCase();
+            const wmTier = String(res?.watermarkTier || '').trim().toUpperCase();
+            const containerTier = res?.containerProvenanceTier
+              ? String(res.containerProvenanceTier).trim().toUpperCase()
+              : null;
+            const validTiers = new Set(['LIVE', 'REFERENCE', 'ILLUSTRATIVE']);
+            const byteLen = Number(res?.byteLength ?? res?.bytes?.byteLength ?? 0);
+            const ok = Boolean(
+              res &&
+                !res.cancelled &&
+                Number(res.frameCount || 0) > 0 &&
+                byteLen > 0 &&
+                (fmt === 'mp4' || fmt === 'png-zip') &&
+                validTiers.has(tier) &&
+                wmTier === tier &&
+                res.watermarkPixelsVerified !== false &&
+                containerTier === tier
+            );
+            const mb = ok ? `${(byteLen / (1024 * 1024)).toFixed(2)} MB` : '—';
+            return {
+              ok,
+              facts: ok
+                ? [
+                    { label: 'Frames', value: String(res.frameCount) },
+                    { label: 'Format', value: fmt.toUpperCase() },
+                    { label: 'Size', value: mb },
+                    { label: 'Watermark', value: wmTier },
+                  ]
+                : [],
+            };
+          }
           default:
-            return true;
+            throw new Error(`Unknown tutorial condition: ${cond.type}`);
         }
       },
     };
@@ -752,7 +1320,10 @@ export function createTutorialController($c, actions = {}) {
         import('@kite-studio/ui/tutorial'),
         import('@kite-studio/ui/tutorial.css').catch(() => null),
       ])
-        .then(([mod]) => mod)
+        .then(([mod]) => {
+          tutorialModRef = mod;
+          return mod;
+        })
         .catch((err) => {
           playerInitPromise = null;
           throw err;
@@ -765,7 +1336,21 @@ export function createTutorialController($c, actions = {}) {
     if (activePlayer) return activePlayer;
     const mod = await loadTutorialModule();
     if (!activePlayer) {
-      activePlayer = mod.createTutorialPlayer(createHostAdapter());
+      activePlayer = mod.createTutorialPlayer(createHostAdapter(), {
+        onEvent(evt) {
+          mod.recordTutorialDiagnostic?.(evt);
+          if (
+            evt?.kind === 'target_missing' ||
+            evt?.kind === 'expect_failed' ||
+            evt?.kind === 'step_error' ||
+            evt?.kind === 'reset_failed'
+          ) {
+            lastTutorialFailureCode = formatFailureToken(evt);
+          } else if (evt?.kind === 'tour_started') {
+            lastTutorialFailureCode = null;
+          }
+        },
+      });
     }
     return activePlayer;
   }
@@ -778,6 +1363,14 @@ export function createTutorialController($c, actions = {}) {
   async function stopTutorial(opts = {}) {
     if (!activePlayer) return;
     await activePlayer.exitTutorial(opts);
+  }
+
+  function getTutorialDiagnostics() {
+    return tutorialModRef?.getTutorialDiagnosticsSnapshot?.() || [];
+  }
+
+  function getLastTutorialFailureCode() {
+    return lastTutorialFailureCode;
   }
 
   function stripTourQueryParam() {
@@ -817,6 +1410,8 @@ export function createTutorialController($c, actions = {}) {
     stopTutorial,
     getWorkspaceDisposition,
     maybeAutoStartFromUrl,
+    getTutorialDiagnostics,
+    getLastTutorialFailureCode,
     createHostAdapter,
   };
 }

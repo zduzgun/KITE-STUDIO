@@ -32,6 +32,94 @@ export const MD_MOVIE_CAMERA_MOTIONS = Object.freeze([
 
 export const MD_MOVIE_FPS_OPTIONS = Object.freeze([15, 24, 30, 60]);
 export const MD_MOVIE_STUDIO_SAMPLES_OPTIONS = Object.freeze([16, 24, 32, 64]);
+/** Hard in-memory RAM cap for lossless Stored-ZIP PNG sequence exports (512 MiB). */
+export const MAX_PNG_ZIP_BYTES = 512 * 1024 * 1024;
+
+/**
+ * Conservative uncompressed PNG-ZIP memory estimate (MiB) for UI pre-flight warnings.
+ */
+export function estimatePngZipExportMb({ width = 1920, height = 1080, frameCount = 1 } = {}) {
+  const px = Math.max(1, Number(width) || 1920) * Math.max(1, Number(height) || 1080);
+  // Typical scientific molecular renders compress to ~0.35–0.55 bytes/pixel in lossless PNG.
+  const estPerFrameBytes = Math.max(64 * 1024, Math.round(px * 0.45));
+  return Math.round(((estPerFrameBytes * Math.max(1, Number(frameCount) || 1)) / (1024 * 1024)) * 10) / 10;
+}
+
+/**
+ * Appends a valid ISO/IEC 14496-12 top-level `free` box carrying machine-readable
+ * KITE Studio provenance JSON to an in-memory MP4 container without altering `moov`/`mdat` offsets.
+ */
+export function appendMp4ProvenanceBox(mp4Bytes, meta = {}) {
+  const src = mp4Bytes instanceof Uint8Array ? mp4Bytes : new Uint8Array(mp4Bytes || 0);
+  const enc = new TextEncoder();
+  const payload = enc.encode(`KITE_STUDIO_PROVENANCE:${JSON.stringify(meta)}`);
+  const boxSize = 8 + payload.byteLength;
+  const out = new Uint8Array(src.byteLength + boxSize);
+  out.set(src, 0);
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  view.setUint32(src.byteLength, boxSize, false);
+  out[src.byteLength + 4] = 0x66; // 'f'
+  out[src.byteLength + 5] = 0x72; // 'r'
+  out[src.byteLength + 6] = 0x65; // 'e'
+  out[src.byteLength + 7] = 0x65; // 'e'
+  out.set(payload, src.byteLength + 8);
+  return out;
+}
+
+/**
+ * Extracts UTF-8 KITE Studio provenance JSON embedded via `appendMp4ProvenanceBox`.
+ */
+export function extractMp4ProvenanceBox(mp4Bytes) {
+  const src = mp4Bytes instanceof Uint8Array ? mp4Bytes : new Uint8Array(mp4Bytes || 0);
+  const markerBytes = new TextEncoder().encode('KITE_STUDIO_PROVENANCE:');
+  if (src.byteLength < markerBytes.byteLength + 8) return null;
+  const view = new DataView(src.buffer, src.byteOffset, src.byteLength);
+  let offset = 0;
+  let foundPayload = null;
+  while (offset + 8 <= src.byteLength) {
+    const boxSize = view.getUint32(offset, false);
+    if (boxSize < 8 || offset + boxSize > src.byteLength) break;
+    const isFree =
+      src[offset + 4] === 0x66 &&
+      src[offset + 5] === 0x72 &&
+      src[offset + 6] === 0x65 &&
+      src[offset + 7] === 0x65;
+    if (isFree && boxSize >= 8 + markerBytes.byteLength) {
+      let match = true;
+      for (let i = 0; i < markerBytes.byteLength; i += 1) {
+        if (src[offset + 8 + i] !== markerBytes[i]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        foundPayload = src.subarray(offset + 8 + markerBytes.byteLength, offset + boxSize);
+      }
+    }
+    offset += boxSize;
+  }
+  if (!foundPayload) {
+    for (let pos = src.byteLength - markerBytes.byteLength; pos >= 0; pos -= 1) {
+      let match = true;
+      for (let i = 0; i < markerBytes.byteLength; i += 1) {
+        if (src[pos + i] !== markerBytes[i]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        foundPayload = src.subarray(pos + markerBytes.byteLength);
+        break;
+      }
+    }
+  }
+  if (!foundPayload) return null;
+  try {
+    return JSON.parse(new TextDecoder('utf-8').decode(foundPayload));
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Normalizes MD movie export configuration against a trajectory's total frame count.
@@ -350,6 +438,9 @@ export function compositeMdMovieFrame(
     rmsdSeries = null,
     caption = '',
     captionAlpha = 1,
+    provenanceTier = 'LIVE',
+    alignMode = '',
+    referenceFrame = null,
   } = {}
 ) {
   if (!ctx || !source) return;
@@ -626,7 +717,91 @@ export function compositeMdMovieFrame(
     ctx.textAlign = 'left';
   }
 
+  // Immutable provenance watermark for non-LIVE tiers (survives hiding optional HUD!).
+  const normProv = String(provenanceTier || 'LIVE').trim().toUpperCase();
+  let watermarkBurned = false;
+  let watermarkRect = null;
+  if (normProv === 'ILLUSTRATIVE' || normProv === 'REFERENCE') {
+    ctx.save();
+    const wmLabel =
+      normProv === 'ILLUSTRATIVE'
+        ? 'ILLUSTRATIVE TEACHING DATA · NOT LIVE MD'
+        : 'REFERENCE BENCHMARK DATA';
+    const wmDetail = alignMode
+      ? `align=${alignMode}${referenceFrame != null ? ` · ref=#${Number(referenceFrame) + 1}` : ''}`
+      : '';
+    const wmText = wmDetail ? `${wmLabel}  ·  ${wmDetail}` : wmLabel;
+    const wmFont = Math.round(12.5 * scaleUi);
+    ctx.font = `700 ${wmFont}px "Segoe UI", system-ui, -apple-system, sans-serif`;
+    const wmW = Math.min(width - pad * 2, Math.ceil(ctx.measureText(wmText).width) + Math.round(24 * scaleUi));
+    const wmH = Math.round(28 * scaleUi);
+    const wmX = width - pad - wmW;
+    const wmY = pad;
+    drawRoundedRectPath(ctx, wmX, wmY, wmW, wmH, Math.round(14 * scaleUi));
+    ctx.fillStyle = normProv === 'ILLUSTRATIVE' ? 'rgba(180, 83, 9, 0.90)' : 'rgba(30, 64, 175, 0.88)';
+    ctx.fill();
+    ctx.lineWidth = Math.max(1, scaleUi);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(wmText, wmX + wmW * 0.5, wmY + wmH * 0.5 + Math.round(0.5 * scaleUi));
+    ctx.restore();
+    watermarkBurned = true;
+    watermarkRect = { x: wmX, y: wmY, w: wmW, h: wmH };
+  }
+
   ctx.restore();
+  return { watermarkTier: normProv, watermarkBurned, watermarkRect };
+}
+
+/**
+ * Extracts a single UTF-8 text entry from a Stored-ZIP archive (`compression === 0`) by parsing
+ * the PKZIP End-of-Central-Directory and Central Directory headers in O(entries) without ever
+ * decoding image payloads as strings.
+ */
+export function extractStoredZipEntryText(zipBytes, targetName) {
+  if (!(zipBytes instanceof Uint8Array) || zipBytes.byteLength < 22 || !targetName) return null;
+  const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  const minEocd = Math.max(0, zipBytes.byteLength - 65557);
+  let eocdPos = -1;
+  for (let i = zipBytes.byteLength - 22; i >= minEocd; i -= 1) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdPos = i;
+      break;
+    }
+  }
+  if (eocdPos < 0) return null;
+  const entryCount = view.getUint16(eocdPos + 10, true);
+  const cdSize = view.getUint32(eocdPos + 12, true);
+  const cdOffset = view.getUint32(eocdPos + 16, true);
+  if (cdOffset + cdSize > zipBytes.byteLength) return null;
+
+  let pos = cdOffset;
+  for (let idx = 0; idx < entryCount && pos + 46 <= cdOffset + cdSize; idx += 1) {
+    if (view.getUint32(pos, true) !== 0x02014b50) break;
+    const method = view.getUint16(pos + 10, true);
+    const compSize = view.getUint32(pos + 20, true);
+    const nameLen = view.getUint16(pos + 28, true);
+    const extraLen = view.getUint16(pos + 30, true);
+    const commentLen = view.getUint16(pos + 32, true);
+    const localOffset = view.getUint32(pos + 42, true);
+    const nameStart = pos + 46;
+    if (nameStart + nameLen > zipBytes.byteLength) break;
+    const entryName = decoder.decode(zipBytes.subarray(nameStart, nameStart + nameLen));
+    if (entryName === targetName && method === 0 && localOffset + 30 <= zipBytes.byteLength) {
+      if (view.getUint32(localOffset, true) !== 0x04034b50) return null;
+      const locNameLen = view.getUint16(localOffset + 26, true);
+      const locExtraLen = view.getUint16(localOffset + 28, true);
+      const dataStart = localOffset + 30 + locNameLen + locExtraLen;
+      if (dataStart + compSize > zipBytes.byteLength) return null;
+      return decoder.decode(zipBytes.subarray(dataStart, dataStart + compSize));
+    }
+    pos = nameStart + nameLen + extraLen + commentLen;
+  }
+  return null;
 }
 
 // ============================================================================
@@ -818,7 +993,15 @@ export async function createMdVideoSink({
   fps = 24,
   bitrate = 12_000_000,
   manifest = {},
+  signal = null,
+  maxPngZipBytes = MAX_PNG_ZIP_BYTES,
 } = {}) {
+  const assertNotAborted = (sig = null) => {
+    if (sig?.aborted || signal?.aborted) {
+      throw new Error('MD movie rendering cancelled');
+    }
+  };
+  assertNotAborted();
   const evenW = Math.max(2, Math.floor(Number(width) / 2) * 2);
   const evenH = Math.max(2, Math.floor(Number(height) / 2) * 2);
   const safeFps = Math.max(5, Math.min(60, Number(fps) || 24));
@@ -878,10 +1061,13 @@ export async function createMdVideoSink({
       mimeType: 'video/mp4',
       codec: probe.codec,
       fallbackNotice: null,
-      async addFrame(canvas, seqIdx) {
+      async addFrame(canvas, seqIdx, frameSignal = null) {
+        assertNotAborted(frameSignal);
         if (encoderError) throw encoderError;
         while (encoder.encodeQueueSize > 6) {
+          assertNotAborted(frameSignal);
           await new Promise((r) => setTimeout(r, 10));
+          assertNotAborted(frameSignal);
           if (encoderError) throw encoderError;
         }
         const timestamp = Math.round(seqIdx * frameDurationUs);
@@ -896,13 +1082,64 @@ export async function createMdVideoSink({
         }
         encodedFrames += 1;
       },
-      async finalize() {
+      async finalize(finalSignal = null) {
+        assertNotAborted(finalSignal);
         if (encoderError) throw encoderError;
-        await encoder.flush();
-        encoder.close();
+        const activeSignals = [signal, finalSignal].filter(Boolean);
+        await new Promise((resolve, reject) => {
+          let settled = false;
+          const cleanup = () => {
+            for (const s of activeSignals) s.removeEventListener?.('abort', onAbort);
+          };
+          const onAbort = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            try {
+              if (encoder.state !== 'closed') encoder.close();
+            } catch {}
+            reject(new Error('MD movie rendering cancelled'));
+          };
+          for (const s of activeSignals) {
+            if (s.aborted) {
+              onAbort();
+              return;
+            }
+            s.addEventListener?.('abort', onAbort, { once: true });
+          }
+          Promise.resolve(encoder.flush()).then(
+            () => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              resolve();
+            },
+            (err) => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              reject(err);
+            }
+          );
+        });
+        try {
+          if (encoder.state !== 'closed') encoder.close();
+        } catch {}
+        assertNotAborted(finalSignal);
         if (encoderError) throw encoderError;
         muxer.finalize();
-        const bytes = new Uint8Array(target.buffer);
+        const meta = {
+          generator: 'KITE Studio MD Movie Exporter',
+          format: 'mp4-h264',
+          width: evenW,
+          height: evenH,
+          fps: safeFps,
+          frame_count: encodedFrames,
+          duration_sec: Math.round((encodedFrames / safeFps) * 100) / 100,
+          provenance_tier: String(manifest?.provenance_tier || 'LIVE').toUpperCase(),
+          ...manifest,
+        };
+        const bytes = appendMp4ProvenanceBox(new Uint8Array(target.buffer), meta);
         return {
           bytes,
           mimeType: 'video/mp4',
@@ -914,6 +1151,8 @@ export async function createMdVideoSink({
           width: evenW,
           height: evenH,
           fps: safeFps,
+          provenanceTier: meta.provenance_tier,
+          manifest: meta,
           fallbackNotice: null,
         };
       },
@@ -925,22 +1164,41 @@ export async function createMdVideoSink({
     };
   }
 
-  // Lossless PNG Sequence (.zip)
+  // Lossless PNG Sequence (.zip) with bounded PEAK in-memory byte ceiling.
+  // `buildStoredZip` allocates a contiguous output buffer alongside retained PNG frames (~2x peak)
+  // plus per-entry local + central directory ZIP headers (~140 B/entry + 8 KiB metadata/scripts).
   const zipEntries = [];
   let frameCount = 0;
+  let accumulatedBytes = 0;
+  let zipOverheadBytes = 8192;
+  const byteLimit = Math.max(4 * 1024 * 1024, Number(maxPngZipBytes) || MAX_PNG_ZIP_BYTES);
   return {
     actualFormat: 'png-zip',
     extension: 'zip',
     mimeType: 'application/zip',
     codec: 'png',
     fallbackNotice,
-    async addFrame(canvas, seqIdx) {
+    async addFrame(canvas, seqIdx, frameSignal = null) {
+      assertNotAborted(frameSignal);
       const pngBytes = await canvasToPngBytes(canvas);
+      assertNotAborted(frameSignal);
       const name = `frames/frame_${String(seqIdx + 1).padStart(4, '0')}.png`;
+      accumulatedBytes += pngBytes.byteLength;
+      // Local header (30 + nameLen) + central directory header (46 + nameLen) + small safety margin
+      zipOverheadBytes += 96 + name.length * 2;
+      const projectedPeakBytes = accumulatedBytes * 2 + zipOverheadBytes;
+      if (projectedPeakBytes > byteLimit) {
+        zipEntries.length = 0;
+        const limitMb = Math.round(byteLimit / (1024 * 1024));
+        throw new Error(
+          `PNG Sequence (.zip) export would exceed the ${limitMb} MiB peak in-memory safety ceiling at frame ${seqIdx + 1}. Increase Stride, choose 720p, or use MP4 (H.264) when available.`
+        );
+      }
       zipEntries.push({ name, data: pngBytes });
       frameCount += 1;
     },
-    async finalize() {
+    async finalize(finalSignal = null) {
+      assertNotAborted(finalSignal);
       const meta = {
         generator: 'KITE Studio MD Movie Exporter',
         format: 'png-sequence-zip',
@@ -949,6 +1207,7 @@ export async function createMdVideoSink({
         fps: safeFps,
         frame_count: frameCount,
         duration_sec: Math.round((frameCount / safeFps) * 100) / 100,
+        provenance_tier: String(manifest?.provenance_tier || 'LIVE').toUpperCase(),
         fallback_notice: fallbackNotice,
         ...manifest,
       };
@@ -964,7 +1223,9 @@ export async function createMdVideoSink({
         name: 'encode_mp4.ps1',
         data: `ffmpeg -y -framerate ${safeFps} -i frames/frame_%04d.png -c:v libx264 -pix_fmt yuv420p -crf 16 -movflags +faststart kite_md_movie.mp4\n`,
       });
+      assertNotAborted(finalSignal);
       const bytes = buildStoredZip(zipEntries);
+      zipEntries.length = 0;
       return {
         bytes,
         mimeType: 'application/zip',
@@ -976,6 +1237,8 @@ export async function createMdVideoSink({
         width: evenW,
         height: evenH,
         fps: safeFps,
+        provenanceTier: meta.provenance_tier,
+        manifest: meta,
         fallbackNotice,
       };
     },

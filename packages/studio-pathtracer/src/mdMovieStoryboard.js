@@ -571,6 +571,16 @@ export function createStoryboardShot(raw = {}, { totalFrames = 1, fallbackCamera
   };
 }
 
+export function resolveConservativeProvenanceTier(...tiers) {
+  let hasReference = false;
+  for (const raw of tiers) {
+    const t = String(raw || '').trim().toUpperCase();
+    if (t === 'ILLUSTRATIVE') return 'ILLUSTRATIVE';
+    if (t === 'REFERENCE') hasReference = true;
+  }
+  return hasReference ? 'REFERENCE' : 'LIVE';
+}
+
 export function normalizeMdStoryboard(raw = {}, { totalFrames = 1, fallbackCamera = null } = {}) {
   const shotsRaw = Array.isArray(raw?.shots) ? raw.shots : [];
   let prevCam = fallbackCamera;
@@ -582,11 +592,24 @@ export function normalizeMdStoryboard(raw = {}, { totalFrames = 1, fallbackCamer
   const totalDurationSec = Math.round(
     shots.reduce((acc, s) => acc + s.durationSec, 0) * 100
   ) / 100;
+  const rawTier = String(raw?.provenanceTier || raw?.provenance_tier || '').trim().toUpperCase();
+  const provenanceTier =
+    rawTier === 'ILLUSTRATIVE' || rawTier === 'REFERENCE' || rawTier === 'LIVE' ? rawTier : null;
+  const rawAlign = raw?.alignMode ?? raw?.align_mode ?? null;
+  const alignMode = rawAlign && typeof rawAlign === 'string' && rawAlign.trim() ? rawAlign.trim() : null;
+  const rawRef = raw?.referenceFrame ?? raw?.reference_frame;
+  const referenceFrame =
+    rawRef !== null && rawRef !== undefined && rawRef !== '' && Number.isInteger(Number(rawRef)) && Number(rawRef) >= 0
+      ? Number(rawRef)
+      : null;
   return {
     version: MD_STORYBOARD_VERSION,
     title: String(raw?.title || 'MD Scenario').trim().slice(0, 96),
     templateId: raw?.templateId ? String(raw.templateId) : null,
     autoFramed: Boolean(raw?.autoFramed),
+    ...(provenanceTier ? { provenanceTier } : {}),
+    ...(alignMode ? { alignMode } : {}),
+    ...(referenceFrame !== null ? { referenceFrame } : {}),
     shots,
     totalDurationSec,
   };
@@ -1195,8 +1218,25 @@ export function planStoryboardFrames(storyboard, { fps = 24, totalFrames = 1 } =
   };
 }
 
-export function serializeMdStoryboard(storyboard) {
+export function serializeMdStoryboard(storyboard, opts = {}) {
   const norm = normalizeMdStoryboard(storyboard, { totalFrames: 100000 });
+  const provenanceTier = resolveConservativeProvenanceTier(
+    opts?.provenanceTier,
+    storyboard?.provenanceTier,
+    storyboard?.provenance_tier,
+    norm.provenanceTier
+  );
+  const alignMode = opts?.alignMode || norm.alignMode || null;
+  const referenceFrame =
+    opts?.referenceFrame !== undefined && opts?.referenceFrame !== null && Number.isInteger(Number(opts.referenceFrame))
+      ? Number(opts.referenceFrame)
+      : norm.referenceFrame ?? null;
+  const provenanceDisclosure =
+    provenanceTier === 'ILLUSTRATIVE'
+      ? 'Generated from an illustrative teaching MD trajectory (not live simulation data).'
+      : provenanceTier === 'REFERENCE'
+        ? 'Generated from a reference benchmark MD trajectory.'
+        : 'Generated from a locally computed MD trajectory session.';
   return JSON.stringify(
     {
       format: 'kite-md-storyboard',
@@ -1204,6 +1244,10 @@ export function serializeMdStoryboard(storyboard) {
       title: norm.title,
       templateId: norm.templateId,
       autoFramed: norm.autoFramed,
+      provenance_tier: provenanceTier,
+      provenance_disclosure: provenanceDisclosure,
+      ...(alignMode ? { align_mode: alignMode } : {}),
+      ...(referenceFrame !== null ? { reference_frame: referenceFrame } : {}),
       shots: norm.shots.map(({ thumbnail: _thumb, ...rest }) => rest),
     },
     null,

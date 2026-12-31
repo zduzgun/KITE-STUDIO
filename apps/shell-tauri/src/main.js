@@ -76,13 +76,17 @@ import {
   computeMovieCameraSnapshot,
   computeStudioLightsFromRecipe,
   createMdVideoSink,
+  detectWebCodecsMp4Support,
   createStoryboardShot,
   detectMdKeyMoments,
   evaluateStoryboardAtTime,
+  extractMp4ProvenanceBox,
+  extractStoredZipEntryText,
   normalizeMdStoryboard,
   parseMdStoryboardJson,
   planMdMovieFrames,
   planStoryboardFrames,
+  resolveConservativeProvenanceTier,
   serializeMdStoryboard,
 } from '@kite-studio/studio-pathtracer/helpers';
 import {
@@ -242,6 +246,7 @@ async function bootstrap() {
     get createDefaultSceneAppearance() { return createDefaultSceneAppearance; },
     get createEmptyMethodsLedger() { return createEmptyMethodsLedger; },
     get createMdVideoSink() { return createMdVideoSink; },
+    get detectWebCodecsMp4Support() { return detectWebCodecsMp4Support; },
     get createStoryboardShot() { return createStoryboardShot; },
     get crystalToStudioCamera() { return crystalToStudioCamera; },
     get densityGuard() { return densityGuard; },
@@ -258,6 +263,8 @@ async function bootstrap() {
     get ensureStudioReady() { return ensureStudioReady; },
     get ephemeralComplexIds() { return ephemeralComplexIds; },
     get evaluateStoryboardAtTime() { return evaluateStoryboardAtTime; },
+    get extractMp4ProvenanceBox() { return extractMp4ProvenanceBox; },
+    get extractStoredZipEntryText() { return extractStoredZipEntryText; },
     get extractRepresentationsFromAppearance() { return extractRepresentationsFromAppearance; },
     get extractScientificAppearanceForMolstar() { return extractScientificAppearanceForMolstar; },
     get findBestMultiProteinCell() { return findBestMultiProteinCell; },
@@ -320,6 +327,42 @@ async function bootstrap() {
     get mdInflightFrames() { return mdInflightFrames; },
     get mdLastTickMs() { return mdLastTickMs; }, set mdLastTickMs(v) { mdLastTickMs = v; },
     get mdLiveAlign() { return mdLiveAlign; }, set mdLiveAlign(v) { mdLiveAlign = v; },
+    get activeDockingBusy() { return activeDockingBusy || (activeBusyCounts.get('docking') || 0) > 0; }, set activeDockingBusy(v) { activeDockingBusy = Boolean(v); },
+    get activeBatchBusy() { return activeBatchBusy || (activeBusyCounts.get('batch') || 0) > 0; }, set activeBatchBusy(v) { activeBatchBusy = Boolean(v); },
+    get activeMultiProteinBusy() { return (activeBusyCounts.get('multi_protein') || 0) > 0; },
+    get activeMdBusy() { return activeMdBusy || (activeBusyCounts.get('md') || 0) > 0; }, set activeMdBusy(v) { activeMdBusy = Boolean(v); },
+    get activeBlenderBusy() { return (activeBusyCounts.get('blender') || 0) > 0; },
+    get workspaceResetEpoch() { return workspaceResetEpoch; }, set workspaceResetEpoch(v) { workspaceResetEpoch = Number(v) || 0; },
+    get userWorkspaceMutationSeq() { return userWorkspaceMutationSeq; }, set userWorkspaceMutationSeq(v) { userWorkspaceMutationSeq = Number(v) || 0; },
+    noteUserWorkspaceMutation() {
+      userWorkspaceMutationSeq += 1;
+    },
+    beginBusyOp(kind) {
+      const k = String(kind || 'unknown');
+      activeBusyCounts.set(k, (activeBusyCounts.get(k) || 0) + 1);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const next = Math.max(0, (activeBusyCounts.get(k) || 1) - 1);
+        if (next === 0) activeBusyCounts.delete(k);
+        else activeBusyCounts.set(k, next);
+      };
+    },
+    get mdBindingEnergyReport() { return mdBindingEnergyReport; }, set mdBindingEnergyReport(v) { mdBindingEnergyReport = v; },
+    get mdThermodynamicsReport() { return mdThermodynamicsReport; }, set mdThermodynamicsReport(v) { mdThermodynamicsReport = v; },
+    get mdComparisonReport() { return mdComparisonReport; }, set mdComparisonReport(v) { mdComparisonReport = v; },
+    getActiveBlockingOperations() {
+      const ops = [];
+      if (activeDockingBusy || (activeBusyCounts.get('docking') || 0) > 0) ops.push('Docking calculation in progress');
+      if (activeBatchBusy || (activeBusyCounts.get('batch') || 0) > 0) ops.push('Batch virtual screening in progress');
+      if ((activeBusyCounts.get('multi_protein') || 0) > 0) ops.push('Multi-protein selectivity docking in progress');
+      if (activeMdBusy || (activeBusyCounts.get('md') || 0) > 0) ops.push('MD trajectory loading or analysis in progress');
+      if (mdMovieRendering) ops.push('MD movie rendering in progress');
+      if (highResPngAbortController) ops.push('Studio high-resolution render in progress');
+      if ((activeBusyCounts.get('blender') || 0) > 0) ops.push('Blender render in progress');
+      return ops;
+    },
     get mdMovieAbortController() { return mdMovieAbortController; }, set mdMovieAbortController(v) { mdMovieAbortController = v; },
     get mdMovieRendering() { return mdMovieRendering; }, set mdMovieRendering(v) { mdMovieRendering = v; },
     get mdPendingSeekIndex() { return mdPendingSeekIndex; }, set mdPendingSeekIndex(v) { mdPendingSeekIndex = v; },
@@ -405,6 +448,7 @@ async function bootstrap() {
     get resolveProjectMdRestorePlan() { return resolveProjectMdRestorePlan; },
     get resolvePublicationFigureLayout() { return resolvePublicationFigureLayout; },
     get resolveResidueLabels() { return resolveResidueLabels; },
+    get resolveConservativeProvenanceTier() { return resolveConservativeProvenanceTier; },
     get resolveSceneAppearanceFromBookmark() { return resolveSceneAppearanceFromBookmark; },
     get seekMdFrame() { return seekMdFrame; },
     get selectAnalyzeLigandTarget() { return selectAnalyzeLigandTarget; },
@@ -675,6 +719,15 @@ async function bootstrap() {
   let mdFrameStateRev = 0;
   let mdMovieAbortController = null;
   let mdMovieRendering = false;
+  let activeDockingBusy = false;
+  let activeBatchBusy = false;
+  let activeMdBusy = false;
+  const activeBusyCounts = new Map();
+  let workspaceResetEpoch = 0;
+  let userWorkspaceMutationSeq = 0;
+  let mdBindingEnergyReport = null;
+  let mdThermodynamicsReport = null;
+  let mdComparisonReport = null;
   let mdStoryboard = { version: 1, title: 'MD Scenario', templateId: null, shots: [], totalDurationSec: 0 };
   let mdStoryboardPreviewing = false;
   let mdStoryboardPreviewRaf = null;
@@ -1502,6 +1555,7 @@ async function bootstrap() {
     onMdSnapshotToAnalyze: (idx) => snapshotMdFrameToComplex(idx, 'analyze'),
     onRenderMdMovie: (cfg) => void renderMdMovie(cfg),
     onCancelMdMovie: () => cancelMdMovie(),
+    onProbeMdMovieCapability: (cfg) => void probeMdMovieCapability(cfg),
     onMdStoryboardApplyTemplate: (templateId) => void applyMdStoryboardTemplate(templateId),
     onMdStoryboardCaptureShot: () => void captureMdStoryboardShot(),
     onMdStoryboardSelectShot: (shotId) => void focusMdStoryboardShot(shotId),
@@ -1635,10 +1689,12 @@ async function bootstrap() {
     onSubmitUsageSurvey: (req) => bridge.submitUsageSurvey(req),
     getDiagnosticsContextSnapshot: () => {
       const caps = getStudioPngExportCapabilities();
+      const tourFailCode = __ctrlCtx.getLastTutorialFailureCode?.() || null;
       return {
         renderer: caps?.renderBackend || 'unknown',
         gpuVendor: 'Unknown',
         operation: 'unknown',
+        ...(tourFailCode ? { errorCode: tourFailCode } : {}),
       };
     },
     isAutomatedSession: Boolean(HIDE_HUD || isWeek1SelfTest),
@@ -1678,10 +1734,12 @@ async function bootstrap() {
 
   const { resolveEffectiveLigandColor, refreshLigandSurfaceMesh, updateSceneAppearance, switchStudioMode, selectArtisticStyle, refreshSideViewProfiles, applyViewOptics, autoFitPocketSlab, applyViewShortcut, setRepresentations, focusLigand, focusResidue, focusSequenceResidue, syncFromMolstar, levelStudioCamera, fitStudioFullView, focusStudioPocketView, revealStudioPocketView, exposeStudioLigandCavity, restoreStudioPreRevealView, loadStudioCustomHdri, toggleStudioClickToFocus, setStudioCameraRoll, exportStudioAuxiliaryPasses, getStudioPngExportCapabilities, cancelHighResStudioPng, renderHighResStudioPng, buildActivePublicationMetadata, collectPublicationFigurePreview, loadImageForFigure, loadSvgImageForFigure, renderAndSavePublicationFigure, sendToStudio, openStudioInBrowser, saveBlenderPathPreference, refreshBlenderCapabilities, browseBlenderBinary, openBlenderResultWindow, currentPoseLabel, buildBlenderGeometryKey, notifyBlenderStudioStale, stageCurrentSceneForMiniStudio, uint8ArrayToBase64, renderBlenderGalleryShot, openBlenderStudio, runBlenderRender, cancelBlenderRender, saveBlenderPng, pickMdFile } = createStudioAndBlenderHandlers(__ctrlCtx);
 
-  const { mdCacheKey, cacheMdFrame, currentMdAlignMode, fetchMdFrameCached, prefetchMdFrames, ensureMdIntoMolstar, stopMdPlayback, scheduleNextMdTick, setMdPlaying, updateMdPlaybackSettings, seekMdFrame, finishOpenMdSession, openMdSession, uploadMdSession, closeMdSession, analyzeMdTrajectory, computeMdGeometrySeries, setMdRmsfHeatmap, refreshMd2dOccupancyDiagram, scoreMdBindingEnergy, loadMdThermodynamics, compareMdRuns, exportMdCsv, syncActiveMdFrameToWorkspace, snapshotMdFrameToComplex, cancelMdMovie, captureMolstarThumbnailDataUrl, buildShotAppearanceFromEval, syncMolstarStoryboardShotAppearance, syncMdStoryboardToUi, applyMdStoryboardTemplate, captureMdStoryboardShot, focusMdStoryboardShot, updateMdStoryboardShot, recaptureMdStoryboardShotCamera, moveMdStoryboardShot, duplicateMdStoryboardShot, deleteMdStoryboardShot, clearMdStoryboard, saveMdStoryboardJson, loadMdStoryboardJson, stopMdStoryboardPreview, previewMdStoryboard, toggleMdStoryboardPreview, buildMdMovieRmsdSeries, formatMovieEta, renderMdMovie } = createMdController(__ctrlCtx);
+  const { mdCacheKey, cacheMdFrame, currentMdAlignMode, fetchMdFrameCached, prefetchMdFrames, ensureMdIntoMolstar, stopMdPlayback, scheduleNextMdTick, setMdPlaying, updateMdPlaybackSettings, seekMdFrame, probeMdMovieCapability, finishOpenMdSession, openMdSession, uploadMdSession, closeMdSession, analyzeMdTrajectory, computeMdGeometrySeries, setMdRmsfHeatmap, refreshMd2dOccupancyDiagram, scoreMdBindingEnergy, loadMdThermodynamics, compareMdRuns, exportMdCsv, syncActiveMdFrameToWorkspace, snapshotMdFrameToComplex, cancelMdMovie, captureMolstarThumbnailDataUrl, buildShotAppearanceFromEval, syncMolstarStoryboardShotAppearance, syncMdStoryboardToUi, applyMdStoryboardTemplate, captureMdStoryboardShot, focusMdStoryboardShot, updateMdStoryboardShot, recaptureMdStoryboardShotCamera, moveMdStoryboardShot, duplicateMdStoryboardShot, deleteMdStoryboardShot, clearMdStoryboard, saveMdStoryboardJson, loadMdStoryboardJson, stopMdStoryboardPreview, previewMdStoryboard, toggleMdStoryboardPreview, buildMdMovieRmsdSeries, formatMovieEta, renderMdMovie } = createMdController(__ctrlCtx);
 
   const { refreshProjectAudit, collectProjectBookmark, applyLoadedProjectResponse, saveProject, openProject, clearWorkspace, switchTab, loadComplexIntoMolstar, resetDocumentStudioSession, selectComplex, selectPreset, runIpcBench, stopPoseStream, startPoseStream, togglePoseStream } = createProjectAndNavController(__ctrlCtx);
-  const { startTutorial, maybeAutoStartFromUrl } = createTutorialController(__ctrlCtx, { runDocking, clearWorkspace, saveProject, runAutoBox, refreshReceptorPrep, setCrystalOverlayVisible, evaluateTab5Benchmark, uploadMdSession, analyzeMdTrajectory, seekMdFrame, setMdRmsfHeatmap, mount });
+  const { startTutorial, maybeAutoStartFromUrl, getTutorialDiagnostics, getLastTutorialFailureCode } = createTutorialController(__ctrlCtx, { runDocking, clearWorkspace, saveProject, runAutoBox, refreshReceptorPrep, setCrystalOverlayVisible, evaluateTab5Benchmark, uploadMdSession, analyzeMdTrajectory, seekMdFrame, setMdRmsfHeatmap, applyMdStoryboardTemplate, captureMdStoryboardShot, previewMdStoryboard, stopMdStoryboardPreview, renderMdMovie, saveMdStoryboardJson, cancelMdMovie, probeMdMovieCapability, mount });
+  __ctrlCtx.getTutorialDiagnostics = getTutorialDiagnostics;
+  __ctrlCtx.getLastTutorialFailureCode = getLastTutorialFailureCode;
 
   try {
     await logStage('calling getManifest + listComplexes + getDockingCapabilities');
@@ -2094,6 +2152,7 @@ async function bootstrap() {
       captureMdStoryboardShot: (patch) => captureMdStoryboardShot(patch),
       previewMdStoryboard: () => previewMdStoryboard(),
       stopMdStoryboardPreview: () => stopMdStoryboardPreview(),
+      getTutorialDiagnostics: () => getTutorialDiagnostics(),
       saveProject: (opts = {}) => saveProject(opts),
       openProject: (fileOrNull = null) => openProject(fileOrNull),
       clearWorkspace: () => clearWorkspace(),

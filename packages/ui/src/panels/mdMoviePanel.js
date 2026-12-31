@@ -7,23 +7,23 @@
 
 export function renderMdMovieCardHtml() {
   return `
-            <section class="kite-card" id="md-movie-card" data-md-card-collapsed="1">
+            <section class="kite-card" id="md-movie-card" data-tour-id="md.movieCard" data-md-card-collapsed="1">
               <div class="kite-card-header">
                 <span class="kite-card-title">MD Movie &amp; Video Export</span>
                 <div class="kite-header-actions">
                   <span class="kite-badge" id="md-movie-badge">Ready</span>
-                  <button id="btn-md-movie-toggle" class="kite-chip xs" type="button" aria-expanded="false" title="Expand or collapse MD Movie &amp; Video Export controls">Expand &#9662;</button>
+                  <button id="btn-md-movie-toggle" data-tour-id="md.movieExpand" class="kite-chip xs" type="button" aria-expanded="false" title="Expand or collapse MD Movie &amp; Video Export controls">Expand &#9662;</button>
                 </div>
               </div>
               <div class="kite-md-collapsible-body" id="md-movie-card-body">
 
-              <div class="kite-seg-row" role="radiogroup" aria-label="Movie Render Engine" style="margin-bottom:8px;">
+              <div class="kite-seg-row" data-tour-id="md.movieEngineToggle" role="radiogroup" aria-label="Movie Render Engine" style="margin-bottom:8px;">
                 <button id="btn-md-movie-eng-molstar" class="kite-seg-btn active" type="button" data-md-movie-engine="molstar" aria-pressed="true">Mol* Fast (3D)</button>
                 <button id="btn-md-movie-eng-studio" class="kite-seg-btn" type="button" data-md-movie-engine="studio" aria-pressed="false">Studio GPU (WebGPU)</button>
               </div>
 
               <div class="kite-md-movie-wizard-row">
-                <button id="btn-md-open-wizard" class="kite-btn sm kite-md-wizard-btn" type="button" disabled>✦ Movie Scenario Wizard</button>
+                <button id="btn-md-open-wizard" data-tour-id="md.movieOpenStoryboard" class="kite-btn sm kite-md-wizard-btn" type="button" disabled>Open Storyboard</button>
                 <label class="kite-check compact" id="md-movie-use-sb-wrap" style="display:none;" title="Render using your multi-shot Storyboard scenario instead of simple linear playback">
                   <input id="md-movie-use-storyboard" type="checkbox" checked />
                   <span>Use Scenario</span>
@@ -33,7 +33,7 @@ export function renderMdMovieCardHtml() {
               <div class="kite-form-grid-2">
                 <label class="kite-field">
                   <span>Format</span>
-                  <select id="md-movie-format" class="kite-select">
+                  <select id="md-movie-format" data-tour-id="md.movieFormat" class="kite-select">
                     <option value="mp4" selected>MP4 Video (H.264)</option>
                     <option value="png-zip">PNG Sequence (.zip)</option>
                   </select>
@@ -104,7 +104,7 @@ export function renderMdMovieCardHtml() {
               <div class="kite-md-movie-summary mono" id="md-movie-summary">Load an MD trajectory to render video.</div>
 
               <div class="kite-action-row" style="margin-top:8px;">
-                <button id="btn-md-render-movie" class="kite-btn primary" type="button" disabled>Render &amp; Save Video</button>
+                <button id="btn-md-render-movie" data-tour-id="md.movieRenderBtn" class="kite-btn primary" type="button" disabled>Render &amp; Save Video</button>
                 <button id="btn-md-cancel-movie" class="kite-btn" type="button" style="display:none;">Cancel</button>
               </div>
 
@@ -120,7 +120,10 @@ export function renderMdMovieCardHtml() {
   `;
 }
 
-export function attachMdMoviePanel(mount, { onRenderMdMovie, onCancelMdMovie, onOpenScenarioWizard } = {}) {
+export function attachMdMoviePanel(
+  mount,
+  { onRenderMdMovie, onCancelMdMovie, onOpenScenarioWizard, onProbeCapability = null } = {}
+) {
   const movieCard = mount.querySelector('#md-movie-card');
   const btnMovieToggle = mount.querySelector('#btn-md-movie-toggle');
   const setMovieCollapsed = (collapsed) => {
@@ -167,6 +170,7 @@ export function attachMdMoviePanel(mount, { onRenderMdMovie, onCancelMdMovie, on
   let rendering = false;
   let externalBusy = false;
   let storyboardSummary = { shotCount: 0, totalDurationSec: 0 };
+  let mp4Capability = null; // null | { supported: boolean, codec?: string, reason?: string }
 
   function isStoryboardActive() {
     return storyboardSummary.shotCount > 0 && Boolean(useSbChk?.checked ?? true);
@@ -210,8 +214,8 @@ export function attachMdMoviePanel(mount, { onRenderMdMovie, onCancelMdMovie, on
       btnWizard.disabled = totalFrames <= 0 || rendering;
       btnWizard.textContent =
         storyboardSummary.shotCount > 0
-          ? `✦ Scenario (${storyboardSummary.shotCount} shots · ${storyboardSummary.totalDurationSec.toFixed(1)}s)`
-          : '✦ Movie Scenario Wizard';
+          ? `Open Storyboard (${storyboardSummary.shotCount} shots · ${storyboardSummary.totalDurationSec.toFixed(1)}s)`
+          : 'Open Storyboard';
     }
     if (useSbWrap) {
       useSbWrap.style.display = storyboardSummary.shotCount > 0 ? '' : 'none';
@@ -248,17 +252,82 @@ export function attachMdMoviePanel(mount, { onRenderMdMovie, onCancelMdMovie, on
     const engNote = activeEngine === 'studio'
       ? `Studio WebGPU (${cfg.studioSamples} spp + OIDN)`
       : 'Mol* WebGL2';
+    const mp4Unavailable = mp4Capability && mp4Capability.supported === false;
+    const fmtNote =
+      cfg.format === 'png-zip' || mp4Unavailable
+        ? 'PNG .zip'
+        : mp4Capability?.supported
+          ? 'MP4 H.264'
+          : cfg.format.toUpperCase();
+    const resDims =
+      cfg.resolution === '720p'
+        ? [1280, 720]
+        : cfg.resolution === '4x3'
+          ? [1440, 1080]
+          : cfg.resolution === '1440p'
+            ? [2560, 1440]
+            : [1920, 1080];
+    let outFrames = 1;
+    let baseText = '';
     if (isStoryboardActive()) {
-      const outFrames = Math.max(1, Math.round(storyboardSummary.totalDurationSec * cfg.fps));
-      summaryEl.textContent = `Scenario: ${storyboardSummary.shotCount} shots · ${outFrames} frames · ${storyboardSummary.totalDurationSec.toFixed(1)} s @ ${cfg.fps} fps · ${engNote}`;
+      outFrames = Math.max(1, Math.round(storyboardSummary.totalDurationSec * cfg.fps));
+      baseText = `Scenario: ${storyboardSummary.shotCount} shots · ${outFrames} frames · ${storyboardSummary.totalDurationSec.toFixed(1)} s @ ${cfg.fps} fps · ${engNote} · ${fmtNote}`;
     } else {
       const s = Math.max(0, Math.min(totalFrames - 1, cfg.startFrame));
       const e = Math.max(s, Math.min(totalFrames - 1, cfg.endFrame));
-      const count = Math.floor((e - s) / Math.max(1, cfg.stride)) + 1;
-      const dur = (count / Math.max(1, cfg.fps)).toFixed(1);
-      summaryEl.textContent = `${count} frames · ${dur} s @ ${cfg.fps} fps · ${engNote}`;
+      outFrames = Math.floor((e - s) / Math.max(1, cfg.stride)) + 1;
+      const dur = (outFrames / Math.max(1, cfg.fps)).toFixed(1);
+      baseText = `${outFrames} frames · ${dur} s @ ${cfg.fps} fps · ${engNote} · ${fmtNote}`;
     }
+    if (cfg.format === 'png-zip' || mp4Unavailable) {
+      const estMb = Math.round(((resDims[0] * resDims[1] * 0.45 * outFrames) / (1024 * 1024)) * 10) / 10;
+      const capWarn =
+        estMb > 210
+          ? ' (near 512 MiB peak RAM cap / ~256 MiB archive — increase Stride or pick 720p)'
+          : '';
+      baseText += ` · est ~${estMb} MiB${capWarn}`;
+    }
+    summaryEl.textContent = baseText;
     updateButtons();
+  }
+
+  function setFormatCapability(probe) {
+    mp4Capability = probe && typeof probe === 'object' ? { ...probe } : null;
+    const mp4Opt = formatSel?.querySelector?.('option[value="mp4"]');
+    if (mp4Opt) {
+      if (mp4Capability && mp4Capability.supported === false) {
+        mp4Opt.textContent = 'MP4 Video (H.264 unavailable here → PNG .zip)';
+        if (formatSel && formatSel.value === 'mp4') {
+          formatSel.value = 'png-zip';
+        }
+      } else if (mp4Capability?.supported) {
+        mp4Opt.textContent = 'MP4 Video (H.264 · WebCodecs ready)';
+      } else {
+        mp4Opt.textContent = 'MP4 Video (H.264)';
+      }
+    }
+    updateSummary();
+  }
+
+  function setConfig(patch = {}) {
+    if (!patch || typeof patch !== 'object') return getConfig();
+    if (patch.engine) setEngine(patch.engine);
+    if (patch.format && formatSel) formatSel.value = String(patch.format);
+    if (patch.resolution && resSel) resSel.value = String(patch.resolution);
+    if (patch.fps != null && fpsSel) fpsSel.value = String(patch.fps);
+    if (patch.cameraMotion && camSel) camSel.value = String(patch.cameraMotion);
+    if (patch.startFrame != null && startInp) startInp.value = String(patch.startFrame);
+    if (patch.endFrame != null && endInp) endInp.value = String(patch.endFrame);
+    if (patch.stride != null && strideInp) strideInp.value = String(patch.stride);
+    if (patch.studioSamples != null && samplesSel) samplesSel.value = String(patch.studioSamples);
+    if (patch.showHud !== undefined && hudChk) hudChk.checked = Boolean(patch.showHud);
+    if (patch.showRmsdPlot !== undefined && plotChk) plotChk.checked = Boolean(patch.showRmsdPlot);
+    if (patch.useStoryboard !== undefined && useSbChk) useSbChk.checked = Boolean(patch.useStoryboard);
+    updateSummary();
+    if (patch.resolution || patch.fps != null || patch.format) {
+      onProbeCapability?.(getConfig());
+    }
+    return getConfig();
   }
 
   for (const btn of engBtns) {
@@ -272,7 +341,12 @@ export function attachMdMoviePanel(mount, { onRenderMdMovie, onCancelMdMovie, on
     onOpenScenarioWizard?.();
   });
   for (const el of [formatSel, resSel, fpsSel, camSel, startInp, endInp, strideInp, samplesSel, hudChk, plotChk, useSbChk]) {
-    el?.addEventListener('change', updateSummary);
+    el?.addEventListener('change', () => {
+      updateSummary();
+      if (el === formatSel || el === resSel || el === fpsSel) {
+        onProbeCapability?.(getConfig());
+      }
+    });
     el?.addEventListener('input', updateSummary);
   }
 
@@ -380,10 +454,13 @@ export function attachMdMoviePanel(mount, { onRenderMdMovie, onCancelMdMovie, on
 
   return {
     getConfig,
+    setConfig,
     setEngine,
     setSession,
     setExternalBusy,
     setProgress,
     setStoryboardSummary,
+    setCollapsed: setMovieCollapsed,
+    setFormatCapability,
   };
 }

@@ -28,7 +28,7 @@ use crate::apex::parse::affinity::{reconcile_affinity_onto_result, AffinityRecon
 use crate::apex::parse::sdf::parse_sdf_poses;
 use crate::apex::prep::PreppedDockingInputs;
 use crate::apex::validate_affinity_config;
-use crate::apex::vina::parse_vina_output_pdbqt;
+use crate::apex::vina::parse_pdbqt_poses_allow_unscored;
 use crate::apex::writers::{
     stage_msa_inputs, write_filtered_receptor_pdb, write_inline_payload, write_ligand_kekule_sdf,
     TempDirGuard,
@@ -127,10 +127,14 @@ fn build_row_from_coords(
         );
         Some(raw_r)
     });
-    let ligand_efficiency = (((-affinity_kcal) / n_heavy) * 1000.0).round() / 1000.0;
+    let scored_affinity = meta.native_score.filter(|v| v.is_finite());
+    let ligand_efficiency = match scored_affinity {
+        Some(score) => (((-score) / n_heavy) * 1000.0).round() / 1000.0,
+        None => 0.0,
+    };
     DockingPoseRow {
         pose_id,
-        affinity_kcal,
+        affinity_kcal: scored_affinity.unwrap_or(affinity_kcal),
         rmsd_lb,
         rmsd_ub,
         ligand_efficiency,
@@ -138,11 +142,11 @@ fn build_row_from_coords(
         coords_centered: coords,
         source_engine: meta.source_engine.to_string(),
         engine_rank: pose_id,
-        consensus_score: meta.cnn_score.unwrap_or(affinity_kcal),
+        consensus_score: meta.cnn_score.or(scored_affinity).unwrap_or(0.0),
         cnn_rank: meta.cnn_score.map(|_| pose_id),
         cnn_score: meta.cnn_score,
         cnn_affinity_pk: meta.cnn_affinity_pk,
-        native_score: meta.native_score.or(Some(affinity_kcal)),
+        native_score: scored_affinity,
         pool_index: Some(pose_id.saturating_sub(1)),
         model_scores: None,
         model_affinities_pk: None,
@@ -220,9 +224,12 @@ pub(crate) fn build_and_reconcile_external_pose_result(
                 }
             }
             "pdbqt" => {
-                if let Ok(parsed) =
-                    parse_vina_output_pdbqt(pose_text, expected_heavy, None, target.complex.centroid)
-                {
+                if let Ok(parsed) = parse_pdbqt_poses_allow_unscored(
+                    pose_text,
+                    expected_heavy,
+                    None,
+                    target.complex.centroid,
+                ) {
                     if !parsed.is_empty() {
                         has_real_coords = true;
                         let ref_c = parsed[0].coords_centered.clone();
@@ -237,11 +244,11 @@ pub(crate) fn build_and_reconcile_external_pose_result(
                             rows.push(build_row_from_coords(
                                 (idx + 1) as u32,
                                 p.coords_centered,
-                                p.affinity_kcal,
+                                p.affinity_kcal.unwrap_or(0.0),
                                 &ctx,
                                 PoseRowMeta {
                                     source_engine,
-                                    native_score: Some(p.affinity_kcal),
+                                    native_score: p.affinity_kcal,
                                     cnn_score: None,
                                     cnn_affinity_pk: None,
                                     source_pose_tag: None,
@@ -895,4 +902,75 @@ where
         items: items_out,
         jsonl_raw: (!raw_jsonl_lines.is_empty()).then(|| raw_jsonl_lines.join("\n")),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::apex::vina::parse_pdbqt_poses_allow_unscored;
+
+    #[test]
+    fn unscored_external_pdbqt_pose_preserves_none_native_score_and_zero_le() {
+        let core = StudioCore::new(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures"),
+        );
+        let grid_box = core.auto_grid_box("3HTB", 4.0).expect("3HTB grid box");
+        let resolved = resolve_single_dock_target(
+            &core,
+            "3HTB",
+            None,
+            &kite_proto::PrepConfig::default(),
+            &grid_box,
+        )
+        .expect("resolve 3HTB target");
+
+        let n_heavy = resolved.complex.ligand_atoms.len();
+        let mut unscored_pdbqt = String::from("MODEL 1\nROOT\n");
+        for (i, a) in resolved.complex.ligand_atoms.iter().enumerate() {
+            unscored_pdbqt.push_str(&format!(
+                "HETATM{:>5} {:<4} LIG     1    {:>8.3}{:>8.3}{:>8.3}  1.00  0.00    +0.000 C\n",
+                i + 1,
+                a.id.atom_name,
+                a.x,
+                a.y,
+                a.z,
+            ));
+        }
+        unscored_pdbqt.push_str("ENDROOT\nENDMDL\n");
+
+        let parsed = parse_pdbqt_poses_allow_unscored(
+            &unscored_pdbqt,
+            n_heavy,
+            None,
+            resolved.complex.centroid,
+        )
+        .expect("unscored PDBQT coordinates must parse");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].affinity_kcal, None);
+
+        let ctx = PoseBuildContext {
+            complex: &resolved.complex,
+            metals: &resolved.metals,
+            inputs: &resolved.inputs,
+            ref_coords: Some(&parsed[0].coords_centered),
+            crystal_coords: None,
+        };
+        let row = build_row_from_coords(
+            1,
+            parsed[0].coords_centered.clone(),
+            parsed[0].affinity_kcal.unwrap_or(0.0),
+            &ctx,
+            PoseRowMeta {
+                source_engine: "external_pose",
+                native_score: parsed[0].affinity_kcal,
+                cnn_score: None,
+                cnn_affinity_pk: None,
+                source_pose_tag: None,
+            },
+        );
+        assert_eq!(row.native_score, None, "unscored pose must never fabricate native_score Some(0.0)");
+        assert_eq!(row.ligand_efficiency, 0.0);
+        assert_eq!(row.consensus_score, 0.0);
+        assert_eq!(row.coords_centered.len(), n_heavy * 3);
+    }
 }

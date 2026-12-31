@@ -100,6 +100,7 @@ export function attachMdAdvancedPanels(
   } = {}
 ) {
   let session = null;
+  let sessionGeneration = 0;
   let mdReport = null;
   let activeFrame = 0;
   let energyMode = 'binding'; // 'binding' | 'edr' | 'cryptic'
@@ -238,22 +239,26 @@ export function attachMdAdvancedPanels(
     syncEnergyMode();
   });
   btnCrypticRun?.addEventListener('click', async () => {
-    if (!session?.session_id || !onTrackMdCrypticPockets) return;
+    const scanSessionId = session?.session_id;
+    const scanGen = sessionGeneration;
+    if (!scanSessionId || !onTrackMdCrypticPockets) return;
     btnCrypticRun.disabled = true;
     btnCrypticRun.textContent = 'Scanning...';
     try {
       const rep = await onTrackMdCrypticPockets({
-        session_id: session.session_id,
+        session_id: scanSessionId,
         sample_count: Math.max(4, Number(crypticSamplesSel?.value) || 12),
         min_volume_angstrom3: 45.0,
       });
-      if (rep) {
+      if (rep && scanGen === sessionGeneration && session?.session_id === scanSessionId) {
         crypticReport = rep;
         renderEnergyChart();
       }
     } finally {
-      btnCrypticRun.textContent = 'Scan Cryptic Pockets';
-      btnCrypticRun.disabled = !session?.session_id;
+      if (scanGen === sessionGeneration) {
+        btnCrypticRun.textContent = 'Scan Cryptic Pockets';
+        btnCrypticRun.disabled = !session?.session_id;
+      }
     }
   });
 
@@ -356,9 +361,39 @@ export function attachMdAdvancedPanels(
   renderCompareChart();
 
   return {
+    resetWorkspaceState({ preservePinnedRuns = false } = {}) {
+      sessionGeneration += 1;
+      session = null;
+      mdReport = null;
+      activeFrame = 0;
+      energyReport = null;
+      thermoReport = null;
+      thermoSeriesIdx = 0;
+      crypticReport = null;
+      if (!preservePinnedRuns) {
+        comparisonReport = null;
+        pinnedRuns = [];
+      }
+      if (edrSeriesSel) {
+        edrSeriesSel.innerHTML = '<option value="0">No file loaded</option>';
+        edrSeriesSel.disabled = true;
+      }
+      if (btnCrypticRun) {
+        btnCrypticRun.textContent = 'Scan Cryptic Pockets';
+      }
+      energyMode = 'binding';
+      syncEnergyMode();
+      renderPinnedRuns();
+      renderCompareChart();
+    },
     setSession(summary) {
+      sessionGeneration += 1;
       session = summary || null;
       energyReport = null;
+      crypticReport = null;
+      if (btnCrypticRun) {
+        btnCrypticRun.textContent = 'Scan Cryptic Pockets';
+      }
       renderEnergyChart();
       renderPinnedRuns();
     },

@@ -214,6 +214,10 @@ pub struct ProjectViewBookmark {
     pub scene_appearance: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub residue_label_config: Option<serde_json::Value>,
+    /// Optional MD Movie Storyboard recipe (shots, camera keyframes, provenance) persisted inside
+    /// `.kiteproj` so tutorial pre-flight "Save .kiteproj First" never discards storyboard edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub md_storyboard: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub measurements: Vec<MeasurementResult>,
 }

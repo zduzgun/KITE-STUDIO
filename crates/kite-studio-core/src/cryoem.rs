@@ -467,12 +467,55 @@ fn first_crossing_resolution_angstrom(
 /// axis mapping `MAPC/MAPR/MAPS == 1/2/3`, grid starts, orthogonal unit-cell geometry, finite
 /// origins, and voxel spacing), voxel-spacing-aware spatial frequency bins, and gold-standard
 /// `0.143` / `0.500` first-crossing resolution interpolation.
+/// Hard upper bound on voxel count for in-memory 3D FFT half-map FSC (~320^3 voxels)
+/// to prevent unbounded multi-GB allocations on oversized or corrupt CCP4 headers.
+pub const MAX_FSC_VOXELS: usize = 33_554_432;
+
+fn pearson_r_f32(xs: &[f32], ys: &[f32]) -> f64 {
+    let n = xs.len().min(ys.len());
+    if n < 2 {
+        return 0.0;
+    }
+    let nf = n as f64;
+    let mut sum_x = 0.0_f64;
+    let mut sum_y = 0.0_f64;
+    for i in 0..n {
+        sum_x += f64::from(xs[i]);
+        sum_y += f64::from(ys[i]);
+    }
+    let mx = sum_x / nf;
+    let my = sum_y / nf;
+    let mut num = 0.0_f64;
+    let mut dx2 = 0.0_f64;
+    let mut dy2 = 0.0_f64;
+    for i in 0..n {
+        let dx = f64::from(xs[i]) - mx;
+        let dy = f64::from(ys[i]) - my;
+        num += dx * dy;
+        dx2 += dx * dx;
+        dy2 += dy * dy;
+    }
+    let denom = (dx2 * dy2).sqrt();
+    if denom <= 1e-18 {
+        0.0
+    } else {
+        (num / denom).clamp(-1.0, 1.0)
+    }
+}
+
 pub fn compute_half_map_fsc(
     half_a: &ParsedCcp4Map,
     half_b: &ParsedCcp4Map,
     num_shells: usize,
 ) -> Option<HalfMapFscReport> {
-    if half_a.nx != half_b.nx
+    let expected_voxels = half_a
+        .nx
+        .checked_mul(half_a.ny)
+        .and_then(|v| v.checked_mul(half_a.nz))?;
+    if expected_voxels == 0
+        || expected_voxels > MAX_FSC_VOXELS
+        || half_a.data.len() != expected_voxels
+        || half_a.nx != half_b.nx
         || half_a.ny != half_b.ny
         || half_a.nz != half_b.nz
         || half_a.ncstart != half_b.ncstart
@@ -535,9 +578,7 @@ pub fn compute_half_map_fsc(
         return None;
     }
 
-    let a64: Vec<f64> = half_a.data.iter().map(|&v| f64::from(v)).collect();
-    let b64: Vec<f64> = half_b.data.iter().map(|&v| f64::from(v)).collect();
-    let global_r = pearson_r(&a64, &b64) as f32;
+    let global_r = pearson_r_f32(&half_a.data, &half_b.data) as f32;
 
     let f1 = fft3d_real(&half_a.data, half_a.nx, half_a.ny, half_a.nz);
     let f2 = fft3d_real(&half_b.data, half_b.nx, half_b.ny, half_b.nz);

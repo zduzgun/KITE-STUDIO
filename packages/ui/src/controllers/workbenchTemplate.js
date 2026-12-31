@@ -2350,7 +2350,7 @@ export function mountWorkbenchShellTemplate($c) {
                     <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="dssp" title="Kabsch–Sander DSSP Secondary Structure Timeline">DSSP</button>
                     <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="energy" title="Trajectory Binding Energy (ΔG) &amp; GROMACS .edr/.xvg">Energy</button>
                     <button type="button" class="kite-chip sm kite-md-chart-tab" data-md-chart="compare" title="Multi-Replica &amp; Apo-vs-Holo Ensemble Mean ± SD + ΔRMSF">Compare</button>
-                    <button type="button" class="kite-chip sm kite-md-chart-tab kite-md-storyboard-tab" data-md-chart="storyboard" title="MD Movie Storyboard &amp; Video Export">✦ Movie</button>
+                    <button type="button" class="kite-chip sm kite-md-chart-tab kite-md-storyboard-tab" data-md-chart="storyboard" data-tour-id="md.storyboardTab" title="MD Movie Storyboard &amp; Video Export">✦ Movie</button>
                   </div>
                   <div class="kite-md-chart-right">
                     <button type="button" class="kite-chip sm kite-md-rmsf-btn" id="btn-md-rmsf-3d" data-tour-id="md.rmsf3dBtn" aria-pressed="false" disabled title="Color 3D protein cartoon by per-residue RMSF flexibility (blue rigid → red flexible)">3D RMSF</button>
@@ -2442,6 +2442,7 @@ export function mountWorkbenchShellTemplate($c) {
                     <button type="button" class="kite-btn xs" id="btn-welcome-tour-t4" data-testid="btn-welcome-tour-t4" data-welcome-tour="t4-virtual-screening">&#9654; Triage &amp; Affinity (T4)</button>
                     <button type="button" class="kite-btn xs" id="btn-welcome-tour-t5" data-testid="btn-welcome-tour-t5" data-welcome-tour="t5-md-trajectory">&#9654; MD Trajectory (T5)</button>
                     <button type="button" class="kite-btn xs" id="btn-welcome-tour-t6" data-testid="btn-welcome-tour-t6" data-welcome-tour="t6-reproducible-science">&#9654; Script &amp; .kiteproj (T6)</button>
+                    <button type="button" class="kite-btn xs" id="btn-welcome-tour-t7" data-testid="btn-welcome-tour-t7" data-welcome-tour="t7-md-movie">&#9654; MD Movie (T7)</button>
                   </div>
                 </div>
                 <div class="kite-welcome-samples-head">Zero-Install Sample Studies (1-Click · Offline &amp; Browser WASM):</div>

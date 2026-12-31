@@ -1077,6 +1077,7 @@ export class WsTransport {
 
     const buf = await resp.arrayBuffer();
     const bytes = new Uint8Array(buf);
+    let downloadStarted = false;
     if (
       typeof document !== 'undefined' &&
       typeof document.createElement === 'function' &&
@@ -1084,20 +1085,41 @@ export class WsTransport {
       typeof URL !== 'undefined' &&
       typeof URL.createObjectURL === 'function'
     ) {
-      const blob = new Blob([bytes], { type: 'application/vnd.kite-studio.project+zip' });
-      const href = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = href;
-      a.download = filename;
-      document.body?.appendChild?.(a);
-      a.click();
-      a.remove?.();
-      setTimeout(() => URL.revokeObjectURL(href), 1000);
+      try {
+        const blob = new Blob([bytes], { type: 'application/vnd.kite-studio.project+zip' });
+        const href = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = href;
+        a.download = filename;
+        document.body?.appendChild?.(a);
+        a.click();
+        a.remove?.();
+        setTimeout(() => URL.revokeObjectURL(href), 1000);
+        downloadStarted = true;
+      } catch {
+        downloadStarted = false;
+      }
+    }
+
+    if (!downloadStarted) {
+      return {
+        saved: false,
+        persisted_confirmed: false,
+        cancelled: false,
+        save_outcome: 'failed',
+        bytes_written: 0,
+        path: filename,
+        summary,
+        error: 'Browser download initiation failed.',
+      };
     }
 
     return {
       saved: true,
+      persisted_confirmed: false,
       cancelled: false,
+      save_outcome: 'browser_download_started',
+      bytes_written: bytes.byteLength,
       path: filename,
       summary,
       bytes,

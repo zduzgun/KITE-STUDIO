@@ -634,11 +634,12 @@ export function createStudioAndBlenderHandlers($c) {
     }
     const w = Math.max(320, Math.round($c.ui.canvas?.clientWidth || $c.ui.canvas?.width || 1064));
     const h = Math.max(240, Math.round($c.ui.canvas?.clientHeight || $c.ui.canvas?.height || 868));
+    const hasWebGpu = typeof navigator !== 'undefined' && Boolean(navigator.gpu);
     return {
       viewportWidth: w,
       viewportHeight: h,
       maxTextureDimension2D: 8192,
-      renderBackend: 'webgpu',
+      renderBackend: hasWebGpu && !$c.FORCE_WEBGL2 ? 'webgpu' : 'webgl2',
       targetSamples: 64,
     };
   }
@@ -1302,6 +1303,7 @@ export function createStudioAndBlenderHandlers($c) {
   }
 
   async function openBlenderStudio() {
+    const releaseBlenderBusy = $c.beginBusyOp?.('blender') || (() => {});
     try {
       $c.ui.clearError();
       $c.ui.setBlenderRunning?.(true, 'mini_studio');
@@ -1332,6 +1334,7 @@ export function createStudioAndBlenderHandlers($c) {
       $c.reportError(err);
       throw err;
     } finally {
+      releaseBlenderBusy();
       $c.ui.setBlenderRunning?.(false);
     }
   }
@@ -1355,6 +1358,7 @@ export function createStudioAndBlenderHandlers($c) {
       error: null,
     };
     let lastWindowPushMs = 0;
+    const releaseBlenderBusy = $c.beginBusyOp?.('blender') || (() => {});
 
     try {
       $c.ui.clearError();
@@ -1501,6 +1505,7 @@ export function createStudioAndBlenderHandlers($c) {
       $c.reportError(err);
       throw err;
     } finally {
+      releaseBlenderBusy();
       $c.ui.setBlenderRunning?.(false);
     }
   }

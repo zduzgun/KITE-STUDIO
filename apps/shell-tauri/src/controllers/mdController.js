@@ -2,6 +2,13 @@
 // MD session lifecycle, frame playback/caching, RMSF/occupancy/energy analysis, storyboard & H.264 movie export.
 
 export function createMdController($c) {
+  let mdSeekInflightPromise = null;
+  let mdSessionEpoch = 0;
+  let mdStoryboardPreviewGen = 0;
+  let mdStoryboardPreviewInflightPromise = null;
+  let mdStoryboardPreviewAppearanceTouched = false;
+  let mdMovieInflightPromise = null;
+
   function mdCacheKey(sessionId, alignMode, smoothWindow, refFrame, idx) {
     return `${sessionId}:${alignMode}:${smoothWindow}:${refFrame}:${idx}`;
   }
@@ -20,11 +27,20 @@ export function createMdController($c) {
     return $c.mdActiveAlignMode || $c.MdAlignMode.Backbone;
   }
 
-  async function fetchMdFrameCached(idx, { alignModeOverride = null, refFrameOverride = null } = {}) {
-    if (!$c.mdSession) return null;
-    const sessionId = $c.mdSession.session_id;
+  async function fetchMdFrameCached(
+    idx,
+    { sessionIdOverride = null, alignModeOverride = null, refFrameOverride = null, smoothWindowOverride = null } = {}
+  ) {
+    const sessionId = sessionIdOverride || $c.mdSession?.session_id;
+    if (!sessionId) return null;
+    const reqSessionEpoch = mdSessionEpoch;
+    const reqResetEpoch = Number($c.workspaceResetEpoch ?? 0);
+    const reqFrameRev = $c.mdFrameStateRev;
     const alignMode = alignModeOverride || currentMdAlignMode();
-    const smoothWindow = $c.mdSmoothWindow;
+    const smoothWindow =
+      smoothWindowOverride !== null && smoothWindowOverride !== undefined
+        ? Math.max(0, Math.min(15, Math.round(Number(smoothWindowOverride) || 0)))
+        : $c.mdSmoothWindow;
     const refFrame =
       refFrameOverride !== null && refFrameOverride !== undefined
         ? Math.max(0, Math.trunc(Number(refFrameOverride) || 0))
@@ -37,17 +53,27 @@ export function createMdController($c) {
     }
     let pending = $c.mdInflightFrames.get(key);
     if (!pending) {
-      pending = $c.bridge
+      let ownPromise = null;
+      ownPromise = $c.bridge
         .getMdFrame(sessionId, idx, alignMode, smoothWindow, refFrame)
         .then((frame) => {
-          if ($c.mdSession?.session_id === sessionId && frame) {
+          if (
+            frame &&
+            mdSessionEpoch === reqSessionEpoch &&
+            Number($c.workspaceResetEpoch ?? 0) === reqResetEpoch &&
+            $c.mdFrameStateRev === reqFrameRev &&
+            $c.mdSession?.session_id === sessionId
+          ) {
             cacheMdFrame(key, frame);
           }
           return frame;
         })
         .finally(() => {
-          $c.mdInflightFrames.delete(key);
+          if ($c.mdInflightFrames.get(key) === ownPromise) {
+            $c.mdInflightFrames.delete(key);
+          }
         });
+      pending = ownPromise;
       $c.mdInflightFrames.set(key, pending);
     }
     return pending;
@@ -171,6 +197,10 @@ export function createMdController($c) {
       stopMdPlayback();
       return false;
     }
+    if ($c.mdMovieRendering) {
+      stopMdPlayback();
+      return false;
+    }
     if (!$c.mdSession || Number($c.mdSession.frame_count ?? 0) <= 1) {
       stopMdPlayback();
       return false;
@@ -237,72 +267,175 @@ export function createMdController($c) {
     }
   }
 
-  async function seekMdFrame(targetIdx, { isPlaybackTick = false, uiOnly = false } = {}) {
+  let mdPendingSeekUiOnly = true;
+
+  async function seekMdFrame(
+    targetIdx,
+    { isPlaybackTick = false, uiOnly: initialUiOnly = false, _fromMovieRestore = false } = {}
+  ) {
+    if ($c.mdMovieRendering && !_fromMovieRestore) return null;
     if (!$c.mdSession) return null;
     const total = Number($c.mdSession.frame_count ?? 0);
     if (total <= 0) return null;
     const clamped = Math.max(0, Math.min(total - 1, Math.round(Number(targetIdx) || 0)));
+    const wasPending = $c.mdPendingSeekIndex !== null;
     $c.mdPendingSeekIndex = clamped;
-    if ($c.mdSeekBusy) return null;
+    mdPendingSeekUiOnly = wasPending ? (mdPendingSeekUiOnly && Boolean(initialUiOnly)) : Boolean(initialUiOnly);
+    if ($c.mdSeekBusy) {
+      return mdSeekInflightPromise ? await mdSeekInflightPromise.catch(() => null) : null;
+    }
 
     $c.mdSeekBusy = true;
-    let lastDecoded = null;
-    try {
-      while ($c.mdPendingSeekIndex !== null && $c.mdSession) {
-        const idx = $c.mdPendingSeekIndex;
-        $c.mdPendingSeekIndex = null;
-        const reqSessionId = $c.mdSession.session_id;
-        const reqRev = $c.mdFrameStateRev;
-        const reqRefFrame = $c.mdActiveRefFrame;
-        const frame = await fetchMdFrameCached(idx);
-        if (!frame || !$c.mdSession || $c.mdSession.session_id !== reqSessionId || reqRev !== $c.mdFrameStateRev) {
-          if ($c.mdPendingSeekIndex !== null) continue;
-          break;
-        }
-        $c.mdFrameIndex = idx;
-        lastDecoded = frame;
-        if (!uiOnly) {
-          prefetchMdFrames(idx, $c.mdPlaying ? 8 : 3);
-        }
-        $c.ui.setMdFrameState?.({
-          frameIndex: idx,
-          totalFrames: total,
-          timePs: frame.timePs,
-          rmsdAngstrom: frame.rmsdAngstrom,
-          ligandRmsdAngstrom: frame.ligandRmsdAngstrom ?? null,
-          rgAngstrom: frame.rgAngstrom,
-          referenceFrame: frame.referenceFrame ?? reqRefFrame,
-          playing: $c.mdPlaying,
-        });
-        if (
-          !uiOnly &&
-          $c.mdActiveViewMode &&
-          $c.molstarInitialized &&
-          $c.molstarShowingMd &&
-          $c.mdSession?.session_id === reqSessionId &&
-          reqRev === $c.mdFrameStateRev
-        ) {
-          await $c.molstar.applyMdFrame({
+    let runSeek = null;
+    runSeek = (async () => {
+      let lastDecoded = null;
+      let appliedFullSeek = false;
+      try {
+        while ($c.mdPendingSeekIndex !== null && $c.mdSession) {
+          const idx = $c.mdPendingSeekIndex;
+          const uiOnly = mdPendingSeekUiOnly;
+          $c.mdPendingSeekIndex = null;
+          mdPendingSeekUiOnly = true;
+          const reqSessionId = $c.mdSession.session_id;
+          const reqSessionEpoch = mdSessionEpoch;
+          const reqRev = $c.mdFrameStateRev;
+          const reqRefFrame = $c.mdActiveRefFrame;
+          const reqTotal = Math.max(1, Number($c.mdSession.frame_count ?? total));
+          let frame = null;
+          try {
+            frame = await fetchMdFrameCached(idx);
+          } catch (fetchErr) {
+            const isStaleSession =
+              !$c.mdSession ||
+              $c.mdSession.session_id !== reqSessionId ||
+              mdSessionEpoch !== reqSessionEpoch ||
+              reqRev !== $c.mdFrameStateRev;
+            if (isStaleSession) {
+              if ($c.mdPendingSeekIndex !== null) continue;
+              break;
+            }
+            throw fetchErr;
+          }
+          if (
+            !frame ||
+            !$c.mdSession ||
+            $c.mdSession.session_id !== reqSessionId ||
+            mdSessionEpoch !== reqSessionEpoch ||
+            reqRev !== $c.mdFrameStateRev
+          ) {
+            if ($c.mdPendingSeekIndex !== null) continue;
+            break;
+          }
+          $c.mdFrameIndex = idx;
+          lastDecoded = frame;
+          if (!uiOnly) {
+            appliedFullSeek = true;
+            prefetchMdFrames(idx, $c.mdPlaying ? 8 : 3);
+          }
+          $c.ui.setMdFrameState?.({
             frameIndex: idx,
+            totalFrames: reqTotal,
             timePs: frame.timePs,
-            coords: frame.coords,
+            rmsdAngstrom: frame.rmsdAngstrom,
+            ligandRmsdAngstrom: frame.ligandRmsdAngstrom ?? null,
+            rgAngstrom: frame.rgAngstrom,
+            referenceFrame: frame.referenceFrame ?? reqRefFrame,
+            playing: $c.mdPlaying,
           });
-          if (!isPlaybackTick || $c.mdPillTickCounter++ % 12 === 0) {
-            $c.updateMolstarPill();
+          if (
+            !uiOnly &&
+            $c.mdActiveViewMode &&
+            $c.molstarInitialized &&
+            $c.molstarShowingMd &&
+            $c.mdSession?.session_id === reqSessionId &&
+            mdSessionEpoch === reqSessionEpoch &&
+            reqRev === $c.mdFrameStateRev
+          ) {
+            await $c.molstar.applyMdFrame({
+              frameIndex: idx,
+              timePs: frame.timePs,
+              coords: frame.coords,
+            });
+            if (!isPlaybackTick || $c.mdPillTickCounter++ % 12 === 0) {
+              $c.updateMolstarPill();
+            }
           }
         }
+        if (!isPlaybackTick && appliedFullSeek) {
+          $c.bumpUiRevision();
+        }
+        return lastDecoded;
+      } catch (err) {
+        stopMdPlayback();
+        $c.reportError(err);
+        throw err;
+      } finally {
+        if (mdSeekInflightPromise === runSeek) {
+          $c.mdSeekBusy = false;
+          mdSeekInflightPromise = null;
+        }
       }
-      if (!isPlaybackTick && !uiOnly) {
-        $c.bumpUiRevision();
-      }
-      return lastDecoded;
-    } catch (err) {
-      stopMdPlayback();
-      $c.reportError(err);
-      throw err;
-    } finally {
-      $c.mdSeekBusy = false;
+    })();
+    mdSeekInflightPromise = runSeek;
+    return runSeek;
+  }
+
+  function classifyMdSessionProvenance(summary, req = null) {
+    if (!summary || typeof summary !== 'object') return summary;
+    const explicitReqTier = req?.provenance_tier ? String(req.provenance_tier).trim().toUpperCase() : '';
+    const existingTier = summary.provenance_tier ? String(summary.provenance_tier).trim().toUpperCase() : '';
+    const hintText = [
+      summary.title,
+      summary.session_id,
+      summary.topology_name,
+      summary.trajectory_name,
+      req?.topology_filename,
+      req?.trajectory_filename,
+      req?.topology_path,
+      req?.trajectory_path,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    const inferredTier =
+      hintText.includes('illustrative') || hintText.includes('pocket_demo')
+        ? 'ILLUSTRATIVE'
+        : null;
+    const resolved =
+      $c.resolveConservativeProvenanceTier?.(explicitReqTier || null, existingTier || null, inferredTier) ||
+      explicitReqTier ||
+      existingTier ||
+      inferredTier ||
+      null;
+    if (resolved && (resolved !== 'LIVE' || explicitReqTier === 'LIVE' || existingTier === 'LIVE')) {
+      summary.provenance_tier = resolved;
     }
+    if (req?.provenance_note && !summary.provenance_note) {
+      summary.provenance_note = String(req.provenance_note);
+    }
+    return summary;
+  }
+
+  let mdMovieProbeSeq = 0;
+
+  async function probeMdMovieCapability(rawCfg = null) {
+    if (typeof $c.detectWebCodecsMp4Support !== 'function') return null;
+    const seq = ++mdMovieProbeSeq;
+    const totalFrames = Math.max(1, Number($c.mdSession?.frame_count ?? 1));
+    const userCfg = rawCfg && typeof rawCfg === 'object' ? rawCfg : $c.ui.getMdMovieConfig?.() || {};
+    const plan = $c.planMdMovieFrames(userCfg, { totalFrames });
+    const probe = await $c
+      .detectWebCodecsMp4Support({
+        width: plan.width,
+        height: plan.height,
+        fps: plan.config.fps,
+        bitrate: plan.bitrate,
+      })
+      .catch(() => null);
+    if (probe && seq === mdMovieProbeSeq) {
+      $c.ui.setMdMovieCapability?.(probe);
+    }
+    return probe;
   }
 
   async function finishOpenMdSession(
@@ -335,26 +468,64 @@ export function createMdController($c) {
       if ($c.molstarInitialized) void $c.molstar.setHydrositeOverlay?.([]);
     }
     const openRev = ++$c.mdFrameStateRev;
+    const openSessionEpoch = ++mdSessionEpoch;
+    const openResetEpoch = Number($c.workspaceResetEpoch ?? 0);
+    const prevMovieP = mdMovieInflightPromise;
+    if ($c.mdMovieRendering) {
+      $c.mdMovieAbortController?.abort?.();
+    }
+    classifyMdSessionProvenance(summary);
     $c.mdPendingSeekIndex = null;
     $c.mdReport = null;
+    $c.mdGeometryReport = null;
+    $c.md2dOccupancyDiagram = null;
+    $c.mdBindingEnergyReport = null;
+    $c.mdThermodynamicsReport = null;
+    if (fromProjectLoad) {
+      $c.mdComparisonReport = null;
+    }
+    $c.ui.resetMdAdvancedPanels?.({ preservePinnedRuns: !fromProjectLoad });
+    $c.ui.setMdGeometryReport?.(null);
+    $c.ui.setMd2dOccupancyDiagram?.(null);
+    $c.ui.setMdBindingEnergyReport?.(null);
+    const initialProvTier =
+      $c.resolveConservativeProvenanceTier?.(summary?.provenance_tier) || 'LIVE';
     $c.mdStoryboard = $c.normalizeMdStoryboard(
-      { title: summary.title || 'MD Scenario', shots: [] },
+      {
+        title: summary.title || 'MD Scenario',
+        provenanceTier: initialProvTier,
+        alignMode: $c.mdActiveAlignMode,
+        referenceFrame: $c.mdActiveRefFrame,
+        shots: [],
+      },
       { totalFrames }
     );
     $c.mdFrameCache.clear();
     $c.mdInflightFrames.clear();
     $c.mdLastTickMs = 0;
     const fetchedTopoPdb = await $c.bridge.getMdTopologyPdb(summary.session_id);
-    if (openRev !== $c.mdFrameStateRev || $c.mdSession?.session_id !== summary.session_id) {
+    if (prevMovieP) {
+      await prevMovieP.catch(() => {});
+    }
+    if (
+      openRev !== $c.mdFrameStateRev ||
+      mdSessionEpoch !== openSessionEpoch ||
+      Number($c.workspaceResetEpoch ?? 0) !== openResetEpoch ||
+      $c.mdSession?.session_id !== summary.session_id
+    ) {
       return null;
     }
     $c.mdTopologyPdb = fetchedTopoPdb;
     $c.ui.setMdSession?.(summary);
     $c.ui.setMdStoryboard?.($c.mdStoryboard);
     $c.ui.setMdStoryboardKeyMoments?.($c.detectMdKeyMoments(null, totalFrames));
+    void probeMdMovieCapability($c.ui.getMdMovieConfig?.() || {}).catch(() => {});
     if (activateView) {
       if ($c.activeTab === 'md' || $c.molstarInitialized) {
         await ensureMdIntoMolstar();
+        if (prevMovieP && $c.molstarInitialized) {
+          await $c.molstar.applySceneAppearance?.($c.activeSceneAppearance).catch(() => {});
+        }
       }
       await seekMdFrame(clampedFrame);
       $c.updateMolstarPill();
@@ -369,13 +540,25 @@ export function createMdController($c) {
   }
 
   async function openMdSession(req) {
+    const releaseMdBusy = $c.beginBusyOp?.('md') || (() => {});
+    const startResetEpoch = Number($c.workspaceResetEpoch ?? 0);
     try {
       $c.ui.clearError();
       stopMdPlayback();
       const prevId = $c.mdSession?.session_id;
       $c.ui.setMdBusy?.(true, 'Opening...');
       const summary = await $c.bridge.openMdSession(req);
+      classifyMdSessionProvenance(summary, req);
+      if (Number($c.workspaceResetEpoch ?? 0) !== startResetEpoch) {
+        if (summary?.session_id) {
+          await $c.bridge.closeMdSession(summary.session_id).catch(() => false);
+        }
+        return null;
+      }
       if (prevId && prevId !== summary.session_id) {
+        if ($c.mdMovieRendering) {
+          $c.mdMovieAbortController?.abort?.();
+        }
         await $c.bridge.closeMdSession(prevId).catch(() => false);
       }
       return await finishOpenMdSession(summary);
@@ -383,30 +566,31 @@ export function createMdController($c) {
       $c.reportError(err);
       throw err;
     } finally {
+      releaseMdBusy();
       $c.ui.setMdBusy?.(false);
     }
   }
 
   async function uploadMdSession(req) {
+    const releaseMdBusy = $c.beginBusyOp?.('md') || (() => {});
+    const startResetEpoch = Number($c.workspaceResetEpoch ?? 0);
     try {
       $c.ui.clearError();
       stopMdPlayback();
       const prevId = $c.mdSession?.session_id;
       $c.ui.setMdBusy?.(true, 'Uploading...');
       const summary = await $c.bridge.uploadMdSession(req);
-      if (req?.provenance_tier && summary && typeof summary === 'object') {
-        summary.provenance_tier = String(req.provenance_tier).trim().toUpperCase();
-        if (req.provenance_note) summary.provenance_note = String(req.provenance_note);
-      } else if (
-        summary &&
-        typeof summary === 'object' &&
-        !summary.provenance_tier &&
-        (String(summary.title || '').toLowerCase().includes('illustrative') ||
-          String(summary.session_id || '').toLowerCase().includes('pocket_demo'))
-      ) {
-        summary.provenance_tier = 'ILLUSTRATIVE';
+      classifyMdSessionProvenance(summary, req);
+      if (Number($c.workspaceResetEpoch ?? 0) !== startResetEpoch) {
+        if (summary?.session_id) {
+          await $c.bridge.closeMdSession(summary.session_id).catch(() => false);
+        }
+        return null;
       }
       if (prevId && prevId !== summary.session_id) {
+        if ($c.mdMovieRendering) {
+          $c.mdMovieAbortController?.abort?.();
+        }
         await $c.bridge.closeMdSession(prevId).catch(() => false);
       }
       return await finishOpenMdSession(summary);
@@ -414,6 +598,7 @@ export function createMdController($c) {
       $c.reportError(err);
       throw err;
     } finally {
+      releaseMdBusy();
       $c.ui.setMdBusy?.(false);
     }
   }
@@ -423,6 +608,9 @@ export function createMdController($c) {
       $c.ui.clearError();
       stopMdPlayback();
       stopMdStoryboardPreview();
+      if ($c.mdMovieRendering) {
+        $c.mdMovieAbortController?.abort?.();
+      }
       const prevId = $c.mdSession?.session_id;
       const wasViewingEphemeral = $c.isEphemeralComplexId($c.activeComplex);
       for (const ephId of Array.from($c.ephemeralComplexIds)) {
@@ -439,6 +627,9 @@ export function createMdController($c) {
       $c.mdStoryboard = { version: 1, title: 'MD Scenario', templateId: null, shots: [], totalDurationSec: 0 };
       $c.mdGeometryReport = null;
       $c.md2dOccupancyDiagram = null;
+      $c.mdBindingEnergyReport = null;
+      $c.mdThermodynamicsReport = null;
+      $c.mdComparisonReport = null;
       if ($c.mdRmsfHeatmapActive) {
         await setMdRmsfHeatmap(false);
       }
@@ -453,6 +644,7 @@ export function createMdController($c) {
       $c.ui.resetAnalysisPanels?.({ scope: 'md' });
       if ($c.molstarInitialized) void $c.molstar.setHydrositeOverlay?.([]);
       $c.mdFrameStateRev += 1;
+      mdSessionEpoch += 1;
       $c.ui.setMdSession?.(null);
       $c.ui.setMdStoryboard?.($c.mdStoryboard);
       $c.ui.setMdStoryboardKeyMoments?.([]);
@@ -498,7 +690,7 @@ export function createMdController($c) {
     if (!$c.mdSession?.session_id) return null;
     const reqSessionId = $c.mdSession.session_id;
     const analyzeRev = $c.mdAnalyzeGuard.next();
-    let startedBusy = false;
+    let releaseMdBusy = null;
     try {
       $c.ui.clearError();
       $c.ui.setMdAnalyzeError?.(null);
@@ -518,7 +710,7 @@ export function createMdController($c) {
         $c.ui.syncMdAnalyzeInputs?.(req);
       }
       $c.ui.setMdFieldErrors?.([]);
-      startedBusy = true;
+      releaseMdBusy = $c.beginBusyOp?.('md') || (() => {});
       $c.ui.setMdBusy?.(true, 'Analyzing...');
       const report = await $c.bridge.analyzeMdTrajectory(normalizedReq);
       if (!$c.mdAnalyzeGuard.isCurrent(analyzeRev) || !$c.mdSession || $c.mdSession.session_id !== reqSessionId) {
@@ -568,27 +760,35 @@ export function createMdController($c) {
       }
       throw err;
     } finally {
-      if (startedBusy && $c.mdAnalyzeGuard.isCurrent(analyzeRev)) {
+      if (releaseMdBusy) {
+        releaseMdBusy();
+      }
+      if (releaseMdBusy && $c.mdAnalyzeGuard.isCurrent(analyzeRev)) {
         $c.ui.setMdBusy?.(false);
       }
     }
   }
 
   async function computeMdGeometrySeries(req = {}) {
-    try {
-      if (!$c.mdSession?.session_id) return null;
-      if (req?.autoPresetOnly) {
-        if ($c.mdGeometryReport) return $c.mdGeometryReport;
-        const firstPreset = $c.mdSession.geometry_presets?.[0];
-        if (!firstPreset) return null;
-        req = {
-          session_id: $c.mdSession.session_id,
-          kind: firstPreset.kind,
-          atoms: firstPreset.atoms,
-          label: firstPreset.label,
-        };
+    const startResetEpoch = Number($c.workspaceResetEpoch ?? 0);
+    const reqSessionId = $c.mdSession?.session_id || null;
+    if (!reqSessionId) return null;
+    if (req?.autoPresetOnly) {
+      if ($c.mdGeometryReport && $c.mdGeometryReport.session_id === reqSessionId) {
+        return $c.mdGeometryReport;
       }
-      if (typeof $c.bridge.computeMdGeometrySeries !== 'function') return null;
+      const firstPreset = $c.mdSession.geometry_presets?.[0];
+      if (!firstPreset) return null;
+      req = {
+        session_id: reqSessionId,
+        kind: firstPreset.kind,
+        atoms: firstPreset.atoms,
+        label: firstPreset.label,
+      };
+    }
+    if (typeof $c.bridge.computeMdGeometrySeries !== 'function') return null;
+    const releaseMdBusy = $c.beginBusyOp?.('md') || (() => {});
+    try {
       $c.ui.clearError();
       const baseCfg = $c.ui.getMdAnalyzeConfig ? $c.ui.getMdAnalyzeConfig() : {};
       const safeNonNegInt = (v, fallback) => {
@@ -608,14 +808,22 @@ export function createMdController($c) {
             : safePosInt(baseCfg.end_frame, null),
         stride: safePosInt(baseCfg.stride, 1),
         ...req,
-        session_id: $c.mdSession.session_id,
+        session_id: reqSessionId,
       });
-      $c.mdGeometryReport = report;
-      $c.ui.setMdGeometryReport?.(report);
-      return report;
+      if (Number($c.workspaceResetEpoch ?? 0) !== startResetEpoch || $c.mdSession?.session_id !== reqSessionId) {
+        return null;
+      }
+      const tagged = report && typeof report === 'object' ? { ...report, session_id: reqSessionId } : report;
+      $c.mdGeometryReport = tagged;
+      $c.ui.setMdGeometryReport?.(tagged);
+      return tagged;
     } catch (err) {
-      $c.reportError(err);
+      if (Number($c.workspaceResetEpoch ?? 0) === startResetEpoch && $c.mdSession?.session_id === reqSessionId) {
+        $c.reportError(err);
+      }
       throw err;
+    } finally {
+      releaseMdBusy();
     }
   }
 
@@ -666,24 +874,31 @@ export function createMdController($c) {
   }
 
   async function refreshMd2dOccupancyDiagram({ autoOnly = false } = {}) {
+    const startResetEpoch = Number($c.workspaceResetEpoch ?? 0);
+    const reqSessionId = $c.mdSession?.session_id || null;
+    if (!reqSessionId) return null;
+    if (autoOnly && $c.md2dOccupancyDiagram && $c.md2dOccupancyDiagram._sessionId === reqSessionId) {
+      return $c.md2dOccupancyDiagram;
+    }
+    if (
+      typeof $c.bridge.snapshotMdFrameToComplex !== 'function' ||
+      typeof $c.bridge.getInteractionDiagram2d !== 'function'
+    ) {
+      return null;
+    }
+    const releaseMdBusy = $c.beginBusyOp?.('md') || (() => {});
     try {
-      if (!$c.mdSession?.session_id) return null;
-      if (autoOnly && $c.md2dOccupancyDiagram) return $c.md2dOccupancyDiagram;
-      if (
-        typeof $c.bridge.snapshotMdFrameToComplex !== 'function' ||
-        typeof $c.bridge.getInteractionDiagram2d !== 'function'
-      ) {
-        return null;
-      }
       $c.ui.clearError();
       const targetIdx = Math.max(0, Number($c.mdFrameIndex) || 0);
       const snap = await $c.bridge.snapshotMdFrameToComplex(
-        $c.mdSession.session_id,
+        reqSessionId,
         targetIdx,
         currentMdAlignMode(),
         { ephemeral: true }
       );
-      if (!snap?.id) return null;
+      if (!snap?.id || Number($c.workspaceResetEpoch ?? 0) !== startResetEpoch || $c.mdSession?.session_id !== reqSessionId) {
+        return null;
+      }
       if (snap.is_ephemeral) {
         $c.ephemeralComplexIds.add(String(snap.id).toUpperCase());
       }
@@ -691,47 +906,73 @@ export function createMdController($c) {
         ligandId: null,
         centeredCoords: null,
       });
-      $c.md2dOccupancyDiagram = diagram || null;
+      if (Number($c.workspaceResetEpoch ?? 0) !== startResetEpoch || $c.mdSession?.session_id !== reqSessionId) {
+        return null;
+      }
+      $c.md2dOccupancyDiagram = diagram ? { ...diagram, _sessionId: reqSessionId } : null;
       $c.ui.setMd2dOccupancyDiagram?.($c.md2dOccupancyDiagram, { frameIndex: targetIdx });
       return $c.md2dOccupancyDiagram;
     } catch (err) {
-      $c.reportError(err);
+      if (Number($c.workspaceResetEpoch ?? 0) === startResetEpoch && $c.mdSession?.session_id === reqSessionId) {
+        $c.reportError(err);
+      }
       return null;
+    } finally {
+      releaseMdBusy();
     }
   }
 
   async function scoreMdBindingEnergy(req = {}) {
+    const startResetEpoch = Number($c.workspaceResetEpoch ?? 0);
+    const reqSessionId = $c.mdSession?.session_id || null;
+    if (!reqSessionId || typeof $c.bridge.scoreMdBindingEnergy !== 'function') return null;
+    const releaseMdBusy = $c.beginBusyOp?.('md') || (() => {});
     try {
-      if (!$c.mdSession?.session_id) return null;
-      if (typeof $c.bridge.scoreMdBindingEnergy !== 'function') return null;
       $c.ui.clearError();
       $c.ui.setMdBusy?.(true, 'Scoring ΔG...');
       const rep = await $c.bridge.scoreMdBindingEnergy({
-        session_id: $c.mdSession.session_id,
+        session_id: reqSessionId,
         engine: req?.engine || 'built_in_vina_empirical',
         sample_count: Number(req?.sample_count ?? 12) || 12,
         use_cluster_medoids: Boolean(req?.use_cluster_medoids),
         align_mode: currentMdAlignMode(),
       });
+      if (Number($c.workspaceResetEpoch ?? 0) !== startResetEpoch || $c.mdSession?.session_id !== reqSessionId) {
+        return null;
+      }
+      $c.mdBindingEnergyReport = rep || null;
       $c.ui.setMdBindingEnergyReport?.(rep);
       return rep;
     } catch (err) {
-      $c.reportError(err);
+      if (Number($c.workspaceResetEpoch ?? 0) === startResetEpoch && $c.mdSession?.session_id === reqSessionId) {
+        $c.reportError(err);
+      }
       return null;
     } finally {
+      releaseMdBusy();
       $c.ui.setMdBusy?.(false);
     }
   }
 
   async function loadMdThermodynamics(opts = {}) {
+    const startResetEpoch = Number($c.workspaceResetEpoch ?? 0);
+    const startSessionEpoch = mdSessionEpoch;
+    const startSessionId = $c.mdSession?.session_id || null;
+    const isStillCurrent = () =>
+      Number($c.workspaceResetEpoch ?? 0) === startResetEpoch &&
+      mdSessionEpoch === startSessionEpoch &&
+      ($c.mdSession?.session_id || null) === startSessionId;
+    if (typeof $c.bridge.parseMdThermodynamics !== 'function') return null;
+    const releaseMdBusy = $c.beginBusyOp?.('md') || (() => {});
     try {
-      if (typeof $c.bridge.parseMdThermodynamics !== 'function') return null;
       $c.ui.clearError();
       if (opts?.openPicker) {
         if (typeof $c.bridge.pickMdFile === 'function') {
           const pickedPath = await $c.bridge.pickMdFile('thermodynamics');
-          if (!pickedPath) return null;
+          if (!pickedPath || !isStillCurrent()) return null;
           const rep = await $c.bridge.parseMdThermodynamics({ path: pickedPath });
+          if (!isStillCurrent()) return null;
+          $c.mdThermodynamicsReport = rep || null;
           $c.ui.setMdThermodynamicsReport?.(rep);
           return rep;
         }
@@ -743,30 +984,47 @@ export function createMdController($c) {
         filename: opts?.filename || null,
         content_base64: opts?.content_base64 || null,
       });
+      if (!isStillCurrent()) return null;
+      $c.mdThermodynamicsReport = rep || null;
       $c.ui.setMdThermodynamicsReport?.(rep);
       return rep;
     } catch (err) {
-      $c.reportError(err);
+      if (isStillCurrent()) {
+        $c.reportError(err);
+      }
       return null;
+    } finally {
+      releaseMdBusy();
     }
   }
 
   async function compareMdRuns(req = {}) {
+    const startResetEpoch = Number($c.workspaceResetEpoch ?? 0);
+    const startSessionEpoch = mdSessionEpoch;
+    if (typeof $c.bridge.compareMdReports !== 'function') return null;
+    const runs = Array.isArray(req?.runs) ? req.runs : [];
+    if (runs.length < 2) return null;
+    const releaseMdBusy = $c.beginBusyOp?.('md') || (() => {});
     try {
-      if (typeof $c.bridge.compareMdReports !== 'function') return null;
-      const runs = Array.isArray(req?.runs) ? req.runs : [];
-      if (runs.length < 2) return null;
       $c.ui.clearError();
       const rep = await $c.bridge.compareMdReports({
         runs,
         base_run_id: req?.base_run_id || null,
         target_run_id: req?.target_run_id || null,
       });
+      if (Number($c.workspaceResetEpoch ?? 0) !== startResetEpoch || mdSessionEpoch !== startSessionEpoch) {
+        return null;
+      }
+      $c.mdComparisonReport = rep || null;
       $c.ui.setMdComparisonReport?.(rep);
       return rep;
     } catch (err) {
-      $c.reportError(err);
+      if (Number($c.workspaceResetEpoch ?? 0) === startResetEpoch && mdSessionEpoch === startSessionEpoch) {
+        $c.reportError(err);
+      }
       return null;
+    } finally {
+      releaseMdBusy();
     }
   }
 
@@ -1125,8 +1383,19 @@ export function createMdController($c) {
     return $c.mdStoryboard;
   }
 
-  async function applyMdStoryboardTemplate(templateId = 'fly-in-dynamics') {
+  async function applyMdStoryboardTemplate(templateId = 'fly-in-dynamics', { fromTutorial = false } = {}) {
+    if ($c.mdMovieRendering) return null;
     if (!$c.mdSession?.session_id || !$c.mdTopologyPdb) return null;
+    const startMutationSeq = Number($c.userWorkspaceMutationSeq ?? 0);
+    const startSessionEpoch = mdSessionEpoch;
+    const startResetEpoch = Number($c.workspaceResetEpoch ?? 0);
+    const startSessionId = $c.mdSession.session_id;
+    const isSessionStillValid = () =>
+      Boolean($c.mdSession?.session_id) &&
+      $c.mdSession.session_id === startSessionId &&
+      mdSessionEpoch === startSessionEpoch &&
+      Number($c.workspaceResetEpoch ?? 0) === startResetEpoch;
+
     stopMdPlayback();
     stopMdStoryboardPreview();
     const totalFrames = Math.max(1, Number($c.mdSession.frame_count ?? 1));
@@ -1138,30 +1407,72 @@ export function createMdController($c) {
       const f0 = await fetchMdFrameCached(0);
       const pdb0 = f0?.coords ? $c.applyCoordsToPdbText($c.mdTopologyPdb, f0.coords) : $c.mdTopologyPdb;
       const { parsePDB } = await import('@kite-studio/studio-pathtracer');
-      const parsed0 = parsePDB(pdb0, $c.mdSession.ligand_res || undefined);
+      const parsed0 = parsePDB(pdb0, $c.mdSession?.ligand_res || undefined);
       autoCameras = $c.computeAutoScenarioCameras(parsed0, { fovDeg: 36 });
     } catch {}
 
+    if (!isSessionStillValid()) {
+      return null;
+    }
+    if (fromTutorial && Number($c.userWorkspaceMutationSeq ?? 0) !== startMutationSeq) {
+      return $c.mdStoryboard;
+    }
+
     const fallbackCam = $c.molstarInitialized ? $c.molstar.getCameraSnapshot?.([0, 0, 0]) : null;
-    $c.mdStoryboard = $c.buildMdStoryboardFromTemplate(templateId, {
-      totalFrames,
-      autoCameras,
-      baseCamera: autoCameras?.overviewCamera || fallbackCam,
-      pocketCenter: autoCameras?.pocketCenter || null,
-      mdReport: $c.mdReport,
-      title: $c.mdSession.title || $c.mdSession.session_id || 'MD Trajectory',
-    });
+    const tplProvTier =
+      $c.resolveConservativeProvenanceTier?.(
+        $c.mdSession?.provenance_tier,
+        $c.mdReport?.provenance_tier,
+        $c.mdStoryboard?.provenanceTier
+      ) || 'LIVE';
+    $c.mdStoryboard = {
+      ...$c.buildMdStoryboardFromTemplate(templateId, {
+        totalFrames,
+        autoCameras,
+        baseCamera: autoCameras?.overviewCamera || fallbackCam,
+        pocketCenter: autoCameras?.pocketCenter || null,
+        mdReport: $c.mdReport,
+        title: $c.mdSession.title || $c.mdSession.session_id || 'MD Trajectory',
+      }),
+      provenanceTier: tplProvTier,
+      alignMode: currentMdAlignMode(),
+      referenceFrame: $c.mdActiveRefFrame,
+    };
+    if (!fromTutorial) {
+      $c.noteUserWorkspaceMutation?.();
+    }
 
     const shot0 = $c.mdStoryboard.shots[0];
-    if (shot0) {
+    if (shot0 && !$c.mdMovieRendering) {
       await seekMdFrame(shot0.startFrame).catch(() => {});
+      if (!isSessionStillValid() || $c.mdMovieRendering) {
+        return isSessionStillValid() ? syncMdStoryboardToUi(shot0?.id || null) : null;
+      }
       await syncMolstarStoryboardShotAppearance(shot0).catch(() => {});
+      if (!isSessionStillValid()) {
+        return null;
+      }
+      if (fromTutorial && Number($c.userWorkspaceMutationSeq ?? 0) !== startMutationSeq) {
+        return $c.mdStoryboard;
+      }
+      if ($c.mdMovieRendering) {
+        return syncMdStoryboardToUi(shot0?.id || null);
+      }
       if (shot0.camera && $c.molstarInitialized) {
         $c.molstar.setCameraSnapshot?.(shot0.camera, [0, 0, 0]);
         $c.molstar._flushCanvasSync?.();
         await new Promise((r) =>
           typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 16)
         );
+      }
+      if (!isSessionStillValid()) {
+        return null;
+      }
+      if (fromTutorial && Number($c.userWorkspaceMutationSeq ?? 0) !== startMutationSeq) {
+        return $c.mdStoryboard;
+      }
+      if ($c.mdMovieRendering) {
+        return syncMdStoryboardToUi(shot0?.id || null);
       }
       const thumb = captureMolstarThumbnailDataUrl();
       if (thumb) {
@@ -1173,7 +1484,7 @@ export function createMdController($c) {
     return syncMdStoryboardToUi(shot0?.id || null);
   }
 
-  async function captureMdStoryboardShot(customPatch = {}) {
+  async function captureMdStoryboardShot(customPatch = {}, { fromTutorial = false } = {}) {
     if (!$c.mdSession?.session_id || !$c.mdTopologyPdb) return null;
     stopMdStoryboardPreview();
     const totalFrames = Math.max(1, Number($c.mdSession.frame_count ?? 1));
@@ -1203,24 +1514,51 @@ export function createMdController($c) {
       },
       { totalFrames, fallbackCamera: cam, index: idx }
     );
+    const isFirstManualShot = idx === 0;
+    const provTier =
+      $c.resolveConservativeProvenanceTier?.(
+        $c.mdSession?.provenance_tier,
+        $c.mdReport?.provenance_tier,
+        $c.mdStoryboard?.provenanceTier
+      ) || 'LIVE';
     $c.mdStoryboard = {
       ...$c.mdStoryboard,
+      provenanceTier: provTier,
+      alignMode: isFirstManualShot ? currentMdAlignMode() : ($c.mdStoryboard.alignMode || currentMdAlignMode()),
+      referenceFrame: isFirstManualShot
+        ? $c.mdActiveRefFrame
+        : ($c.mdStoryboard.referenceFrame ?? $c.mdActiveRefFrame),
       shots: [...$c.mdStoryboard.shots, newShot],
     };
+    if (!fromTutorial) {
+      $c.noteUserWorkspaceMutation?.();
+    }
     $c.ui.setMdChartTab?.('storyboard');
     syncMdStoryboardToUi(newShot.id);
     return newShot;
   }
 
   async function focusMdStoryboardShot(shotId) {
+    if ($c.mdMovieRendering) return false;
     const shot = $c.mdStoryboard.shots.find((s) => s.id === shotId);
     if (!shot || !$c.mdSession) return false;
+    const focusSessionId = $c.mdSession.session_id;
+    const focusSessionEpoch = mdSessionEpoch;
     stopMdStoryboardPreview();
     if (!$c.molstarShowingMd) {
       await ensureMdIntoMolstar();
     }
+    if ($c.mdMovieRendering || $c.mdSession?.session_id !== focusSessionId || mdSessionEpoch !== focusSessionEpoch) {
+      return false;
+    }
     await seekMdFrame(shot.startFrame).catch(() => {});
+    if ($c.mdMovieRendering || $c.mdSession?.session_id !== focusSessionId || mdSessionEpoch !== focusSessionEpoch) {
+      return false;
+    }
     await syncMolstarStoryboardShotAppearance(shot).catch(() => {});
+    if ($c.mdMovieRendering || $c.mdSession?.session_id !== focusSessionId || mdSessionEpoch !== focusSessionEpoch) {
+      return false;
+    }
     if (shot.camera && $c.molstarInitialized) {
       $c.molstar.setCameraSnapshot?.(shot.camera, [0, 0, 0]);
     }
@@ -1236,6 +1574,7 @@ export function createMdController($c) {
     const nextShots = [...$c.mdStoryboard.shots];
     nextShots[idx] = updated;
     $c.mdStoryboard = { ...$c.mdStoryboard, shots: nextShots };
+    $c.noteUserWorkspaceMutation?.();
     return syncMdStoryboardToUi(cur.id);
   }
 
@@ -1254,6 +1593,7 @@ export function createMdController($c) {
     const [item] = next.splice(idx, 1);
     next.splice(target, 0, item);
     $c.mdStoryboard = { ...$c.mdStoryboard, shots: next };
+    $c.noteUserWorkspaceMutation?.();
     return syncMdStoryboardToUi(shotId);
   }
 
@@ -1270,19 +1610,22 @@ export function createMdController($c) {
     const next = [...$c.mdStoryboard.shots];
     next.splice(idx + 1, 0, copy);
     $c.mdStoryboard = { ...$c.mdStoryboard, shots: next };
+    $c.noteUserWorkspaceMutation?.();
     return syncMdStoryboardToUi(copy.id);
   }
 
   function deleteMdStoryboardShot(shotId) {
     const next = $c.mdStoryboard.shots.filter((s) => s.id !== shotId);
     $c.mdStoryboard = { ...$c.mdStoryboard, shots: next };
+    $c.noteUserWorkspaceMutation?.();
     return syncMdStoryboardToUi(next[0]?.id || null);
   }
 
   function clearMdStoryboard() {
     stopMdStoryboardPreview();
     $c.mdStoryboard = { ...$c.mdStoryboard, templateId: null, autoFramed: false, shots: [], totalDurationSec: 0 };
-    if ($c.molstarInitialized && $c.molstarShowingMd) {
+    $c.noteUserWorkspaceMutation?.();
+    if (!$c.mdMovieRendering && $c.molstarInitialized && $c.molstarShowingMd) {
       void $c.molstar.applySceneAppearance?.($c.activeSceneAppearance).catch(() => {});
     }
     return syncMdStoryboardToUi(null);
@@ -1290,7 +1633,20 @@ export function createMdController($c) {
 
   async function saveMdStoryboardJson() {
     if (!$c.mdStoryboard.shots.length) return null;
-    const jsonText = $c.serializeMdStoryboard($c.mdStoryboard);
+    const provTier =
+      $c.resolveConservativeProvenanceTier?.(
+        $c.mdSession?.provenance_tier,
+        $c.mdReport?.provenance_tier,
+        $c.mdStoryboard?.provenanceTier
+      ) || 'LIVE';
+    const jsonText = $c.serializeMdStoryboard($c.mdStoryboard, {
+      provenanceTier: provTier,
+      alignMode: $c.mdStoryboard?.alignMode || currentMdAlignMode(),
+      referenceFrame:
+        $c.mdStoryboard?.referenceFrame !== null && $c.mdStoryboard?.referenceFrame !== undefined
+          ? $c.mdStoryboard.referenceFrame
+          : $c.mdActiveRefFrame,
+    });
     const stem = String($c.mdStoryboard.title || $c.mdSession?.title || 'md_scenario')
       .toLowerCase()
       .replace(/[^a-z0-9_-]+/g, '_')
@@ -1308,7 +1664,26 @@ export function createMdController($c) {
       stopMdStoryboardPreview();
       const totalFrames = Math.max(1, Number($c.mdSession?.frame_count ?? 1));
       const fallbackCamera = $c.molstarInitialized ? $c.molstar.getCameraSnapshot?.([0, 0, 0]) : null;
-      $c.mdStoryboard = $c.parseMdStoryboardJson(jsonText, { totalFrames, fallbackCamera });
+      const parsed = $c.parseMdStoryboardJson(jsonText, { totalFrames, fallbackCamera });
+      const conservativeProv =
+        $c.resolveConservativeProvenanceTier?.(
+          parsed?.provenanceTier,
+          $c.mdSession?.provenance_tier,
+          $c.mdReport?.provenance_tier
+        ) || 'LIVE';
+      $c.mdStoryboard = {
+        ...parsed,
+        provenanceTier: conservativeProv,
+      };
+      $c.noteUserWorkspaceMutation?.();
+      if (parsed?.alignMode || parsed?.referenceFrame !== null) {
+        updateMdPlaybackSettings({
+          ...(parsed.alignMode ? { alignMode: parsed.alignMode, liveAlign: parsed.alignMode !== $c.MdAlignMode.None } : {}),
+          ...(parsed.referenceFrame !== null && parsed.referenceFrame !== undefined
+            ? { referenceFrame: parsed.referenceFrame }
+            : {}),
+        });
+      }
       $c.ui.setMdChartTab?.('storyboard');
       const firstId = $c.mdStoryboard.shots[0]?.id || null;
       const synced = syncMdStoryboardToUi(firstId);
@@ -1323,17 +1698,28 @@ export function createMdController($c) {
   }
 
   function stopMdStoryboardPreview({ restoreCamera = false } = {}) {
+    mdStoryboardPreviewGen += 1;
     if ($c.mdStoryboardPreviewRaf !== null) {
       cancelAnimationFrame($c.mdStoryboardPreviewRaf);
       $c.mdStoryboardPreviewRaf = null;
     }
     const wasPreviewing = $c.mdStoryboardPreviewing;
+    const touchedAppearance = mdStoryboardPreviewAppearanceTouched;
+    mdStoryboardPreviewAppearanceTouched = false;
     $c.mdStoryboardPreviewing = false;
     $c.mdStoryboardPreviewBusy = false;
     $c.ui.setMdStoryboardPreviewState?.({ active: false });
-    if (wasPreviewing && $c.molstarInitialized) {
-      void $c.molstar.applySceneAppearance?.($c.activeSceneAppearance).catch(() => {});
-      if (restoreCamera && $c.mdStoryboardPreviewOrigCam) {
+    if ((wasPreviewing || touchedAppearance) && $c.molstarInitialized) {
+      const prevInflight = mdStoryboardPreviewInflightPromise;
+      const runRestore = () => Promise.resolve($c.molstar.applySceneAppearance?.($c.activeSceneAppearance)).catch(() => {});
+      let tracked = null;
+      tracked = (prevInflight ? prevInflight.catch(() => {}).then(runRestore) : runRestore()).finally(() => {
+        if (mdStoryboardPreviewInflightPromise === tracked) {
+          mdStoryboardPreviewInflightPromise = null;
+        }
+      });
+      mdStoryboardPreviewInflightPromise = tracked;
+      if (wasPreviewing && restoreCamera && $c.mdStoryboardPreviewOrigCam) {
         $c.molstar.setCameraSnapshot?.($c.mdStoryboardPreviewOrigCam, [0, 0, 0]);
       }
     }
@@ -1341,21 +1727,45 @@ export function createMdController($c) {
   }
 
   async function previewMdStoryboard() {
+    if ($c.mdMovieRendering) return false;
     if (!$c.mdSession?.session_id || !$c.mdTopologyPdb || !$c.mdStoryboard.shots.length) return false;
     stopMdPlayback();
     stopMdStoryboardPreview();
+    const previewGen = ++mdStoryboardPreviewGen;
+    const previewSessionId = $c.mdSession.session_id;
+    const previewSessionEpoch = mdSessionEpoch;
+    const isPreviewAlive = () =>
+      previewGen === mdStoryboardPreviewGen &&
+      !$c.mdMovieRendering &&
+      $c.mdSession?.session_id === previewSessionId &&
+      mdSessionEpoch === previewSessionEpoch;
+
     if (!$c.molstarShowingMd) {
       await ensureMdIntoMolstar();
+      if (!isPreviewAlive()) return false;
     }
     $c.mdStoryboardPreviewOrigCam = $c.molstarInitialized ? $c.molstar.getCameraSnapshot?.([0, 0, 0]) : null;
     const ev0 = $c.evaluateStoryboardAtTime($c.mdStoryboard, 0);
     if (ev0) {
       await seekMdFrame(ev0.mdFrameIndex).catch(() => {});
-      await syncMolstarStoryboardShotAppearance(ev0).catch(() => {});
+      if (!isPreviewAlive()) return false;
+      mdStoryboardPreviewAppearanceTouched = true;
+      let initAppOp = null;
+      initAppOp = Promise.resolve(syncMolstarStoryboardShotAppearance(ev0))
+        .catch(() => {})
+        .finally(() => {
+          if (mdStoryboardPreviewInflightPromise === initAppOp) {
+            mdStoryboardPreviewInflightPromise = null;
+          }
+        });
+      mdStoryboardPreviewInflightPromise = initAppOp;
+      await initAppOp;
+      if (!isPreviewAlive()) return false;
       if ($c.molstarInitialized && ev0.camera) {
         $c.molstar.setCameraSnapshot?.(ev0.camera, [0, 0, 0]);
       }
     }
+    if (!isPreviewAlive()) return false;
     $c.mdStoryboardPreviewing = true;
     $c.mdStoryboardPreviewStartMs = performance.now();
     let lastAppliedFrame = ev0 ? ev0.mdFrameIndex : -1;
@@ -1364,7 +1774,7 @@ export function createMdController($c) {
       : '';
 
     const tick = () => {
-      if (!$c.mdStoryboardPreviewing || !$c.mdSession) return;
+      if (!isPreviewAlive() || !$c.mdStoryboardPreviewing || !$c.mdSession) return;
       const elapsedSec = (performance.now() - $c.mdStoryboardPreviewStartMs) / 1000;
       const ev = $c.evaluateStoryboardAtTime($c.mdStoryboard, elapsedSec);
       if (!ev) {
@@ -1392,11 +1802,12 @@ export function createMdController($c) {
         const targetFrame = ev.mdFrameIndex;
         if (needFrame) lastAppliedFrame = targetFrame;
         if (needApp) lastAppSig = appSig;
-        void (async () => {
+        let tickOp = null;
+        tickOp = (async () => {
           try {
             if (needFrame) {
               const frame = await fetchMdFrameCached(targetFrame);
-              if (frame && $c.mdStoryboardPreviewing && $c.molstarInitialized && $c.molstarShowingMd) {
+              if (frame && isPreviewAlive() && $c.mdStoryboardPreviewing && $c.molstarInitialized && $c.molstarShowingMd) {
                 $c.mdFrameIndex = targetFrame;
                 await $c.molstar.applyMdFrame({
                   frameIndex: targetFrame,
@@ -1406,20 +1817,26 @@ export function createMdController($c) {
                 prefetchMdFrames(targetFrame, 6);
               }
             }
-            if (needApp && $c.mdStoryboardPreviewing && $c.molstarInitialized) {
+            if (needApp && isPreviewAlive() && $c.mdStoryboardPreviewing && $c.molstarInitialized) {
+              mdStoryboardPreviewAppearanceTouched = true;
               const previewApp = buildShotAppearanceFromEval($c.activeSceneAppearance, ev);
               await $c.molstar.applySceneAppearance?.(previewApp);
             }
           } catch {} finally {
             $c.mdStoryboardPreviewBusy = false;
+            if (mdStoryboardPreviewInflightPromise === tickOp) {
+              mdStoryboardPreviewInflightPromise = null;
+            }
           }
         })();
+        mdStoryboardPreviewInflightPromise = tickOp;
       }
 
       if (elapsedSec >= ev.totalDurationSec) {
         stopMdStoryboardPreview();
         return;
       }
+      if (!isPreviewAlive() || !$c.mdStoryboardPreviewing) return;
       $c.mdStoryboardPreviewRaf = requestAnimationFrame(tick);
     };
     $c.mdStoryboardPreviewRaf = requestAnimationFrame(tick);
@@ -1483,6 +1900,13 @@ export function createMdController($c) {
       throw err;
     }
 
+    // Snapshot all session-scoped invariants synchronously BEFORE any await or flag mutation.
+    const movieSessionId = $c.mdSession.session_id;
+    const movieSessionEpoch = mdSessionEpoch;
+    const startResetEpoch = Number($c.workspaceResetEpoch ?? 0);
+    const movieTopologyPdb = $c.mdTopologyPdb;
+    const movieLigandRes = $c.mdSession.ligand_res || undefined;
+    const movieSmoothWindow = $c.mdSmoothWindow;
     const totalFrames = Math.max(1, Number($c.mdSession.frame_count ?? 1));
     const userCfg = rawConfig || $c.ui.getMdMovieConfig?.() || {};
     const plan = $c.planMdMovieFrames(userCfg, { totalFrames });
@@ -1502,42 +1926,28 @@ export function createMdController($c) {
       cfg.title ||
       (sbPlan ? sbPlan.storyboard.title : null) ||
       $c.mdSession.title ||
-      $c.mdSession.session_id ||
+      movieSessionId ||
       'MD Trajectory';
-
-    $c.ui.clearError();
-    stopMdPlayback();
-    stopMdStoryboardPreview();
-
-    const abortCtrl = new AbortController();
-    $c.mdMovieAbortController = abortCtrl;
-    $c.mdMovieRendering = true;
-
+    const movieRefFrame =
+      sbPlan?.storyboard?.referenceFrame !== null && sbPlan?.storyboard?.referenceFrame !== undefined
+        ? sbPlan.storyboard.referenceFrame
+        : $c.mdActiveRefFrame;
+    const movieAlignMode = sbPlan?.storyboard?.alignMode || currentMdAlignMode();
+    const movieProvenanceTier =
+      $c.resolveConservativeProvenanceTier?.(
+        $c.mdSession?.provenance_tier,
+        $c.mdReport?.provenance_tier,
+        sbPlan?.storyboard?.provenanceTier,
+        $c.mdStoryboard?.provenanceTier
+      ) || 'LIVE';
     const origFrameIdx = $c.mdFrameIndex;
     const origTab = $c.activeTab;
     let origMolstarCam = null;
-    let origStudioSamples = $c.engine.maxSamples;
+    let origStudioSamples = $c.engine?.maxSamples;
     let origStudioComplex = $c.studioComplexId;
     let studioResized = false;
     let sink = null;
 
-    const compCanvas = document.createElement('canvas');
-    compCanvas.width = plan.width;
-    compCanvas.height = plan.height;
-    const compCtx = compCanvas.getContext('2d');
-    if (!compCtx) {
-      $c.mdMovieRendering = false;
-      $c.mdMovieAbortController = null;
-      throw new Error('Failed to create 2D compositor canvas for MD movie export.');
-    }
-
-    const previewCanvas = document.createElement('canvas');
-    previewCanvas.width = 320;
-    previewCanvas.height = Math.max(180, Math.round((320 * plan.height) / Math.max(1, plan.width)));
-    const previewCtx = previewCanvas.getContext('2d');
-
-    const movieRefFrame = $c.mdActiveRefFrame;
-    const movieAlignMode = currentMdAlignMode();
     const rmsdSeries = buildMdMovieRmsdSeries(plannedMdIndices, {
       activeRefFrame: movieRefFrame,
       activeAlignMode: movieAlignMode,
@@ -1566,25 +1976,103 @@ export function createMdController($c) {
       };
     };
 
-    const modeTag = sbPlan ? `Scenario (${sbPlan.storyboard.shots.length} shots)` : 'Linear';
-    $c.ui.setMdMovieProgress?.({
-      active: true,
-      percent: 0,
-      message: `Initializing ${cfg.engine === 'studio' ? 'Studio WebGPU' : 'Mol*'} ${modeTag} (${outputFrameCount} frames @ ${plan.width}×${plan.height})...`,
+    const fetchMovieFrame = (idx) =>
+      fetchMdFrameCached(idx, {
+        sessionIdOverride: movieSessionId,
+        alignModeOverride: movieAlignMode,
+        refFrameOverride: movieRefFrame,
+        smoothWindowOverride: movieSmoothWindow,
+      });
+
+    $c.ui.clearError();
+    const abortCtrl = new AbortController();
+    $c.mdMovieAbortController = abortCtrl;
+    $c.mdMovieRendering = true;
+    let resolveMovieCleanup;
+    const movieCleanupP = new Promise((r) => {
+      resolveMovieCleanup = r;
     });
+    mdMovieInflightPromise = movieCleanupP;
+
+    const raceWithAbort = (promise) => {
+      if (!promise) return Promise.resolve();
+      if (abortCtrl.signal.aborted) return Promise.resolve();
+      return new Promise((resolve) => {
+        const onAbort = () => resolve();
+        abortCtrl.signal.addEventListener('abort', onAbort, { once: true });
+        Promise.resolve(promise)
+          .catch(() => {})
+          .finally(() => {
+            abortCtrl.signal.removeEventListener('abort', onAbort);
+            resolve();
+          });
+      });
+    };
+
+    const isMovieSessionStillCurrent = () =>
+      Number($c.workspaceResetEpoch ?? 0) === startResetEpoch &&
+      mdSessionEpoch === movieSessionEpoch &&
+      $c.mdSession?.session_id === movieSessionId;
+
+    const assertMovieSessionAlive = () => {
+      if (abortCtrl.signal.aborted) {
+        throw new Error('MD movie rendering cancelled');
+      }
+      if (!isMovieSessionStillCurrent()) {
+        abortCtrl.abort();
+        throw new Error('MD movie rendering cancelled (trajectory session changed)');
+      }
+    };
 
     const tStart = performance.now();
+    let confirmedWatermarkFrames = 0;
+    let confirmedWatermarkBurnedFrames = 0;
 
     try {
+      stopMdPlayback();
+      stopMdStoryboardPreview();
+      // Drain any already in-flight seek or preview async tick before taking exclusive Mol* canvas ownership.
+      if (mdSeekInflightPromise) {
+        await raceWithAbort(mdSeekInflightPromise);
+      }
+      if (mdStoryboardPreviewInflightPromise) {
+        await raceWithAbort(mdStoryboardPreviewInflightPromise);
+      }
+      $c.mdPendingSeekIndex = null;
+      assertMovieSessionAlive();
+
+      const compCanvas = document.createElement('canvas');
+      compCanvas.width = plan.width;
+      compCanvas.height = plan.height;
+      const compCtx = compCanvas.getContext('2d');
+      if (!compCtx) {
+        throw new Error('Failed to create 2D compositor canvas for MD movie export.');
+      }
+
+      const previewCanvas = document.createElement('canvas');
+      previewCanvas.width = 320;
+      previewCanvas.height = Math.max(180, Math.round((320 * plan.height) / Math.max(1, plan.width)));
+      const previewCtx = previewCanvas.getContext('2d');
+
+      const modeTag = sbPlan ? `Scenario (${sbPlan.storyboard.shots.length} shots)` : 'Linear';
+      $c.ui.setMdMovieProgress?.({
+        active: true,
+        percent: 0,
+        message: `Initializing ${cfg.engine === 'studio' ? 'Studio WebGPU' : 'Mol*'} ${modeTag} (${outputFrameCount} frames @ ${plan.width}×${plan.height})...`,
+      });
+
       sink = await $c.createMdVideoSink({
         format: cfg.format,
         width: plan.width,
         height: plan.height,
         fps: cfg.fps,
         bitrate: plan.bitrate,
+        signal: abortCtrl.signal,
         manifest: {
           title: movieTitle,
-          session_id: $c.mdSession.session_id,
+          session_id: movieSessionId,
+          provenance_tier: movieProvenanceTier,
+          reference_frame: movieRefFrame,
           engine: cfg.engine,
           mode: sbPlan ? 'storyboard' : 'linear',
           storyboard_shots: sbPlan ? sbPlan.storyboard.shots.length : 0,
@@ -1592,8 +2080,8 @@ export function createMdController($c) {
           start_frame: cfg.startFrame,
           end_frame: cfg.endFrame,
           stride: cfg.stride,
-          align_mode: currentMdAlignMode(),
-          smooth_window: $c.mdSmoothWindow,
+          align_mode: movieAlignMode,
+          smooth_window: movieSmoothWindow,
           visualization_mode: $c.resolveEffectiveStudioAppearance($c.activeSceneAppearance, { forEngine: false }).effectiveStudioMode,
           artistic_style_id: $c.resolveEffectiveStudioAppearance($c.activeSceneAppearance, { forEngine: false }).activeArtisticStyleId,
           artistic_style_name: $c.resolveEffectiveStudioAppearance($c.activeSceneAppearance, { forEngine: false }).activeArtisticStyleName,
@@ -1640,11 +2128,12 @@ export function createMdController($c) {
         origStudioComplex = $c.studioComplexId;
 
         const firstIdx = plannedMdIndices[0];
-        const firstFrame = await fetchMdFrameCached(firstIdx);
+        const firstFrame = await fetchMovieFrame(firstIdx);
+        assertMovieSessionAlive();
         if (!firstFrame) throw new Error(`Failed to decode initial MD frame ${firstIdx}`);
-        const firstPdb = $c.applyCoordsToPdbText($c.mdTopologyPdb, firstFrame.coords);
+        const firstPdb = $c.applyCoordsToPdbText(movieTopologyPdb, firstFrame.coords);
         const { parsePDB } = await import('@kite-studio/studio-pathtracer');
-        const firstParsed = parsePDB(firstPdb, $c.mdSession.ligand_res || undefined);
+        const firstParsed = parsePDB(firstPdb, movieLigandRes);
         const fixedCenter = [
           firstParsed.originalCentroid.x,
           firstParsed.originalCentroid.y,
@@ -1673,12 +2162,11 @@ export function createMdController($c) {
         let lastStudioAppSig = '';
 
         for (let k = 0; k < outputFrameCount; k += 1) {
-          if (abortCtrl.signal.aborted) {
-            throw new Error('MD movie rendering cancelled');
-          }
+          assertMovieSessionAlive();
           const sbEv = sbPlan ? sbPlan.schedule[k] : null;
           const frameIdx = sbEv ? sbEv.mdFrameIndex : plannedMdIndices[k];
-          const frame = k === 0 && frameIdx === firstIdx ? firstFrame : await fetchMdFrameCached(frameIdx);
+          const frame = k === 0 && frameIdx === firstIdx ? firstFrame : await fetchMovieFrame(frameIdx);
+          assertMovieSessionAlive();
           if (!frame) throw new Error(`Failed to decode MD frame ${frameIdx}`);
           prefetchMdFrames(frameIdx, 4);
 
@@ -1712,12 +2200,12 @@ export function createMdController($c) {
           // Smart BVH Reuse: during Hold/Fly-In/Turntable frames with unchanged MD geometry,
           // skip full PDB + cartoon + BVH rebuild and update only camera/material (3-4x faster!).
           if (k === 0 || frameIdx !== lastRenderedMdIdx) {
-            const framePdb = k === 0 && frameIdx === firstIdx ? firstPdb : $c.applyCoordsToPdbText($c.mdTopologyPdb, frame.coords);
+            const framePdb = k === 0 && frameIdx === firstIdx ? firstPdb : $c.applyCoordsToPdbText(movieTopologyPdb, frame.coords);
             await $c.engine.setComplexFromPdb(
               '__md_movie__',
               {
                 pdbText: framePdb,
-                ligandRes: $c.mdSession.ligand_res || undefined,
+                ligandRes: movieLigandRes,
                 fixedCenter,
                 secondaryStructure: lockedSecondaryStructure,
               },
@@ -1751,7 +2239,7 @@ export function createMdController($c) {
             $c.engine.pathTracer.renderTo(null);
           }
 
-          $c.compositeMdMovieFrame(
+          const compMeta = $c.compositeMdMovieFrame(
             compCtx,
             $c.engine.canvas,
             {
@@ -1774,10 +2262,17 @@ export function createMdController($c) {
               rmsdSeries,
               caption: sbEv?.caption || '',
               captionAlpha: sbEv?.captionAlpha ?? 0,
+              provenanceTier: movieProvenanceTier,
+              alignMode: movieAlignMode,
+              referenceFrame: movieRefFrame,
             }
           );
+          if (compMeta?.watermarkTier === movieProvenanceTier) {
+            confirmedWatermarkFrames += 1;
+            if (compMeta.watermarkBurned) confirmedWatermarkBurnedFrames += 1;
+          }
 
-          await sink.addFrame(compCanvas, k);
+          await sink.addFrame(compCanvas, k, abortCtrl.signal);
           reportProgress(
             k + 1,
             frameIdx,
@@ -1796,12 +2291,11 @@ export function createMdController($c) {
         let lastMolstarMdIdx = -1;
 
         for (let k = 0; k < outputFrameCount; k += 1) {
-          if (abortCtrl.signal.aborted) {
-            throw new Error('MD movie rendering cancelled');
-          }
+          assertMovieSessionAlive();
           const sbEv = sbPlan ? sbPlan.schedule[k] : null;
           const frameIdx = sbEv ? sbEv.mdFrameIndex : plannedMdIndices[k];
-          const frame = await fetchMdFrameCached(frameIdx);
+          const frame = await fetchMovieFrame(frameIdx);
+          assertMovieSessionAlive();
           if (!frame) throw new Error(`Failed to decode MD frame ${frameIdx}`);
           prefetchMdFrames(frameIdx, 6);
 
@@ -1823,6 +2317,7 @@ export function createMdController($c) {
             });
             lastMolstarMdIdx = frameIdx;
           }
+          assertMovieSessionAlive();
 
           if (sbEv) {
             const molAppSig = `${sbEv.surfaceVisible ? 1 : 0}:${Math.round(sbEv.surfaceOpacity * 10)}:${sbEv.cartoonVisible ? 1 : 0}:${sbEv.sliceMode}:${Math.round(sbEv.sliceOffset)}`;
@@ -1845,11 +2340,47 @@ export function createMdController($c) {
           }
 
           $c.molstar._flushCanvasSync?.();
-          await new Promise((r) =>
-            typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 16)
-          );
+          assertMovieSessionAlive();
+          // Confirm the canvas frame identity still matches `frameIdx` right before compositing HUD labels.
+          if (lastMolstarMdIdx !== frameIdx) {
+            await $c.molstar.applyMdFrame({
+              frameIndex: frameIdx,
+              timePs: frame.timePs,
+              coords: frame.coords,
+            });
+            lastMolstarMdIdx = frameIdx;
+            $c.molstar._flushCanvasSync?.();
+          }
+          await new Promise((resolve, reject) => {
+            if (abortCtrl.signal.aborted) {
+              reject(new Error('MD movie rendering cancelled'));
+              return;
+            }
+            let settled = false;
+            let handle = null;
+            const onAbort = () => {
+              if (settled) return;
+              settled = true;
+              if (typeof cancelAnimationFrame === 'function' && handle !== null) {
+                cancelAnimationFrame(handle);
+              }
+              reject(new Error('MD movie rendering cancelled'));
+            };
+            abortCtrl.signal.addEventListener('abort', onAbort, { once: true });
+            const done = () => {
+              if (settled) return;
+              settled = true;
+              abortCtrl.signal.removeEventListener('abort', onAbort);
+              resolve();
+            };
+            handle =
+              typeof requestAnimationFrame === 'function'
+                ? requestAnimationFrame(done)
+                : setTimeout(done, 16);
+          });
+          assertMovieSessionAlive();
 
-          $c.compositeMdMovieFrame(
+          const compMeta = $c.compositeMdMovieFrame(
             compCtx,
             $c.molstar.canvasEl,
             {
@@ -1872,10 +2403,17 @@ export function createMdController($c) {
               rmsdSeries,
               caption: sbEv?.caption || '',
               captionAlpha: sbEv?.captionAlpha ?? 0,
+              provenanceTier: movieProvenanceTier,
+              alignMode: movieAlignMode,
+              referenceFrame: movieRefFrame,
             }
           );
+          if (compMeta?.watermarkTier === movieProvenanceTier) {
+            confirmedWatermarkFrames += 1;
+            if (compMeta.watermarkBurned) confirmedWatermarkBurnedFrames += 1;
+          }
 
-          await sink.addFrame(compCanvas, k);
+          await sink.addFrame(compCanvas, k, abortCtrl.signal);
           const wantPreview = k === 0 || k === outputFrameCount - 1 || k % 6 === 0;
           reportProgress(
             k + 1,
@@ -1891,7 +2429,29 @@ export function createMdController($c) {
         percent: 99,
         message: 'Finalizing video container...',
       });
-      const encoded = await sink.finalize();
+      assertMovieSessionAlive();
+      const encoded = await sink.finalize(abortCtrl.signal);
+      assertMovieSessionAlive();
+      // Independently verify embedded container provenance metadata directly from the finalized bytes
+      // (MP4 ISO-BMFF `free` box, or O(entries) PKZIP Central Directory manifest lookup — zero full-ZIP string decode).
+      let verifiedContainerProvenance = null;
+      if (encoded.actualFormat === 'mp4' && typeof $c.extractMp4ProvenanceBox === 'function') {
+        verifiedContainerProvenance = $c.extractMp4ProvenanceBox(encoded.bytes);
+      } else if (encoded.actualFormat === 'png-zip' && typeof $c.extractStoredZipEntryText === 'function') {
+        const manifestText = $c.extractStoredZipEntryText(encoded.bytes, 'movie_manifest.json');
+        if (manifestText) {
+          try {
+            verifiedContainerProvenance = JSON.parse(manifestText);
+          } catch {}
+        }
+      }
+      const containerProvenanceTier = verifiedContainerProvenance?.provenance_tier
+        ? String(verifiedContainerProvenance.provenance_tier).trim().toUpperCase()
+        : null;
+      const watermarkPixelsVerified =
+        confirmedWatermarkFrames === outputFrameCount &&
+        (movieProvenanceTier === 'LIVE' || confirmedWatermarkBurnedFrames === outputFrameCount);
+      const verifiedWatermarkTier = watermarkPixelsVerified ? movieProvenanceTier : null;
       const elapsedMs = Math.round(performance.now() - tStart);
       const safeStem = String(movieTitle || 'md_trajectory')
         .toLowerCase()
@@ -1900,7 +2460,7 @@ export function createMdController($c) {
         .slice(0, 48) || 'md_trajectory';
       const filename = `kite_md_${safeStem}_${cfg.engine}_${cfg.resolution}_${cfg.fps}fps.${encoded.extension}`;
 
-      let saveRes = { saved: false, cancelled: false, path: null, bytes_written: 0 };
+      let saveRes = { saved: false, cancelled: false, path: null, bytes_written: 0, save_outcome: 'none' };
       const sizeMb = (encoded.bytes.byteLength / (1024 * 1024)).toFixed(2);
       const noticeTxt = encoded.fallbackNotice ? ` (${encoded.fallbackNotice})` : '';
       const fmtExt = encoded.actualFormat === 'mp4' ? '.mp4' : '.zip';
@@ -1922,12 +2482,16 @@ export function createMdController($c) {
           stageBadge: 'Saving…',
           message: `Encoding complete (${sizeMb} MB) · awaiting save location...`,
         });
+        assertMovieSessionAlive();
         saveRes = await $c.downloadBinaryFile(filename, encoded.mimeType, encoded.bytes, {
           filterName: encoded.actualFormat === 'mp4' ? 'MP4 Video (H.264)' : 'ZIP PNG Sequence',
           extensions: [encoded.extension],
         });
+        const isBrowserDownload = saveRes?.save_outcome === 'browser_download_started';
         const trulySaved = Boolean(
-          saveRes?.saved === true && !saveRes?.cancelled && Number(saveRes?.bytes_written ?? 0) > 0
+          saveRes?.saved === true &&
+            !saveRes?.cancelled &&
+            (isBrowserDownload || Number(saveRes?.bytes_written ?? 0) > 0)
         );
         if (trulySaved) {
           $c.ui.setMdMovieProgress?.({
@@ -1935,8 +2499,12 @@ export function createMdController($c) {
             done: true,
             saved: true,
             percent: 100,
-            savedLabel: encoded.actualFormat === 'mp4' ? 'Saved .mp4' : 'Saved .zip',
-            message: `Saved ${encoded.frameCount} frames · ${encoded.durationSec}s · ${sizeMb} MB (${(elapsedMs / 1000).toFixed(1)}s)${noticeTxt}`,
+            savedLabel: isBrowserDownload
+              ? `Downloaded ${fmtExt}`
+              : encoded.actualFormat === 'mp4'
+                ? 'Saved .mp4'
+                : 'Saved .zip',
+            message: `${isBrowserDownload ? 'Browser download started' : 'Saved'} ${encoded.frameCount} frames · ${encoded.durationSec}s · ${sizeMb} MB (${(elapsedMs / 1000).toFixed(1)}s)${noticeTxt}`,
           });
         } else if (saveRes?.cancelled) {
           $c.ui.setMdMovieProgress?.({
@@ -1955,26 +2523,31 @@ export function createMdController($c) {
             error: true,
             errorBadge: 'Save Failed',
             percent: 0,
-            message: `Save failed — ${fmtExt} file was not written to disk.`,
+            message: `Save failed — ${fmtExt} file could not be saved.`,
           });
         }
       }
 
-      let finalSaved = Boolean(
+      const finalSaved = Boolean(
         !opts.skipDownload &&
           saveRes?.saved === true &&
           !saveRes?.cancelled &&
-          Number(saveRes?.bytes_written ?? 0) > 0
+          (saveRes?.save_outcome === 'browser_download_started' || Number(saveRes?.bytes_written ?? 0) > 0)
       );
       return {
         filename,
         ...encoded,
+        provenanceTier: movieProvenanceTier,
+        watermarkTier: verifiedWatermarkTier,
+        watermarkPixelsVerified,
+        containerProvenanceTier,
         elapsedMs,
         saved: finalSaved,
         cancelled: Boolean(saveRes?.cancelled),
         encodedOnly: Boolean(opts.skipDownload),
         saveResult: saveRes,
-        ...(opts.returnBytes ? {} : { bytes: undefined, byteLength: encoded.bytes.byteLength }),
+        byteLength: encoded.bytes.byteLength,
+        ...(opts.returnBytes ? {} : { bytes: undefined }),
       };
     } catch (err) {
       sink?.abort?.();
@@ -1997,27 +2570,40 @@ export function createMdController($c) {
       $c.reportError(err);
       throw err;
     } finally {
-      $c.mdMovieRendering = false;
-      $c.mdMovieAbortController = null;
       if (studioResized) {
         try {
           $c.engine.setMaxSamples(origStudioSamples);
           $c.engine.setOverrideRenderSize(null, null);
-          if (origStudioComplex && origStudioComplex !== '__md_movie__' && $c.activeLoadedPayload) {
+          if ($c.studioComplexId === '__md_movie__' || origStudioComplex !== '__md_movie__') {
             $c.studioComplexId = null;
+            $c.studioLoadedEntityId = null;
+          }
+          if (typeof $c.engine?.evictCachedComplex === 'function') {
+            $c.engine.evictCachedComplex('__md_movie__');
+          } else if ($c.engine?.complexKey === '__md_movie__') {
+            $c.engine.cachedBundles?.delete?.('__md_movie__');
+            $c.engine.complexKey = null;
           }
         } catch {}
       }
-      if (origMolstarCam && $c.molstarInitialized && $c.molstarShowingMd) {
+      if (origMolstarCam && $c.molstarInitialized && $c.molstarShowingMd && isMovieSessionStillCurrent()) {
         try {
           await $c.molstar.applySceneAppearance?.($c.activeSceneAppearance).catch(() => {});
-          $c.molstar.setCameraSnapshot?.(origMolstarCam, [0, 0, 0]);
+          if (isMovieSessionStillCurrent() && $c.molstarInitialized && $c.molstarShowingMd) {
+            $c.molstar.setCameraSnapshot?.(origMolstarCam, [0, 0, 0]);
+          }
         } catch {}
       }
-      if ($c.mdSession && origTab === 'md') {
-        void seekMdFrame(origFrameIdx).catch(() => {});
+      if (isMovieSessionStillCurrent() && origTab === 'md') {
+        await seekMdFrame(origFrameIdx, { _fromMovieRestore: true }).catch(() => {});
       }
+      $c.mdMovieRendering = false;
+      $c.mdMovieAbortController = null;
+      if (mdMovieInflightPromise === movieCleanupP) {
+        mdMovieInflightPromise = null;
+      }
+      resolveMovieCleanup();
     }
   }
-  return { mdCacheKey, cacheMdFrame, currentMdAlignMode, fetchMdFrameCached, prefetchMdFrames, ensureMdIntoMolstar, stopMdPlayback, scheduleNextMdTick, setMdPlaying, updateMdPlaybackSettings, seekMdFrame, finishOpenMdSession, openMdSession, uploadMdSession, closeMdSession, analyzeMdTrajectory, computeMdGeometrySeries, setMdRmsfHeatmap, refreshMd2dOccupancyDiagram, scoreMdBindingEnergy, loadMdThermodynamics, compareMdRuns, exportMdCsv, syncActiveMdFrameToWorkspace, snapshotMdFrameToComplex, cancelMdMovie, captureMolstarThumbnailDataUrl, buildShotAppearanceFromEval, syncMolstarStoryboardShotAppearance, syncMdStoryboardToUi, applyMdStoryboardTemplate, captureMdStoryboardShot, focusMdStoryboardShot, updateMdStoryboardShot, recaptureMdStoryboardShotCamera, moveMdStoryboardShot, duplicateMdStoryboardShot, deleteMdStoryboardShot, clearMdStoryboard, saveMdStoryboardJson, loadMdStoryboardJson, stopMdStoryboardPreview, previewMdStoryboard, toggleMdStoryboardPreview, buildMdMovieRmsdSeries, formatMovieEta, renderMdMovie };
+  return { mdCacheKey, cacheMdFrame, currentMdAlignMode, fetchMdFrameCached, prefetchMdFrames, ensureMdIntoMolstar, stopMdPlayback, scheduleNextMdTick, setMdPlaying, updateMdPlaybackSettings, seekMdFrame, probeMdMovieCapability, finishOpenMdSession, openMdSession, uploadMdSession, closeMdSession, analyzeMdTrajectory, computeMdGeometrySeries, setMdRmsfHeatmap, refreshMd2dOccupancyDiagram, scoreMdBindingEnergy, loadMdThermodynamics, compareMdRuns, exportMdCsv, syncActiveMdFrameToWorkspace, snapshotMdFrameToComplex, cancelMdMovie, captureMolstarThumbnailDataUrl, buildShotAppearanceFromEval, syncMolstarStoryboardShotAppearance, syncMdStoryboardToUi, applyMdStoryboardTemplate, captureMdStoryboardShot, focusMdStoryboardShot, updateMdStoryboardShot, recaptureMdStoryboardShotCamera, moveMdStoryboardShot, duplicateMdStoryboardShot, deleteMdStoryboardShot, clearMdStoryboard, saveMdStoryboardJson, loadMdStoryboardJson, stopMdStoryboardPreview, previewMdStoryboard, toggleMdStoryboardPreview, buildMdMovieRmsdSeries, formatMovieEta, renderMdMovie };
 }

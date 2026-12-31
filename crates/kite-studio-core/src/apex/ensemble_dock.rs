@@ -35,12 +35,115 @@ pub struct EnsembleDockingReport {
     pub ligand_id: Option<String>,
     pub temperature_k: f64,
     pub member_count: usize,
+    /// Number of conformations that returned at least one finite scored docking pose.
+    #[serde(default)]
+    pub scored_member_count: usize,
+    /// Total conformations requested before excluding zero-pose / unscoreable arms.
+    #[serde(default)]
+    pub requested_member_count: usize,
+    /// Conformations that returned zero poses (or non-finite scores) and were excluded
+    /// from Boltzmann and arithmetic consensus rather than fabricating `0.0 kcal/mol`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded_complex_ids: Vec<String>,
     pub best_complex_id: String,
     pub best_affinity_kcal: f64,
     pub mean_affinity_kcal: f64,
     /// Boltzmann-weighted docking-score consensus across receptor conformations (not experimental ΔG°).
     pub boltzmann_weighted_kcal: f64,
     pub members: Vec<EnsembleMemberOutcome>,
+}
+
+/// Raw per-conformation docking outcome passed into [`aggregate_ensemble_outcomes`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnsembleRawMember {
+    pub complex_id: String,
+    pub best_affinity_kcal: Option<f64>,
+    pub pose_count: usize,
+    pub pose_trust_status: Option<String>,
+    pub elapsed_ms: u64,
+}
+
+/// Aggregates per-conformation docking outcomes via Boltzmann-weighted consensus while failing
+/// closed on missing poses: any conformation with `pose_count == 0` or a non-finite score is
+/// explicitly excluded and recorded in `excluded_complex_ids` rather than substituting `0.0`.
+pub fn aggregate_ensemble_outcomes(
+    ligand_id: Option<String>,
+    temperature_k: f64,
+    raw_members: Vec<EnsembleRawMember>,
+) -> Result<EnsembleDockingReport, CoreError> {
+    let requested_member_count = raw_members.len();
+    let mut scored: Vec<(String, f64, usize, Option<String>, u64)> =
+        Vec::with_capacity(requested_member_count);
+    let mut excluded_complex_ids: Vec<String> = Vec::new();
+
+    for m in raw_members {
+        match m.best_affinity_kcal {
+            Some(kcal) if m.pose_count > 0 && kcal.is_finite() => {
+                scored.push((
+                    m.complex_id,
+                    kcal,
+                    m.pose_count,
+                    m.pose_trust_status,
+                    m.elapsed_ms,
+                ));
+            }
+            _ => {
+                excluded_complex_ids.push(m.complex_id);
+            }
+        }
+    }
+
+    if scored.is_empty() {
+        return Err(CoreError::InvalidDockingConfig {
+            field: "complex_ids".to_string(),
+            reason: format!(
+                "No ensemble conformation produced a valid docking pose (0/{requested_member_count} scored; excluded: {})",
+                excluded_complex_ids.join(", ")
+            ),
+        });
+    }
+
+    let energies: Vec<f64> = scored.iter().map(|m| m.1).collect();
+    let (boltz_kcal, weights) = compute_boltzmann_ensemble_energy(&energies, temperature_k);
+    let mean_kcal = energies.iter().sum::<f64>() / (energies.len() as f64);
+
+    let mut best_idx = 0usize;
+    for i in 1..scored.len() {
+        if scored[i].1 < scored[best_idx].1 {
+            best_idx = i;
+        }
+    }
+
+    let members: Vec<EnsembleMemberOutcome> = scored
+        .into_iter()
+        .zip(weights)
+        .map(
+            |((cid, best_affinity_kcal, pose_count, pose_trust_status, elapsed_ms), w)| {
+                EnsembleMemberOutcome {
+                    complex_id: cid,
+                    best_affinity_kcal: (best_affinity_kcal * 1000.0).round() / 1000.0,
+                    pose_count,
+                    boltzmann_weight: (w * 10_000.0).round() / 10_000.0,
+                    pose_trust_status,
+                    elapsed_ms,
+                }
+            },
+        )
+        .collect();
+
+    Ok(EnsembleDockingReport {
+        ligand_id,
+        temperature_k,
+        member_count: members.len(),
+        scored_member_count: members.len(),
+        requested_member_count,
+        excluded_complex_ids,
+        best_complex_id: members[best_idx].complex_id.clone(),
+        best_affinity_kcal: members[best_idx].best_affinity_kcal,
+        mean_affinity_kcal: (mean_kcal * 1000.0).round() / 1000.0,
+        boltzmann_weighted_kcal: (boltz_kcal * 1000.0).round() / 1000.0,
+        members,
+    })
 }
 
 /// Computes numerically stable Boltzmann-weighted docking-score consensus and normalized per-member weights.
@@ -253,8 +356,7 @@ pub fn run_receptor_ensemble_docking(
         }
     }
 
-    let mut raw_members: Vec<(String, f64, usize, Option<String>, u64)> =
-        Vec::with_capacity(complex_ids.len());
+    let mut raw_members: Vec<EnsembleRawMember> = Vec::with_capacity(complex_ids.len());
 
     for cid in complex_ids {
         let mut spec = base_spec.clone();
@@ -262,59 +364,101 @@ pub fn run_receptor_ensemble_docking(
         if spec.grid_box.size.iter().all(|&s| s <= 0.1) {
             spec.grid_box = core.auto_grid_box(cid, 4.0)?;
         }
-        let res = core.run_docking_job(spec)?;
-        let best_pose = res.poses.first();
-        let best_kcal = best_pose
-            .map(|p| f64::from(p.affinity_kcal))
-            .unwrap_or(0.0);
-        let trust = best_pose
-            .and_then(|p| p.pose_trust.as_ref())
-            .map(|t| t.status.clone());
-        raw_members.push((
-            cid.clone(),
-            best_kcal,
-            res.poses.len(),
-            trust,
-            res.elapsed_ms,
-        ));
-    }
-
-    let energies: Vec<f64> = raw_members.iter().map(|m| m.1).collect();
-    let (boltz_kcal, weights) = compute_boltzmann_ensemble_energy(&energies, temperature_k);
-    let mean_kcal = energies.iter().sum::<f64>() / (energies.len() as f64);
-
-    let mut best_idx = 0usize;
-    for i in 1..raw_members.len() {
-        if raw_members[i].1 < raw_members[best_idx].1 {
-            best_idx = i;
+        match core.run_docking_job(spec) {
+            Ok(res) => {
+                let best_pose = res.poses.first();
+                let best_kcal = best_pose
+                    .map(|p| f64::from(p.affinity_kcal))
+                    .filter(|v| v.is_finite());
+                let trust = best_pose
+                    .and_then(|p| p.pose_trust.as_ref())
+                    .map(|t| t.status.clone());
+                raw_members.push(EnsembleRawMember {
+                    complex_id: cid.clone(),
+                    best_affinity_kcal: best_kcal,
+                    pose_count: res.poses.len(),
+                    pose_trust_status: trust,
+                    elapsed_ms: res.elapsed_ms,
+                });
+            }
+            Err(CoreError::ExternalBinaryFailed {
+                detail: Some(ref code),
+                ..
+            }) if code == crate::apex::vina::VINA_ZERO_POSES_DETAIL => {
+                raw_members.push(EnsembleRawMember {
+                    complex_id: cid.clone(),
+                    best_affinity_kcal: None,
+                    pose_count: 0,
+                    pose_trust_status: None,
+                    elapsed_ms: 0,
+                });
+            }
+            Err(err) => return Err(err),
         }
     }
 
-    let members: Vec<EnsembleMemberOutcome> = raw_members
-        .into_iter()
-        .zip(weights)
-        .map(
-            |((cid, best_affinity_kcal, pose_count, pose_trust_status, elapsed_ms), w)| {
-                EnsembleMemberOutcome {
-                    complex_id: cid,
-                    best_affinity_kcal: (best_affinity_kcal * 1000.0).round() / 1000.0,
-                    pose_count,
-                    boltzmann_weight: (w * 10_000.0).round() / 10_000.0,
-                    pose_trust_status,
-                    elapsed_ms,
-                }
-            },
-        )
-        .collect();
+    aggregate_ensemble_outcomes(base_spec.ligand_id.clone(), temperature_k, raw_members)
+}
 
-    Ok(EnsembleDockingReport {
-        ligand_id: base_spec.ligand_id.clone(),
-        temperature_k,
-        member_count: members.len(),
-        best_complex_id: members[best_idx].complex_id.clone(),
-        best_affinity_kcal: members[best_idx].best_affinity_kcal,
-        mean_affinity_kcal: (mean_kcal * 1000.0).round() / 1000.0,
-        boltzmann_weighted_kcal: (boltz_kcal * 1000.0).round() / 1000.0,
-        members,
-    })
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aggregate_excludes_zero_pose_arm_instead_of_fabricating_zero_kcal() {
+        let report = aggregate_ensemble_outcomes(
+            Some("LIG_1".to_string()),
+            298.15,
+            vec![
+                EnsembleRawMember {
+                    complex_id: "CONF_A".to_string(),
+                    best_affinity_kcal: Some(-9.0),
+                    pose_count: 5,
+                    pose_trust_status: Some("pass".to_string()),
+                    elapsed_ms: 120,
+                },
+                EnsembleRawMember {
+                    complex_id: "CONF_EMPTY".to_string(),
+                    best_affinity_kcal: None,
+                    pose_count: 0,
+                    pose_trust_status: None,
+                    elapsed_ms: 80,
+                },
+                EnsembleRawMember {
+                    complex_id: "CONF_B".to_string(),
+                    best_affinity_kcal: Some(-7.0),
+                    pose_count: 4,
+                    pose_trust_status: Some("pass".to_string()),
+                    elapsed_ms: 110,
+                },
+            ],
+        )
+        .expect("two valid arms should aggregate cleanly");
+
+        assert_eq!(report.requested_member_count, 3);
+        assert_eq!(report.member_count, 2);
+        assert_eq!(report.scored_member_count, 2);
+        assert_eq!(report.excluded_complex_ids, vec!["CONF_EMPTY"]);
+        assert_eq!(report.best_complex_id, "CONF_A");
+        assert!((report.mean_affinity_kcal - (-8.0)).abs() < 1e-3);
+        let w_sum: f64 = report.members.iter().map(|m| m.boltzmann_weight).sum();
+        assert!((w_sum - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn aggregate_fails_closed_when_all_arms_have_zero_poses() {
+        let err = aggregate_ensemble_outcomes(
+            None,
+            298.15,
+            vec![EnsembleRawMember {
+                complex_id: "CONF_EMPTY".to_string(),
+                best_affinity_kcal: None,
+                pose_count: 0,
+                pose_trust_status: None,
+                elapsed_ms: 50,
+            }],
+        )
+        .expect_err("all-empty ensemble must fail closed");
+        assert!(err.to_string().contains("0/1 scored"));
+    }
 }

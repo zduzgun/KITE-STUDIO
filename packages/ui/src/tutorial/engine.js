@@ -4,17 +4,25 @@
 // Invariants enforced:
 // - Semantic commands drive real KITE Studio controllers; the animated cursor narrates visually.
 // - Every scenario is 100% completable via Next -> alone (no blocking mandatory quizzes).
+// - Locales and individual scenario definitions are loaded lazily on demand.
 // - Every step owns an AbortController and monotonic tourEpoch to prevent stale async races.
+// - Condition verification is strictly fail-closed (`true` or `{ ok: true }`); live computed facts
+//   are surfaced on the coach card.
 // - Any isTrusted user click outside the coach card & 3D canvas pauses cleanly (never fights user).
 // - Esc respects active modals/context menus first, then pauses with Resume / Exit confirmation.
 
-import { EN_STRINGS } from './locales/en.js';
-import { TR_STRINGS } from './locales/tr.js';
+import { getCachedLocaleStrings, loadLocaleStrings } from './locales/index.js';
 import { createTutorialOverlay } from './cursor.js';
 import { observeTargetRect, waitForTourTarget } from './targets.js';
-import { getScenarioById } from './scenarios/index.js';
+import { getScenarioMetaById, loadScenarioById } from './scenarios/index.js';
 
 const LOCALE_STORAGE_KEY = 'kite.tutorial.locale.v1';
+const PACING_ORDER = ['normal', 'fast', 'instant'];
+const PACING_DELAYS = Object.freeze({
+  normal: { moveMs: 360, clickMs: 170 },
+  fast: { moveMs: 160, clickMs: 80 },
+  instant: { moveMs: 0, clickMs: 0 },
+});
 
 function detectInitialLocale() {
   try {
@@ -25,10 +33,6 @@ function detectInitialLocale() {
   }
   const navLang = String(globalThis.navigator?.language || 'en').toLowerCase();
   return navLang.startsWith('tr') ? 'tr' : 'en';
-}
-
-function getLocaleStrings(locale) {
-  return locale === 'tr' ? TR_STRINGS : EN_STRINGS;
 }
 
 function sleepAbortable(ms, signal) {
@@ -56,8 +60,19 @@ function hasOpenBlockingModal(mountRoot) {
   return false;
 }
 
+function stepEstSeconds(scenario, step) {
+  if (Number.isFinite(Number(step?.estSec)) && Number(step.estSec) > 0) {
+    return Math.round(Number(step.estSec));
+  }
+  const total = Math.max(30, Number(scenario?.durationSec || 120));
+  const count = Math.max(1, scenario?.steps?.length || 1);
+  return Math.max(5, Math.round(total / count));
+}
+
 export function createTutorialPlayer(host, options = {}) {
-  let locale = options.locale || detectInitialLocale();
+  let locale = options.locale === 'tr' ? 'tr' : options.locale === 'en' ? 'en' : detectInitialLocale();
+  let pacing = PACING_DELAYS[options.pacing] ? options.pacing : 'normal';
+  let activeStrings = getCachedLocaleStrings(locale);
   let state = 'IDLE'; // IDLE | INITIALIZING | REVEALING | ANIMATING | EXECUTING | VERIFYING | WAITING_FOR_NEXT | PAUSED | EXPLORING | FINISHED
   let activeScenario = null;
   let stepIndex = 0;
@@ -68,8 +83,11 @@ export function createTutorialPlayer(host, options = {}) {
   let lastStatusKey = 'step'; // 'step' | 'waitingTarget' | 'running' | 'pauseConfirmTitle' | 'targetMissingTitle' | 'raw'
   let lastStatusRaw = '';
   let lastStatusTone = '';
+  let lastFacts = [];
   let completedStepIds = new Set();
   const headless = Boolean(options.headless);
+  const headlessPreflightHandler =
+    typeof options.headlessPreflightHandler === 'function' ? options.headlessPreflightHandler : null;
   const onEvent = typeof options.onEvent === 'function' ? options.onEvent : null;
 
   const overlay = headless
@@ -80,8 +98,11 @@ export function createTutorialPlayer(host, options = {}) {
         pulseClick() {},
         hidePointer() {},
         render() {},
-        showPreflight() {
-          return Promise.resolve('discard');
+        showPreflight(disp, strings) {
+          if (headlessPreflightHandler) {
+            return Promise.resolve(headlessPreflightHandler(disp, strings));
+          }
+          return Promise.resolve(disp?.browserDownloadStarted ? 'confirmed-saved' : 'discard');
         },
         getCardElement() {
           return null;
@@ -97,7 +118,9 @@ export function createTutorialPlayer(host, options = {}) {
         onConfirmExit: () => void exitTutorial({ returnToWelcome: true }),
         onResumeFromPause: () => handleResumeFromPause(),
         onCancelCompute: () => void handleCancelCompute(),
-        onToggleLocale: () => toggleLocale(),
+        onToggleLocale: () => void toggleLocale(),
+        onCyclePacing: () => cyclePacing(),
+        onJumpToStep: (idx) => void jumpToStep(idx),
         onStartScenario: (nextId) => void start(nextId, { fromTutorialChain: true }),
         onChallengeAction: () => void runChallengeAction(),
         onRetryStep: () => void runCurrentStep({ replayOnly: false }),
@@ -112,14 +135,25 @@ export function createTutorialPlayer(host, options = {}) {
     return activeScenario?.steps?.[stepIndex] || null;
   }
 
+  async function ensureLocaleStrings(targetLocale = locale) {
+    const loaded = await loadLocaleStrings(targetLocale);
+    if (targetLocale === locale) {
+      activeStrings = loaded;
+    }
+    return loaded;
+  }
+
   function getStepCopy(step) {
-    const strings = getLocaleStrings(locale);
-    const scCopy = strings[activeScenario?.localeKey] || { title: activeScenario?.id || '', steps: {} };
+    const strings = activeStrings || getCachedLocaleStrings(locale);
+    const scCopy = strings?.[activeScenario?.localeKey] || { title: activeScenario?.id || '', steps: {} };
     const stCopy = scCopy.steps?.[step?.id] || {};
     return {
-      strings,
+      strings: strings || { ui: {} },
       scenarioTitle: scCopy.title || activeScenario?.id || '',
       title: stCopy.title || step?.id || '',
+      doText: stCopy.do || '',
+      seeText: stCopy.see || '',
+      whyText: stCopy.why || '',
       body: stCopy.body || '',
       status: stCopy.status || '',
       challenge: stCopy.challenge || '',
@@ -129,11 +163,11 @@ export function createTutorialPlayer(host, options = {}) {
   function resolveStatusText(copy) {
     if (lastStatusKey === 'raw') return lastStatusRaw || copy.status || '';
     if (lastStatusKey === 'step') return copy.status || '';
-    return copy.strings.ui[lastStatusKey] || copy.status || '';
+    return copy.strings.ui?.[lastStatusKey] || copy.status || '';
   }
 
   function renderCard() {
-    if (!activeScenario) return;
+    if (!activeScenario || !activeStrings) return;
     const step = currentStep();
     if (!step) return;
     const copy = getStepCopy(step);
@@ -143,26 +177,47 @@ export function createTutorialPlayer(host, options = {}) {
       state === 'ANIMATING' ||
       state === 'EXECUTING' ||
       state === 'VERIFYING';
-    const scopeNote = step.showScopeOutOfScope ? copy.strings.ui.scopeOutOfScope : '';
+    const scopeNote = step.showScopeOutOfScope ? copy.strings.ui?.scopeOutOfScope || '' : '';
     const nextScId =
       stepIndex >= activeScenario.steps.length - 1 ? activeScenario.nextScenarioId || null : null;
     let nextScenarioLabel = '';
     if (nextScId) {
-      const nextSc = getScenarioById(nextScId);
+      const nextMeta = getScenarioMetaById(nextScId);
       const nextTitle =
-        (nextSc && copy.strings[nextSc.localeKey]?.title) || nextSc?.code || nextScId;
-      nextScenarioLabel = String(copy.strings.ui.startNextTour || 'Start {code}: {title} →')
-        .replace('{code}', nextSc?.code || '')
+        (nextMeta && copy.strings[nextMeta.localeKey]?.title) || nextMeta?.code || nextScId;
+      nextScenarioLabel = String(copy.strings.ui?.startNextTour || 'Start {code}: {title} →')
+        .replace('{code}', nextMeta?.code || '')
         .replace('{title}', nextTitle);
     }
+
+    const scStepsCopy = copy.strings?.[activeScenario.localeKey]?.steps || {};
+    const stepSummaries = activeScenario.steps.map((st, idx) => ({
+      idx,
+      id: st.id,
+      title: scStepsCopy[st.id]?.title || st.id,
+      estSec: stepEstSeconds(activeScenario, st),
+      completed: completedStepIds.has(st.id),
+      current: idx === stepIndex,
+    }));
+    const remainingEstSec = stepSummaries
+      .slice(stepIndex)
+      .reduce((acc, s) => acc + (s.completed && !s.current ? 0 : s.estSec), 0);
+
     overlay.render({
       locale,
+      pacing,
       strings: copy.strings,
       scenarioTitle: copy.scenarioTitle,
       stepIndex,
       totalSteps: activeScenario.steps.length,
       title: copy.title,
+      doText: copy.doText,
+      seeText: copy.seeText,
+      whyText: copy.whyText,
       body: copy.body,
+      facts: lastFacts,
+      stepSummaries,
+      remainingEstSec,
       statusText: resolveStatusText(copy),
       statusTone: lastStatusTone || (busy ? 'busy' : 'ok'),
       provenance: step.provenance || activeScenario.provenance || 'LIVE',
@@ -198,14 +253,31 @@ export function createTutorialPlayer(host, options = {}) {
     return epoch === tourEpoch && activeScenario !== null;
   }
 
-  function toggleLocale() {
-    locale = locale === 'tr' ? 'en' : 'tr';
+  async function setLocale(nextLoc) {
+    if (nextLoc !== 'en' && nextLoc !== 'tr') return;
+    locale = nextLoc;
     try {
       globalThis.localStorage?.setItem?.(LOCALE_STORAGE_KEY, locale);
     } catch {
       // Ignore storage error.
     }
+    await ensureLocaleStrings(locale);
     renderCard();
+  }
+
+  async function toggleLocale() {
+    await setLocale(locale === 'tr' ? 'en' : 'tr');
+  }
+
+  function setPacing(nextPace) {
+    if (!PACING_DELAYS[nextPace]) return;
+    pacing = nextPace;
+    renderCard();
+  }
+
+  function cyclePacing() {
+    const idx = PACING_ORDER.indexOf(pacing);
+    setPacing(PACING_ORDER[(idx + 1) % PACING_ORDER.length]);
   }
 
   // Global Esc & keyboard handler + user-input auto-pause listener
@@ -343,11 +415,12 @@ export function createTutorialPlayer(host, options = {}) {
     const step = currentStep();
     if (!step || !activeScenario) return false;
     const epoch = tourEpoch;
+    const stepStartedAt = Date.now();
     abortStepWork();
     pauseMode = null;
+    lastFacts = [];
     stepAbort = new AbortController();
     const { signal } = stepAbort;
-    const copy = getStepCopy(step);
 
     // 1. Reveal required tab / analyze section before resolving target
     state = 'REVEALING';
@@ -390,31 +463,35 @@ export function createTutorialPlayer(host, options = {}) {
         lastStatusTone = 'warn';
         overlay.hidePointer();
         renderCard();
-        emit('target_missing', { targetId: step.targetId });
+        emit('target_missing', { stepId: step.id, targetId: step.targetId });
         return false;
       }
 
       // 3. Animate SVG virtual cursor smoothly to target & pulse click
+      const delays = PACING_DELAYS[pacing] || PACING_DELAYS.normal;
       state = 'ANIMATING';
       renderCard();
-      overlay.moveToRect(rect, { showCursor: true, pulseRing: true });
+      overlay.moveToRect(rect, { showCursor: true, pulseRing: delays.moveMs > 0 });
       stopObservingTarget = observeTargetRect(resolvedEl, (nextRect) => {
         if (isEpochCurrent(epoch) && !pauseMode) {
           overlay.moveToRect(nextRect, { showCursor: state === 'ANIMATING', pulseRing: false });
         }
       });
-      await sleepAbortable(380, signal);
+      await sleepAbortable(delays.moveMs, signal);
       if (!isEpochCurrent(epoch) || signal.aborted) return false;
-      overlay.pulseClick(rect);
-      await sleepAbortable(180, signal);
-      if (!isEpochCurrent(epoch) || signal.aborted) return false;
+      if (delays.clickMs > 0) {
+        overlay.pulseClick(rect);
+        await sleepAbortable(delays.clickMs, signal);
+        if (!isEpochCurrent(epoch) || signal.aborted) return false;
+      }
     }
 
-    // 4. Execute authoritative semantic action (skip expensive recompute on replay!)
+    // 4. Execute authoritative semantic action (skip expensive recompute or destructive rebuilds on
+    //    BOTH Back/Replay AND forward revisits of already-completed steps so user edits survive!)
     const shouldExecute =
       step.action &&
       step.action.type !== 'noop' &&
-      !(replayOnly && step.expensive && completedStepIds.has(step.id));
+      !(step.expensive && completedStepIds.has(step.id));
 
     if (shouldExecute) {
       state = 'EXECUTING';
@@ -435,35 +512,64 @@ export function createTutorialPlayer(host, options = {}) {
           return false;
         }
         state = 'PAUSED';
-        pauseMode = 'target-missing';
+        pauseMode = 'step-error';
         lastStatusKey = 'raw';
         lastStatusRaw = msg;
         lastStatusTone = 'warn';
         renderCard();
-        emit('step_error', { stepId: step.id, error: msg });
+        emit('step_error', { stepId: step.id, targetId: step.targetId, error: msg });
         return false;
       }
       if (!isEpochCurrent(epoch) || signal.aborted) return false;
     }
 
-    // 5. Verify deterministic scientific/UI postcondition
+    // 5. Verify deterministic scientific/UI postcondition (strictly fail-closed!)
     state = 'VERIFYING';
     if (step.expect && typeof host.evaluateCondition === 'function') {
-      const ok = await host.evaluateCondition(step.expect, { scenario: activeScenario, step, signal });
-      if (!isEpochCurrent(epoch) || signal.aborted) return false;
-      if (!ok) {
-        emit('expect_failed', { stepId: step.id, expect: step.expect });
+      let passed = false;
+      let condError = null;
+      try {
+        const condRes = await host.evaluateCondition(step.expect, {
+          scenario: activeScenario,
+          step,
+          signal,
+        });
+        if (!isEpochCurrent(epoch) || signal.aborted) return false;
+        passed =
+          condRes === true ||
+          (Boolean(condRes) && typeof condRes === 'object' && condRes.ok === true);
+        lastFacts = Array.isArray(condRes?.facts)
+          ? condRes.facts
+              .filter((f) => f && f.label && f.value !== undefined && f.value !== '')
+              .slice(0, 6)
+          : [];
+      } catch (err) {
+        if (!isEpochCurrent(epoch) || signal.aborted) return false;
+        passed = false;
+        condError = err;
+      }
+      if (!passed) {
+        emit('expect_failed', {
+          stepId: step.id,
+          targetId: step.targetId,
+          expect: step.expect,
+          error: condError?.message || null,
+        });
         if (options.assertExpectations) {
-          throw new Error(`Tutorial assertion failed on ${activeScenario.id}/${step.id}: ${JSON.stringify(step.expect)}`);
+          if (condError) throw condError;
+          throw new Error(
+            `Tutorial assertion failed on ${activeScenario.id}/${step.id}: ${JSON.stringify(step.expect)}`
+          );
         }
         // Fail visibly in production: never mark an unverified step as completed; offer Retry or explicit Skip
         state = 'PAUSED';
-        pauseMode = 'target-missing';
+        pauseMode = 'step-error';
         lastStatusKey = 'raw';
         lastStatusRaw =
-          locale === 'tr'
-            ? 'Beklenen bilimsel/arayüz durumu doğrulanamadı — Tekrar Dene veya Atla seçin.'
-            : 'Expected scientific/UI postcondition was not verified — choose Retry or Skip.';
+          condError?.message ||
+          (locale === 'tr'
+            ? 'Beklenen bilimsel/arayüz durumu doğrulanamadı — Tekrar Dene veya Adımı Geç seçin.'
+            : 'Expected scientific/UI postcondition was not verified — choose Retry or Skip.');
         lastStatusTone = 'warn';
         overlay.hidePointer();
         renderCard();
@@ -503,7 +609,11 @@ export function createTutorialPlayer(host, options = {}) {
       }
     }
     renderCard();
-    emit('step_completed', { stepId: step.id });
+    emit('step_completed', {
+      stepId: step.id,
+      targetId: step.postTargetId || step.targetId || null,
+      durationMs: Math.max(0, Date.now() - stepStartedAt),
+    });
     return true;
   }
 
@@ -539,8 +649,8 @@ export function createTutorialPlayer(host, options = {}) {
     await advanceToStep(stepIndex + 1);
   }
 
-  async function handleBack() {
-    if (!activeScenario || stepIndex <= 0 || navTransitionLocked) return;
+  async function restoreAndReplayIndex(targetIdx) {
+    if (!activeScenario || navTransitionLocked) return false;
     if (
       state === 'EXECUTING' ||
       state === 'INITIALIZING' ||
@@ -548,30 +658,49 @@ export function createTutorialPlayer(host, options = {}) {
       state === 'ANIMATING' ||
       state === 'VERIFYING'
     ) {
-      return;
+      return false;
     }
+    const clamped = Math.max(0, Math.min(activeScenario.steps.length - 1, Number(targetIdx)));
     navTransitionLocked = true;
     try {
-      stepIndex -= 1;
-      const prev = currentStep();
-      if (prev?.checkpoint) {
+      stepIndex = clamped;
+      const targetStep = currentStep();
+      if (targetStep?.checkpoint) {
         try {
-          await host.executeCommand?.({ type: 'restoreCheckpoint', checkpoint: prev.checkpoint }, {
-            scenario: activeScenario,
-            step: prev,
-          });
+          await host.executeCommand?.(
+            { type: 'restoreCheckpoint', checkpoint: targetStep.checkpoint },
+            { scenario: activeScenario, step: targetStep }
+          );
         } catch {
           // Best-effort checkpoint sync.
         }
       }
-      await runCurrentStep({ replayOnly: true });
+      return await runCurrentStep({ replayOnly: true });
     } finally {
       navTransitionLocked = false;
     }
   }
 
+  async function handleBack() {
+    if (!activeScenario || stepIndex <= 0) return;
+    await restoreAndReplayIndex(stepIndex - 1);
+  }
+
+  async function jumpToStep(targetIdx) {
+    if (!activeScenario) return false;
+    const idx = Number(targetIdx);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= activeScenario.steps.length) return false;
+    const targetStep = activeScenario.steps[idx];
+    // Allow jumping only to already-completed steps or current step (never skip ahead past prerequisites)
+    if (idx !== stepIndex && !completedStepIds.has(targetStep.id)) return false;
+    return await restoreAndReplayIndex(idx);
+  }
+
   async function start(scenarioId, { skipPreflight = false, fromTutorialChain = false } = {}) {
-    const scenario = getScenarioById(scenarioId);
+    const [scenario, strings] = await Promise.all([
+      loadScenarioById(scenarioId),
+      ensureLocaleStrings(locale),
+    ]);
     if (!scenario) {
       throw new Error(`Unknown tutorial scenario: ${scenarioId}`);
     }
@@ -584,23 +713,45 @@ export function createTutorialPlayer(host, options = {}) {
         (fromTutorialChain && Boolean(disp?.tutorialUnmodified) && !disp?.busy);
       if (!canAutoSkip) {
         if (disp?.busy) {
-          await overlay.showPreflight(disp, getLocaleStrings(locale));
+          await overlay.showPreflight(disp, strings);
           return { started: false, reason: 'busy' };
         }
         if (disp?.hasUserData) {
-          const choice = await overlay.showPreflight(disp, getLocaleStrings(locale));
+          const choice = await overlay.showPreflight(disp, strings);
           if (choice === 'cancel') {
             return { started: false, reason: 'cancelled' };
           }
           if (choice === 'save') {
-            const saved = await host.saveCurrentProject?.();
-            if (!saved) {
+            const saveOutcome = await host.saveCurrentProject?.();
+            const isObj = saveOutcome && typeof saveOutcome === 'object';
+            const didSave = isObj ? Boolean(saveOutcome.saved) : Boolean(saveOutcome);
+            if (!didSave) {
               return { started: false, reason: 'save_cancelled' };
+            }
+            const needsBrowserConfirm =
+              isObj &&
+              (saveOutcome.saveOutcome === 'browser_download_started' ||
+                saveOutcome.confirmedOnDisk === false);
+            if (needsBrowserConfirm) {
+              const confirmChoice = await overlay.showPreflight(
+                { ...disp, browserDownloadStarted: true },
+                strings
+              );
+              if (confirmChoice !== 'confirmed-saved') {
+                return { started: false, reason: 'save_unconfirmed' };
+              }
             }
           }
         }
       } else if (disp?.busy) {
-        await overlay.showPreflight(disp, getLocaleStrings(locale));
+        await overlay.showPreflight(disp, strings);
+        return { started: false, reason: 'busy' };
+      }
+
+      // Re-evaluate immediately before reset so a job started during preflight/save is never clobbered
+      const preResetDisp = host.getWorkspaceDisposition();
+      if (preResetDisp?.busy) {
+        await overlay.showPreflight(preResetDisp, strings);
         return { started: false, reason: 'busy' };
       }
     }
@@ -618,6 +769,7 @@ export function createTutorialPlayer(host, options = {}) {
         activeScenario = null;
         stepIndex = 0;
         pauseMode = null;
+        lastFacts = [];
         state = 'IDLE';
         overlay.hidePointer();
         overlay.unmount();
@@ -629,6 +781,7 @@ export function createTutorialPlayer(host, options = {}) {
       activeScenario = null;
       stepIndex = 0;
       pauseMode = null;
+      lastFacts = [];
       state = 'IDLE';
       overlay.hidePointer();
       overlay.unmount();
@@ -639,6 +792,7 @@ export function createTutorialPlayer(host, options = {}) {
     activeScenario = scenario;
     stepIndex = 0;
     pauseMode = null;
+    lastFacts = [];
     completedStepIds = new Set();
 
     overlay.mount();
@@ -662,17 +816,28 @@ export function createTutorialPlayer(host, options = {}) {
     activeScenario = null;
     stepIndex = 0;
     pauseMode = null;
+    lastFacts = [];
     state = 'IDLE';
     overlay.hidePointer();
     overlay.unmount();
+    let preservedUserEdits = false;
     if (returnToWelcome) {
-      try {
-        await host.clearWorkspace?.({ silent: true });
-      } catch {
-        // Ignore clear cleanup errors.
+      const exitDisp =
+        typeof host.getWorkspaceDisposition === 'function' ? host.getWorkspaceDisposition() : null;
+      const shouldPreserveUserEdits = Boolean(
+        exitDisp && exitDisp.hasUserData && exitDisp.tutorialUnmodified === false
+      );
+      if (shouldPreserveUserEdits) {
+        preservedUserEdits = true;
+      } else {
+        try {
+          await host.clearWorkspace?.({ silent: true });
+        } catch {
+          // Ignore clear cleanup errors.
+        }
       }
     }
-    emit('tour_exited', { scenarioId: prevId, returnToWelcome });
+    emit('tour_exited', { scenarioId: prevId, returnToWelcome, preservedUserEdits });
   }
 
   /**
@@ -681,6 +846,9 @@ export function createTutorialPlayer(host, options = {}) {
   async function runAllStepsHeadless(scenarioId) {
     const res = await start(scenarioId, { skipPreflight: true });
     if (!res.started) throw new Error(`Failed to start ${scenarioId}: ${res.reason}`);
+    if (res.firstStepOk === false) {
+      throw new Error(`Tutorial initial step 0 failed in ${scenarioId}`);
+    }
     while (activeScenario && stepIndex < activeScenario.steps.length - 1) {
       const ok = await advanceToStep(stepIndex + 1);
       if (!ok) throw new Error(`Tutorial step ${stepIndex} failed in ${scenarioId}`);
@@ -694,22 +862,21 @@ export function createTutorialPlayer(host, options = {}) {
     exitTutorial,
     handleNext,
     handleBack,
+    jumpToStep,
     runAllStepsHeadless,
-    setLocale(nextLoc) {
-      if (nextLoc === 'en' || nextLoc === 'tr') {
-        locale = nextLoc;
-        renderCard();
-      }
-    },
+    setLocale,
+    setPacing,
     getState() {
       return {
         state,
         locale,
+        pacing,
         scenarioId: activeScenario?.id || null,
         stepIndex,
         totalSteps: activeScenario?.steps?.length || 0,
         pauseMode,
         completedStepIds: Array.from(completedStepIds),
+        lastFacts: lastFacts.map((f) => ({ ...f })),
         tourEpoch,
       };
     },

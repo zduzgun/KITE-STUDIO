@@ -179,6 +179,10 @@ test('structured error-code extractor never leaks raw error text or SMILES', () 
   );
   assert.equal(extractStructuredErrorCode('', 'UNEXPECTED_EXIT'), 'UNEXPECTED_EXIT');
   assert.equal(extractStructuredErrorCode('', 'NOT_A_REAL_CODE /secret/path'), 'UNCLASSIFIED');
+  assert.equal(extractStructuredErrorCode('TypeError: Load failed'), 'NETWORK_TIMEOUT');
+  assert.equal(extractStructuredErrorCode('MolstarViewer failed to initialize WebGL2 Canvas3D'), 'RENDER_DEVICE_LOST');
+  assert.equal(extractStructuredErrorCode('WebGPU adapter is unavailable'), 'WEBGPU_INIT_FAILED');
+  assert.equal(extractStructuredErrorCode('Failed on CC(=O)Oc1ccccc1 /Users/alice/secret.pdb'), 'UNCLASSIFIED');
 
   const summary = formatInlineDiagnosticsSummary({
     app_version: '0.3.13',

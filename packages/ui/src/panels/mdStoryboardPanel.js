@@ -60,14 +60,14 @@ export function renderMdStoryboardDockHtml() {
           <select id="md-sb-template" class="kite-select-sm" aria-label="Movie scenario template" title="${escapeText(defaultHint)}">
             ${opts}
           </select>
-          <button id="btn-md-sb-apply-template" class="kite-btn sm" type="button" disabled>Apply Template</button>
-          <button id="btn-md-sb-capture" class="kite-btn primary sm" type="button" disabled>+ Capture View</button>
-          <button id="btn-md-sb-preview" class="kite-btn sm" type="button" disabled>▶ Preview (Mol*)</button>
+          <button id="btn-md-sb-apply-template" data-tour-id="md.storyboardApply" class="kite-btn sm" type="button" disabled>Apply Template</button>
+          <button id="btn-md-sb-capture" data-tour-id="md.storyboardCapture" class="kite-btn primary sm" type="button" disabled>+ Capture View</button>
+          <button id="btn-md-sb-preview" data-tour-id="md.storyboardPreview" class="kite-btn sm" type="button" disabled>▶ Preview (Mol*)</button>
           <span id="md-sb-preview-status" class="kite-sb-status mono">0 shots · 0.0 s</span>
         </div>
         <div class="kite-sb-toolbar-group">
           <div id="md-sb-moments" class="kite-sb-moments"></div>
-          <button id="btn-md-sb-save" class="kite-btn sm" type="button" disabled title="Export storyboard recipe (.kitemovie.json)">Save .json</button>
+          <button id="btn-md-sb-save" data-tour-id="md.storyboardSave" class="kite-btn sm" type="button" disabled title="Export storyboard recipe (.kitemovie.json)">Save .json</button>
           <button id="btn-md-sb-load" class="kite-btn sm" type="button" disabled title="Import storyboard recipe (.kitemovie.json)">Load .json</button>
           <input id="md-sb-file-input" type="file" accept=".json,.kitemovie.json" style="display:none;" />
           <button id="btn-md-sb-clear" class="kite-btn sm" type="button" disabled>Clear</button>

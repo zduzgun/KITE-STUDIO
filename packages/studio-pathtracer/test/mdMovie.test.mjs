@@ -3,11 +3,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
+  MAX_PNG_ZIP_BYTES,
+  appendMp4ProvenanceBox,
   applyCoordsToPdbText,
   buildStoredZip,
   compositeMdMovieFrame,
   computeMovieCameraSnapshot,
   createMdVideoSink,
+  estimatePngZipExportMb,
+  extractMp4ProvenanceBox,
+  extractStoredZipEntryText,
   normalizeMdMovieConfig,
   planMdMovieFrames,
 } from '../src/mdMovieExporter.js';
@@ -19,8 +24,10 @@ import {
   detectMdKeyMoments,
   evaluateStoryboardAtTime,
   interpolateStoryboardCamera,
+  normalizeMdStoryboard,
   parseMdStoryboardJson,
   planStoryboardFrames,
+  resolveConservativeProvenanceTier,
   serializeMdStoryboard,
 } from '../src/mdMovieStoryboard.js';
 
@@ -385,4 +392,233 @@ test('KS-28: compositeMdMovieFrame HUD never fabricates 0.00 Å for null/undefin
   assert.ok(hud2.includes('Backbone RMSD 0.00 Å'), `reference frame must show 0.00 Å, got ${hud2}`);
   assert.ok(hud2.includes('Ligand 0.00 Å'), `reference frame must show Ligand 0.00 Å, got ${hud2}`);
   assert.ok(hud2.includes('Rg 17.51 Å'), `reference frame must show Rg 17.51 Å, got ${hud2}`);
+});
+
+test('Beta.2 MD Movie provenance: burned-in watermark survives showHud=false, MP4 free-box & storyboard JSON round-trip, AbortSignal & RAM cap enforced', async () => {
+  const texts = [];
+  const mockCtx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'top',
+    globalAlpha: 1,
+    imageSmoothingEnabled: true,
+    imageSmoothingQuality: 'high',
+    save() {},
+    restore() {},
+    fillRect() {},
+    drawImage() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    closePath() {},
+    arc() {},
+    arcTo() {},
+    fill() {},
+    stroke() {},
+    setLineDash() {},
+    measureText(s) {
+      return { width: String(s).length * 8 };
+    },
+    fillText(s) {
+      texts.push(String(s));
+    },
+  };
+  const mockSource = { width: 1280, height: 720 };
+
+  // 1. Immutable ILLUSTRATIVE watermark even when showHud === false
+  compositeMdMovieFrame(
+    mockCtx,
+    mockSource,
+    { frameIndex: 0, totalFrames: 60, timePs: 0, totalDurationPs: 2950 },
+    { width: 1280, height: 720, showHud: false, showRmsdPlot: false, provenanceTier: 'ILLUSTRATIVE' }
+  );
+  assert.ok(
+    texts.some((t) => /ILLUSTRATIVE/i.test(t)),
+    `ILLUSTRATIVE watermark must burn in even with showHud=false; got ${texts.join(' | ')}`
+  );
+
+  // REFERENCE watermark also survives showHud === false
+  texts.length = 0;
+  compositeMdMovieFrame(
+    mockCtx,
+    mockSource,
+    { frameIndex: 0, totalFrames: 60, timePs: 0, totalDurationPs: 2950 },
+    { width: 1280, height: 720, showHud: false, showRmsdPlot: false, provenanceTier: 'REFERENCE' }
+  );
+  assert.ok(
+    texts.some((t) => /REFERENCE/i.test(t)),
+    `REFERENCE watermark must burn in even with showHud=false; got ${texts.join(' | ')}`
+  );
+
+  // LIVE tier does NOT stamp watermark when showHud === false
+  texts.length = 0;
+  compositeMdMovieFrame(
+    mockCtx,
+    mockSource,
+    { frameIndex: 0, totalFrames: 60, timePs: 0, totalDurationPs: 2950 },
+    { width: 1280, height: 720, showHud: false, showRmsdPlot: false, provenanceTier: 'LIVE' }
+  );
+  assert.equal(texts.length, 0, 'LIVE frame with showHud=false must not stamp provenance watermark');
+
+  // 2. ISO-BMFF MP4 `free` box provenance append & extract round-trip
+  const fakeFtyp = new Uint8Array([0, 0, 0, 12, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
+  const withBox = appendMp4ProvenanceBox(fakeFtyp, {
+    provenance_tier: 'ILLUSTRATIVE',
+    session_id: 'md_demo_3htb',
+    align_mode: 'backbone',
+    reference_frame: 0,
+  });
+  assert.ok(withBox.byteLength > fakeFtyp.byteLength);
+  const extracted = extractMp4ProvenanceBox(withBox);
+  assert.equal(extracted?.provenance_tier, 'ILLUSTRATIVE');
+  assert.equal(extracted?.session_id, 'md_demo_3htb');
+  assert.equal(extracted?.align_mode, 'backbone');
+  assert.equal(extractMp4ProvenanceBox(fakeFtyp), null);
+
+  // 3. Storyboard JSON carries provenance_tier & rejects corrupt payloads cleanly
+  const sb = buildMdStoryboardFromTemplate('turntable-md', { totalFrames: 60 });
+  const sbJson = serializeMdStoryboard(sb, { provenanceTier: 'ILLUSTRATIVE' });
+  const sbParsedObj = JSON.parse(sbJson);
+  assert.equal(sbParsedObj.provenance_tier, 'ILLUSTRATIVE');
+  assert.match(sbParsedObj.provenance_disclosure || '', /ILLUSTRATIVE/i);
+  const sbRestored = parseMdStoryboardJson(sbJson, { totalFrames: 60 });
+  assert.equal(sbRestored.provenanceTier, 'ILLUSTRATIVE');
+  for (const bad of ['{broken', 'null', '[]', '{"shots":[]}', '{"shots":"nope"}']) {
+    assert.throws(() => parseMdStoryboardJson(bad, { totalFrames: 60 }), 'Corrupt storyboard JSON must throw');
+  }
+
+  // 4. PNG-ZIP estimate & 512 MiB cap + 50-cycle AbortSignal cancellation stability
+  assert.equal(MAX_PNG_ZIP_BYTES, 512 * 1024 * 1024);
+  assert.ok(estimatePngZipExportMb({ frameCount: 60, width: 1920, height: 1080 }) > 10);
+
+  const sinkWithProv = await createMdVideoSink({
+    format: 'png-zip',
+    width: 640,
+    height: 360,
+    fps: 15,
+    manifest: { title: 'Demo', provenance_tier: 'ILLUSTRATIVE' },
+  });
+  const fakeCanvas = { toDataURL: () => 'data:image/png;base64,iVBORw0KGgo=' };
+  await sinkWithProv.addFrame(fakeCanvas, 0);
+  const out = await sinkWithProv.finalize();
+  const zipStr = new TextDecoder('latin1').decode(out.bytes);
+  assert.ok(zipStr.includes('"provenance_tier": "ILLUSTRATIVE"'), 'ZIP manifest must embed provenance_tier');
+
+  // 50-cycle rapid cancellation loop must abort cleanly without unhandled rejections
+  for (let i = 0; i < 50; i += 1) {
+    const ac = new AbortController();
+    const s = await createMdVideoSink({ format: 'png-zip', width: 320, height: 180, fps: 15, signal: ac.signal });
+    ac.abort();
+    await assert.rejects(() => s.addFrame(fakeCanvas, 0, ac.signal), /cancelled/i);
+    await assert.rejects(() => s.finalize(ac.signal), /cancelled/i);
+  }
+
+  // Oversized PNG-ZIP frame exceeding safety ceiling must fail closed and clear buffered frames
+  const capSink = await createMdVideoSink({
+    format: 'png-zip',
+    width: 1280,
+    height: 720,
+    fps: 24,
+    maxPngZipBytes: 4 * 1024 * 1024,
+  });
+  const bigPng = new Uint8Array(4 * 1024 * 1024 + 4096);
+  const hugeCanvas = {
+    toBlob: (cb) => cb({ arrayBuffer: async () => bigPng.buffer }),
+  };
+  await assert.rejects(() => capSink.addFrame(hugeCanvas, 0), /safety ceiling|MiB/i);
+});
+
+test('Round-2 MD Movie hardening: UTF-8 Turkish MP4 provenance box, 2x peak-RAM PNG-ZIP cap, conservative provenance ordering & storyboard alignment preservation', async () => {
+  // 1. UTF-8 Turkish title survives MP4 free-box append & extract with zero mojibake
+  const fakeFtyp = new Uint8Array([0, 0, 0, 12, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
+  const trTitle = '3HTB Bağlanma Cebi — Örnek MD (İÜĞŞÇÖ)';
+  const mp4WithUtf8 = appendMp4ProvenanceBox(fakeFtyp, {
+    title: trTitle,
+    provenance_tier: 'ILLUSTRATIVE',
+    align_mode: 'pocket',
+    reference_frame: 12,
+  });
+  const parsedBox = extractMp4ProvenanceBox(mp4WithUtf8);
+  assert.equal(parsedBox?.title, trTitle, 'UTF-8 Turkish title must round-trip without mojibake');
+  assert.equal(parsedBox?.align_mode, 'pocket');
+  assert.equal(parsedBox?.reference_frame, 12);
+
+  // 2. Peak-RAM ceiling accounts for 2x (retained frames + ZIP buffer): 2.1 MiB raw exceeds 4 MiB peak cap!
+  const peakSink = await createMdVideoSink({
+    format: 'png-zip',
+    width: 640,
+    height: 360,
+    fps: 15,
+    maxPngZipBytes: 4 * 1024 * 1024,
+  });
+  const halfCapPng = new Uint8Array(Math.floor(2.2 * 1024 * 1024));
+  const mediumCanvas = {
+    toBlob: (cb) => cb({ arrayBuffer: async () => halfCapPng.buffer }),
+  };
+  await assert.rejects(
+    () => peakSink.addFrame(mediumCanvas, 0),
+    /peak in-memory safety ceiling|MiB/i,
+    '2.2 MiB single frame (~4.4 MiB peak with output ZIP) must fail closed against 4 MiB peak cap'
+  );
+
+  // 3. Conservative provenance tier ordering: ILLUSTRATIVE > REFERENCE > LIVE
+  assert.equal(resolveConservativeProvenanceTier('LIVE', 'REFERENCE'), 'REFERENCE');
+  assert.equal(resolveConservativeProvenanceTier('LIVE', 'REFERENCE', 'ILLUSTRATIVE'), 'ILLUSTRATIVE');
+  assert.equal(resolveConservativeProvenanceTier('ILLUSTRATIVE', 'LIVE'), 'ILLUSTRATIVE');
+  assert.equal(resolveConservativeProvenanceTier(null, undefined, 'LIVE'), 'LIVE');
+
+  // 4. normalizeMdStoryboard & serialize/parse preserve REFERENCE provenanceTier, alignMode & referenceFrame
+  const rawSb = buildMdStoryboardFromTemplate('turntable-md', { totalFrames: 60 });
+  const normRef = normalizeMdStoryboard(
+    { ...rawSb, provenanceTier: 'REFERENCE', alignMode: 'ca', referenceFrame: 15 },
+    { totalFrames: 60 }
+  );
+  assert.equal(normRef.provenanceTier, 'REFERENCE');
+  assert.equal(normRef.alignMode, 'ca');
+  assert.equal(normRef.referenceFrame, 15);
+  const serialized = serializeMdStoryboard(normRef);
+  const restored = parseMdStoryboardJson(serialized, { totalFrames: 60 });
+  assert.equal(restored.provenanceTier, 'REFERENCE');
+  assert.equal(restored.alignMode, 'ca');
+  assert.equal(restored.referenceFrame, 15);
+
+  // 5. O(entries) PKZIP Central Directory manifest reader extracts movie_manifest.json without decoding PNG payloads
+  const zipSink = await createMdVideoSink({
+    format: 'png-zip',
+    width: 320,
+    height: 180,
+    fps: 15,
+    manifest: { title: '3HTB Türkçe Örnek', provenance_tier: 'ILLUSTRATIVE' },
+  });
+  await zipSink.addFrame({ toDataURL: () => 'data:image/png;base64,iVBORw0KGgo=' }, 0);
+  const zipOut = await zipSink.finalize();
+  const manifestRaw = extractStoredZipEntryText(zipOut.bytes, 'movie_manifest.json');
+  assert.ok(manifestRaw, 'extractStoredZipEntryText must locate movie_manifest.json');
+  const manifestJson = JSON.parse(manifestRaw);
+  assert.equal(manifestJson.provenance_tier, 'ILLUSTRATIVE');
+  assert.equal(manifestJson.title, '3HTB Türkçe Örnek');
+  assert.equal(extractStoredZipEntryText(zipOut.bytes, 'missing.json'), null);
+
+  // 6. compositeMdMovieFrame returns verified watermark draw evidence
+  const mockCtx2 = {
+    fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: 'left', textBaseline: 'top',
+    globalAlpha: 1, imageSmoothingEnabled: true, imageSmoothingQuality: 'high',
+    save() {}, restore() {}, fillRect() {}, drawImage() {}, beginPath() {}, moveTo() {}, lineTo() {},
+    quadraticCurveTo() {}, closePath() {}, arc() {}, arcTo() {}, fill() {}, stroke() {}, setLineDash() {},
+    measureText: (s) => ({ width: String(s).length * 8 }),
+    fillText() {},
+  };
+  const wmMeta = compositeMdMovieFrame(
+    mockCtx2,
+    { width: 1280, height: 720 },
+    { frameIndex: 0, totalFrames: 60, timePs: 0, totalDurationPs: 2950 },
+    { width: 1280, height: 720, showHud: false, showRmsdPlot: false, provenanceTier: 'ILLUSTRATIVE' }
+  );
+  assert.equal(wmMeta.watermarkTier, 'ILLUSTRATIVE');
+  assert.equal(wmMeta.watermarkBurned, true);
+  assert.ok(wmMeta.watermarkRect && wmMeta.watermarkRect.w > 100 && wmMeta.watermarkRect.h >= 20);
 });
