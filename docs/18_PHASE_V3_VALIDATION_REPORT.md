@@ -61,7 +61,7 @@ All `25` public RCSB receptors were prepared identically from stripped heavy-ato
 
 ### 1.3 Ligand `pH 7.4` Ionization vs Experimental Aqueous `pKa` (`N = 50`)
 
-- **Overall accuracy:** **`45 / 50` (`90.00%`)** inclusive of the exact `pKa = 7.4` boundary compound `Phenobarbital`; **excluding the `50:50` equilibrium tie (`Phenobarbital`, `pKa = 7.4`): `44 / 49` (`89.80%`)**.
+- **Overall accuracy:** **`45 / 50` (`90.00%`)** counting exact-boundary `Phenobarbital` (`pKa = 7.4`) as neutral (`0`) — **excluding the `50:50` equilibrium tie: `44 / 49` (`89.80%`)**; **scoring the tie as a miss: `44 / 50` (`88.00%`)** *(sensitivity reported transparently since preregistered protocol `docs/17` did not pre-specify exact `pKa = 7.4` tie-breaking)*.
   - **Clear non-borderline compounds (`|pKa − 7.4| ≥ 1.0`, `N = 41`):** **`37 / 41` (`90.24%`)** — `10/10` carboxylic acids, `9/9` aliphatic/piperazine amines, `3/3` guanidines/amidines, `7/7` weak heteroaromatic bases, `2/2` zwitterions (`Ciprofloxacin`, `Phenylalanine`), `6/6` neutral/phenolic/primary-sulfonamide controls (`Phenol`, `Acetaminophen`, `Celecoxib`, `Acyclovir`, `Simvastatin`, `Apixaban`), and `4` misses (`Losartan`, `Valsartan`, `Sulfamethoxazole`, `Warfarin`).
   - **Borderline compounds (`pKa ∈ [6.4, 8.4]`, `N = 9`):** **`8 / 9` (`88.89%`)** — `4/4` aliphatic/piperazine amines (`Lidocaine`, `Imatinib`, `Oseltamivir`, `Sitagliptin`), `1/1` zwitterion (`Lisinopril`), `2/2` weak bases (`Trimethoprim`, `Imidazole`), `1/1` exact-tie barbiturate (`Phenobarbital`, `pKa = 7.4`, counted neutral), and `1` miss (`Acetazolamide`, `pKa = 7.2`).
 - **All `5` mismatches (transparently scoped):** `Losartan` & `Valsartan` (acidic 5-substituted tetrazole bioisostere, `pKa 4.7–5.5`), `Sulfamethoxazole` (heteroaryl sulfonamide, `pKa 5.7`), `Warfarin` (4-hydroxycoumarin vinylogous acid, `pKa 5.1`), and borderline `Acetazolamide` (`pKa 7.2`).
@@ -92,10 +92,12 @@ Six diverse apo crystal pockets (`3HTB`, `2HYY`, `4DFR`, `1HSG`, `1STP`, `1ABE`)
 | **`4DFR`** (`MTX`, DHFR cleft) | `22,770` atoms (`6,743` waters) | `24` sites (`379 ms`) | `0 / 0` |
 | **`1HSG`** (`MK1`, HIV-1 protease) | `47,036` atoms (`14,608` waters) | `24` sites (`885 ms`) | **`1 / 1`** / **`1 / 1`** (**`1.035 Å`**, flap water `W301`) |
 | **`1STP`** (`BTN`, streptavidin) | `28,626` atoms (`8,944` waters) | `24` sites (`532 ms`) | `0 / 0` |
-| **`1ABE`** (`ARA`, closed clamshell) | `55,989` atoms (`17,074` waters) | `6` sites (`1,013 ms`) | `0 / 3` / `1 / 3` *(occluded cavity limits 200 ps bulk ingress)* |
+| **`1ABE`** (`ARA`, closed clamshell) | `55,989` atoms (`17,074` waters) | `6` sites (`1,013 ms`) | `0 / 3` / `1 / 3` *(hypothesis: occluded cavity may limit 200 ps bulk ingress; untested)* |
 | **Pooled (`6` pockets, `103` sites)** | `234,217` total atoms | **`379–1,013 ms`/pocket** | **`2/5 (40.0%) ≤ 1.5 Å` · `3/5 (60.0%) ≤ 2.0 Å`** *(small `n = 5` denominator)* |
 
 ### Independent Reference GIST Correlation (`OpenMM` + NumPy/SciPy; Exact Site Denominators Separated)
+
+> **Denominator & Gate Note:** `101` of `103` predicted sites had complete reference GIST values (`2` very-low-occupancy sites had `< 2` water visits inside the `1.0 Å` reference sphere, leaving 1st-NN Kozachenko–Leonenko entropy undefined). No fixed preregistered correlation threshold was set for `−TΔS`/`ΔH`/`ΔG` ranking in `docs/17` (only raw voxel `g_ratio r ≥ 0.98`, marked unverified below).
 
 | `HydroSite md_gist` Quantity | Independent Reference Standard | Site Count (`N`) | Pooled Correlation |
 | --- | --- | --- | --- |

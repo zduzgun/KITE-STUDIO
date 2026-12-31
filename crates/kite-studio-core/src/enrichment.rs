@@ -359,11 +359,16 @@ pub fn extract_bemis_murcko_scaffold_signature_with_mode(
         }
     }
 
-    // Step 0: Perceive Hückel 6-pi-electron aromaticity on 5- and 6-membered rings so explicit
-    // Kekulé uppercase SMILES (e.g. C1=CC=CC=C1, C1=CC=C2C(=C1)C=CN2, O=C1C=CC=CN1) normalize to
-    // the exact same aromatic atom/bond flags as lowercase aromatic SMILES.
+    // Step 0: Perceive Hückel 6-pi-electron aromaticity on 5- and 6-membered rings (scope: standard
+    // 5/6-membered aromatic rings; 7-membered tropylium/azepine rings are outside this perception)
+    // so explicit Kekulé uppercase SMILES (e.g. C1=CC=CC=C1, C1=CC=C2C(=C1)C=CN2, O=C1C=CC=CN1)
+    // normalize to the exact same aromatic atom/bond flags as lowercase aromatic SMILES.
+    // Note: `has_exo_hetero_dbl` checks exocyclic `=O`/`=S`/`=N` carbonyl/thiocarbonyl/imine
+    // resonance contributors inside Hückel perception, independent of Step 2's exocyclic
+    // `=O`/`=N`/`=S`/`=C` Murcko scaffold restoration.
+    let max_arom_passes = mol.small_rings.len().clamp(4, 16);
     let mut arom_changed = true;
-    for _pass in 0..4 {
+    for _pass in 0..max_arom_passes {
         if !arom_changed {
             break;
         }

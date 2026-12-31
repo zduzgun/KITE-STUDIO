@@ -1247,13 +1247,44 @@ pub fn analyze_trajectory(
                     }
                     "S" => {
                         // Oxidized sulfur (sulfonyl -SO2-, sulfate, sulfoxide S=O) does not accept H-bonds
-                        // on the sulfur center (its oxygens accept instead).
+                        // on the sulfur center (its oxygens accept instead). Also exclude aromatic 5-ring
+                        // sulfur (thiophene/thiazole: 2 carbon neighbors with d(S,C) <= 1.77 A and
+                        // C-S-C angle <= 96 deg), whose lone pair is delocalized in the aromatic pi system.
                         let bonded_o_count = heavy_nbrs
                             .iter()
                             .filter(|&&(nb, _)| topo.solute_atoms[nb].elem == "O")
                             .count();
                         let total_deg = heavy_nbrs.len() + bonded_hs.len();
-                        bonded_o_count == 0 && total_deg <= 2
+                        let is_aromatic_s = bonded_hs.is_empty()
+                            && heavy_nbrs.len() == 2
+                            && heavy_nbrs
+                                .iter()
+                                .all(|&(nb, d_sc)| topo.solute_atoms[nb].elem == "C" && d_sc <= 1.77)
+                            && {
+                                let ao = ai * 3;
+                                let o0 = heavy_nbrs[0].0 * 3;
+                                let o1 = heavy_nbrs[1].0 * 3;
+                                let u = [
+                                    f64::from(ref_solute[o0] - ref_solute[ao]),
+                                    f64::from(ref_solute[o0 + 1] - ref_solute[ao + 1]),
+                                    f64::from(ref_solute[o0 + 2] - ref_solute[ao + 2]),
+                                ];
+                                let v = [
+                                    f64::from(ref_solute[o1] - ref_solute[ao]),
+                                    f64::from(ref_solute[o1 + 1] - ref_solute[ao + 1]),
+                                    f64::from(ref_solute[o1 + 2] - ref_solute[ao + 2]),
+                                ];
+                                let nu = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
+                                let nv = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                                nu > 1e-6
+                                    && nv > 1e-6
+                                    && ((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (nu * nv))
+                                        .clamp(-1.0, 1.0)
+                                        .acos()
+                                        .to_degrees()
+                                        <= 96.0
+                            };
+                        bonded_o_count == 0 && total_deg <= 2 && !is_aromatic_s
                     }
                     "N" => {
                         let total_deg = heavy_nbrs.len() + bonded_hs.len();

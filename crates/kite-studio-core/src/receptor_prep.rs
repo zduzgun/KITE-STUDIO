@@ -638,6 +638,10 @@ pub fn optimize_and_audit_receptor_atoms(
         let nd1_idx = idxs.iter().copied().find(|&i| snapshot[i].atom_name == "ND1");
         let ne2_idx = idxs.iter().copied().find(|&i| snapshot[i].atom_name == "NE2");
 
+        // Explicit Amber/CHARMM tautomer & protonation residue labels (`HID`/`HSD`, `HIE`/`HSE`,
+        // `HIP`/`HSP`) preserve the author's assigned microstate across both `CrystalAsIs` and
+        // `PhysiologicalPh74` (matching explicit `ASH`/`GLH`/`CYM`/`LYN` preservation), while
+        // `AcidicPh55` promotes all histidines to `HIP`.
         let (state, reason) = if mode == ProtonationMode::AcidicPh55
             || matches!(rname, "HIP" | "HSP")
         {
@@ -811,11 +815,14 @@ pub fn optimize_and_audit_receptor_atoms(
                 }
             }
 
-            // Apply explicit protonated acidic (ASH/GLH) & deprotonated thiolate (CYM) overrides
+            // Apply explicit protonated acidic (ASH/GLH), deprotonated thiolate (CYM) & neutral
+            // lysine (LYN) overrides so donor/acceptor flags, partial charges, and AD4 types agree.
+            // Protonated hydroxyl OD2/OE2 remain both donor and acceptor (consistent with AD4 `OA`
+            // and SER/THR/TYR hydroxyls) with charge -0.35 balancing the +0.35 polar H.
             if matches!((rname.as_str(), aname.as_str()), ("ASH", "OD2") | ("GLH", "OE2")) {
                 receptor_atoms[i].is_donor = true;
-                receptor_atoms[i].is_acceptor = false;
-                receptor_atoms[i].charge = -0.45;
+                receptor_atoms[i].is_acceptor = true;
+                receptor_atoms[i].charge = -0.35;
             } else if matches!((rname.as_str(), aname.as_str()), ("ASH", "OD1") | ("GLH", "OE1")) {
                 receptor_atoms[i].is_donor = false;
                 receptor_atoms[i].is_acceptor = true;
@@ -824,6 +831,10 @@ pub fn optimize_and_audit_receptor_atoms(
                 receptor_atoms[i].is_donor = false;
                 receptor_atoms[i].is_acceptor = true;
                 receptor_atoms[i].charge = -0.80;
+            } else if rname == "LYN" && aname == "NZ" {
+                receptor_atoms[i].is_donor = true;
+                receptor_atoms[i].is_acceptor = true;
+                receptor_atoms[i].charge = -0.40;
             }
 
             // Apply disulfide CYX thiol suppression
@@ -903,6 +914,9 @@ ATOM     15  ND1 HSD A  50      14.200  -1.950  -1.213  1.00 20.00           N
 ATOM     16  CD2 HSD A  50      14.400   0.250  -1.213  1.00 20.00           C
 ATOM     17  CE1 HSD A  50      15.480  -1.640  -1.213  1.00 20.00           C
 ATOM     18  NE2 HSD A  50      15.630  -0.310  -1.213  1.00 20.00           N
+ATOM     19  N   LYN A  60      25.000   0.000   0.000  1.00 20.00           N
+ATOM     20  CA  LYN A  60      26.458   0.000   0.000  1.00 20.00           C
+ATOM     21  NZ  LYN A  60      30.000   0.000   0.000  1.00 20.00           N
 END
 ";
         let (complex, aux) =
@@ -929,8 +943,18 @@ END
                 .expect("ASH OD2");
             assert_eq!(od2.polar_h_count, 1, "mode={mode:?}");
             assert_eq!(od2.formal_charge, 0, "mode={mode:?}");
-            assert!(od2.is_donor && !od2.is_acceptor, "mode={mode:?}");
+            assert!(od2.is_donor && od2.is_acceptor, "mode={mode:?}");
             assert_eq!(od2.ad4_type, "OA", "mode={mode:?}");
+
+            let lyn_nz = inputs
+                .receptor_atoms
+                .iter()
+                .find(|a| a.res_name == "LYN" && a.atom_name == "NZ")
+                .expect("LYN NZ");
+            assert_eq!(lyn_nz.polar_h_count, 2, "mode={mode:?}");
+            assert_eq!(lyn_nz.formal_charge, 0, "mode={mode:?}");
+            assert!(lyn_nz.is_donor && lyn_nz.is_acceptor, "mode={mode:?}");
+            assert_eq!(lyn_nz.ad4_type, "NA", "mode={mode:?}");
 
             let nd1 = inputs
                 .receptor_atoms
