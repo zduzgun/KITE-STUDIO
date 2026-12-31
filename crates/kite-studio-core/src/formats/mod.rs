@@ -242,6 +242,15 @@ pub fn detect_stereo_defining_explicit_h(lig: &ParsedLigand) -> Vec<StereoDefini
             // st == 3 means explicitly CIS/TRANS EITHER (undefined) in MDL V2000; never invent stereo.
             continue;
         }
+        // Only C=C, C=N, and N=N double bonds support configurationally stable Z/E stereochemistry.
+        // Protonated terminal chalcogen double bonds (e.g. R2S=O-H in 3dx2 or R2C=O-H in 3g2z)
+        // carry a labile oxonium/sulfonium proton and are never Z/E stereocenters, while imine /
+        // guanidine HN=C(R1)(R2) bonds (e.g. 3bv9, 7ZYS_KNR) remain strictly protected.
+        let eu = normalize_element_symbol(&lig.atoms[u].elem);
+        let ev = normalize_element_symbol(&lig.atoms[v].elem);
+        if !matches!(eu.as_str(), "C" | "N") || !matches!(ev.as_str(), "C" | "N") {
+            continue;
+        }
         if is_edge_in_small_ring(&adj, u, v, 7) {
             continue;
         }

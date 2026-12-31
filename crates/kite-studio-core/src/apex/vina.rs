@@ -2745,7 +2745,147 @@ struct VinaPreparedItem<'a> {
     out_pdbqt_path: PathBuf,
 }
 
-/// Runs PyRx-style multi-ligand virtual screening directly through AutoDock Vina workers.
+/// Chooses the optimal AutoDock Vina `v1.2.7 --batch` chunk size per worker so receptor affinity
+/// maps are computed once in RAM per chunk (bit-identical to single-ligand `--receptor` with zero
+/// ASCII `.map` truncation or `--force_even_voxels` drift) while keeping all parallel workers
+/// saturated, command lines compact, and incremental checkpoints fresh.
+pub(crate) fn choose_vina_batch_chunk_size(total_items: usize, max_workers: usize) -> usize {
+    let w = max_workers.max(1);
+    if total_items <= w {
+        return 1;
+    }
+    let per_worker = total_items.div_ceil(w);
+    if total_items >= 256 {
+        per_worker.clamp(2, 32)
+    } else {
+        per_worker.clamp(2, 16)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn harvest_vina_batch_item_output(
+    item: &VinaPreparedItem<'_>,
+    out_pdbqt_path: &Path,
+    item_ms: u64,
+    bundle_centroid: [f64; 3],
+    snapshot: &PreppedReceptorSnapshot,
+    metals: &[ParsedAtom],
+    spec: &BatchDockingSpec,
+    scoring_arg: &str,
+    comp_c: &AtomicUsize,
+    fail_c: &AtomicUsize,
+) -> BatchLigandResult {
+    match fs::read_to_string(out_pdbqt_path)
+        .map_err(|e| CoreError::ExternalBinaryFailed {
+            message: format!("failed reading Vina output PDBQT: {e}"),
+            detail: None,
+        })
+        .and_then(|txt| {
+            parse_vina_output_pdbqt(
+                &txt,
+                item.lig_complex.ligand_atoms.len(),
+                Some(&item.heavy_index_order),
+                bundle_centroid,
+            )
+        }) {
+        Err(err) => {
+            fail_c.fetch_add(1, Ordering::Relaxed);
+            failed_item_result(item.stored, item_ms, err.to_string(), None)
+        }
+        Ok(parsed_poses) => {
+            let n_heavy = item.lig_complex.ligand_atoms.len().max(1) as f32;
+            let mut pose_rows = Vec::with_capacity(parsed_poses.len());
+            for (pi, vp) in parsed_poses.into_iter().enumerate() {
+                if !spec.export_all_poses && pi >= spec.num_modes as usize {
+                    break;
+                }
+                let hb = analyze_interactions_on_parsed(
+                    &item.lig_complex,
+                    metals,
+                    Some(&vp.coords_centered),
+                )
+                .iter()
+                .filter(|r| r.kind == InteractionKind::HydrogenBond)
+                .count();
+                let le = (((-vp.affinity_kcal) / n_heavy) * 1000.0).round() / 1000.0;
+                let pose_trust = Some(crate::pose_trust::evaluate_pose_trust(
+                    &snapshot.receptor_atoms,
+                    &item.lig_complex.ligand_atoms,
+                    &item.stored.parsed.bonds,
+                    if item.stored.parsed.bond_orders.len() == item.stored.parsed.bonds.len() {
+                        Some(item.stored.parsed.bond_orders.as_slice())
+                    } else {
+                        None
+                    },
+                    &vp.coords_centered,
+                ));
+                pose_rows.push(DockingPoseRow {
+                    pose_id: (pi as u32) + 1,
+                    affinity_kcal: vp.affinity_kcal,
+                    rmsd_lb: vp.rmsd_lb,
+                    rmsd_ub: vp.rmsd_ub,
+                    ligand_efficiency: le,
+                    hbond_count: hb,
+                    coords_centered: vp.coords_centered,
+                    source_engine: scoring_arg.to_string(),
+                    engine_rank: (pi as u32) + 1,
+                    consensus_score: vp.affinity_kcal,
+                    cnn_rank: None,
+                    cnn_score: None,
+                    cnn_affinity_pk: None,
+                    native_score: Some(vp.affinity_kcal),
+                    pool_index: None,
+                    model_scores: None,
+                    model_affinities_pk: None,
+                    breakdown: Some(ScoreBreakdown::default()),
+                    crystal_rmsd_angstrom: None,
+                    crystal_rmsd_raw_angstrom: None,
+                    pose_trust,
+                    ..Default::default()
+                });
+            }
+            if let Some(best) = pose_rows.first() {
+                comp_c.fetch_add(1, Ordering::Relaxed);
+                BatchLigandResult {
+                    rank: 0,
+                    ligand_id: item.stored.item.ligand_id.clone(),
+                    ligand_name: item.stored.item.name.clone(),
+                    source_file: item.stored.item.source_file.clone(),
+                    format: item.stored.item.format,
+                    status: BatchItemStatus::Completed,
+                    heavy_atom_count: item.stored.item.heavy_atom_count,
+                    rotatable_bonds: item.stored.item.rotatable_bonds,
+                    molecular_weight: item.stored.item.molecular_weight,
+                    best_affinity_kcal: Some(best.affinity_kcal),
+                    best_cnn_score: None,
+                    best_cnn_affinity_pk: None,
+                    best_native_score: best.native_score,
+                    best_ligand_efficiency: Some(best.ligand_efficiency),
+                    best_hbond_count: best.hbond_count,
+                    best_source_engine: scoring_arg.to_string(),
+                    pose_count: pose_rows.len(),
+                    elapsed_ms: item_ms,
+                    poses: pose_rows,
+                    log_tail: None,
+                    error: None,
+                    ..Default::default()
+                }
+            } else {
+                fail_c.fetch_add(1, Ordering::Relaxed);
+                failed_item_result(
+                    item.stored,
+                    item_ms,
+                    "no valid Vina poses produced".to_string(),
+                    None,
+                )
+            }
+        }
+    }
+}
+
+/// Runs PyRx-style multi-ligand virtual screening directly through AutoDock Vina workers,
+/// using native Vina `v1.2.7 --batch` in-RAM receptor affinity map reuse per worker chunk with
+/// automatic per-ligand fallback for fault isolation and older Vina binaries.
 pub(crate) fn run_vina_batch_docking<F>(
     input: VinaBatchRunInput<'_>,
     mut on_progress: F,
@@ -2935,16 +3075,27 @@ where
         elapsed_ms: batch_start.elapsed().as_millis() as u64,
     });
 
-    let queue_idx = AtomicUsize::new(0);
+    let chunk_size = choose_vina_batch_chunk_size(work_items.len(), max_workers);
+    let chunks: Vec<&[VinaPreparedItem<'_>]> = if work_items.is_empty() {
+        Vec::new()
+    } else {
+        work_items.chunks(chunk_size).collect()
+    };
+    let active_workers = max_workers.min(chunks.len().max(1));
+
+    let chunk_queue_idx = AtomicUsize::new(0);
+    let batch_flag_unsupported = AtomicBool::new(false);
     let (res_tx, res_rx) = std::sync::mpsc::channel::<(usize, BatchLigandResult)>();
     let progress_cb = Mutex::new(&mut on_progress);
     let completed_counter = AtomicUsize::new(completed_ligands);
     let failed_counter = AtomicUsize::new(failed_ligands);
+    let temp_root = &temp_guard.path;
 
     std::thread::scope(|s| {
-        for _ in 0..max_workers {
-            let q = &queue_idx;
-            let items = &work_items;
+        for _ in 0..active_workers {
+            let cq = &chunk_queue_idx;
+            let chunk_list = &chunks;
+            let batch_unsupported = &batch_flag_unsupported;
             let tx = res_tx.clone();
             let cf = &cancel_flag;
             let bin_path = &bin.path;
@@ -2954,19 +3105,24 @@ where
             let comp_c = &completed_counter;
             let fail_c = &failed_counter;
             s.spawn(move || {
-                loop {
-                    let idx = q.fetch_add(1, Ordering::Relaxed);
-                    if idx >= items.len() {
-                        break;
+                let emit_result = |item: &VinaPreparedItem<'_>, item_result: BatchLigandResult| {
+                    if let Ok(mut cb) = pcb.lock() {
+                        cb(BatchProgressEvent {
+                            batch_id: batch_id.to_string(),
+                            status: BatchJobStatus::Running,
+                            total_ligands,
+                            completed_ligands: comp_c.load(Ordering::Relaxed),
+                            failed_ligands: fail_c.load(Ordering::Relaxed),
+                            current_ligand_id: Some(item.stored.item.ligand_id.clone()),
+                            current_ligand_name: Some(item.stored.item.name.clone()),
+                            latest_result: Some(item_result.clone()),
+                            elapsed_ms: batch_start.elapsed().as_millis() as u64,
+                        });
                     }
-                    let item = &items[idx];
-                    if cf.load(Ordering::Relaxed)
-                        || batch_start.elapsed().as_secs() >= spec.execution.timeout_secs.max(1)
-                    {
-                        let r = skipped_item_result(item.stored, "Cancelled or batch timeout reached");
-                        let _ = tx.send((item.orig_idx, r));
-                        continue;
-                    }
+                    let _ = tx.send((item.orig_idx, item_result));
+                };
+
+                let run_single_item = |item: &VinaPreparedItem<'_>| -> BatchLigandResult {
                     let item_t0 = Instant::now();
                     let args = vec![
                         "--receptor".to_string(),
@@ -2990,140 +3146,164 @@ where
                         &args,
                         rem_timeout,
                         item_t0,
-                        None,
+                        Some(cf.as_ref()),
                         |_| {},
                     );
                     let item_ms = item_t0.elapsed().as_millis() as u64;
-                    let item_result = match run_res {
+                    match run_res {
+                        Err(CoreError::BatchCancelled(_)) => {
+                            skipped_item_result(item.stored, "Cancelled by user")
+                        }
                         Err(err) => {
                             fail_c.fetch_add(1, Ordering::Relaxed);
                             failed_item_result(item.stored, item_ms, err.to_string(), None)
                         }
-                        Ok(()) => match fs::read_to_string(&item.out_pdbqt_path)
-                            .map_err(|e| CoreError::ExternalBinaryFailed {
-                                message: format!("failed reading Vina output PDBQT: {e}"),
-                                detail: None,
-                            })
-                            .and_then(|txt| {
-                                parse_vina_output_pdbqt(
-                                    &txt,
-                                    item.lig_complex.ligand_atoms.len(),
-                                    Some(&item.heavy_index_order),
-                                    bundle.complex.centroid,
-                                )
-                            }) {
-                            Err(err) => {
-                                fail_c.fetch_add(1, Ordering::Relaxed);
-                                failed_item_result(item.stored, item_ms, err.to_string(), None)
-                            }
-                            Ok(parsed_poses) => {
-                                let n_heavy = item.lig_complex.ligand_atoms.len().max(1) as f32;
-                                let mut pose_rows = Vec::with_capacity(parsed_poses.len());
-                                for (pi, vp) in parsed_poses.into_iter().enumerate() {
-                                    if !spec.export_all_poses && pi >= spec.num_modes as usize {
-                                        break;
-                                    }
-                                    let hb = analyze_interactions_on_parsed(
-                                        &item.lig_complex,
-                                        metals,
-                                        Some(&vp.coords_centered),
-                                    )
-                                    .iter()
-                                    .filter(|r| r.kind == InteractionKind::HydrogenBond)
-                                    .count();
-                                    let le = (((-vp.affinity_kcal) / n_heavy) * 1000.0).round()
-                                        / 1000.0;
-                                    let pose_trust = Some(crate::pose_trust::evaluate_pose_trust(
-                                        &snapshot.receptor_atoms,
-                                        &item.lig_complex.ligand_atoms,
-                                        &item.stored.parsed.bonds,
-                                        if item.stored.parsed.bond_orders.len()
-                                            == item.stored.parsed.bonds.len()
-                                        {
-                                            Some(item.stored.parsed.bond_orders.as_slice())
-                                        } else {
-                                            None
-                                        },
-                                        &vp.coords_centered,
-                                    ));
-                                    pose_rows.push(DockingPoseRow {
-                                        pose_id: (pi as u32) + 1,
-                                        affinity_kcal: vp.affinity_kcal,
-                                        rmsd_lb: vp.rmsd_lb,
-                                        rmsd_ub: vp.rmsd_ub,
-                                        ligand_efficiency: le,
-                                        hbond_count: hb,
-                                        coords_centered: vp.coords_centered,
-                                        source_engine: scoring_arg.to_string(),
-                                        engine_rank: (pi as u32) + 1,
-                                        consensus_score: vp.affinity_kcal,
-                                        cnn_rank: None,
-                                        cnn_score: None,
-                                        cnn_affinity_pk: None,
-                                        native_score: Some(vp.affinity_kcal),
-                                        pool_index: None,
-                                        model_scores: None,
-                                        model_affinities_pk: None,
-                                        breakdown: Some(ScoreBreakdown::default()),
-                                        crystal_rmsd_angstrom: None,
-                                        crystal_rmsd_raw_angstrom: None,
-                                        pose_trust,
-                                        ..Default::default()
-                                    });
-                                }
-                                if let Some(best) = pose_rows.first() {
-                                    comp_c.fetch_add(1, Ordering::Relaxed);
-                                    BatchLigandResult {
-                                        rank: 0,
-                                        ligand_id: item.stored.item.ligand_id.clone(),
-                                        ligand_name: item.stored.item.name.clone(),
-                                        source_file: item.stored.item.source_file.clone(),
-                                        format: item.stored.item.format,
-                                        status: BatchItemStatus::Completed,
-                                        heavy_atom_count: item.stored.item.heavy_atom_count,
-                                        rotatable_bonds: item.stored.item.rotatable_bonds,
-                                        molecular_weight: item.stored.item.molecular_weight,
-                                        best_affinity_kcal: Some(best.affinity_kcal),
-                                        best_cnn_score: None,
-                                        best_cnn_affinity_pk: None,
-                                        best_native_score: best.native_score,
-                                        best_ligand_efficiency: Some(best.ligand_efficiency),
-                                        best_hbond_count: best.hbond_count,
-                                        best_source_engine: scoring_arg.to_string(),
-                                        pose_count: pose_rows.len(),
-                                        elapsed_ms: item_ms,
-                                        poses: pose_rows,
-                                        log_tail: None,
-                                        error: None,
-                                        ..Default::default()
-                                    }
-                                } else {
-                                    fail_c.fetch_add(1, Ordering::Relaxed);
-                                    failed_item_result(
-                                        item.stored,
-                                        item_ms,
-                                        "no valid Vina poses produced".to_string(),
-                                        None,
-                                    )
-                                }
-                            }
-                        },
-                    };
-
-                    if let Ok(mut cb) = pcb.lock() {
-                        cb(BatchProgressEvent {
-                            batch_id: batch_id.to_string(),
-                            status: BatchJobStatus::Running,
-                            total_ligands,
-                            completed_ligands: comp_c.load(Ordering::Relaxed),
-                            failed_ligands: fail_c.load(Ordering::Relaxed),
-                            current_ligand_id: Some(item.stored.item.ligand_id.clone()),
-                            current_ligand_name: Some(item.stored.item.name.clone()),
-                            latest_result: Some(item_result.clone()),
-                            elapsed_ms: batch_start.elapsed().as_millis() as u64,
-                        });
+                        Ok(()) => harvest_vina_batch_item_output(
+                            item,
+                            &item.out_pdbqt_path,
+                            item_ms,
+                            bundle.complex.centroid,
+                            snapshot,
+                            metals,
+                            spec,
+                            scoring_arg,
+                            comp_c,
+                            fail_c,
+                        ),
                     }
-                    let _ = tx.send((item.orig_idx, item_result));
+                };
+
+                loop {
+                    let cidx = cq.fetch_add(1, Ordering::Relaxed);
+                    if cidx >= chunk_list.len() {
+                        break;
+                    }
+                    let chunk = chunk_list[cidx];
+                    if cf.load(Ordering::Relaxed)
+                        || batch_start.elapsed().as_secs() >= spec.execution.timeout_secs.max(1)
+                    {
+                        for item in chunk {
+                            emit_result(
+                                item,
+                                skipped_item_result(item.stored, "Cancelled or batch timeout reached"),
+                            );
+                        }
+                        continue;
+                    }
+
+                    let use_native_batch =
+                        chunk.len() >= 2 && !batch_unsupported.load(Ordering::Relaxed);
+                    if use_native_batch {
+                        let chunk_out_dir = temp_root.join(format!("chunk_{cidx}"));
+                        if fs::create_dir_all(&chunk_out_dir).is_ok() {
+                            let chunk_t0 = Instant::now();
+                            let mut args = Vec::with_capacity(chunk.len() + 9);
+                            args.push("--receptor".to_string());
+                            args.push(rec_p.display().to_string());
+                            args.push("--batch".to_string());
+                            for item in chunk {
+                                args.push(item.lig_pdbqt_path.display().to_string());
+                            }
+                            args.push("--dir".to_string());
+                            args.push(chunk_out_dir.display().to_string());
+                            args.push("--config".to_string());
+                            args.push(cfg_p.display().to_string());
+                            args.push("--verbosity".to_string());
+                            args.push("0".to_string());
+
+                            let rem_timeout = spec
+                                .execution
+                                .timeout_secs
+                                .saturating_sub(batch_start.elapsed().as_secs())
+                                .max(5);
+                            let batch_res = run_vina_subprocess_with_progress(
+                                bin_path,
+                                &args,
+                                rem_timeout,
+                                chunk_t0,
+                                Some(cf.as_ref()),
+                                |_| {},
+                            );
+                            let chunk_ms = chunk_t0.elapsed().as_millis() as u64;
+
+                            if matches!(batch_res, Err(CoreError::BatchCancelled(_))) {
+                                for item in chunk {
+                                    emit_result(
+                                        item,
+                                        skipped_item_result(item.stored, "Cancelled by user"),
+                                    );
+                                }
+                                continue;
+                            }
+
+                            let expected_paths: Vec<PathBuf> = chunk
+                                .iter()
+                                .map(|item| {
+                                    chunk_out_dir.join(format!("lig_{}_out.pdbqt", item.orig_idx))
+                                })
+                                .collect();
+                            let produced_count = expected_paths
+                                .iter()
+                                .filter(|p| {
+                                    p.is_file()
+                                        && fs::metadata(p).is_ok_and(|meta| meta.len() > 0)
+                                })
+                                .count();
+
+                            if batch_res.is_err() && produced_count == 0 {
+                                // Graceful fallback for legacy Vina binaries (e.g. v1.1.2) lacking `--batch`.
+                                batch_unsupported.store(true, Ordering::Relaxed);
+                            }
+
+                            let approx_item_ms =
+                                (chunk_ms / (produced_count.max(1) as u64)).max(1);
+                            for (item, out_p) in chunk.iter().zip(expected_paths.iter()) {
+                                let has_out = out_p.is_file()
+                                    && fs::metadata(out_p).is_ok_and(|meta| meta.len() > 0);
+                                let item_result = if has_out {
+                                    harvest_vina_batch_item_output(
+                                        item,
+                                        out_p,
+                                        approx_item_ms,
+                                        bundle.complex.centroid,
+                                        snapshot,
+                                        metals,
+                                        spec,
+                                        scoring_arg,
+                                        comp_c,
+                                        fail_c,
+                                    )
+                                } else if cf.load(Ordering::Relaxed)
+                                    || batch_start.elapsed().as_secs()
+                                        >= spec.execution.timeout_secs.max(1)
+                                {
+                                    skipped_item_result(
+                                        item.stored,
+                                        "Cancelled or batch timeout reached",
+                                    )
+                                } else {
+                                    // Fault-isolated single-ligand fallback for any ligand missed by `--batch`.
+                                    run_single_item(item)
+                                };
+                                emit_result(item, item_result);
+                            }
+                            continue;
+                        }
+                    }
+
+                    for item in chunk {
+                        if cf.load(Ordering::Relaxed)
+                            || batch_start.elapsed().as_secs() >= spec.execution.timeout_secs.max(1)
+                        {
+                            emit_result(
+                                item,
+                                skipped_item_result(item.stored, "Cancelled or batch timeout reached"),
+                            );
+                            continue;
+                        }
+                        let item_result = run_single_item(item);
+                        emit_result(item, item_result);
+                    }
                 }
             });
         }
@@ -3475,5 +3655,299 @@ ENDMDL
         assert_eq!(unscored.len(), 1);
         assert_eq!(unscored[0].affinity_kcal, None);
         assert_eq!(unscored[0].coords_centered.len(), 3);
+    }
+
+    fn make_atom(idx: usize, name: &str, elem: &str, xyz: [f32; 3]) -> ParsedAtom {
+        ParsedAtom {
+            id: crate::CanonicalAtomId {
+                model: 0,
+                chain: "A".to_string(),
+                res_seq: 1,
+                ins_code: ' ',
+                res_name: "LIG".to_string(),
+                atom_name: name.to_string(),
+                alt_loc: ' ',
+            },
+            serial: (idx + 1) as i32,
+            x: xyz[0],
+            y: xyz[1],
+            z: xyz[2],
+            elem: elem.to_string(),
+            is_hetatm: true,
+            b_factor: Some(20.0),
+        }
+    }
+
+    #[test]
+    fn beta3_conjugated_exocyclic_cc_rigid_while_biphenyl_and_enone_single_stay_rotatable() {
+        // 1. Elongated push-pull conjugated C=C (1.496 A, 1U4D DBQ pattern):
+        // Two non-aromatic degree-3 trigonal planar carbons (360 deg, 2 deg twist), each with
+        // single-bonded sp3/ring neighbors -> MUST be perceived as order 2 and NON-rotatable!
+        let dbq_atoms = vec![
+            make_atom(0, "C8", "C", [0.000, 0.000, 0.000]),
+            make_atom(1, "C9", "C", [1.496, 0.000, 0.000]),
+            make_atom(2, "C7", "C", [-0.750, 1.300, 0.000]),
+            make_atom(3, "C3", "C", [-0.750, -1.300, 0.000]),
+            make_atom(4, "N4", "N", [2.246, 1.290, 0.040]),
+            make_atom(5, "C10", "C", [2.246, -1.290, -0.040]),
+            // Carbonyl oxygen on C10 (1.248 A) saturates C10 so C9-C10 stays single
+            make_atom(6, "O2", "O", [3.494, -1.290, -0.040]),
+        ];
+        let dbq_bonds = vec![(0, 1), (0, 2), (0, 3), (1, 4), (1, 5), (5, 6)];
+        let dbq_graph = crate::chem_graph::build_chem_graph_with_inputs(
+            &dbq_atoms,
+            Some(&dbq_bonds),
+            None,
+            &[],
+        );
+        let dbq_bo = crate::chem_graph::bond_order_map_from_graph(&dbq_graph);
+        assert_eq!(
+            dbq_bo.get(&(0, 1)).copied(),
+            Some(2),
+            "Coplanar valence-deficit sp2-sp2 C=C at 1.496 A must be perceived as double bond"
+        );
+        assert_eq!(
+            dbq_bo.get(&(1, 5)).copied(),
+            Some(1),
+            "Adjacent C9-C10(=O) bond must remain single (C10 saturated by C10=O2)"
+        );
+        let dbq_sdf_orders =
+            crate::apex::writers::infer_kekule_bond_orders_from_3d(&dbq_atoms, &dbq_bonds);
+        assert_eq!(
+            dbq_sdf_orders[0], 2,
+            "3D SDF Kekule writer must keep elongated conjugated C=C as order 2"
+        );
+        let dbq_pdbqt = build_vina_ligand_pdbqt(VinaLigandPdbqtInput {
+            mol_name: "DBQ",
+            atoms: &dbq_atoms,
+            prepped_atoms: &[],
+            bonds: &dbq_bonds,
+            explicit_orders: None,
+            explicit_h: &[],
+            allow_torsions: true,
+            centroid: [0.0, 0.0, 0.0],
+            prep_config: None,
+        });
+        assert_eq!(
+            dbq_pdbqt.active_torsions, 1,
+            "Only C9-C10(=O) (bridge to C10=O2) may rotate; C8=C9 itself must stay rigid (TORSDOF 1, not 2): {}",
+            dbq_pdbqt.pdbqt_text
+        );
+        assert!(
+            !dbq_pdbqt.pdbqt_text.contains("BRANCH 1 2"),
+            "C8=C9 must not be a torsion branch"
+        );
+
+        // 2. Control: strictly coplanar biphenyl (Ar-Ar = 1.48 A, 0 deg twist, both degree-3 planar)
+        // MUST remain single bond & rotatable (`active_torsions == 1`)!
+        let r = 1.395_f32;
+        let mut biph_atoms = Vec::new();
+        for k in 0..6 {
+            let ang = (k as f32) * std::f32::consts::FRAC_PI_3;
+            biph_atoms.push(make_atom(
+                k,
+                &format!("A{}", k + 1),
+                "C",
+                [r * ang.cos(), r * ang.sin(), 0.0],
+            ));
+        }
+        // Second phenyl ring attached at A1 (x=+r, y=0) across 1.48 A bond -> center at x = 2r + 1.48
+        let cx2 = 2.0 * r + 1.48;
+        for k in 0..6 {
+            let ang = std::f32::consts::PI + (k as f32) * std::f32::consts::FRAC_PI_3;
+            biph_atoms.push(make_atom(
+                6 + k,
+                &format!("B{}", k + 1),
+                "C",
+                [cx2 + r * ang.cos(), r * ang.sin(), 0.0],
+            ));
+        }
+        let biph_bonds = vec![
+            (0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 0),
+            (6, 7), (7, 8), (8, 9), (9, 10), (10, 11), (11, 6),
+            (0, 6), // biaryl C-C single bond (1.48 A, 0 deg twist)
+        ];
+        let biph_graph = crate::chem_graph::build_chem_graph_with_inputs(
+            &biph_atoms,
+            Some(&biph_bonds),
+            None,
+            &[],
+        );
+        assert!(biph_graph.is_aromatic[0] && biph_graph.is_aromatic[6]);
+        let biph_bo = crate::chem_graph::bond_order_map_from_graph(&biph_graph);
+        assert_eq!(
+            biph_bo.get(&(0, 6)).copied(),
+            Some(1),
+            "Coplanar biphenyl Ar-Ar bond must remain single"
+        );
+        let biph_pdbqt = build_vina_ligand_pdbqt(VinaLigandPdbqtInput {
+            mol_name: "BIP",
+            atoms: &biph_atoms,
+            prepped_atoms: &[],
+            bonds: &biph_bonds,
+            explicit_orders: None,
+            explicit_h: &[],
+            allow_torsions: true,
+            centroid: [0.0, 0.0, 0.0],
+            prep_config: None,
+        });
+        assert_eq!(
+            biph_pdbqt.active_torsions, 1,
+            "Coplanar biphenyl biaryl bond must remain rotatable"
+        );
+
+        // 3. Control: tetrahedral sp3 CH-CH bridge (1.52 A, angle sum ~328.5 deg) must remain single
+        let sp3_atoms = vec![
+            make_atom(0, "C1", "C", [0.000, 0.000, 0.000]),
+            make_atom(1, "C2", "C", [1.520, 0.000, 0.000]),
+            make_atom(2, "C3", "C", [-0.510, 1.240, 0.720]),
+            make_atom(3, "C4", "C", [-0.510, -1.240, 0.720]),
+            make_atom(4, "C5", "C", [2.030, 1.240, -0.720]),
+            make_atom(5, "C6", "C", [2.030, -1.240, -0.720]),
+        ];
+        let sp3_bonds = vec![(0, 1), (0, 2), (0, 3), (1, 4), (1, 5)];
+        let sp3_graph = crate::chem_graph::build_chem_graph_with_inputs(
+            &sp3_atoms,
+            Some(&sp3_bonds),
+            None,
+            &[],
+        );
+        let sp3_bo = crate::chem_graph::bond_order_map_from_graph(&sp3_graph);
+        assert_eq!(
+            sp3_bo.get(&(0, 1)).copied(),
+            Some(1),
+            "Tetrahedral sp3 CH-CH single bond must never be promoted to double"
+        );
+    }
+
+    #[test]
+    fn beta3_choose_vina_batch_chunk_size_scales_cleanly() {
+        assert_eq!(choose_vina_batch_chunk_size(1, 4), 1);
+        assert_eq!(choose_vina_batch_chunk_size(4, 4), 1);
+        assert_eq!(choose_vina_batch_chunk_size(5, 4), 2);
+        assert_eq!(choose_vina_batch_chunk_size(16, 4), 4);
+        assert_eq!(choose_vina_batch_chunk_size(100, 4), 16);
+        assert_eq!(choose_vina_batch_chunk_size(1000, 4), 32);
+        assert_eq!(choose_vina_batch_chunk_size(6, 1), 6);
+        assert_eq!(choose_vina_batch_chunk_size(64, 1), 16);
+    }
+
+    #[test]
+    fn beta3_vina_batch_native_map_reuse_matches_single_ligand_scores() {
+        let bundled_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("apps")
+            .join("shell-tauri")
+            .join("src-tauri")
+            .join("resources")
+            .join("bin");
+        let Ok(vina_bin) = resolve_vina_binary(None, Some(&bundled_dir)) else {
+            // Skip cleanly on environments without a local Vina binary
+            return;
+        };
+
+        let core = StudioCore::new(workspace_fixtures()).with_bundled_bin_dir(bundled_dir);
+        let sdf_txt = fs::read_to_string(
+            workspace_fixtures().join("samples").join("mini_library.sdf"),
+        )
+        .expect("read mini_library.sdf");
+        let uploaded_a = core
+            .register_ligands(kite_proto::UploadLigandsRequest {
+                filename: "mini_library_a.sdf".to_string(),
+                format: Some(LigandFormat::Sdf),
+                content: sdf_txt.clone(),
+            })
+            .expect("register mini_library_a");
+        let uploaded_b = core
+            .register_ligands(kite_proto::UploadLigandsRequest {
+                filename: "mini_library_b.sdf".to_string(),
+                format: Some(LigandFormat::Sdf),
+                content: sdf_txt,
+            })
+            .expect("register mini_library_b");
+        let lig_ids: Vec<String> = uploaded_a
+            .added
+            .iter()
+            .chain(uploaded_b.added.iter())
+            .map(|l| l.ligand_id.clone())
+            .collect();
+        assert!(lig_ids.len() >= 4, "need >= 4 ligands for batch chunk test, got {}", lig_ids.len());
+
+        let gbox = core.auto_grid_box("3HTB", 4.0).expect("auto_grid_box 3HTB");
+        let mut prep = PrepConfig::default();
+        prep.ligand.coordinate_mode = kite_proto::LigandCoordinateMode::CenterInGridBox;
+
+        // Run batch with parallel_jobs=Some(1) so ALL ligands execute in a single Vina `--batch` chunk!
+        let mut progress_items = 0usize;
+        let batch_report = core
+            .run_batch_docking(
+                BatchDockingSpec {
+                    complex_id: "3HTB".to_string(),
+                    ligand_ids: lig_ids.clone(),
+                    grid_box: gbox.clone(),
+                    pipeline: ApexPipeline::AutoDockVina,
+                    num_modes: 3,
+                    exhaustiveness: 2,
+                    seed: 42,
+                    parallel_jobs: Some(1),
+                    prep: prep.clone(),
+                    runtime: kite_proto::RuntimeConfig {
+                        threads: 1,
+                        ..Default::default()
+                    },
+                    execution: kite_proto::ExecutionConfig {
+                        vina_bin_path: Some(vina_bin.path.display().to_string()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                |ev| {
+                    if ev.latest_result.is_some() {
+                        progress_items += 1;
+                    }
+                },
+            )
+            .expect("batch docking with Vina --batch map reuse");
+
+        assert_eq!(batch_report.status, BatchJobStatus::Completed);
+        assert_eq!(batch_report.completed_ligands, lig_ids.len());
+        assert_eq!(progress_items, lig_ids.len(), "must emit exactly one progress item per ligand");
+
+        // Compare top-2 ligands against single-ligand `--receptor --ligand` docking with identical seed & config!
+        for target_id in lig_ids.iter().take(2) {
+            let batch_row = batch_report
+                .results
+                .iter()
+                .find(|r| &r.ligand_id == target_id)
+                .expect("ligand in batch report");
+            let single_res = core
+                .run_docking_job(DockingJobSpec {
+                    complex_id: "3HTB".to_string(),
+                    ligand_id: Some(target_id.clone()),
+                    grid_box: gbox.clone(),
+                    pipeline: ApexPipeline::AutoDockVina,
+                    num_modes: 3,
+                    exhaustiveness: 2,
+                    seed: 42,
+                    prep: prep.clone(),
+                    runtime: kite_proto::RuntimeConfig {
+                        threads: 1,
+                        ..Default::default()
+                    },
+                    execution: kite_proto::ExecutionConfig {
+                        vina_bin_path: Some(vina_bin.path.display().to_string()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .expect("single docking");
+            let single_aff = single_res.poses[0].affinity_kcal;
+            let batch_aff = batch_row.best_affinity_kcal.expect("batch best affinity");
+            assert!(
+                (single_aff - batch_aff).abs() < 1e-3,
+                "Bit-identical Vina --batch parity failed for {target_id}: single={single_aff:.4}, batch={batch_aff:.4}"
+            );
+        }
     }
 }

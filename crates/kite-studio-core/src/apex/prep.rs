@@ -341,6 +341,13 @@ pub(crate) fn build_ligand_torsion_tree(atoms: &[ParsedAtom], bonds: &[(usize, u
         adj[v].push(u);
     }
 
+    // Consult the unified chemical graph so conjugated / elongated double bonds (e.g. exocyclic
+    // sp2=sp2 C=C in 1U4D DBQ at 1.496 A) stay strictly rigid in both PrepReport and pure-Rust/WASM
+    // torsion sampling, matching AutoDock Vina PDBQT perception.
+    let cg = crate::chem_graph::build_chem_graph_with_inputs(atoms, Some(bonds), None, &[]);
+    let cg_hi_map = crate::chem_graph::heavy_index_map(&cg, n);
+    let cg_bo_map = crate::chem_graph::bond_order_map_from_graph(&cg);
+
     // Identify carbonyl/amide carbons to avoid twisting rigid peptide-like bonds
     let mut is_carbonyl_c = vec![false; n];
     for i in 0..n {
@@ -412,6 +419,13 @@ pub(crate) fn build_ligand_torsion_tree(atoms: &[ParsedAtom], bonds: &[(usize, u
         // Non-ring check
         if is_edge_in_ring(n, &adj, u, v) {
             continue;
+        }
+        // Avoid double/triple bonds perceived by unified chem_graph (including elongated conjugated sp2=sp2 C=C)
+        if let (Some(hu), Some(hv)) = (cg_hi_map[u], cg_hi_map[v]) {
+            let key = if hu < hv { (hu, hv) } else { (hv, hu) };
+            if cg_bo_map.get(&key).copied().unwrap_or(1) >= 2 {
+                continue;
+            }
         }
         // Avoid double/triple or rigid amide bonds
         let pu = [f64::from(atoms[u].x), f64::from(atoms[u].y), f64::from(atoms[u].z)];

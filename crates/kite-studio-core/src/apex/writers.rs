@@ -189,6 +189,33 @@ pub(crate) fn infer_kekule_bond_orders_from_3d(
     let mut orders = vec![1u8; bonds.len()];
     let mut used_val = deg;
 
+    // Seed non-aromatic double/triple bonds from `chem_graph` first so valence-aware functional
+    // groups (e.g. carbonyls, elongated push-pull exocyclic sp2=sp2 C=C in 1U4D DBQ) take priority
+    // over naive distance thresholds before Kekulizing aromatic rings below.
+    let cg = crate::chem_graph::build_chem_graph_with_inputs(atoms, Some(bonds), None, &[]);
+    let hi_map = crate::chem_graph::heavy_index_map(&cg, n);
+    let cg_orders = crate::chem_graph::bond_order_map_from_graph(&cg);
+    for (bi, &(u, v)) in bonds.iter().enumerate() {
+        if u >= n || v >= n {
+            continue;
+        }
+        if let (Some(hu), Some(hv)) = (hi_map[u], hi_map[v]) {
+            if !cg.is_aromatic[hu] && !cg.is_aromatic[hv] {
+                let key = if hu < hv { (hu, hv) } else { (hv, hu) };
+                let ord = cg_orders.get(&key).copied().unwrap_or(1);
+                if ord == 3 && used_val[u] + 2 <= max_val[u] && used_val[v] + 2 <= max_val[v] {
+                    orders[bi] = 3;
+                    used_val[u] += 2;
+                    used_val[v] += 2;
+                } else if ord == 2 && used_val[u] < max_val[u] && used_val[v] < max_val[v] {
+                    orders[bi] = 2;
+                    used_val[u] += 1;
+                    used_val[v] += 1;
+                }
+            }
+        }
+    }
+
     let mut indexed: Vec<(usize, f64)> = bonds
         .iter()
         .enumerate()
@@ -202,6 +229,9 @@ pub(crate) fn infer_kekule_bond_orders_from_3d(
     indexed.sort_by(|a, b| a.1.total_cmp(&b.1));
 
     for (bi, d) in indexed {
+        if orders[bi] != 1 {
+            continue;
+        }
         let (u, v) = bonds[bi];
         let (ea, eb) = (atoms[u].elem.as_str(), atoms[v].elem.as_str());
         let expected_single = covalent_radius(ea) + covalent_radius(eb);

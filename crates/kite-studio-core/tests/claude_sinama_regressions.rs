@@ -415,3 +415,117 @@ fn t5_r5_real_unreadable_input_file_keeps_io_error_code() {
     assert_eq!(se.code, KiteErrorCode::IoError);
     assert!(se.message.to_ascii_lowercase().contains("failed to read"), "msg={}", se.message);
 }
+
+/// Protonated sulfoxide (`R1-S(=O-H)-R2`, modeling CASF-2016 `3dx2`): terminal chalcogen `S=O-H`
+/// is a labile protonation tautomer, NEVER a Z/E double-bond stereocenter.
+fn sdf_protonated_sulfoxide_explicit_h() -> String {
+    "\
+PROTONATED_SULFOXIDE
+     RDKit          3D
+
+  6  5  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 S   0  0  0  0  0  0  0  0  0  0  0  0
+    1.5200    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.9000    1.5000    0.3000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.9000   -1.5000   -0.3000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -2.3000   -1.5000   -0.3000 N   0  0  0  0  0  0  0  0  0  0  0  0
+    2.0500    0.8200    0.1500 H   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  2  0  0  0  0
+  1  3  1  0  0  0  0
+  1  4  1  0  0  0  0
+  4  5  1  0  0  0  0
+  2  6  1  0  0  0  0
+M  END
+$$$$
+"
+    .to_string()
+}
+
+/// Protonated carbonyl (`R1-C(=O-H)-R2`, modeling CASF-2016 `3g2z`): terminal `C=O-H` oxonium
+/// proton is never a configurationally stable Z/E stereocenter.
+fn sdf_protonated_carbonyl_explicit_h() -> String {
+    "\
+PROTONATED_CARBONYL
+     RDKit          3D
+
+  6  5  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+    1.2600    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.9500    1.3000    0.1000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.9500   -1.3000   -0.1000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    3.3500   -1.3000   -0.1000 O   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.5500    0.8000    0.1000 H   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  2  0  0  0  0
+  2  3  1  0  0  0  0
+  2  4  1  0  0  0  0
+  4  5  1  0  0  0  0
+  1  6  1  0  0  0  0
+M  END
+$$$$
+"
+    .to_string()
+}
+
+/// Asymmetric guanidine (`HN=C(NH2)(NHR)`, modeling CASF-2016 `3bv9`): genuine `N=C` E/Z
+/// stereo-defining explicit H that MUST remain blocked when stripping H without opt-in.
+fn sdf_asymmetric_guanidine_explicit_h() -> String {
+    "\
+ASYM_GUANIDINE
+     RDKit          3D
+
+  6  5  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+    1.2900    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.9800    1.1500    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+    1.9800   -1.1500    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+    3.4200   -1.1500    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.5200    0.8600    0.0500 H   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  2  0  0  0  0
+  2  3  1  0  0  0  0
+  2  4  1  0  0  0  0
+  4  5  1  0  0  0  0
+  1  6  1  0  0  0  0
+M  END
+$$$$
+"
+    .to_string()
+}
+
+#[test]
+fn beta3_stereo_h_guard_unblocks_chalcogen_double_bonds_while_preserving_imine_guanidine() {
+    let (so_ligs, _) = kite_studio_core::formats::sdf::parse_sdf_library(
+        "so.sdf",
+        &sdf_protonated_sulfoxide_explicit_h(),
+    )
+    .unwrap();
+    let so_warns = detect_stereo_defining_explicit_h(&so_ligs[0]);
+    assert!(
+        so_warns.is_empty(),
+        "R2S=O-H (3dx2 pattern) must not trigger E/Z stereo-H block: {so_warns:?}"
+    );
+
+    let (co_ligs, _) = kite_studio_core::formats::sdf::parse_sdf_library(
+        "co.sdf",
+        &sdf_protonated_carbonyl_explicit_h(),
+    )
+    .unwrap();
+    let co_warns = detect_stereo_defining_explicit_h(&co_ligs[0]);
+    assert!(
+        co_warns.is_empty(),
+        "R2C=O-H (3g2z pattern) must not trigger E/Z stereo-H block: {co_warns:?}"
+    );
+
+    let (gn_ligs, _) = kite_studio_core::formats::sdf::parse_sdf_library(
+        "gn.sdf",
+        &sdf_asymmetric_guanidine_explicit_h(),
+    )
+    .unwrap();
+    let gn_warns = detect_stereo_defining_explicit_h(&gn_ligs[0]);
+    assert_eq!(
+        gn_warns.len(),
+        1,
+        "Asymmetric guanidine HN=C(N)(NR) (3bv9 pattern) must remain strictly blocked: {gn_warns:?}"
+    );
+    assert_eq!(gn_warns[0].kind, "double_bond_ez");
+    assert_eq!(gn_warns[0].bond_atoms_zero_based, Some((0, 1)));
+}

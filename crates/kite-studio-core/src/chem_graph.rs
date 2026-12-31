@@ -38,6 +38,15 @@ fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 #[inline]
+fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+#[inline]
 fn norm3(a: [f64; 3]) -> f64 {
     dot3(a, a).sqrt()
 }
@@ -116,6 +125,34 @@ fn deg2_angle(i: usize, adj: &[Vec<(usize, u8)>], coords: &[[f64; 3]]) -> Option
     let u = normalize3(sub3(coords[adj[i][0].0], coords[i]))?;
     let v = normalize3(sub3(coords[adj[i][1].0], coords[i]))?;
     Some(dot3(u, v).clamp(-1.0, 1.0).acos() / DEG)
+}
+
+/// Computes the acute angle in degrees (`0..=90`) between the two trigonal planes of bonded
+/// degree-3 atoms `u` and `v` (`0°` = strictly coplanar, `90°` = orthogonal).
+fn deg3_interplane_twist_deg(
+    u: usize,
+    v: usize,
+    adj: &[Vec<(usize, u8)>],
+    coords: &[[f64; 3]],
+) -> Option<f64> {
+    if adj[u].len() != 3 || adj[v].len() != 3 {
+        return None;
+    }
+    let nu: Vec<usize> = adj[u].iter().map(|&(w, _)| w).filter(|&w| w != v).collect();
+    let nv: Vec<usize> = adj[v].iter().map(|&(w, _)| w).filter(|&w| w != u).collect();
+    if nu.len() != 2 || nv.len() != 2 {
+        return None;
+    }
+    let n_u = normalize3(cross3(
+        sub3(coords[nu[0]], coords[u]),
+        sub3(coords[nu[1]], coords[u]),
+    ))?;
+    let n_v = normalize3(cross3(
+        sub3(coords[nv[0]], coords[v]),
+        sub3(coords[nv[1]], coords[v]),
+    ))?;
+    let cos_t = dot3(n_u, n_v).abs().clamp(0.0, 1.0);
+    Some(cos_t.acos() / DEG)
 }
 
 fn set_bond_order(adj: &mut [Vec<(usize, u8)>], u: usize, v: usize, order: u8) {
@@ -705,6 +742,52 @@ pub fn build_chem_graph_with_inputs(
         }
         dbl_cands.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (_, u, v) in dbl_cands {
+            if avail_val[u] >= 1 && avail_val[v] >= 1 && get_bond_order(&adj, u, v) == 1 {
+                set_bond_order(&mut adj, u, v, 2);
+                avail_val[u] -= 1;
+                avail_val[v] -= 1;
+            }
+        }
+
+        // Priority 6b: Conjugated / push-pull elongated sp2=sp2 C=C double bonds (e.g. exocyclic
+        // enone/enamine C=C in hymenialdisine/DBQ 1U4D refined at 1.496 A). Strictly requires both
+        // carbons to be non-aromatic (excludes biaryl Ar-Ar), degree-3 trigonal planar (>355 deg,
+        // excludes tetrahedral sp3 CH-CH), valence-deficient after Priorities 1-6 (excludes
+        // conjugated C=C-C=C and O=C-C=C single bonds), coplanar (twist <= 15 deg), and <= 1.53 A.
+        let mut conj_dbl_cands: Vec<(f64, usize, usize)> = Vec::new();
+        for i in 0..n {
+            if elems[i] != "C" || is_aromatic[i] || avail_val[i] == 0 || adj[i].len() != 3 {
+                continue;
+            }
+            if !deg3_angle_sum(i, &adj, &coords).is_some_and(|s| s > 355.0) {
+                continue;
+            }
+            for &(j, cur_ord) in &adj[i] {
+                if j <= i
+                    || cur_ord != 1
+                    || elems[j] != "C"
+                    || is_aromatic[j]
+                    || avail_val[j] == 0
+                    || adj[j].len() != 3
+                {
+                    continue;
+                }
+                if !deg3_angle_sum(j, &adj, &coords).is_some_and(|s| s > 355.0) {
+                    continue;
+                }
+                let d = norm3(sub3(coords[i], coords[j]));
+                if d > 1.53 {
+                    continue;
+                }
+                if let Some(twist) = deg3_interplane_twist_deg(i, j, &adj, &coords) {
+                    if twist <= 15.0 {
+                        conj_dbl_cands.push((d + twist * 0.01, i, j));
+                    }
+                }
+            }
+        }
+        conj_dbl_cands.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, u, v) in conj_dbl_cands {
             if avail_val[u] >= 1 && avail_val[v] >= 1 && get_bond_order(&adj, u, v) == 1 {
                 set_bond_order(&mut adj, u, v, 2);
                 avail_val[u] -= 1;
