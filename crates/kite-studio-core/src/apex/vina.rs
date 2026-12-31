@@ -3491,8 +3491,9 @@ where
                                 for (pos, (item, out_p)) in
                                     chunk.iter().zip(expected_paths.iter()).enumerate()
                                 {
-                                    let proved_closed = pos + 1 < expected_paths.len()
-                                        && expected_paths[pos + 1].exists();
+                                    let proved_closed = expected_paths[pos + 1..]
+                                        .iter()
+                                        .any(|later| later.exists());
                                     let item_result = if proved_closed {
                                         match try_parse_vina_batch_item_output(
                                             item,
@@ -3540,11 +3541,11 @@ where
                                 chunk.iter().zip(expected_paths.iter()).enumerate()
                             {
                                 // If the batch subprocess exited abnormally, only trust an item
-                                // directly if its successor file exists (proving it was closed)
-                                // or retry via single-ligand fallback below.
+                                // directly if any later expected output exists (proving Vina moved
+                                // past this ligand and closed its file, even if an intervening
+                                // ligand failed parsing and emitted no file).
                                 let trust_batch_file = batch_res.is_ok()
-                                    || (pos + 1 < expected_paths.len()
-                                        && expected_paths[pos + 1].exists());
+                                    || expected_paths[pos + 1..].iter().any(|later| later.exists());
                                 let parsed_from_batch = if trust_batch_file
                                     && out_p.is_file()
                                     && fs::metadata(out_p).is_ok_and(|meta| meta.len() > 0)

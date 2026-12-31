@@ -129,6 +129,27 @@ fn main() {
                 write_truncated_model(&out_path, &lig_txt, -6.5);
                 continue;
             }
+            if mode == "cancel_after_first_with_intervening_skip" {
+                if pos == 0 {
+                    write_valid_model(&out_path, &lig_txt, -7.25);
+                    continue;
+                }
+                if pos == 1 {
+                    // Simulate Vina skipping a malformed ligand (writes NO output file)
+                    // and continuing sequentially to ligand 2!
+                    continue;
+                }
+                if pos == 2 {
+                    // Create truncated file for ligand 2 so ligand 0 is proven closed
+                    // despite intervening ligand 1 having no output file!
+                    write_truncated_model(&out_path, &lig_txt, -6.9);
+                    if let Ok(sig) = env::var("MOCK_VINA_READY_FILE") {
+                        let _ = fs::write(sig, "ready");
+                    }
+                    thread::sleep(Duration::from_secs(10));
+                    return;
+                }
+            }
             if mode == "cancel_after_first" {
                 if pos == 0 {
                     write_valid_model(&out_path, &lig_txt, -7.25);
@@ -344,7 +365,7 @@ fn mock_vina_batch_cancellation_preserves_closed_ligand_rejects_truncated_and_re
     let ready_file = cp_dir.join("ready.flag");
     let _ = fs::remove_file(&ready_file);
 
-    std::env::set_var("MOCK_VINA_MODE", "cancel_after_first");
+    std::env::set_var("MOCK_VINA_MODE", "cancel_after_first_with_intervening_skip");
     std::env::set_var("MOCK_VINA_READY_FILE", &ready_file);
 
     let batch_id_holder: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
