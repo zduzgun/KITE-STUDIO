@@ -1,0 +1,1257 @@
+{
+  "study": "V3.1",
+  "kite_version": "v1.0.0-beta.3 (3606c19)",
+  "v3_1a_meeko_receptor_parity": {
+    "receptors_attempted": 25,
+    "receptors_completed": 25,
+    "total_matched_heavy_atoms": 51998,
+    "ad4_exact_match_count": 51866,
+    "ad4_exact_match_pct": 99.7461,
+    "ad4_match_excl_his_taut_count": 51960,
+    "ad4_match_excl_his_taut_pct": 99.9269,
+    "hd_exact_match_count": 51893,
+    "hd_exact_match_pct": 99.7981,
+    "hd_match_excl_his_taut_count": 51987,
+    "hd_match_excl_his_taut_pct": 99.9788,
+    "charge_pearson_r": 0.5269,
+    "charge_mae_e": 0.1451,
+    "top_ad4_mismatches": [
+      [
+        "HIS_HID_vs_HIE_tautomer",
+        94
+      ],
+      [
+        "CYS:SG(S vs SA)",
+        28
+      ],
+      [
+        "HIS:ND1(N vs NA)",
+        10
+      ]
+    ],
+    "top_hd_mismatches": [
+      [
+        "HIS_HID_vs_HIE_tautomer",
+        94
+      ],
+      [
+        "HIS:ND1(1 vs 0)",
+        10
+      ],
+      [
+        "CYS:N(1 vs 3)",
+        1
+      ]
+    ],
+    "per_receptor": [
+      {
+        "pdb_id": "2HYY",
+        "status": "ok",
+        "matched_heavy_atoms": 1977,
+        "ad4_match_pct": 99.899,
+        "ad4_match_excl_his_taut_pct": 100.0,
+        "hd_match_pct": 99.899,
+        "hd_match_excl_his_taut_pct": 100.0,
+        "his_taut_swaps": 1,
+        "charge_r": 0.5756
+      },
+      {
+        "pdb_id": "3HTB",
+        "status": "ok",
+        "matched_heavy_atoms": 1300,
+        "ad4_match_pct": 99.923,
+        "ad4_match_excl_his_taut_pct": 99.923,
+        "hd_match_pct": 99.923,
+        "hd_match_excl_his_taut_pct": 99.923,
+        "his_taut_swaps": 0,
+        "charge_r": 0.435
+      },
+      {
+        "pdb_id": "4DFR",
+        "status": "ok",
+        "matched_heavy_atoms": 1251,
+        "ad4_match_pct": 99.84,
+        "ad4_match_excl_his_taut_pct": 100.0,
+        "hd_match_pct": 99.84,
+        "hd_match_excl_his_taut_pct": 100.0,
+        "his_taut_swaps": 1,
+        "charge_r": 0.553
+      },
+      {
+        "pdb_id": "1HSG",
+        "status": "ok",
+        "matched_heavy_atoms": 1514,
+        "ad4_match_pct": 99.868,
+        "ad4_match_excl_his_taut_pct": 100.0,
+        "hd_match_pct": 99.868,
+        "hd_match_excl_his_taut_pct": 100.0,
+        "his_taut_swaps": 1,
+        "charge_r": 0.4927
+      },
+      {
+        "pdb_id": "1STP",
+        "status": "ok",
+        "matched_heavy_atoms": 901,
+        "ad4_match_pct": 99.778,
+        "ad4_match_excl_his_taut_pct": 100.0,
+        "hd_match_pct": 99.778,
+        "hd_match_excl_his_taut_pct": 100.0,
+        "his_taut_swaps": 1,
+        "charge_r": 0.6091
+      },
+      {
+        "pdb_id": "1U4D",
+        "status": "ok",
+        "matched_heavy_atoms": 2065,
+        "ad4_match_pct": 100.0,
+        "ad4_match_excl_his_taut_pct": 100.0,
+        "hd_match_pct": 100.0,
+        "hd_match_excl_his_taut_pct": 100.0,
+        "his_taut_swaps": 0,
+        "charge_r": 0.5168
+      },
+      {
+        "pdb_id": "1M17",
+        "status": "ok",
+        "matched_heavy_atoms": 2497,
+        "ad4_match_pct": 99.76,
+        "ad4_match_excl_his_taut_pct": 100.0,
+        "hd_match_pct": 99.76,
+        "hd_match_excl_his_taut_pct": 100.0,
+        "his_taut_swaps": 3,
+        "charge_r": 0.5158
+      },
+      {
+        "pdb_id": "1IEP",
+        "status": "ok",
+        "matched_heavy_atoms": 2229,
+        "ad4_match_pct": 99.865,
+        "ad4_match_excl_his_taut_pct": 99.955,
+        "hd_match_pct": 99.865,
+        "hd_match_excl_his_taut_pct": 99.955,
+        "his_taut_swaps": 1,
+        "charge_r": 0.527
+      },
+      {
+        "pdb_id": "1HVR",
+        "status": "ok",
+        "matched_heavy_atoms": 1500,
+        "ad4_match_pct": 99.867,
+        "ad4_match_excl_his_taut_pct": 100.0,
+        "hd_match_pct": 99.867,
+        "hd_match_excl_his_taut_pct": 100.0,
+        "his_taut_swaps": 1,
+        "charge_r": 0.4946
+      },
+      {
+        "pdb_id": "1ABE",
+        "status": "ok",
+        "matched_heavy_atoms": 2308,
+        "ad4_match_pct": 99.783,
+        "ad4_match_excl_his_taut_pct": 99.957,
+        "hd_match_pct": 99.783,
+        "hd_match_excl_his_taut_pct": 99.957,
+        "his_taut_swaps": 2,
+        "charge_r": 0.4878
+      },
+      {
+        "pdb_id": "1ACJ",
+        "status": "ok",
+        "matched_heavy_atoms": 3859,
+        "ad4_match_pct": 99.585,
+        "ad4_match_excl_his_taut_pct": 99.845,
+        "hd_match_pct": 99.741,
+        "hd_match_excl_his_taut_pct": 100.0,
+        "his_taut_swaps": 5,
+        "charge_r": 0.5536
+      },
+      {
+        "pdb_id": "1G9V",
+        "status": "ok",
+        "matched_heavy_atoms": 1069,
+        "ad4_match_pct": 99.439,
+        "ad4_match_excl_his_taut_pct": 100.0,
+        "hd_match_pct": 99.439,
+        "hd_match_excl_his_taut_pct": 100.0,
+        "his_taut_swaps": 3,
+        "charge_r": 0.5282
+      },
+      {
+        "pdb_id": "1HWI",
+        "status": "ok",
+        "matched_heavy_atoms": 2913,
+        "ad4_match_pct": 100.0,
+        "ad4_match_excl_his_taut_pct": 100.0,
+        "hd_match_pct": 100.0,
+        "hd_match_excl_his_taut_pct": 100.0,
+        "his_taut_swaps": 0,
+        "charge_r": 0.5474
+      },
+      {
+        "pdb_id": "1LPZ",
+        "status": "ok",
+        "matched_heavy_atoms": 367,
+        "ad4_match_pct": 98.365,
+        "ad4_match_excl_his_taut_pct": 98.365,
+        "hd_match_pct": 99.728,
+        "hd_match_excl_his_taut_pct": 99.728,
+        "his_taut_swaps": 0,
+        "charge_r": 0.6115
+      },
+      {
+        "pdb_id": "1MMV",
+        "status": "ok",
+        "matched_heavy_atoms": 3313,
+        "ad4_match_pct": 99.849,
+        "ad4_match_excl_his_taut_pct": 99.97,
+        "hd_match_pct": 99.849,
+        "hd_match_excl_his_taut_pct": 99.97,
+        "his_taut_swaps": 2,
+        "charge_r": 0.5117
+      },
+      {
+        "pdb_id": "1N2J",
+        "status": "ok",
+        "matched_heavy_atoms": 2114,
+        "ad4_match_pct": 99.811,
+        "ad4_match_excl_his_taut_pct": 100.0,
+        "hd_match_pct": 99.811,
+        "hd_match_excl_his_taut_pct": 100.0,
+        "his_taut_swaps": 2,
+        "charge_r": 0.5705
+      },
+      {
+        "pdb_id": "1OQ5",
+        "status": "ok",
+        "matched_heavy_atoms": 2030,
+        "ad4_match_pct": 99.557,
+        "ad4_match_excl_his_taut_pct": 99.951,
+        "hd_match_pct": 99.557,
+        "hd_match_excl_his_taut_pct": 99.951,
+        "his_taut_swaps": 4,
+        "charge_r": 0.4967
+      },
+      {
+        "pdb_id": "1OWE",
+        "status": "ok",
+        "matched_heavy_atoms": 1929,
+        "ad4_match_pct": 99.171,
+        "ad4_match_excl_his_taut_pct": 99.585,
+        "hd_match_pct": 99.585,
+        "hd_match_excl_his_taut_pct": 100.0,
+        "his_taut_swaps": 4,
+        "charge_r": 0.5207
+      },
+      {
+        "pdb_id": "1Q1G",
+        "status": "ok",
+        "matched_heavy_atoms": 1861,
+        "ad4_match_pct": 99.678,
+        "ad4_match_excl_his_taut_pct": 100.0,
+        "hd_match_pct": 99.678,
+        "hd_match_excl_his_taut_pct": 100.0,
+        "his_taut_swaps": 3,
+        "charge_r": 0.5153
+      },
+      {
+        "pdb_id": "1R55",
+        "status": "ok",
+        "matched_heavy_atoms": 1513,
+        "ad4_match_pct": 99.075,
+        "ad4_match_excl_his_taut_pct": 99.603,
+        "hd_match_pct": 99.471,
+        "hd_match_excl_his_taut_pct": 100.0,
+        "his_taut_swaps": 4,
+        "charge_r": 0.5558
+      },
+      {
+        "pdb_id": "1S19",
+        "status": "ok",
+        "matched_heavy_atoms": 2012,
+        "ad4_match_pct": 99.702,
+        "ad4_match_excl_his_taut_pct": 100.0,
+        "hd_match_pct": 99.702,
+        "hd_match_excl_his_taut_pct": 100.0,
+        "his_taut_swaps": 3,
+        "charge_r": 0.5333
+      },
+      {
+        "pdb_id": "1T40",
+        "status": "ok",
+        "matched_heavy_atoms": 2512,
+        "ad4_match_pct": 99.761,
+        "ad4_match_excl_his_taut_pct": 100.0,
+        "hd_match_pct": 99.761,
+        "hd_match_excl_his_taut_pct": 100.0,
+        "his_taut_swaps": 3,
+        "charge_r": 0.5012
+      },
+      {
+        "pdb_id": "1UNL",
+        "status": "ok",
+        "matched_heavy_atoms": 2346,
+        "ad4_match_pct": 99.957,
+        "ad4_match_excl_his_taut_pct": 99.957,
+        "hd_match_pct": 99.957,
+        "hd_match_excl_his_taut_pct": 99.957,
+        "his_taut_swaps": 0,
+        "charge_r": 0.4751
+      },
+      {
+        "pdb_id": "1W1P",
+        "status": "ok",
+        "matched_heavy_atoms": 3899,
+        "ad4_match_pct": 99.872,
+        "ad4_match_excl_his_taut_pct": 99.923,
+        "hd_match_pct": 99.923,
+        "hd_match_excl_his_taut_pct": 99.974,
+        "his_taut_swaps": 1,
+        "charge_r": 0.5487
+      },
+      {
+        "pdb_id": "1XM6",
+        "status": "ok",
+        "matched_heavy_atoms": 2719,
+        "ad4_match_pct": 99.743,
+        "ad4_match_excl_his_taut_pct": 99.89,
+        "hd_match_pct": 99.743,
+        "hd_match_excl_his_taut_pct": 99.89,
+        "his_taut_swaps": 2,
+        "charge_r": 0.5767
+      }
+    ]
+  },
+  "v3_1b_propka3_titration": {
+    "proteins_evaluated": 30,
+    "ph": 7.4,
+    "whole_protein_by_class": {
+      "ASP": {
+        "total": 434,
+        "agree": 428,
+        "shifted_vs_kite": 6,
+        "concordance_pct": 98.62,
+        "median_abs_pka_shift": 0.46
+      },
+      "GLU": {
+        "total": 441,
+        "agree": 430,
+        "shifted_vs_kite": 11,
+        "concordance_pct": 97.51,
+        "median_abs_pka_shift": 0.34
+      },
+      "LYS": {
+        "total": 434,
+        "agree": 434,
+        "shifted_vs_kite": 0,
+        "concordance_pct": 100.0,
+        "median_abs_pka_shift": 0.27
+      },
+      "ARG": {
+        "total": 350,
+        "agree": 350,
+        "shifted_vs_kite": 0,
+        "concordance_pct": 100.0,
+        "median_abs_pka_shift": 0.34
+      },
+      "HIS": {
+        "total": 208,
+        "agree": 201,
+        "shifted_vs_kite": 7,
+        "concordance_pct": 96.63,
+        "median_abs_pka_shift": 0.52
+      },
+      "CYS": {
+        "total": 145,
+        "agree": 145,
+        "shifted_vs_kite": 0,
+        "concordance_pct": 100.0,
+        "median_abs_pka_shift": 2.93
+      },
+      "TYR": {
+        "total": 264,
+        "agree": 264,
+        "shifted_vs_kite": 0,
+        "concordance_pct": 100.0,
+        "median_abs_pka_shift": 1.28
+      },
+      "ALL": {
+        "total": 2276,
+        "agree": 2252,
+        "shifted_vs_kite": 24,
+        "concordance_pct": 98.95
+      }
+    },
+    "active_pocket_6a_by_class": {
+      "ASP": {
+        "total": 41,
+        "agree": 38,
+        "shifted_vs_kite": 3,
+        "concordance_pct": 92.68,
+        "median_abs_pka_shift": 0.97
+      },
+      "GLU": {
+        "total": 24,
+        "agree": 18,
+        "shifted_vs_kite": 6,
+        "concordance_pct": 75.0,
+        "median_abs_pka_shift": 0.97
+      },
+      "LYS": {
+        "total": 18,
+        "agree": 18,
+        "shifted_vs_kite": 0,
+        "concordance_pct": 100.0,
+        "median_abs_pka_shift": 0.51
+      },
+      "ARG": {
+        "total": 20,
+        "agree": 20,
+        "shifted_vs_kite": 0,
+        "concordance_pct": 100.0,
+        "median_abs_pka_shift": 0.59
+      },
+      "HIS": {
+        "total": 25,
+        "agree": 21,
+        "shifted_vs_kite": 4,
+        "concordance_pct": 84.0,
+        "median_abs_pka_shift": 1.01
+      },
+      "CYS": {
+        "total": 13,
+        "agree": 13,
+        "shifted_vs_kite": 0,
+        "concordance_pct": 100.0,
+        "median_abs_pka_shift": 2.74
+      },
+      "TYR": {
+        "total": 31,
+        "agree": 31,
+        "shifted_vs_kite": 0,
+        "concordance_pct": 100.0,
+        "median_abs_pka_shift": 2.86
+      },
+      "ALL": {
+        "total": 172,
+        "agree": 159,
+        "shifted_vs_kite": 13,
+        "concordance_pct": 92.44
+      }
+    },
+    "notable_pocket_pka_shifts": [
+      {
+        "pdb_id": "2HYY",
+        "residue": "A:HIS361",
+        "propka_pka": 7.51,
+        "propka_state": "prot",
+        "kite_state": "deprot"
+      },
+      {
+        "pdb_id": "1HSG",
+        "residue": "B:ASP25",
+        "propka_pka": 9.06,
+        "propka_state": "prot",
+        "kite_state": "deprot"
+      },
+      {
+        "pdb_id": "1IEP",
+        "residue": "A:HIS361",
+        "propka_pka": 7.64,
+        "propka_state": "prot",
+        "kite_state": "deprot"
+      },
+      {
+        "pdb_id": "1HVR",
+        "residue": "A:ASP25",
+        "propka_pka": 9.11,
+        "propka_state": "prot",
+        "kite_state": "deprot"
+      },
+      {
+        "pdb_id": "1ABE",
+        "residue": "A:GLU14",
+        "propka_pka": 8.86,
+        "propka_state": "prot",
+        "kite_state": "deprot"
+      },
+      {
+        "pdb_id": "1ACJ",
+        "residue": "A:GLU199",
+        "propka_pka": 8.66,
+        "propka_state": "prot",
+        "kite_state": "deprot"
+      },
+      {
+        "pdb_id": "1OQ5",
+        "residue": "A:GLU106",
+        "propka_pka": 8.89,
+        "propka_state": "prot",
+        "kite_state": "deprot"
+      },
+      {
+        "pdb_id": "1OWE",
+        "residue": "A:HIS54",
+        "propka_pka": 7.47,
+        "propka_state": "prot",
+        "kite_state": "deprot"
+      },
+      {
+        "pdb_id": "1R55",
+        "residue": "A:GLU346",
+        "propka_pka": 8.29,
+        "propka_state": "prot",
+        "kite_state": "deprot"
+      },
+      {
+        "pdb_id": "1W1P",
+        "residue": "A:ASP142",
+        "propka_pka": 11.76,
+        "propka_state": "prot",
+        "kite_state": "deprot"
+      },
+      {
+        "pdb_id": "1W1P",
+        "residue": "A:GLU144",
+        "propka_pka": 8.0,
+        "propka_state": "prot",
+        "kite_state": "deprot"
+      },
+      {
+        "pdb_id": "1XM6",
+        "residue": "A:HIS234",
+        "propka_pka": 8.84,
+        "propka_state": "prot",
+        "kite_state": "deprot"
+      },
+      {
+        "pdb_id": "1XDN",
+        "residue": "A:GLU159",
+        "propka_pka": 7.61,
+        "propka_state": "prot",
+        "kite_state": "deprot"
+      }
+    ],
+    "per_protein": [
+      {
+        "pdb_id": "2HYY",
+        "titratable_residues": 76,
+        "concordance_pct": 98.68,
+        "pocket_titratable_residues": 6,
+        "pocket_concordance_pct": 83.33
+      },
+      {
+        "pdb_id": "3HTB",
+        "titratable_residues": 55,
+        "concordance_pct": 100.0,
+        "pocket_titratable_residues": 2,
+        "pocket_concordance_pct": 100.0
+      },
+      {
+        "pdb_id": "4DFR",
+        "titratable_residues": 50,
+        "concordance_pct": 100.0,
+        "pocket_titratable_residues": 5,
+        "pocket_concordance_pct": 100.0
+      },
+      {
+        "pdb_id": "1HSG",
+        "titratable_residues": 44,
+        "concordance_pct": 97.73,
+        "pocket_titratable_residues": 8,
+        "pocket_concordance_pct": 87.5
+      },
+      {
+        "pdb_id": "1STP",
+        "titratable_residues": 24,
+        "concordance_pct": 100.0,
+        "pocket_titratable_residues": 2,
+        "pocket_concordance_pct": 100.0
+      },
+      {
+        "pdb_id": "1U4D",
+        "titratable_residues": 84,
+        "concordance_pct": 100.0,
+        "pocket_titratable_residues": 2,
+        "pocket_concordance_pct": 100.0
+      },
+      {
+        "pdb_id": "1M17",
+        "titratable_residues": 110,
+        "concordance_pct": 99.09,
+        "pocket_titratable_residues": 4,
+        "pocket_concordance_pct": 100.0
+      },
+      {
+        "pdb_id": "1IEP",
+        "titratable_residues": 96,
+        "concordance_pct": 98.96,
+        "pocket_titratable_residues": 6,
+        "pocket_concordance_pct": 83.33
+      },
+      {
+        "pdb_id": "1HVR",
+        "titratable_residues": 40,
+        "concordance_pct": 97.5,
+        "pocket_titratable_residues": 11,
+        "pocket_concordance_pct": 90.91
+      },
+      {
+        "pdb_id": "1ABE",
+        "titratable_residues": 88,
+        "concordance_pct": 96.59,
+        "pocket_titratable_residues": 7,
+        "pocket_concordance_pct": 85.71
+      },
+      {
+        "pdb_id": "1ACJ",
+        "titratable_residues": 117,
+        "concordance_pct": 96.58,
+        "pocket_titratable_residues": 7,
+        "pocket_concordance_pct": 85.71
+      },
+      {
+        "pdb_id": "1G9V",
+        "titratable_residues": 40,
+        "concordance_pct": 100.0,
+        "pocket_titratable_residues": 7,
+        "pocket_concordance_pct": 100.0
+      },
+      {
+        "pdb_id": "1HWI",
+        "titratable_residues": 102,
+        "concordance_pct": 100.0,
+        "pocket_titratable_residues": 7,
+        "pocket_concordance_pct": 100.0
+      },
+      {
+        "pdb_id": "1LPZ",
+        "titratable_residues": 20,
+        "concordance_pct": 100.0,
+        "pocket_titratable_residues": 0,
+        "pocket_concordance_pct": null
+      },
+      {
+        "pdb_id": "1MMV",
+        "titratable_residues": 133,
+        "concordance_pct": 100.0,
+        "pocket_titratable_residues": 9,
+        "pocket_concordance_pct": 100.0
+      },
+      {
+        "pdb_id": "1N2J",
+        "titratable_residues": 65,
+        "concordance_pct": 100.0,
+        "pocket_titratable_residues": 3,
+        "pocket_concordance_pct": 100.0
+      },
+      {
+        "pdb_id": "1OQ5",
+        "titratable_residues": 81,
+        "concordance_pct": 98.77,
+        "pocket_titratable_residues": 5,
+        "pocket_concordance_pct": 80.0
+      },
+      {
+        "pdb_id": "1OWE",
+        "titratable_residues": 80,
+        "concordance_pct": 98.75,
+        "pocket_titratable_residues": 8,
+        "pocket_concordance_pct": 87.5
+      },
+      {
+        "pdb_id": "1Q1G",
+        "titratable_residues": 83,
+        "concordance_pct": 100.0,
+        "pocket_titratable_residues": 8,
+        "pocket_concordance_pct": 100.0
+      },
+      {
+        "pdb_id": "1R55",
+        "titratable_residues": 56,
+        "concordance_pct": 98.21,
+        "pocket_titratable_residues": 4,
+        "pocket_concordance_pct": 75.0
+      },
+      {
+        "pdb_id": "1S19",
+        "titratable_residues": 81,
+        "concordance_pct": 100.0,
+        "pocket_titratable_residues": 6,
+        "pocket_concordance_pct": 100.0
+      },
+      {
+        "pdb_id": "1T40",
+        "titratable_residues": 101,
+        "concordance_pct": 100.0,
+        "pocket_titratable_residues": 14,
+        "pocket_concordance_pct": 100.0
+      },
+      {
+        "pdb_id": "1UNL",
+        "titratable_residues": 101,
+        "concordance_pct": 100.0,
+        "pocket_titratable_residues": 4,
+        "pocket_concordance_pct": 100.0
+      },
+      {
+        "pdb_id": "1W1P",
+        "titratable_residues": 132,
+        "concordance_pct": 98.48,
+        "pocket_titratable_residues": 6,
+        "pocket_concordance_pct": 66.67
+      },
+      {
+        "pdb_id": "1XM6",
+        "titratable_residues": 108,
+        "concordance_pct": 96.3,
+        "pocket_titratable_residues": 9,
+        "pocket_concordance_pct": 88.89
+      },
+      {
+        "pdb_id": "1XDN",
+        "titratable_residues": 83,
+        "concordance_pct": 97.59,
+        "pocket_titratable_residues": 15,
+        "pocket_concordance_pct": 93.33
+      },
+      {
+        "pdb_id": "2CBA",
+        "titratable_residues": 84,
+        "concordance_pct": 98.81,
+        "pocket_titratable_residues": 0,
+        "pocket_concordance_pct": null
+      },
+      {
+        "pdb_id": "1LZT",
+        "titratable_residues": 38,
+        "concordance_pct": 100.0,
+        "pocket_titratable_residues": 0,
+        "pocket_concordance_pct": null
+      },
+      {
+        "pdb_id": "3ERT",
+        "titratable_residues": 68,
+        "concordance_pct": 100.0,
+        "pocket_titratable_residues": 4,
+        "pocket_concordance_pct": 100.0
+      },
+      {
+        "pdb_id": "1M48",
+        "titratable_residues": 36,
+        "concordance_pct": 100.0,
+        "pocket_titratable_residues": 3,
+        "pocket_concordance_pct": 100.0
+      }
+    ]
+  },
+  "v3_1c_experimental_pka50": {
+    "total_compounds": 50,
+    "exact_match_count": 45,
+    "exact_match_pct": 90.0,
+    "clear_nonborderline_total": 41,
+    "clear_nonborderline_match": 37,
+    "clear_nonborderline_pct": 90.24,
+    "borderline_total": 9,
+    "borderline_match": 8,
+    "borderline_pct": 88.89,
+    "mismatches": [
+      {
+        "name": "Losartan",
+        "class": "tetrazole",
+        "exp_pka": "5.5",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": false
+      },
+      {
+        "name": "Valsartan",
+        "class": "tetrazole_diacid",
+        "exp_pka": "3.9 / 4.7",
+        "expected_charge_ph74": -2,
+        "kite_charge_ph74": -1,
+        "is_borderline": false,
+        "match": false
+      },
+      {
+        "name": "Acetazolamide",
+        "class": "primary_sulfonamide",
+        "exp_pka": "7.2",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": 0,
+        "is_borderline": true,
+        "match": false
+      },
+      {
+        "name": "Sulfamethoxazole",
+        "class": "aryl_sulfonamide",
+        "exp_pka": "5.7",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": false
+      },
+      {
+        "name": "Warfarin",
+        "class": "4_hydroxycoumarin",
+        "exp_pka": "5.1",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": false
+      }
+    ],
+    "details": [
+      {
+        "name": "Aspirin",
+        "class": "carboxylic_acid",
+        "exp_pka": "3.5",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": -1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Ibuprofen",
+        "class": "carboxylic_acid",
+        "exp_pka": "4.4",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": -1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Naproxen",
+        "class": "carboxylic_acid",
+        "exp_pka": "4.2",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": -1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Diclofenac",
+        "class": "carboxylic_acid",
+        "exp_pka": "4.0",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": -1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Indomethacin",
+        "class": "carboxylic_acid",
+        "exp_pka": "4.5",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": -1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "BenzoicAcid",
+        "class": "carboxylic_acid",
+        "exp_pka": "4.2",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": -1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "SalicylicAcid",
+        "class": "carboxylic_acid",
+        "exp_pka": "3.0",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": -1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Furosemide",
+        "class": "carboxylic_acid",
+        "exp_pka": "3.9",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": -1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Atorvastatin",
+        "class": "carboxylic_acid",
+        "exp_pka": "4.5",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": -1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "ValproicAcid",
+        "class": "carboxylic_acid",
+        "exp_pka": "4.8",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": -1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Losartan",
+        "class": "tetrazole",
+        "exp_pka": "5.5",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": false
+      },
+      {
+        "name": "Valsartan",
+        "class": "tetrazole_diacid",
+        "exp_pka": "3.9 / 4.7",
+        "expected_charge_ph74": -2,
+        "kite_charge_ph74": -1,
+        "is_borderline": false,
+        "match": false
+      },
+      {
+        "name": "Fluoxetine",
+        "class": "aliphatic_amine",
+        "exp_pka": "9.8",
+        "expected_charge_ph74": 1,
+        "kite_charge_ph74": 1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Sertraline",
+        "class": "aliphatic_amine",
+        "exp_pka": "9.5",
+        "expected_charge_ph74": 1,
+        "kite_charge_ph74": 1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Propranolol",
+        "class": "aliphatic_amine",
+        "exp_pka": "9.5",
+        "expected_charge_ph74": 1,
+        "kite_charge_ph74": 1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Diphenhydramine",
+        "class": "aliphatic_amine",
+        "exp_pka": "9.0",
+        "expected_charge_ph74": 1,
+        "kite_charge_ph74": 1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Lidocaine",
+        "class": "aliphatic_amine",
+        "exp_pka": "7.9",
+        "expected_charge_ph74": 1,
+        "kite_charge_ph74": 1,
+        "is_borderline": true,
+        "match": true
+      },
+      {
+        "name": "Amlodipine",
+        "class": "aliphatic_amine",
+        "exp_pka": "8.6",
+        "expected_charge_ph74": 1,
+        "kite_charge_ph74": 1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Metoprolol",
+        "class": "aliphatic_amine",
+        "exp_pka": "9.7",
+        "expected_charge_ph74": 1,
+        "kite_charge_ph74": 1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Venlafaxine",
+        "class": "aliphatic_amine",
+        "exp_pka": "9.4",
+        "expected_charge_ph74": 1,
+        "kite_charge_ph74": 1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Haloperidol",
+        "class": "aliphatic_amine",
+        "exp_pka": "8.7",
+        "expected_charge_ph74": 1,
+        "kite_charge_ph74": 1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Tamoxifen",
+        "class": "aliphatic_amine",
+        "exp_pka": "8.7",
+        "expected_charge_ph74": 1,
+        "kite_charge_ph74": 1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Imatinib",
+        "class": "piperazine_amine",
+        "exp_pka": "8.1",
+        "expected_charge_ph74": 1,
+        "kite_charge_ph74": 1,
+        "is_borderline": true,
+        "match": true
+      },
+      {
+        "name": "Oseltamivir",
+        "class": "aliphatic_amine",
+        "exp_pka": "7.7",
+        "expected_charge_ph74": 1,
+        "kite_charge_ph74": 1,
+        "is_borderline": true,
+        "match": true
+      },
+      {
+        "name": "Sitagliptin",
+        "class": "aliphatic_amine",
+        "exp_pka": "7.7",
+        "expected_charge_ph74": 1,
+        "kite_charge_ph74": 1,
+        "is_borderline": true,
+        "match": true
+      },
+      {
+        "name": "Metformin",
+        "class": "biguanide",
+        "exp_pka": "11.5",
+        "expected_charge_ph74": 1,
+        "kite_charge_ph74": 1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Benzamidine",
+        "class": "amidine",
+        "exp_pka": "11.6",
+        "expected_charge_ph74": 1,
+        "kite_charge_ph74": 1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Guanidine",
+        "class": "guanidine",
+        "exp_pka": "13.6",
+        "expected_charge_ph74": 1,
+        "kite_charge_ph74": 1,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Aniline",
+        "class": "aniline",
+        "exp_pka": "4.6",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Pyridine",
+        "class": "pyridine",
+        "exp_pka": "5.2",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Erlotinib",
+        "class": "quinazoline_aniline",
+        "exp_pka": "5.4",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Caffeine",
+        "class": "xanthine",
+        "exp_pka": "0.6",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Diazepam",
+        "class": "benzodiazepine",
+        "exp_pka": "3.4",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Fluconazole",
+        "class": "triazole",
+        "exp_pka": "2.0",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Metronidazole",
+        "class": "nitroimidazole",
+        "exp_pka": "2.6",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Trimethoprim",
+        "class": "diaminopyrimidine",
+        "exp_pka": "7.1",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": true,
+        "match": true
+      },
+      {
+        "name": "Imidazole",
+        "class": "imidazole",
+        "exp_pka": "7.0",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": true,
+        "match": true
+      },
+      {
+        "name": "Phenol",
+        "class": "phenol",
+        "exp_pka": "10.0",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Acetaminophen",
+        "class": "phenol_amide",
+        "exp_pka": "9.5",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Celecoxib",
+        "class": "primary_sulfonamide",
+        "exp_pka": "11.1",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Acetazolamide",
+        "class": "primary_sulfonamide",
+        "exp_pka": "7.2",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": 0,
+        "is_borderline": true,
+        "match": false
+      },
+      {
+        "name": "Sulfamethoxazole",
+        "class": "aryl_sulfonamide",
+        "exp_pka": "5.7",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": false
+      },
+      {
+        "name": "Warfarin",
+        "class": "4_hydroxycoumarin",
+        "exp_pka": "5.1",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": false
+      },
+      {
+        "name": "Phenobarbital",
+        "class": "barbiturate",
+        "exp_pka": "7.4",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": true,
+        "match": true
+      },
+      {
+        "name": "Acyclovir",
+        "class": "guanine_nucleoside",
+        "exp_pka": "9.3",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Simvastatin",
+        "class": "lactone_neutral",
+        "exp_pka": "neutral",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Apixaban",
+        "class": "amide_neutral",
+        "exp_pka": "neutral",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Ciprofloxacin",
+        "class": "zwitterion",
+        "exp_pka": "6.1 / 8.7",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": true
+      },
+      {
+        "name": "Lisinopril",
+        "class": "zwitterion_diacid_diam",
+        "exp_pka": "2.5 / 4.0 / 6.7 / 10.1",
+        "expected_charge_ph74": -1,
+        "kite_charge_ph74": -1,
+        "is_borderline": true,
+        "match": true
+      },
+      {
+        "name": "Phenylalanine",
+        "class": "amino_acid_zwitterion",
+        "exp_pka": "2.2 / 9.2",
+        "expected_charge_ph74": 0,
+        "kite_charge_ph74": 0,
+        "is_borderline": false,
+        "match": true
+      }
+    ]
+  }
+}

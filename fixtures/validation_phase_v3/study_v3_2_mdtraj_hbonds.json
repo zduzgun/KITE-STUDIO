@@ -1,0 +1,293 @@
+{
+  "study": "V3.2",
+  "kite_version": "v1.0.0-beta.3 (3606c19)",
+  "mdtraj_version": "1.11.1.post2",
+  "datasets": [
+    {
+      "dataset": "CA1_2foy_Rep2",
+      "frames_kite": 1001,
+      "frames_mdtraj": 1001,
+      "has_explicit_h": true,
+      "kite_hbonds_ge5pct": 11,
+      "mdtraj_35a_ge5pct": 11,
+      "mdtraj_bh_ge10pct": 2,
+      "common_pair_mae_pp_vs_35a": 0.153,
+      "union_pair_mae_pp_vs_35a": 0.409,
+      "union_pair_r_vs_35a": 0.9809,
+      "baker_hubbard_res_tp": 2,
+      "baker_hubbard_res_fp": 0,
+      "baker_hubbard_res_fn": 2,
+      "baker_hubbard_pair_mae_pp": 0.899,
+      "baker_hubbard_pair_r": null,
+      "top_pairs_comparison": [
+        {
+          "pair": "GLN92:OE1-N1",
+          "kite_occ_pct": 13.99,
+          "mdtraj_35a_pct": 13.99,
+          "mdtraj_bh_pct": 12.89
+        },
+        {
+          "pair": "THR199:N-O1",
+          "kite_occ_pct": 11.59,
+          "mdtraj_35a_pct": 11.59,
+          "mdtraj_bh_pct": 10.89
+        },
+        {
+          "pair": "ARG173:NH1-OXA",
+          "kite_occ_pct": 7.29,
+          "mdtraj_35a_pct": 8.19,
+          "mdtraj_bh_pct": 7.39
+        },
+        {
+          "pair": "HIS200:NE2-OXB",
+          "kite_occ_pct": 7.29,
+          "mdtraj_35a_pct": 7.29,
+          "mdtraj_bh_pct": 6.89
+        },
+        {
+          "pair": "HIS94:NE2-N1",
+          "kite_occ_pct": 7.29,
+          "mdtraj_35a_pct": 7.29,
+          "mdtraj_bh_pct": 6.99
+        },
+        {
+          "pair": "ARG173:NH2-OXA",
+          "kite_occ_pct": 7.19,
+          "mdtraj_35a_pct": 8.59,
+          "mdtraj_bh_pct": 7.29
+        },
+        {
+          "pair": "GLN92:OE1-O2",
+          "kite_occ_pct": 6.19,
+          "mdtraj_35a_pct": 6.59,
+          "mdtraj_bh_pct": 0.0
+        },
+        {
+          "pair": "ARG173:NH2-OXB",
+          "kite_occ_pct": 6.19,
+          "mdtraj_35a_pct": 7.09,
+          "mdtraj_bh_pct": 6.09
+        },
+        {
+          "pair": "GLN92:NE2-OXA",
+          "kite_occ_pct": 6.19,
+          "mdtraj_35a_pct": 6.19,
+          "mdtraj_bh_pct": 6.09
+        },
+        {
+          "pair": "ARG173:NH1-OXB",
+          "kite_occ_pct": 5.79,
+          "mdtraj_35a_pct": 6.69,
+          "mdtraj_bh_pct": 5.59
+        },
+        {
+          "pair": "HIS200:ND1-N1",
+          "kite_occ_pct": 5.69,
+          "mdtraj_35a_pct": 5.69,
+          "mdtraj_bh_pct": 2.2
+        }
+      ]
+    },
+    {
+      "dataset": "CA2_2fou_Rep1",
+      "frames_kite": 1001,
+      "frames_mdtraj": 1001,
+      "has_explicit_h": true,
+      "kite_hbonds_ge5pct": 14,
+      "mdtraj_35a_ge5pct": 14,
+      "mdtraj_bh_ge10pct": 6,
+      "common_pair_mae_pp_vs_35a": 0.023,
+      "union_pair_mae_pp_vs_35a": 0.05,
+      "union_pair_r_vs_35a": 1.0,
+      "baker_hubbard_res_tp": 3,
+      "baker_hubbard_res_fp": 2,
+      "baker_hubbard_res_fn": 0,
+      "baker_hubbard_pair_mae_pp": 36.763,
+      "baker_hubbard_pair_r": 0.2429,
+      "top_pairs_comparison": [
+        {
+          "pair": "GLU106:OE1-O2",
+          "kite_occ_pct": 99.6,
+          "mdtraj_35a_pct": 99.6,
+          "mdtraj_bh_pct": 0.0
+        },
+        {
+          "pair": "THR200:OG1-N1",
+          "kite_occ_pct": 82.92,
+          "mdtraj_35a_pct": 82.92,
+          "mdtraj_bh_pct": 59.74
+        },
+        {
+          "pair": "THR199:OG1-N1",
+          "kite_occ_pct": 71.23,
+          "mdtraj_35a_pct": 71.23,
+          "mdtraj_bh_pct": 47.35
+        },
+        {
+          "pair": "THR199:N-N1",
+          "kite_occ_pct": 70.23,
+          "mdtraj_35a_pct": 70.33,
+          "mdtraj_bh_pct": 46.55
+        },
+        {
+          "pair": "THR199:OG1-O1",
+          "kite_occ_pct": 65.13,
+          "mdtraj_35a_pct": 65.13,
+          "mdtraj_bh_pct": 0.1
+        },
+        {
+          "pair": "THR200:N-N1",
+          "kite_occ_pct": 61.84,
+          "mdtraj_35a_pct": 61.84,
+          "mdtraj_bh_pct": 35.36
+        },
+        {
+          "pair": "THR199:OG1-O2",
+          "kite_occ_pct": 58.74,
+          "mdtraj_35a_pct": 58.74,
+          "mdtraj_bh_pct": 0.0
+        },
+        {
+          "pair": "THR199:OG1-S",
+          "kite_occ_pct": 56.74,
+          "mdtraj_35a_pct": 56.74,
+          "mdtraj_bh_pct": 0.0
+        },
+        {
+          "pair": "THR199:N-O1",
+          "kite_occ_pct": 46.65,
+          "mdtraj_35a_pct": 46.65,
+          "mdtraj_bh_pct": 43.26
+        },
+        {
+          "pair": "HIS94:NE2-O2",
+          "kite_occ_pct": 21.38,
+          "mdtraj_35a_pct": 21.38,
+          "mdtraj_bh_pct": 0.0
+        },
+        {
+          "pair": "GLN92:NE2-O10",
+          "kite_occ_pct": 17.28,
+          "mdtraj_35a_pct": 17.78,
+          "mdtraj_bh_pct": 14.99
+        },
+        {
+          "pair": "THR200:OG1-O2",
+          "kite_occ_pct": 8.59,
+          "mdtraj_35a_pct": 8.59,
+          "mdtraj_bh_pct": 0.0
+        }
+      ]
+    },
+    {
+      "dataset": "CA2_DL_Homocysteine_Rep1",
+      "frames_kite": 1001,
+      "frames_mdtraj": 1001,
+      "has_explicit_h": true,
+      "kite_hbonds_ge5pct": 9,
+      "mdtraj_35a_ge5pct": 10,
+      "mdtraj_bh_ge10pct": 4,
+      "common_pair_mae_pp_vs_35a": 0.43,
+      "union_pair_mae_pp_vs_35a": 1.748,
+      "union_pair_r_vs_35a": 0.9838,
+      "baker_hubbard_res_tp": 1,
+      "baker_hubbard_res_fp": 1,
+      "baker_hubbard_res_fn": 0,
+      "baker_hubbard_pair_mae_pp": 2.517,
+      "baker_hubbard_pair_r": 0.9789,
+      "top_pairs_comparison": [
+        {
+          "pair": "ASP175:OD1-N",
+          "kite_occ_pct": 30.37,
+          "mdtraj_35a_pct": 37.76,
+          "mdtraj_bh_pct": 36.26
+        },
+        {
+          "pair": "ASP175:OD1-O1",
+          "kite_occ_pct": 28.57,
+          "mdtraj_35a_pct": 28.67,
+          "mdtraj_bh_pct": 27.57
+        },
+        {
+          "pair": "ASP175:OD2-N",
+          "kite_occ_pct": 24.68,
+          "mdtraj_35a_pct": 29.07,
+          "mdtraj_bh_pct": 27.47
+        },
+        {
+          "pair": "ASP175:OD2-O1",
+          "kite_occ_pct": 13.89,
+          "mdtraj_35a_pct": 13.89,
+          "mdtraj_bh_pct": 12.89
+        },
+        {
+          "pair": "GLN92:OE1-N",
+          "kite_occ_pct": 10.19,
+          "mdtraj_35a_pct": 10.99,
+          "mdtraj_bh_pct": 8.29
+        },
+        {
+          "pair": "ASN67:OD1-N",
+          "kite_occ_pct": 8.19,
+          "mdtraj_35a_pct": 9.29,
+          "mdtraj_bh_pct": 5.19
+        },
+        {
+          "pair": "THR177:OG1-N",
+          "kite_occ_pct": 5.89,
+          "mdtraj_35a_pct": 5.89,
+          "mdtraj_bh_pct": 3.6
+        },
+        {
+          "pair": "ASN62:OD1-O1",
+          "kite_occ_pct": 5.39,
+          "mdtraj_35a_pct": 5.49,
+          "mdtraj_bh_pct": 5.0
+        },
+        {
+          "pair": "GLU234:OE2-N",
+          "kite_occ_pct": 5.19,
+          "mdtraj_35a_pct": 5.19,
+          "mdtraj_bh_pct": 5.09
+        },
+        {
+          "pair": "ASN62:OD1-O",
+          "kite_occ_pct": 2.9,
+          "mdtraj_35a_pct": 6.49,
+          "mdtraj_bh_pct": 0.0
+        }
+      ]
+    },
+    {
+      "dataset": "3HTB_pocket_demo",
+      "frames_kite": 60,
+      "frames_mdtraj": 60,
+      "has_explicit_h": false,
+      "kite_hbonds_ge5pct": 2,
+      "mdtraj_35a_ge5pct": 2,
+      "mdtraj_bh_ge10pct": 0,
+      "common_pair_mae_pp_vs_35a": 10.833,
+      "union_pair_mae_pp_vs_35a": 10.833,
+      "union_pair_r_vs_35a": null,
+      "baker_hubbard_res_tp": 0,
+      "baker_hubbard_res_fp": 1,
+      "baker_hubbard_res_fn": 0,
+      "baker_hubbard_pair_mae_pp": 100.0,
+      "baker_hubbard_pair_r": null,
+      "top_pairs_comparison": [
+        {
+          "pair": "GLN102:OE1-OAB",
+          "kite_occ_pct": 100.0,
+          "mdtraj_35a_pct": 100.0,
+          "mdtraj_bh_pct": 0.0
+        },
+        {
+          "pair": "ALA99:O-OAB",
+          "kite_occ_pct": 8.33,
+          "mdtraj_35a_pct": 30.0,
+          "mdtraj_bh_pct": 0.0
+        }
+      ]
+    }
+  ]
+}
