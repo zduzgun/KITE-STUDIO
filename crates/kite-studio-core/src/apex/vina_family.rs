@@ -28,7 +28,7 @@ use super::external::{
     clean_display_path, configure_kite_command, working_dir_io_error, write_filtered_receptor_pdb,
     write_ligand_kekule_sdf_with_meta, SdfWriteMeta, TempDirGuard,
 };
-use super::prep::{prepare_batch_ligand_inputs_from_snapshot, PreppedDockingInputs};
+use super::prep::{prepare_batch_ligand_inputs_from_snapshot_with_orders, PreppedDockingInputs};
 use super::vina::{
     build_vina_ligand_pdbqt, build_vina_multi_pose_sdf, build_vina_top1_complex_pdb,
     parse_vina_output_pdbqt, write_vina_receptor_pdbqt, VinaBatchRunInput, VinaLigandPdbqtInput,
@@ -1371,10 +1371,13 @@ where
                 );
             }
             Ok(placed) => {
-                let lig_inputs = prepare_batch_ligand_inputs_from_snapshot(
+                let explicit_orders = (!stored.parsed.bond_orders.is_empty())
+                    .then_some(stored.parsed.bond_orders.as_slice());
+                let lig_inputs = prepare_batch_ligand_inputs_from_snapshot_with_orders(
                     snapshot,
                     &placed.atoms_centered,
                     Some(&stored.parsed.bonds),
+                    explicit_orders,
                     &placed.explicit_h_centered,
                     &spec.prep,
                 );
@@ -1382,8 +1385,6 @@ where
                 lig_complex.ligand_atoms = placed.atoms_centered;
                 lig_complex.summary.ligand_atom_count = lig_complex.ligand_atoms.len();
                 lig_complex.summary.ligand_res = stored.item.name.clone();
-                let explicit_orders = (!stored.parsed.bond_orders.is_empty())
-                    .then_some(stored.parsed.bond_orders.as_slice());
 
                 if is_gnina {
                     let lig_sdf = temp_guard.path.join(format!("lig_{orig_idx}.sdf"));

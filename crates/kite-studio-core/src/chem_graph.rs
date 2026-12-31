@@ -749,14 +749,56 @@ pub fn build_chem_graph_with_inputs(
             }
         }
 
-        // Priority 6b: Conjugated / push-pull elongated sp2=sp2 C=C double bonds (e.g. exocyclic
-        // enone/enamine C=C in hymenialdisine/DBQ 1U4D refined at 1.496 A). Strictly requires both
-        // carbons to be non-aromatic (excludes biaryl Ar-Ar), degree-3 trigonal planar (>355 deg,
-        // excludes tetrahedral sp3 CH-CH), valence-deficient after Priorities 1-6 (excludes
-        // conjugated C=C-C=C and O=C-C=C single bonds), coplanar (twist <= 15 deg), and <= 1.53 A.
+        // Priority 6b: Conjugated / push-pull elongated exocyclic sp2=sp2 C=C double bonds
+        // (e.g. hymenialdisine / indirubin / DBQ in 1U4D refined at 1.496 A). Strictly requires:
+        // - Non-aromatic degree-3 carbons with valence deficit >= 1 and ZERO explicit H attached
+        //   (excludes biaryl Ar-Ar, carbonyl-adjacent C-C, and flat saturated CH-CH with explicit H).
+        // - Not in a 3-ring and the candidate edge itself is exocyclic / non-ring (excludes strained
+        //   bridgehead and fused-ring internal single bonds).
+        // - Strictly trigonal planar (>355 deg), coplanar (twist <= 15 deg), and <= 1.53 A.
+        // - Neither endpoint has a strictly shorter competing unsaturated carbon neighbor <= 1.44 A
+        //   (prevents misassigning the central bond of elongated 2,3-dimethylbutadiene 1.40-1.46-1.40).
+        // - Push-pull / conjugated environment: both endpoints are bonded to at least one
+        //   conjugating neighbor (heteroatom N/O/S, aromatic atom, or atom already carrying a multiple bond).
+        let has_shorter_unsat_c_neighbor =
+            |u: usize, other: usize, cand_d: f64, avail: &[usize]| -> bool {
+                adj[u].iter().any(|&(w, ord)| {
+                    if w == other || ord != 1 || elems[w] != "C" || is_aromatic[w] || avail[w] == 0
+                    {
+                        return false;
+                    }
+                    let dw = norm3(sub3(coords[u], coords[w]));
+                    if dw >= cand_d || dw > 1.44 {
+                        return false;
+                    }
+                    // Terminal (=CH2), planar deg-2 (=CH-), or planar deg-3 carbon can form a C=C bond
+                    adj[w].len() == 1
+                        || (adj[w].len() == 2
+                            && deg2_angle(w, &adj, &coords).is_none_or(|a| a > 113.5))
+                        || (adj[w].len() == 3
+                            && deg3_angle_sum(w, &adj, &coords).is_none_or(|s| s > 346.0))
+                })
+            };
+        let is_conjugated_endpoint = |u: usize, other: usize| -> bool {
+            adj[u].iter().any(|&(w, _)| {
+                if w == other {
+                    return false;
+                }
+                matches!(elems[w].as_str(), "N" | "O" | "S")
+                    || is_aromatic[w]
+                    || adj[w].iter().any(|&(_, o)| o >= 2)
+            })
+        };
+
         let mut conj_dbl_cands: Vec<(f64, usize, usize)> = Vec::new();
         for i in 0..n {
-            if elems[i] != "C" || is_aromatic[i] || avail_val[i] == 0 || adj[i].len() != 3 {
+            if elems[i] != "C"
+                || is_aromatic[i]
+                || in_ring3[i]
+                || explicit_h[i] > 0
+                || avail_val[i] == 0
+                || adj[i].len() != 3
+            {
                 continue;
             }
             if !deg3_angle_sum(i, &adj, &coords).is_some_and(|s| s > 355.0) {
@@ -767,9 +809,14 @@ pub fn build_chem_graph_with_inputs(
                     || cur_ord != 1
                     || elems[j] != "C"
                     || is_aromatic[j]
+                    || in_ring3[j]
+                    || explicit_h[j] > 0
                     || avail_val[j] == 0
                     || adj[j].len() != 3
                 {
+                    continue;
+                }
+                if edge_in_any_cycle(&adj, i, j) {
                     continue;
                 }
                 if !deg3_angle_sum(j, &adj, &coords).is_some_and(|s| s > 355.0) {
@@ -777,6 +824,14 @@ pub fn build_chem_graph_with_inputs(
                 }
                 let d = norm3(sub3(coords[i], coords[j]));
                 if d > 1.53 {
+                    continue;
+                }
+                if has_shorter_unsat_c_neighbor(i, j, d, &avail_val)
+                    || has_shorter_unsat_c_neighbor(j, i, d, &avail_val)
+                {
+                    continue;
+                }
+                if !is_conjugated_endpoint(i, j) || !is_conjugated_endpoint(j, i) {
                     continue;
                 }
                 if let Some(twist) = deg3_interplane_twist_deg(i, j, &adj, &coords) {

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use kite_proto::{AffinityConfig, AffinityMsaMode, DockingPoseRow, GridBox, InlineFilePayload, PocketFormat};
 
-use crate::apex::prep::{covalent_radius, PreppedDockingInputs};
+use crate::apex::prep::PreppedDockingInputs;
 use crate::formats::kekulize_bond_orders;
 use crate::{decode_base64_standard, CoreError, ParsedAtom};
 
@@ -154,103 +154,39 @@ pub(crate) fn infer_kekule_bond_orders_from_3d(
     bonds: &[(usize, usize)],
 ) -> Vec<u8> {
     let n = atoms.len();
-    let mut max_val = vec![4i32; n];
-    let mut deg = vec![0i32; n];
-    for &(u, v) in bonds {
-        if u < n && v < n {
-            deg[u] += 1;
-            deg[v] += 1;
-        }
-    }
-    for (i, atom) in atoms.iter().enumerate() {
-        max_val[i] = match atom.elem.as_str() {
-            "C" => 4,
-            "N" => 3,
-            "O" => 2,
-            "S" => {
-                if deg[i] > 2 {
-                    6
-                } else {
-                    2
-                }
-            }
-            "P" => {
-                if deg[i] > 3 {
-                    5
-                } else {
-                    3
-                }
-            }
-            "F" | "CL" | "BR" | "I" => 1,
-            _ => 4,
-        };
+    if bonds.is_empty() {
+        return Vec::new();
     }
 
-    let mut orders = vec![1u8; bonds.len()];
-    let mut used_val = deg;
-
-    // Seed non-aromatic double/triple bonds from `chem_graph` first so valence-aware functional
-    // groups (e.g. carbonyls, elongated push-pull exocyclic sp2=sp2 C=C in 1U4D DBQ) take priority
-    // over naive distance thresholds before Kekulizing aromatic rings below.
+    // Use unified `chem_graph` perception for aromatic ring identification and valence-aware
+    // non-aromatic double/triple bonds (including elongated conjugated exocyclic C=C in 1U4D),
+    // then run graph-based Kekulization on aromatic edges so benzene/heterocycles always receive
+    // alternating 1/2 Kekule bond orders rather than over-promoted [2,2,2,2,2,2] cumulenes.
     let cg = crate::chem_graph::build_chem_graph_with_inputs(atoms, Some(bonds), None, &[]);
     let hi_map = crate::chem_graph::heavy_index_map(&cg, n);
     let cg_orders = crate::chem_graph::bond_order_map_from_graph(&cg);
+
+    let mut raw_orders = vec![1u8; bonds.len()];
     for (bi, &(u, v)) in bonds.iter().enumerate() {
         if u >= n || v >= n {
             continue;
         }
         if let (Some(hu), Some(hv)) = (hi_map[u], hi_map[v]) {
-            if !cg.is_aromatic[hu] && !cg.is_aromatic[hv] {
-                let key = if hu < hv { (hu, hv) } else { (hv, hu) };
-                let ord = cg_orders.get(&key).copied().unwrap_or(1);
-                if ord == 3 && used_val[u] + 2 <= max_val[u] && used_val[v] + 2 <= max_val[v] {
-                    orders[bi] = 3;
-                    used_val[u] += 2;
-                    used_val[v] += 2;
-                } else if ord == 2 && used_val[u] < max_val[u] && used_val[v] < max_val[v] {
-                    orders[bi] = 2;
-                    used_val[u] += 1;
-                    used_val[v] += 1;
+            let key = if hu < hv { (hu, hv) } else { (hv, hu) };
+            if cg.is_aromatic_bond.contains(&key) {
+                // Keep pyrrole-like [nH] edges single so the remaining ring carbons Kekulize cleanly.
+                if cg.pyrrole_n[hu] || cg.pyrrole_n[hv] {
+                    raw_orders[bi] = 1;
+                } else {
+                    raw_orders[bi] = 4;
                 }
+            } else {
+                raw_orders[bi] = cg_orders.get(&key).copied().unwrap_or(1).clamp(1, 3);
             }
         }
     }
 
-    let mut indexed: Vec<(usize, f64)> = bonds
-        .iter()
-        .enumerate()
-        .map(|(bi, &(u, v))| {
-            let dx = f64::from(atoms[u].x - atoms[v].x);
-            let dy = f64::from(atoms[u].y - atoms[v].y);
-            let dz = f64::from(atoms[u].z - atoms[v].z);
-            (bi, (dx * dx + dy * dy + dz * dz).sqrt())
-        })
-        .collect();
-    indexed.sort_by(|a, b| a.1.total_cmp(&b.1));
-
-    for (bi, d) in indexed {
-        if orders[bi] != 1 {
-            continue;
-        }
-        let (u, v) = bonds[bi];
-        let (ea, eb) = (atoms[u].elem.as_str(), atoms[v].elem.as_str());
-        let expected_single = covalent_radius(ea) + covalent_radius(eb);
-        if d <= expected_single * 0.82 && used_val[u] + 2 <= max_val[u] && used_val[v] + 2 <= max_val[v]
-        {
-            orders[bi] = 3;
-            used_val[u] += 2;
-            used_val[v] += 2;
-        } else if d <= expected_single * 0.93
-            && used_val[u] < max_val[u]
-            && used_val[v] < max_val[v]
-        {
-            orders[bi] = 2;
-            used_val[u] += 1;
-            used_val[v] += 1;
-        }
-    }
-
-    orders
+    kekulize_bond_orders(atoms, bonds, &raw_orders)
 }
 
 /// Optional stereochemical, formal-charge, and exact Cartesian coordinate metadata for V2000 SDF writing (`T-4`, `T-6b`).

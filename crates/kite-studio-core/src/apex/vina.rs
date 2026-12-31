@@ -29,8 +29,8 @@ use super::external::{
     write_ligand_kekule_sdf, TempDirGuard,
 };
 use super::prep::{
-    covalent_radius, prepare_batch_ligand_inputs_from_snapshot, PreppedAtom, PreppedDockingInputs,
-    PreppedReceptorSnapshot,
+    covalent_radius, prepare_batch_ligand_inputs_from_snapshot_with_orders, PreppedAtom,
+    PreppedDockingInputs, PreppedReceptorSnapshot,
 };
 use crate::formats::detect_stereo_defining_explicit_h;
 use crate::sha256::sha256_hex;
@@ -1530,6 +1530,7 @@ pub fn parse_pdbqt_poses_allow_unscored(
         heavy_index_order,
         centroid,
         false,
+        false,
     )
 }
 
@@ -1542,12 +1543,36 @@ pub fn parse_vina_output_pdbqt(
     heavy_index_order: Option<&[usize]>,
     centroid: [f64; 3],
 ) -> Result<Vec<ParsedVinaPose>, CoreError> {
+    parse_vina_output_pdbqt_mode(pdbqt_text, expected_heavy, heavy_index_order, centroid, false)
+}
+
+/// Strict AutoDock Vina output parser for native `--batch` / subprocess outputs: in addition to
+/// finite positional affinity tokens, requires every `MODEL` block to be properly terminated by
+/// `ENDMDL` so a truncated mid-write output after timeout or cancellation is NEVER committed as
+/// a `Completed` checkpoint record.
+pub fn parse_vina_output_pdbqt_strict(
+    pdbqt_text: &str,
+    expected_heavy: usize,
+    heavy_index_order: Option<&[usize]>,
+    centroid: [f64; 3],
+) -> Result<Vec<ParsedVinaPose>, CoreError> {
+    parse_vina_output_pdbqt_mode(pdbqt_text, expected_heavy, heavy_index_order, centroid, true)
+}
+
+fn parse_vina_output_pdbqt_mode(
+    pdbqt_text: &str,
+    expected_heavy: usize,
+    heavy_index_order: Option<&[usize]>,
+    centroid: [f64; 3],
+    require_complete_endmdl: bool,
+) -> Result<Vec<ParsedVinaPose>, CoreError> {
     let raw = parse_pdbqt_models_inner(
         pdbqt_text,
         expected_heavy,
         heavy_index_order,
         centroid,
         true,
+        require_complete_endmdl,
     )?;
     raw.into_iter()
         .map(|p| {
@@ -1574,9 +1599,11 @@ fn parse_pdbqt_models_inner(
     heavy_index_order: Option<&[usize]>,
     centroid: [f64; 3],
     require_affinity: bool,
+    require_complete_endmdl: bool,
 ) -> Result<Vec<ParsedPdbqtPose>, CoreError> {
     let mut poses: Vec<ParsedPdbqtPose> = Vec::new();
     let mut in_model = false;
+    let mut saw_closed_model = false;
     let mut in_flex_res = false;
     let mut affinity_kcal: Option<f32> = None;
     let mut malformed_vina_remark = false;
@@ -1677,6 +1704,7 @@ fn parse_pdbqt_models_inner(
                 &flex_coords,
             )?;
             in_model = false;
+            saw_closed_model = true;
             in_flex_res = false;
             raw_coords.clear();
             flex_coords.clear();
@@ -1747,7 +1775,21 @@ fn parse_pdbqt_models_inner(
         }
     }
 
-    if in_model || (poses.is_empty() && !raw_coords.is_empty()) {
+    if require_complete_endmdl {
+        if in_model {
+            return Err(CoreError::ExternalBinaryFailed {
+                message: "AutoDock Vina output PDBQT truncated before ENDMDL".to_string(),
+                detail: Some("VINA_TRUNCATED_OUTPUT".to_string()),
+            });
+        }
+        if !saw_closed_model {
+            return Err(CoreError::ExternalBinaryFailed {
+                message: "AutoDock Vina output PDBQT contains no completed MODEL/ENDMDL block"
+                    .to_string(),
+                detail: Some("VINA_TRUNCATED_OUTPUT".to_string()),
+            });
+        }
+    } else if in_model || (poses.is_empty() && !raw_coords.is_empty()) {
         flush_model(
             &mut poses,
             affinity_kcal,
@@ -1776,6 +1818,36 @@ fn vina_scoring_arg(sf: ScoringFunction) -> &'static str {
     }
 }
 
+pub(crate) fn format_vina_config_txt_opts(
+    grid_box: &GridBox,
+    scoring_arg: Option<&str>,
+    exhaustiveness: u32,
+    num_modes: u32,
+    cpu: u32,
+    seed: u64,
+) -> String {
+    let mut text = format!(
+        "center_x = {:.4}\ncenter_y = {:.4}\ncenter_z = {:.4}\nsize_x = {:.4}\nsize_y = {:.4}\nsize_z = {:.4}\n",
+        grid_box.center[0],
+        grid_box.center[1],
+        grid_box.center[2],
+        grid_box.size[0],
+        grid_box.size[1],
+        grid_box.size[2],
+    );
+    if let Some(sf) = scoring_arg {
+        text.push_str(&format!("scoring = {sf}\n"));
+    }
+    text.push_str(&format!(
+        "exhaustiveness = {exhaustiveness}\nnum_modes = {num_modes}\ncpu = {cpu}\n"
+    ));
+    if seed > 0 {
+        let clamped_seed = i32::try_from(seed).unwrap_or(i32::MAX);
+        text.push_str(&format!("seed = {clamped_seed}\n"));
+    }
+    text
+}
+
 pub(crate) fn format_vina_config_txt(
     grid_box: &GridBox,
     scoring_arg: &str,
@@ -1784,20 +1856,14 @@ pub(crate) fn format_vina_config_txt(
     cpu: u32,
     seed: u64,
 ) -> String {
-    let mut text = format!(
-        "center_x = {:.4}\ncenter_y = {:.4}\ncenter_z = {:.4}\nsize_x = {:.4}\nsize_y = {:.4}\nsize_z = {:.4}\nscoring = {scoring_arg}\nexhaustiveness = {exhaustiveness}\nnum_modes = {num_modes}\ncpu = {cpu}\n",
-        grid_box.center[0],
-        grid_box.center[1],
-        grid_box.center[2],
-        grid_box.size[0],
-        grid_box.size[1],
-        grid_box.size[2],
-    );
-    if seed > 0 {
-        let clamped_seed = i32::try_from(seed).unwrap_or(i32::MAX);
-        text.push_str(&format!("seed = {clamped_seed}\n"));
-    }
-    text
+    format_vina_config_txt_opts(
+        grid_box,
+        Some(scoring_arg),
+        exhaustiveness,
+        num_modes,
+        cpu,
+        seed,
+    )
 }
 
 pub(crate) fn write_vina_config_txt(
@@ -1821,13 +1887,52 @@ fn run_vina_subprocess_with_progress<F>(
     timeout_secs: u64,
     started_at: Instant,
     cancel_flag: Option<&std::sync::atomic::AtomicBool>,
+    on_progress: F,
+) -> Result<(), CoreError>
+where
+    F: FnMut(DockingProgressEvent),
+{
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
+    run_vina_subprocess_with_deadline(
+        bin,
+        args,
+        None,
+        deadline,
+        timeout_secs.max(1),
+        started_at,
+        cancel_flag,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_vina_subprocess_with_deadline<F>(
+    bin: &Path,
+    args: &[String],
+    working_dir: Option<&Path>,
+    deadline: Instant,
+    reported_timeout_secs: u64,
+    started_at: Instant,
+    cancel_flag: Option<&std::sync::atomic::AtomicBool>,
     mut on_progress: F,
 ) -> Result<(), CoreError>
 where
     F: FnMut(DockingProgressEvent),
 {
+    if cancel_flag.is_some_and(|f| f.load(Ordering::SeqCst)) {
+        return Err(CoreError::BatchCancelled("single_docking".to_string()));
+    }
+    if Instant::now() >= deadline {
+        return Err(CoreError::ExternalBinaryFailed {
+            message: format!("AutoDock Vina timed out after {reported_timeout_secs}s"),
+            detail: Some("VINA_TIMEOUT".to_string()),
+        });
+    }
     let bin_str = bin.display().to_string();
     let mut cmd = configure_kite_command(bin, args, None);
+    if let Some(dir) = working_dir {
+        cmd.current_dir(dir);
+    }
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| {
         if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) {
@@ -1877,7 +1982,6 @@ where
         buf
     });
 
-    let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
     let mut last_reported_pct = 10u8;
     let status = loop {
         let stars = star_count.load(Ordering::Relaxed);
@@ -1908,8 +2012,14 @@ where
                     let err_bytes = err_handle.join().unwrap_or_default();
                     let err_tail = String::from_utf8_lossy(&err_bytes).trim().to_string();
                     return Err(CoreError::ExternalBinaryFailed {
-                        message: format!("AutoDock Vina timed out after {timeout_secs}s"),
-                        detail: (!err_tail.is_empty()).then_some(err_tail),
+                        message: format!(
+                            "AutoDock Vina timed out after {reported_timeout_secs}s"
+                        ),
+                        detail: Some(if err_tail.is_empty() {
+                            "VINA_TIMEOUT".to_string()
+                        } else {
+                            format!("VINA_TIMEOUT: {err_tail}")
+                        }),
                     });
                 }
                 std::thread::sleep(Duration::from_millis(25));
@@ -2741,7 +2851,6 @@ struct VinaPreparedItem<'a> {
     stored: &'a StoredLigand,
     lig_complex: ParsedComplex,
     heavy_index_order: Vec<usize>,
-    lig_pdbqt_path: PathBuf,
     out_pdbqt_path: PathBuf,
 }
 
@@ -2762,8 +2871,47 @@ pub(crate) fn choose_vina_batch_chunk_size(total_items: usize, max_workers: usiz
     }
 }
 
+fn is_vina_timeout_error(err: &CoreError) -> bool {
+    match err {
+        CoreError::ExternalBinaryFailed { message, detail } => {
+            message.contains("timed out")
+                || detail
+                    .as_deref()
+                    .is_some_and(|d| d.starts_with("VINA_TIMEOUT"))
+        }
+        _ => false,
+    }
+}
+
+fn is_vina_batch_flag_unsupported(err: &CoreError) -> bool {
+    if is_vina_timeout_error(err) {
+        return false;
+    }
+    match err {
+        CoreError::ExternalBinaryFailed { message, detail } => {
+            let hay = format!(
+                "{} {}",
+                message,
+                detail.as_deref().unwrap_or("")
+            )
+            .to_ascii_lowercase();
+            (hay.contains("unrecognised option")
+                || hay.contains("unrecognized option")
+                || hay.contains("unknown option")
+                || hay.contains("invalid option"))
+                && (hay.contains("--batch")
+                    || hay.contains("--dir")
+                    || hay.contains("--verbosity")
+                    || hay.contains("batch"))
+        }
+        _ => false,
+    }
+}
+
+/// Strictly parses and validates a single Vina output `.pdbqt` file without mutating batch counters.
+/// Requires complete `MODEL ... ENDMDL` termination so truncated mid-write outputs are rejected.
 #[allow(clippy::too_many_arguments)]
-fn harvest_vina_batch_item_output(
+fn try_parse_vina_batch_item_output(
     item: &VinaPreparedItem<'_>,
     out_pdbqt_path: &Path,
     item_ms: u64,
@@ -2772,120 +2920,105 @@ fn harvest_vina_batch_item_output(
     metals: &[ParsedAtom],
     spec: &BatchDockingSpec,
     scoring_arg: &str,
-    comp_c: &AtomicUsize,
-    fail_c: &AtomicUsize,
-) -> BatchLigandResult {
-    match fs::read_to_string(out_pdbqt_path)
-        .map_err(|e| CoreError::ExternalBinaryFailed {
-            message: format!("failed reading Vina output PDBQT: {e}"),
-            detail: None,
-        })
-        .and_then(|txt| {
-            parse_vina_output_pdbqt(
-                &txt,
-                item.lig_complex.ligand_atoms.len(),
-                Some(&item.heavy_index_order),
-                bundle_centroid,
-            )
-        }) {
-        Err(err) => {
-            fail_c.fetch_add(1, Ordering::Relaxed);
-            failed_item_result(item.stored, item_ms, err.to_string(), None)
+) -> Result<BatchLigandResult, CoreError> {
+    let txt = fs::read_to_string(out_pdbqt_path).map_err(|e| CoreError::ExternalBinaryFailed {
+        message: format!("failed reading Vina output PDBQT: {e}"),
+        detail: None,
+    })?;
+    let parsed_poses = parse_vina_output_pdbqt_strict(
+        &txt,
+        item.lig_complex.ligand_atoms.len(),
+        Some(&item.heavy_index_order),
+        bundle_centroid,
+    )?;
+
+    let n_heavy = item.lig_complex.ligand_atoms.len().max(1) as f32;
+    let mut pose_rows = Vec::with_capacity(parsed_poses.len());
+    for (pi, vp) in parsed_poses.into_iter().enumerate() {
+        if !spec.export_all_poses && pi >= spec.num_modes as usize {
+            break;
         }
-        Ok(parsed_poses) => {
-            let n_heavy = item.lig_complex.ligand_atoms.len().max(1) as f32;
-            let mut pose_rows = Vec::with_capacity(parsed_poses.len());
-            for (pi, vp) in parsed_poses.into_iter().enumerate() {
-                if !spec.export_all_poses && pi >= spec.num_modes as usize {
-                    break;
-                }
-                let hb = analyze_interactions_on_parsed(
-                    &item.lig_complex,
-                    metals,
-                    Some(&vp.coords_centered),
-                )
-                .iter()
-                .filter(|r| r.kind == InteractionKind::HydrogenBond)
-                .count();
-                let le = (((-vp.affinity_kcal) / n_heavy) * 1000.0).round() / 1000.0;
-                let pose_trust = Some(crate::pose_trust::evaluate_pose_trust(
-                    &snapshot.receptor_atoms,
-                    &item.lig_complex.ligand_atoms,
-                    &item.stored.parsed.bonds,
-                    if item.stored.parsed.bond_orders.len() == item.stored.parsed.bonds.len() {
-                        Some(item.stored.parsed.bond_orders.as_slice())
-                    } else {
-                        None
-                    },
-                    &vp.coords_centered,
-                ));
-                pose_rows.push(DockingPoseRow {
-                    pose_id: (pi as u32) + 1,
-                    affinity_kcal: vp.affinity_kcal,
-                    rmsd_lb: vp.rmsd_lb,
-                    rmsd_ub: vp.rmsd_ub,
-                    ligand_efficiency: le,
-                    hbond_count: hb,
-                    coords_centered: vp.coords_centered,
-                    source_engine: scoring_arg.to_string(),
-                    engine_rank: (pi as u32) + 1,
-                    consensus_score: vp.affinity_kcal,
-                    cnn_rank: None,
-                    cnn_score: None,
-                    cnn_affinity_pk: None,
-                    native_score: Some(vp.affinity_kcal),
-                    pool_index: None,
-                    model_scores: None,
-                    model_affinities_pk: None,
-                    breakdown: Some(ScoreBreakdown::default()),
-                    crystal_rmsd_angstrom: None,
-                    crystal_rmsd_raw_angstrom: None,
-                    pose_trust,
-                    ..Default::default()
-                });
-            }
-            if let Some(best) = pose_rows.first() {
-                comp_c.fetch_add(1, Ordering::Relaxed);
-                BatchLigandResult {
-                    rank: 0,
-                    ligand_id: item.stored.item.ligand_id.clone(),
-                    ligand_name: item.stored.item.name.clone(),
-                    source_file: item.stored.item.source_file.clone(),
-                    format: item.stored.item.format,
-                    status: BatchItemStatus::Completed,
-                    heavy_atom_count: item.stored.item.heavy_atom_count,
-                    rotatable_bonds: item.stored.item.rotatable_bonds,
-                    molecular_weight: item.stored.item.molecular_weight,
-                    best_affinity_kcal: Some(best.affinity_kcal),
-                    best_cnn_score: None,
-                    best_cnn_affinity_pk: None,
-                    best_native_score: best.native_score,
-                    best_ligand_efficiency: Some(best.ligand_efficiency),
-                    best_hbond_count: best.hbond_count,
-                    best_source_engine: scoring_arg.to_string(),
-                    pose_count: pose_rows.len(),
-                    elapsed_ms: item_ms,
-                    poses: pose_rows,
-                    log_tail: None,
-                    error: None,
-                    ..Default::default()
-                }
+        let hb = analyze_interactions_on_parsed(
+            &item.lig_complex,
+            metals,
+            Some(&vp.coords_centered),
+        )
+        .iter()
+        .filter(|r| r.kind == InteractionKind::HydrogenBond)
+        .count();
+        let le = (((-vp.affinity_kcal) / n_heavy) * 1000.0).round() / 1000.0;
+        let pose_trust = Some(crate::pose_trust::evaluate_pose_trust(
+            &snapshot.receptor_atoms,
+            &item.lig_complex.ligand_atoms,
+            &item.stored.parsed.bonds,
+            if item.stored.parsed.bond_orders.len() == item.stored.parsed.bonds.len() {
+                Some(item.stored.parsed.bond_orders.as_slice())
             } else {
-                fail_c.fetch_add(1, Ordering::Relaxed);
-                failed_item_result(
-                    item.stored,
-                    item_ms,
-                    "no valid Vina poses produced".to_string(),
-                    None,
-                )
-            }
-        }
+                None
+            },
+            &vp.coords_centered,
+        ));
+        pose_rows.push(DockingPoseRow {
+            pose_id: (pi as u32) + 1,
+            affinity_kcal: vp.affinity_kcal,
+            rmsd_lb: vp.rmsd_lb,
+            rmsd_ub: vp.rmsd_ub,
+            ligand_efficiency: le,
+            hbond_count: hb,
+            coords_centered: vp.coords_centered,
+            source_engine: scoring_arg.to_string(),
+            engine_rank: (pi as u32) + 1,
+            consensus_score: vp.affinity_kcal,
+            cnn_rank: None,
+            cnn_score: None,
+            cnn_affinity_pk: None,
+            native_score: Some(vp.affinity_kcal),
+            pool_index: None,
+            model_scores: None,
+            model_affinities_pk: None,
+            breakdown: Some(ScoreBreakdown::default()),
+            crystal_rmsd_angstrom: None,
+            crystal_rmsd_raw_angstrom: None,
+            pose_trust,
+            ..Default::default()
+        });
     }
+    let Some(best) = pose_rows.first() else {
+        return Err(CoreError::ExternalBinaryFailed {
+            message: "no valid Vina poses produced".to_string(),
+            detail: Some(VINA_ZERO_POSES_DETAIL.to_string()),
+        });
+    };
+    Ok(BatchLigandResult {
+        rank: 0,
+        ligand_id: item.stored.item.ligand_id.clone(),
+        ligand_name: item.stored.item.name.clone(),
+        source_file: item.stored.item.source_file.clone(),
+        format: item.stored.item.format,
+        status: BatchItemStatus::Completed,
+        heavy_atom_count: item.stored.item.heavy_atom_count,
+        rotatable_bonds: item.stored.item.rotatable_bonds,
+        molecular_weight: item.stored.item.molecular_weight,
+        best_affinity_kcal: Some(best.affinity_kcal),
+        best_cnn_score: None,
+        best_cnn_affinity_pk: None,
+        best_native_score: best.native_score,
+        best_ligand_efficiency: Some(best.ligand_efficiency),
+        best_hbond_count: best.hbond_count,
+        best_source_engine: scoring_arg.to_string(),
+        pose_count: pose_rows.len(),
+        elapsed_ms: item_ms,
+        poses: pose_rows,
+        log_tail: None,
+        error: None,
+        ..Default::default()
+    })
 }
 
 /// Runs PyRx-style multi-ligand virtual screening directly through AutoDock Vina workers,
-/// using native Vina `v1.2.7 --batch` in-RAM receptor affinity map reuse per worker chunk with
-/// automatic per-ligand fallback for fault isolation and older Vina binaries.
+/// using native Vina `v1.2+ --batch` in-RAM receptor affinity map reuse per worker chunk with
+/// strict `ENDMDL` validation, instant mid-chunk cancellation that preserves already-finished
+/// ligands, and fault-isolated single-ligand fallback.
 pub(crate) fn run_vina_batch_docking<F>(
     input: VinaBatchRunInput<'_>,
     mut on_progress: F,
@@ -2906,8 +3039,6 @@ where
         batch_start,
     } = input;
 
-    let _ = batch_id;
-
     if spec.prep.flexible_side_chains.mode != FlexibleSideChainMode::Rigid {
         return Err(CoreError::InvalidDockingConfig {
             field: "prep.flexible_side_chains".to_string(),
@@ -2917,6 +3048,8 @@ where
 
     let bin = resolve_vina_binary(spec.execution.vina_bin_path.as_deref(), core.bundled_bin_dir())?;
     let temp_guard = TempDirGuard::create("kite_studio_vina_batch")?;
+    let timeout_secs = spec.execution.timeout_secs.max(1);
+    let deadline = batch_start + Duration::from_secs(timeout_secs);
 
     let base_inputs = PreppedDockingInputs {
         complex_id: snapshot.base_report.complex_id.clone(),
@@ -2967,14 +3100,55 @@ where
         cpus_per_worker,
         spec.seed,
     )?;
+    // Legacy Vina config omitting `scoring = vina` (default in both Vina 1.1.x and 1.2.x) used
+    // only if the binary explicitly rejects `--batch` as an unrecognized CLI option.
+    let cfg_legacy_path = temp_guard.path.join("config_legacy.txt");
+    if scoring_sf == ScoringFunction::VinaEmpirical {
+        let legacy_txt = format_vina_config_txt_opts(
+            &spec.grid_box,
+            None,
+            spec.exhaustiveness,
+            num_modes,
+            cpus_per_worker,
+            spec.seed,
+        );
+        fs::write(&cfg_legacy_path, legacy_txt).map_err(|source| {
+            working_dir_io_error("Write legacy Vina config_legacy.txt", &cfg_legacy_path, source)
+        })?;
+    }
 
     let mut harvested: BTreeMap<usize, BatchLigandResult> = BTreeMap::new();
     let mut work_items: Vec<VinaPreparedItem<'_>> = Vec::with_capacity(total_ligands);
     let mut completed_ligands = 0usize;
     let mut failed_ligands = 0usize;
+    let mut staging_timed_out = false;
 
     let empty_h: &[[f64; 3]] = &[];
     for (orig_idx, stored) in stored_ligands.iter().enumerate() {
+        if cancel_flag.load(Ordering::Relaxed) || Instant::now() >= deadline {
+            if !cancel_flag.load(Ordering::Relaxed) {
+                staging_timed_out = true;
+            }
+            let reason = if cancel_flag.load(Ordering::Relaxed) {
+                "Cancelled by user"
+            } else {
+                "Batch timeout reached"
+            };
+            let res = skipped_item_result(stored, reason);
+            on_progress(BatchProgressEvent {
+                batch_id: batch_id.to_string(),
+                status: BatchJobStatus::Running,
+                total_ligands,
+                completed_ligands,
+                failed_ligands,
+                current_ligand_id: Some(stored.item.ligand_id.clone()),
+                current_ligand_name: Some(stored.item.name.clone()),
+                latest_result: Some(res.clone()),
+                elapsed_ms: batch_start.elapsed().as_millis() as u64,
+            });
+            harvested.insert(orig_idx, res);
+            continue;
+        }
         let t0 = Instant::now();
         let stereo_warnings = detect_stereo_defining_explicit_h(&stored.parsed);
         if let Err(err) = validate_ligand_explicit_h_for_engine(
@@ -2985,10 +3159,20 @@ where
             &stereo_warnings,
         ) {
             failed_ligands += 1;
-            harvested.insert(
-                orig_idx,
-                failed_item_result(stored, t0.elapsed().as_millis() as u64, err.to_string(), None),
-            );
+            let res =
+                failed_item_result(stored, t0.elapsed().as_millis() as u64, err.to_string(), None);
+            on_progress(BatchProgressEvent {
+                batch_id: batch_id.to_string(),
+                status: BatchJobStatus::Running,
+                total_ligands,
+                completed_ligands,
+                failed_ligands,
+                current_ligand_id: Some(stored.item.ligand_id.clone()),
+                current_ligand_name: Some(stored.item.name.clone()),
+                latest_result: Some(res.clone()),
+                elapsed_ms: batch_start.elapsed().as_millis() as u64,
+            });
+            harvested.insert(orig_idx, res);
             continue;
         }
         match prepare_ligand_coordinates(
@@ -2999,16 +3183,29 @@ where
         ) {
             Err(err_msg) => {
                 failed_ligands += 1;
-                harvested.insert(
-                    orig_idx,
-                    failed_item_result(stored, t0.elapsed().as_millis() as u64, err_msg, None),
-                );
+                let res =
+                    failed_item_result(stored, t0.elapsed().as_millis() as u64, err_msg, None);
+                on_progress(BatchProgressEvent {
+                    batch_id: batch_id.to_string(),
+                    status: BatchJobStatus::Running,
+                    total_ligands,
+                    completed_ligands,
+                    failed_ligands,
+                    current_ligand_id: Some(stored.item.ligand_id.clone()),
+                    current_ligand_name: Some(stored.item.name.clone()),
+                    latest_result: Some(res.clone()),
+                    elapsed_ms: batch_start.elapsed().as_millis() as u64,
+                });
+                harvested.insert(orig_idx, res);
             }
             Ok(placed) => {
-                let lig_inputs = prepare_batch_ligand_inputs_from_snapshot(
+                let explicit_orders = (!stored.parsed.bond_orders.is_empty())
+                    .then_some(stored.parsed.bond_orders.as_slice());
+                let lig_inputs = prepare_batch_ligand_inputs_from_snapshot_with_orders(
                     snapshot,
                     &placed.atoms_centered,
                     Some(&stored.parsed.bonds),
+                    explicit_orders,
                     &placed.explicit_h_centered,
                     &spec.prep,
                 );
@@ -3017,8 +3214,6 @@ where
                 lig_complex.summary.ligand_atom_count = lig_complex.ligand_atoms.len();
                 lig_complex.summary.ligand_res = stored.item.name.clone();
 
-                let explicit_orders = (!stored.parsed.bond_orders.is_empty())
-                    .then_some(stored.parsed.bond_orders.as_slice());
                 let lig_gen = build_vina_ligand_pdbqt(VinaLigandPdbqtInput {
                     mol_name: &stored.item.name,
                     atoms: &lig_complex.ligand_atoms,
@@ -3040,10 +3235,20 @@ where
                         lig_gen.unsupported_elements.join(", ")
                     );
                     failed_ligands += 1;
-                    harvested.insert(
-                        orig_idx,
-                        failed_item_result(stored, t0.elapsed().as_millis() as u64, msg, None),
-                    );
+                    let res =
+                        failed_item_result(stored, t0.elapsed().as_millis() as u64, msg, None);
+                    on_progress(BatchProgressEvent {
+                        batch_id: batch_id.to_string(),
+                        status: BatchJobStatus::Running,
+                        total_ligands,
+                        completed_ligands,
+                        failed_ligands,
+                        current_ligand_id: Some(stored.item.ligand_id.clone()),
+                        current_ligand_name: Some(stored.item.name.clone()),
+                        latest_result: Some(res.clone()),
+                        elapsed_ms: batch_start.elapsed().as_millis() as u64,
+                    });
+                    harvested.insert(orig_idx, res);
                     continue;
                 }
                 let lig_pdbqt_path = temp_guard.path.join(format!("lig_{orig_idx}.pdbqt"));
@@ -3056,7 +3261,6 @@ where
                     stored,
                     lig_complex,
                     heavy_index_order: lig_gen.heavy_index_order,
-                    lig_pdbqt_path,
                     out_pdbqt_path,
                 });
             }
@@ -3085,6 +3289,7 @@ where
 
     let chunk_queue_idx = AtomicUsize::new(0);
     let batch_flag_unsupported = AtomicBool::new(false);
+    let timed_out = AtomicBool::new(staging_timed_out);
     let (res_tx, res_rx) = std::sync::mpsc::channel::<(usize, BatchLigandResult)>();
     let progress_cb = Mutex::new(&mut on_progress);
     let completed_counter = AtomicUsize::new(completed_ligands);
@@ -3096,11 +3301,10 @@ where
             let cq = &chunk_queue_idx;
             let chunk_list = &chunks;
             let batch_unsupported = &batch_flag_unsupported;
+            let to_flag = &timed_out;
             let tx = res_tx.clone();
             let cf = &cancel_flag;
             let bin_path = &bin.path;
-            let rec_p = &rec_pdbqt;
-            let cfg_p = &cfg_path;
             let pcb = &progress_cb;
             let comp_c = &completed_counter;
             let fail_c = &failed_counter;
@@ -3123,28 +3327,43 @@ where
                 };
 
                 let run_single_item = |item: &VinaPreparedItem<'_>| -> BatchLigandResult {
+                    let legacy_mode = batch_unsupported.load(Ordering::Relaxed);
+                    if legacy_mode && scoring_sf == ScoringFunction::Vinardo {
+                        fail_c.fetch_add(1, Ordering::Relaxed);
+                        return failed_item_result(
+                            item.stored,
+                            0,
+                            "Resolved AutoDock Vina binary does not support Vina v1.2+ `--batch` / `vinardo` scoring".to_string(),
+                            None,
+                        );
+                    }
                     let item_t0 = Instant::now();
-                    let args = vec![
+                    let lig_rel = format!("lig_{}.pdbqt", item.orig_idx);
+                    let out_rel = format!("out_{}.pdbqt", item.orig_idx);
+                    let mut args = vec![
                         "--receptor".to_string(),
-                        rec_p.display().to_string(),
+                        "receptor.pdbqt".to_string(),
                         "--ligand".to_string(),
-                        item.lig_pdbqt_path.display().to_string(),
+                        lig_rel,
                         "--config".to_string(),
-                        cfg_p.display().to_string(),
-                        "--verbosity".to_string(),
-                        "0".to_string(),
+                        if legacy_mode {
+                            "config_legacy.txt".to_string()
+                        } else {
+                            "config.txt".to_string()
+                        },
                         "--out".to_string(),
-                        item.out_pdbqt_path.display().to_string(),
+                        out_rel,
                     ];
-                    let rem_timeout = spec
-                        .execution
-                        .timeout_secs
-                        .saturating_sub(batch_start.elapsed().as_secs())
-                        .max(5);
-                    let run_res = run_vina_subprocess_with_progress(
+                    if !legacy_mode {
+                        args.push("--verbosity".to_string());
+                        args.push("0".to_string());
+                    }
+                    let run_res = run_vina_subprocess_with_deadline(
                         bin_path,
                         &args,
-                        rem_timeout,
+                        Some(temp_root),
+                        deadline,
+                        timeout_secs,
                         item_t0,
                         Some(cf.as_ref()),
                         |_| {},
@@ -3155,10 +3374,13 @@ where
                             skipped_item_result(item.stored, "Cancelled by user")
                         }
                         Err(err) => {
+                            if is_vina_timeout_error(&err) {
+                                to_flag.store(true, Ordering::Relaxed);
+                            }
                             fail_c.fetch_add(1, Ordering::Relaxed);
                             failed_item_result(item.stored, item_ms, err.to_string(), None)
                         }
-                        Ok(()) => harvest_vina_batch_item_output(
+                        Ok(()) => match try_parse_vina_batch_item_output(
                             item,
                             &item.out_pdbqt_path,
                             item_ms,
@@ -3167,9 +3389,16 @@ where
                             metals,
                             spec,
                             scoring_arg,
-                            comp_c,
-                            fail_c,
-                        ),
+                        ) {
+                            Ok(res) => {
+                                comp_c.fetch_add(1, Ordering::Relaxed);
+                                res
+                            }
+                            Err(err) => {
+                                fail_c.fetch_add(1, Ordering::Relaxed);
+                                failed_item_result(item.stored, item_ms, err.to_string(), None)
+                            }
+                        },
                     }
                 };
 
@@ -3179,14 +3408,18 @@ where
                         break;
                     }
                     let chunk = chunk_list[cidx];
-                    if cf.load(Ordering::Relaxed)
-                        || batch_start.elapsed().as_secs() >= spec.execution.timeout_secs.max(1)
-                    {
+                    if cf.load(Ordering::Relaxed) || Instant::now() >= deadline {
+                        let cancelled = cf.load(Ordering::Relaxed);
+                        if !cancelled {
+                            to_flag.store(true, Ordering::Relaxed);
+                        }
+                        let reason = if cancelled {
+                            "Cancelled by user"
+                        } else {
+                            "Batch timeout reached"
+                        };
                         for item in chunk {
-                            emit_result(
-                                item,
-                                skipped_item_result(item.stored, "Cancelled or batch timeout reached"),
-                            );
+                            emit_result(item, skipped_item_result(item.stored, reason));
                         }
                         continue;
                     }
@@ -3194,47 +3427,37 @@ where
                     let use_native_batch =
                         chunk.len() >= 2 && !batch_unsupported.load(Ordering::Relaxed);
                     if use_native_batch {
-                        let chunk_out_dir = temp_root.join(format!("chunk_{cidx}"));
+                        let chunk_rel = format!("chunk_{cidx}");
+                        let chunk_out_dir = temp_root.join(&chunk_rel);
                         if fs::create_dir_all(&chunk_out_dir).is_ok() {
                             let chunk_t0 = Instant::now();
+                            // Short relative filenames + current_dir(temp_root) keep total argv
+                            // well under 1 KiB even for 32-ligand chunks on Windows.
                             let mut args = Vec::with_capacity(chunk.len() + 9);
                             args.push("--receptor".to_string());
-                            args.push(rec_p.display().to_string());
+                            args.push("receptor.pdbqt".to_string());
                             args.push("--batch".to_string());
                             for item in chunk {
-                                args.push(item.lig_pdbqt_path.display().to_string());
+                                args.push(format!("lig_{}.pdbqt", item.orig_idx));
                             }
                             args.push("--dir".to_string());
-                            args.push(chunk_out_dir.display().to_string());
+                            args.push(chunk_rel);
                             args.push("--config".to_string());
-                            args.push(cfg_p.display().to_string());
+                            args.push("config.txt".to_string());
                             args.push("--verbosity".to_string());
                             args.push("0".to_string());
 
-                            let rem_timeout = spec
-                                .execution
-                                .timeout_secs
-                                .saturating_sub(batch_start.elapsed().as_secs())
-                                .max(5);
-                            let batch_res = run_vina_subprocess_with_progress(
+                            let batch_res = run_vina_subprocess_with_deadline(
                                 bin_path,
                                 &args,
-                                rem_timeout,
+                                Some(temp_root),
+                                deadline,
+                                timeout_secs,
                                 chunk_t0,
                                 Some(cf.as_ref()),
                                 |_| {},
                             );
                             let chunk_ms = chunk_t0.elapsed().as_millis() as u64;
-
-                            if matches!(batch_res, Err(CoreError::BatchCancelled(_))) {
-                                for item in chunk {
-                                    emit_result(
-                                        item,
-                                        skipped_item_result(item.stored, "Cancelled by user"),
-                                    );
-                                }
-                                continue;
-                            }
 
                             let expected_paths: Vec<PathBuf> = chunk
                                 .iter()
@@ -3242,6 +3465,61 @@ where
                                     chunk_out_dir.join(format!("lig_{}_out.pdbqt", item.orig_idx))
                                 })
                                 .collect();
+
+                            let chunk_cancelled =
+                                matches!(batch_res, Err(CoreError::BatchCancelled(_)));
+                            let chunk_timed_out = batch_res
+                                .as_ref()
+                                .err()
+                                .is_some_and(is_vina_timeout_error);
+                            if chunk_timed_out {
+                                to_flag.store(true, Ordering::Relaxed);
+                            }
+
+                            // On mid-chunk cancellation or timeout, Vina writes chunk ligands
+                            // strictly in input order: an item `pos` is guaranteed closed/flushed
+                            // ONLY when `pos + 1` has already created its output file AND `pos`
+                            // passes strict `ENDMDL` validation. Never commit the potentially
+                            // mid-write final file as Completed!
+                            if chunk_cancelled || chunk_timed_out {
+                                let skip_reason = if chunk_cancelled {
+                                    "Cancelled by user"
+                                } else {
+                                    "Batch timeout reached"
+                                };
+                                let approx_ms = (chunk_ms / (chunk.len().max(1) as u64)).max(1);
+                                for (pos, (item, out_p)) in
+                                    chunk.iter().zip(expected_paths.iter()).enumerate()
+                                {
+                                    let proved_closed = pos + 1 < expected_paths.len()
+                                        && expected_paths[pos + 1].exists();
+                                    let item_result = if proved_closed {
+                                        match try_parse_vina_batch_item_output(
+                                            item,
+                                            out_p,
+                                            approx_ms,
+                                            bundle.complex.centroid,
+                                            snapshot,
+                                            metals,
+                                            spec,
+                                            scoring_arg,
+                                        ) {
+                                            Ok(res) => {
+                                                comp_c.fetch_add(1, Ordering::Relaxed);
+                                                res
+                                            }
+                                            Err(_) => {
+                                                skipped_item_result(item.stored, skip_reason)
+                                            }
+                                        }
+                                    } else {
+                                        skipped_item_result(item.stored, skip_reason)
+                                    };
+                                    emit_result(item, item_result);
+                                }
+                                continue;
+                            }
+
                             let produced_count = expected_paths
                                 .iter()
                                 .filter(|p| {
@@ -3250,18 +3528,28 @@ where
                                 })
                                 .count();
 
-                            if batch_res.is_err() && produced_count == 0 {
-                                // Graceful fallback for legacy Vina binaries (e.g. v1.1.2) lacking `--batch`.
-                                batch_unsupported.store(true, Ordering::Relaxed);
+                            if let Err(ref err) = batch_res {
+                                if produced_count == 0 && is_vina_batch_flag_unsupported(err) {
+                                    batch_unsupported.store(true, Ordering::Relaxed);
+                                }
                             }
 
                             let approx_item_ms =
                                 (chunk_ms / (produced_count.max(1) as u64)).max(1);
-                            for (item, out_p) in chunk.iter().zip(expected_paths.iter()) {
-                                let has_out = out_p.is_file()
-                                    && fs::metadata(out_p).is_ok_and(|meta| meta.len() > 0);
-                                let item_result = if has_out {
-                                    harvest_vina_batch_item_output(
+                            for (pos, (item, out_p)) in
+                                chunk.iter().zip(expected_paths.iter()).enumerate()
+                            {
+                                // If the batch subprocess exited abnormally, only trust an item
+                                // directly if its successor file exists (proving it was closed)
+                                // or retry via single-ligand fallback below.
+                                let trust_batch_file = batch_res.is_ok()
+                                    || (pos + 1 < expected_paths.len()
+                                        && expected_paths[pos + 1].exists());
+                                let parsed_from_batch = if trust_batch_file
+                                    && out_p.is_file()
+                                    && fs::metadata(out_p).is_ok_and(|meta| meta.len() > 0)
+                                {
+                                    try_parse_vina_batch_item_output(
                                         item,
                                         out_p,
                                         approx_item_ms,
@@ -3270,19 +3558,31 @@ where
                                         metals,
                                         spec,
                                         scoring_arg,
-                                        comp_c,
-                                        fail_c,
                                     )
-                                } else if cf.load(Ordering::Relaxed)
-                                    || batch_start.elapsed().as_secs()
-                                        >= spec.execution.timeout_secs.max(1)
-                                {
+                                    .ok()
+                                } else {
+                                    None
+                                };
+
+                                let item_result = if let Some(res) = parsed_from_batch {
+                                    comp_c.fetch_add(1, Ordering::Relaxed);
+                                    res
+                                } else if cf.load(Ordering::Relaxed) || Instant::now() >= deadline {
+                                    let cancelled = cf.load(Ordering::Relaxed);
+                                    if !cancelled {
+                                        to_flag.store(true, Ordering::Relaxed);
+                                    }
                                     skipped_item_result(
                                         item.stored,
-                                        "Cancelled or batch timeout reached",
+                                        if cancelled {
+                                            "Cancelled by user"
+                                        } else {
+                                            "Batch timeout reached"
+                                        },
                                     )
                                 } else {
-                                    // Fault-isolated single-ligand fallback for any ligand missed by `--batch`.
+                                    // Fault-isolated single-ligand retry for any missing,
+                                    // truncated, malformed, or zero-pose batch output.
                                     run_single_item(item)
                                 };
                                 emit_result(item, item_result);
@@ -3292,12 +3592,21 @@ where
                     }
 
                     for item in chunk {
-                        if cf.load(Ordering::Relaxed)
-                            || batch_start.elapsed().as_secs() >= spec.execution.timeout_secs.max(1)
-                        {
+                        if cf.load(Ordering::Relaxed) || Instant::now() >= deadline {
+                            let cancelled = cf.load(Ordering::Relaxed);
+                            if !cancelled {
+                                to_flag.store(true, Ordering::Relaxed);
+                            }
                             emit_result(
                                 item,
-                                skipped_item_result(item.stored, "Cancelled or batch timeout reached"),
+                                skipped_item_result(
+                                    item.stored,
+                                    if cancelled {
+                                        "Cancelled by user"
+                                    } else {
+                                        "Batch timeout reached"
+                                    },
+                                ),
                             );
                             continue;
                         }
@@ -3317,11 +3626,12 @@ where
     completed_ligands = completed_counter.load(Ordering::Relaxed);
     failed_ligands = failed_counter.load(Ordering::Relaxed);
     let was_cancelled = cancel_flag.load(Ordering::Relaxed);
+    let hit_timeout = timed_out.load(Ordering::Relaxed);
 
     let results = finalize_batch_results(harvested);
     let job_status = if was_cancelled {
         BatchJobStatus::Cancelled
-    } else if completed_ligands == 0 && failed_ligands > 0 {
+    } else if completed_ligands == 0 && (failed_ligands > 0 || hit_timeout) {
         BatchJobStatus::Failed
     } else {
         BatchJobStatus::Completed
@@ -3681,8 +3991,9 @@ ENDMDL
     #[test]
     fn beta3_conjugated_exocyclic_cc_rigid_while_biphenyl_and_enone_single_stay_rotatable() {
         // 1. Elongated push-pull conjugated C=C (1.496 A, 1U4D DBQ pattern):
-        // Two non-aromatic degree-3 trigonal planar carbons (360 deg, 2 deg twist), each with
-        // single-bonded sp3/ring neighbors -> MUST be perceived as order 2 and NON-rotatable!
+        // Two non-aromatic degree-3 trigonal planar carbons (360 deg, 2 deg twist), each in a
+        // conjugated environment (C8 bonded to C3=C4; C9 bonded to N4 and C10=O2) -> MUST be
+        // perceived as order 2 and NON-rotatable!
         let dbq_atoms = vec![
             make_atom(0, "C8", "C", [0.000, 0.000, 0.000]),
             make_atom(1, "C9", "C", [1.496, 0.000, 0.000]),
@@ -3692,8 +4003,10 @@ ENDMDL
             make_atom(5, "C10", "C", [2.246, -1.290, -0.040]),
             // Carbonyl oxygen on C10 (1.248 A) saturates C10 so C9-C10 stays single
             make_atom(6, "O2", "O", [3.494, -1.290, -0.040]),
+            // Conjugated double-bond partner C4 on C3 (1.358 A) matching 1U4D pyrrole C3=C4
+            make_atom(7, "C4", "C", [-2.108, -1.300, 0.000]),
         ];
-        let dbq_bonds = vec![(0, 1), (0, 2), (0, 3), (1, 4), (1, 5), (5, 6)];
+        let dbq_bonds = vec![(0, 1), (0, 2), (0, 3), (1, 4), (1, 5), (5, 6), (3, 7)];
         let dbq_graph = crate::chem_graph::build_chem_graph_with_inputs(
             &dbq_atoms,
             Some(&dbq_bonds),
@@ -3729,13 +4042,41 @@ ENDMDL
             prep_config: None,
         });
         assert_eq!(
-            dbq_pdbqt.active_torsions, 1,
-            "Only C9-C10(=O) (bridge to C10=O2) may rotate; C8=C9 itself must stay rigid (TORSDOF 1, not 2): {}",
+            dbq_pdbqt.active_torsions, 2,
+            "Only C8-C3(=C4) and C9-C10(=O) single bridges may rotate; C8=C9 itself must stay rigid (TORSDOF 2, not 3): {}",
             dbq_pdbqt.pdbqt_text
         );
         assert!(
             !dbq_pdbqt.pdbqt_text.contains("BRANCH 1 2"),
             "C8=C9 must not be a torsion branch"
+        );
+
+        // Benzene 3D Kekule inference must produce alternating [2,1,2,1,2,1] (3 double + 3 single),
+        // never over-promoting all 6 edges to double!
+        let r_benz = 1.395_f32;
+        let benz_atoms: Vec<ParsedAtom> = (0..6)
+            .map(|k| {
+                let ang = (k as f32) * std::f32::consts::FRAC_PI_3;
+                make_atom(
+                    k,
+                    &format!("C{}", k + 1),
+                    "C",
+                    [r_benz * ang.cos(), r_benz * ang.sin(), 0.0],
+                )
+            })
+            .collect();
+        let benz_bonds = vec![(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 0)];
+        let benz_orders =
+            crate::apex::writers::infer_kekule_bond_orders_from_3d(&benz_atoms, &benz_bonds);
+        assert_eq!(
+            benz_orders.iter().filter(|&&o| o == 2).count(),
+            3,
+            "Benzene must Kekulize to exactly 3 double bonds: {benz_orders:?}"
+        );
+        assert_eq!(
+            benz_orders.iter().filter(|&&o| o == 1).count(),
+            3,
+            "Benzene must Kekulize to exactly 3 single bonds: {benz_orders:?}"
         );
 
         // 2. Control: strictly coplanar biphenyl (Ar-Ar = 1.48 A, 0 deg twist, both degree-3 planar)

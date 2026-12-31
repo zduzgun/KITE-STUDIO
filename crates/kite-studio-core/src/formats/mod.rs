@@ -282,13 +282,16 @@ pub fn detect_stereo_defining_explicit_h(lig: &ParsedLigand) -> Vec<StereoDefini
                 continue;
             }
 
-            // Check that `end_b` has two distinct substituents (either 2 topologically distinct heavy
-            // neighbors, or 1 heavy neighbor + 1 explicit H).
+            // Check that `end_b` has two distinct substituents:
+            // - 2 topologically distinct heavy neighbors, OR
+            // - 1 heavy neighbor + 1 explicit H, OR
+            // - 1 heavy neighbor on sp2 C (implicit H, e.g. aldimine R-CH=NH) or sp2 N (lone pair, e.g. diazene R-N=NH).
             let other_b: Vec<usize> = adj[end_b]
                 .iter()
                 .map(|&(nb, _, _, _)| nb)
                 .filter(|&nb| nb != end_a)
                 .collect();
+            let eb = normalize_element_symbol(&lig.atoms[end_b].elem);
             let b_is_stereogenic = if other_b.len() == 2 {
                 let s1 = substituent_signature(
                     &lig.atoms,
@@ -310,7 +313,7 @@ pub fn detect_stereo_defining_explicit_h(lig: &ParsedLigand) -> Vec<StereoDefini
                 );
                 s1 != s2
             } else {
-                other_b.len() == 1 && h_on[end_b].len() == 1
+                other_b.len() == 1 && (h_on[end_b].len() == 1 || matches!(eb.as_str(), "C" | "N"))
             };
 
             if b_is_stereogenic {

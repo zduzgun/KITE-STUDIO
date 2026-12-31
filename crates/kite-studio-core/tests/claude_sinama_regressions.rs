@@ -528,4 +528,54 @@ fn beta3_stereo_h_guard_unblocks_chalcogen_double_bonds_while_preserving_imine_g
     );
     assert_eq!(gn_warns[0].kind, "double_bond_ez");
     assert_eq!(gn_warns[0].bond_atoms_zero_based, Some((0, 1)));
+
+    // Aldimine R-CH=NH with explicit N-H and implicit C-H -> MUST still be flagged (P1-7)
+    let aldimine_sdf = "\
+ALDIMINE_IMPLICIT_CH
+     RDKit          3D
+
+  4  3  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+    1.2800    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    2.0200    1.2600    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.5200    0.8500    0.0500 H   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  2  0  0  0  0
+  2  3  1  0  0  0  0
+  1  4  1  0  0  0  0
+M  END
+$$$$
+";
+    let (ald_ligs, _) =
+        kite_studio_core::formats::sdf::parse_sdf_library("ald.sdf", aldimine_sdf).unwrap();
+    let ald_warns = detect_stereo_defining_explicit_h(&ald_ligs[0]);
+    assert_eq!(
+        ald_warns.len(),
+        1,
+        "Aldimine R-CH=NH with implicit C-H must still flag E/Z stereo-defining N-H: {ald_warns:?}"
+    );
+
+    // Diazene R-N=NH -> MUST still be flagged (P1-7)
+    let diazene_sdf = "\
+DIAZENE_NH
+     RDKit          3D
+
+  4  3  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+    1.2500    0.0000    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+    1.9800    1.2200    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.5200    0.8500    0.0500 H   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  2  0  0  0  0
+  2  3  1  0  0  0  0
+  1  4  1  0  0  0  0
+M  END
+$$$$
+";
+    let (dz_ligs, _) =
+        kite_studio_core::formats::sdf::parse_sdf_library("dz.sdf", diazene_sdf).unwrap();
+    let dz_warns = detect_stereo_defining_explicit_h(&dz_ligs[0]);
+    assert_eq!(
+        dz_warns.len(),
+        1,
+        "Diazene R-N=NH must still flag E/Z stereo-defining N-H: {dz_warns:?}"
+    );
 }

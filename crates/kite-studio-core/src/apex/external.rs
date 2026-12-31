@@ -13,7 +13,10 @@ use kite_proto::{
     PreparedInputsConfig, RuntimeConfig,
 };
 
-use crate::apex::prep::{prepare_docking_inputs_from_parts, PreppedDockingInputs};
+use crate::apex::prep::{
+    prepare_docking_inputs_from_parts, prepare_docking_inputs_from_parts_with_orders,
+    PreppedDockingInputs,
+};
 use crate::formats::{detect_stereo_defining_explicit_h, StereoDefiningHWarning};
 use crate::runtime::process::acquire_gpu_permit;
 use crate::sha256::sha256_hex;
@@ -570,16 +573,17 @@ pub(crate) fn resolve_single_dock_target(
         complex.ligand_atoms = placed.atoms_centered;
         complex.summary.ligand_res = stored.item.name.clone();
         complex.summary.ligand_atom_count = complex.ligand_atoms.len();
-        let inputs = prepare_docking_inputs_from_parts(
+        let orders = (!stored.parsed.bond_orders.is_empty()).then_some(stored.parsed.bond_orders.clone());
+        let inputs = prepare_docking_inputs_from_parts_with_orders(
             &complex,
             &bundle.aux,
             Some(&complex.ligand_atoms),
             Some(&stored.parsed.bonds),
+            orders.as_deref(),
             Some(&placed.explicit_h_centered),
             grid_box,
             prep,
         )?;
-        let orders = (!stored.parsed.bond_orders.is_empty()).then_some(stored.parsed.bond_orders.clone());
         let bond_stereos =
             (!stored.parsed.bond_stereos.is_empty()).then_some(stored.parsed.bond_stereos.clone());
         let formal_charges =

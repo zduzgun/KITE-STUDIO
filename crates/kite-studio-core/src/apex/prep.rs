@@ -330,6 +330,14 @@ fn is_edge_in_ring(n: usize, adj: &[Vec<usize>], u: usize, v: usize) -> bool {
 }
 
 pub(crate) fn build_ligand_torsion_tree(atoms: &[ParsedAtom], bonds: &[(usize, usize)]) -> Vec<RotamerSubtree> {
+    build_ligand_torsion_tree_with_orders(atoms, bonds, None)
+}
+
+pub(crate) fn build_ligand_torsion_tree_with_orders(
+    atoms: &[ParsedAtom],
+    bonds: &[(usize, usize)],
+    explicit_orders: Option<&[u8]>,
+) -> Vec<RotamerSubtree> {
     let n = atoms.len();
     if n < 4 || bonds.is_empty() {
         return Vec::new();
@@ -341,10 +349,17 @@ pub(crate) fn build_ligand_torsion_tree(atoms: &[ParsedAtom], bonds: &[(usize, u
         adj[v].push(u);
     }
 
-    // Consult the unified chemical graph so conjugated / elongated double bonds (e.g. exocyclic
-    // sp2=sp2 C=C in 1U4D DBQ at 1.496 A) stay strictly rigid in both PrepReport and pure-Rust/WASM
-    // torsion sampling, matching AutoDock Vina PDBQT perception.
-    let cg = crate::chem_graph::build_chem_graph_with_inputs(atoms, Some(bonds), None, &[]);
+    // Consult the unified chemical graph (preserving explicit SDF/MOL2 bond orders when supplied,
+    // and catching conjugated/elongated 3D sp2=sp2 C=C when omitted) so PrepReport and torsion
+    // sampling stay aligned with AutoDock Vina PDBQT perception.
+    let valid_explicit_orders =
+        explicit_orders.filter(|o| o.len() == bonds.len() && !o.is_empty());
+    let cg = crate::chem_graph::build_chem_graph_with_inputs(
+        atoms,
+        Some(bonds),
+        valid_explicit_orders,
+        &[],
+    );
     let cg_hi_map = crate::chem_graph::heavy_index_map(&cg, n);
     let cg_bo_map = crate::chem_graph::bond_order_map_from_graph(&cg);
 
@@ -420,7 +435,7 @@ pub(crate) fn build_ligand_torsion_tree(atoms: &[ParsedAtom], bonds: &[(usize, u
         if is_edge_in_ring(n, &adj, u, v) {
             continue;
         }
-        // Avoid double/triple bonds perceived by unified chem_graph (including elongated conjugated sp2=sp2 C=C)
+        // Avoid double/triple bonds perceived by unified chem_graph (honoring explicit SDF/MOL2 orders)
         if let (Some(hu), Some(hv)) = (cg_hi_map[u], cg_hi_map[v]) {
             let key = if hu < hv { (hu, hv) } else { (hv, hu) };
             if cg_bo_map.get(&key).copied().unwrap_or(1) >= 2 {
@@ -432,13 +447,18 @@ pub(crate) fn build_ligand_torsion_tree(atoms: &[ParsedAtom], bonds: &[(usize, u
         let pv = [f64::from(atoms[v].x), f64::from(atoms[v].y), f64::from(atoms[v].z)];
         let d = dist2(pu, pv).sqrt();
         let (ea, eb) = (atoms[u].elem.as_str(), atoms[v].elem.as_str());
-        let is_short_double = match (ea, eb) {
-            ("C", "C") => d < 1.39,
-            ("C", "N") | ("N", "C") => {
-                d < 1.37 || ((is_carbonyl_c[u] && eb == "N") || (is_carbonyl_c[v] && ea == "N")) && d < 1.40
+        let is_rigid_amide = ((is_carbonyl_c[u] && eb == "N") || (is_carbonyl_c[v] && ea == "N")) && d < 1.40;
+        let is_short_double = if valid_explicit_orders.is_some() {
+            // When explicit orders are supplied, only lock partial-double amide/short C-N bonds,
+            // never overriding an explicitly declared C-C single bond.
+            is_rigid_amide || (matches!((ea, eb), ("C", "N") | ("N", "C")) && d < 1.37)
+        } else {
+            match (ea, eb) {
+                ("C", "C") => d < 1.39,
+                ("C", "N") | ("N", "C") => d < 1.37 || is_rigid_amide,
+                ("C", "O") | ("O", "C") => d < 1.34,
+                _ => false,
             }
-            ("C", "O") | ("O", "C") => d < 1.34,
-            _ => false,
         };
         if is_short_double {
             continue;
@@ -1358,6 +1378,16 @@ pub fn audit_ligand_chemistry(
     explicit_h: &[[f64; 3]],
     prep: &PrepConfig,
 ) -> ChemicalPrepAudit {
+    audit_ligand_chemistry_with_orders(atoms, bonds, None, explicit_h, prep)
+}
+
+pub fn audit_ligand_chemistry_with_orders(
+    atoms: &[ParsedAtom],
+    bonds: &[(usize, usize)],
+    explicit_orders: Option<&[u8]>,
+    explicit_h: &[[f64; 3]],
+    prep: &PrepConfig,
+) -> ChemicalPrepAudit {
     let n = atoms.len();
     let protonation_engine = match prep.protonation_mode {
         ProtonationMode::PhysiologicalPh74 => "rule_based_ph74_chemgraph",
@@ -1416,8 +1446,13 @@ pub fn audit_ligand_chemistry(
     } else {
         Some(bonds)
     };
-    let chem =
-        crate::chem_graph::prepare_ligand_chemistry(atoms, explicit_bonds, None, explicit_h, prep);
+    let chem = crate::chem_graph::prepare_ligand_chemistry(
+        atoms,
+        explicit_bonds,
+        explicit_orders,
+        explicit_h,
+        prep,
+    );
     let mg = &chem.graph;
     let m = mg.elems.len();
 
@@ -1863,18 +1898,49 @@ pub fn prepare_batch_ligand_inputs_from_snapshot(
     explicit_ligand_h: &[[f64; 3]],
     prep: &PrepConfig,
 ) -> PreppedDockingInputs {
+    prepare_batch_ligand_inputs_from_snapshot_with_orders(
+        snapshot,
+        ligand_atoms_raw,
+        ligand_bonds_override,
+        None,
+        explicit_ligand_h,
+        prep,
+    )
+}
+
+pub fn prepare_batch_ligand_inputs_from_snapshot_with_orders(
+    snapshot: &PreppedReceptorSnapshot,
+    ligand_atoms_raw: &[ParsedAtom],
+    ligand_bonds_override: Option<&[(usize, usize)]>,
+    explicit_orders: Option<&[u8]>,
+    explicit_ligand_h: &[[f64; 3]],
+    prep: &PrepConfig,
+) -> PreppedDockingInputs {
     let ligand_bonds = match ligand_bonds_override {
         Some(bonds) if !bonds.is_empty() || ligand_atoms_raw.len() <= 1 => bonds.to_vec(),
         _ => build_ligand_bonds(ligand_atoms_raw),
     };
+    let effective_orders =
+        explicit_orders.filter(|o| o.len() == ligand_bonds.len() && !o.is_empty());
     let ligand_torsions = if prep.ligand.allow_torsion_sampling {
-        build_ligand_torsion_tree(ligand_atoms_raw, &ligand_bonds)
+        build_ligand_torsion_tree_with_orders(ligand_atoms_raw, &ligand_bonds, effective_orders)
     } else {
         Vec::new()
     };
-    let ligand_atoms =
-        prepare_ligand_atoms(ligand_atoms_raw, &ligand_bonds, explicit_ligand_h, prep);
-    let chem_audit = audit_ligand_chemistry(ligand_atoms_raw, &ligand_bonds, explicit_ligand_h, prep);
+    let ligand_atoms = prepare_ligand_atoms_with_orders(
+        ligand_atoms_raw,
+        &ligand_bonds,
+        effective_orders,
+        explicit_ligand_h,
+        prep,
+    );
+    let chem_audit = audit_ligand_chemistry_with_orders(
+        ligand_atoms_raw,
+        &ligand_bonds,
+        effective_orders,
+        explicit_ligand_h,
+        prep,
+    );
 
     let mut prep_report = snapshot.base_report.clone();
     prep_report.ligand_atoms = ligand_atoms.len();
@@ -1920,13 +1986,37 @@ pub fn prepare_docking_inputs_from_parts(
     grid_box: &GridBox,
     prep: &PrepConfig,
 ) -> Result<PreppedDockingInputs, CoreError> {
+    prepare_docking_inputs_from_parts_with_orders(
+        complex,
+        aux,
+        ligand_atoms_override,
+        ligand_bonds_override,
+        None,
+        explicit_ligand_h_override,
+        grid_box,
+        prep,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_docking_inputs_from_parts_with_orders(
+    complex: &ParsedComplex,
+    aux: &ReceptorAuxData,
+    ligand_atoms_override: Option<&[ParsedAtom]>,
+    ligand_bonds_override: Option<&[(usize, usize)]>,
+    explicit_orders_override: Option<&[u8]>,
+    explicit_ligand_h_override: Option<&[[f64; 3]]>,
+    grid_box: &GridBox,
+    prep: &PrepConfig,
+) -> Result<PreppedDockingInputs, CoreError> {
     let snapshot = prepare_receptor_snapshot(complex, aux, grid_box, prep)?;
     let lig_slice = ligand_atoms_override.unwrap_or(&complex.ligand_atoms);
     let h_slice = explicit_ligand_h_override.unwrap_or(&aux.explicit_ligand_h);
-    let mut inputs = prepare_batch_ligand_inputs_from_snapshot(
+    let mut inputs = prepare_batch_ligand_inputs_from_snapshot_with_orders(
         &snapshot,
         lig_slice,
         ligand_bonds_override,
+        explicit_orders_override,
         h_slice,
         prep,
     );

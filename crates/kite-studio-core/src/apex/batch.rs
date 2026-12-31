@@ -32,7 +32,9 @@ use crate::apex::external::{
 };
 use crate::apex::parse::affinity::{reconcile_affinity_onto_result, AffinityReconcileContext};
 use crate::apex::prep::{
-    prepare_batch_ligand_inputs_from_snapshot, prepare_receptor_snapshot, PreppedDockingInputs,
+    prepare_batch_ligand_inputs_from_snapshot,
+    prepare_batch_ligand_inputs_from_snapshot_with_orders, prepare_receptor_snapshot,
+    PreppedDockingInputs,
 };
 use crate::apex::validate_docking_spec;
 use crate::apex::writers::{
@@ -2245,10 +2247,13 @@ where
                 );
             }
             Ok(placed) => {
-                let lig_inputs = prepare_batch_ligand_inputs_from_snapshot(
+                let explicit_orders = (!stored_lig.parsed.bond_orders.is_empty())
+                    .then_some(stored_lig.parsed.bond_orders.as_slice());
+                let lig_inputs = prepare_batch_ligand_inputs_from_snapshot_with_orders(
                     &snapshot,
                     &placed.atoms_centered,
                     Some(&stored_lig.parsed.bonds),
+                    explicit_orders,
                     &placed.explicit_h_centered,
                     &spec.prep,
                 );
@@ -2263,9 +2268,6 @@ where
                 lig_complex.ligand_atoms = placed.atoms_centered;
                 lig_complex.summary.ligand_atom_count = lig_complex.ligand_atoms.len();
                 lig_complex.summary.ligand_res = stored_lig.item.name.clone();
-
-                let explicit_orders = (!stored_lig.parsed.bond_orders.is_empty())
-                    .then_some(stored_lig.parsed.bond_orders.as_slice());
 
                 write_ligand_kekule_sdf_with_meta(
                     &lig_path,
