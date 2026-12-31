@@ -330,13 +330,14 @@ fn is_edge_in_ring(n: usize, adj: &[Vec<usize>], u: usize, v: usize) -> bool {
 }
 
 pub(crate) fn build_ligand_torsion_tree(atoms: &[ParsedAtom], bonds: &[(usize, usize)]) -> Vec<RotamerSubtree> {
-    build_ligand_torsion_tree_with_orders(atoms, bonds, None)
+    build_ligand_torsion_tree_with_orders(atoms, bonds, None, &[])
 }
 
 pub(crate) fn build_ligand_torsion_tree_with_orders(
     atoms: &[ParsedAtom],
     bonds: &[(usize, usize)],
     explicit_orders: Option<&[u8]>,
+    explicit_h: &[[f64; 3]],
 ) -> Vec<RotamerSubtree> {
     let n = atoms.len();
     if n < 4 || bonds.is_empty() {
@@ -349,16 +350,16 @@ pub(crate) fn build_ligand_torsion_tree_with_orders(
         adj[v].push(u);
     }
 
-    // Consult the unified chemical graph (preserving explicit SDF/MOL2 bond orders when supplied,
-    // and catching conjugated/elongated 3D sp2=sp2 C=C when omitted) so PrepReport and torsion
-    // sampling stay aligned with AutoDock Vina PDBQT perception.
+    // Consult the unified chemical graph (preserving explicit SDF/MOL2 bond orders and explicit H
+    // occupancy when supplied, and catching conjugated/elongated 3D sp2=sp2 C=C when omitted) so
+    // PrepReport and torsion sampling stay aligned with AutoDock Vina PDBQT perception.
     let valid_explicit_orders =
         explicit_orders.filter(|o| o.len() == bonds.len() && !o.is_empty());
     let cg = crate::chem_graph::build_chem_graph_with_inputs(
         atoms,
         Some(bonds),
         valid_explicit_orders,
-        &[],
+        explicit_h,
     );
     let cg_hi_map = crate::chem_graph::heavy_index_map(&cg, n);
     let cg_bo_map = crate::chem_graph::bond_order_map_from_graph(&cg);
@@ -1923,7 +1924,12 @@ pub fn prepare_batch_ligand_inputs_from_snapshot_with_orders(
     let effective_orders =
         explicit_orders.filter(|o| o.len() == ligand_bonds.len() && !o.is_empty());
     let ligand_torsions = if prep.ligand.allow_torsion_sampling {
-        build_ligand_torsion_tree_with_orders(ligand_atoms_raw, &ligand_bonds, effective_orders)
+        build_ligand_torsion_tree_with_orders(
+            ligand_atoms_raw,
+            &ligand_bonds,
+            effective_orders,
+            explicit_ligand_h,
+        )
     } else {
         Vec::new()
     };

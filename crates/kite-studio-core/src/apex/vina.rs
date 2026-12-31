@@ -1675,6 +1675,12 @@ fn parse_pdbqt_models_inner(
     for line in pdbqt_text.lines() {
         let trimmed = line.trim_start();
         if trimmed.starts_with("MODEL") {
+            if require_complete_endmdl && in_model {
+                return Err(CoreError::ExternalBinaryFailed {
+                    message: "AutoDock Vina output PDBQT started a new MODEL before closing previous MODEL with ENDMDL".to_string(),
+                    detail: Some("VINA_TRUNCATED_OUTPUT".to_string()),
+                });
+            }
             in_model = true;
             in_flex_res = false;
             affinity_kcal = None;
@@ -1928,8 +1934,21 @@ where
             detail: Some("VINA_TIMEOUT".to_string()),
         });
     }
-    let bin_str = bin.display().to_string();
-    let mut cmd = configure_kite_command(bin, args, None);
+    let bin_resolved = if working_dir.is_some() {
+        fs::canonicalize(bin).unwrap_or_else(|_| {
+            if bin.is_relative() && bin.components().count() > 1 {
+                std::env::current_dir()
+                    .map(|cwd| cwd.join(bin))
+                    .unwrap_or_else(|_| bin.to_path_buf())
+            } else {
+                bin.to_path_buf()
+            }
+        })
+    } else {
+        bin.to_path_buf()
+    };
+    let bin_str = bin_resolved.display().to_string();
+    let mut cmd = configure_kite_command(&bin_resolved, args, None);
     if let Some(dir) = working_dir {
         cmd.current_dir(dir);
     }
@@ -1993,6 +2012,30 @@ where
                 stage: "AutoDock Vina MC search".to_string(),
                 elapsed_ms: started_at.elapsed().as_millis() as u64,
                 detail: None,
+            });
+        }
+        if cancel_flag.is_some_and(|f| f.load(Ordering::SeqCst)) {
+            crate::runtime::process::kill_and_reap_child(&mut child);
+            drop(job.take());
+            let _ = out_handle.join();
+            let _ = err_handle.join();
+            return Err(CoreError::BatchCancelled("single_docking".to_string()));
+        }
+        if Instant::now() >= deadline {
+            crate::runtime::process::kill_and_reap_child(&mut child);
+            drop(job.take());
+            let _ = out_handle.join();
+            let err_bytes = err_handle.join().unwrap_or_default();
+            let err_tail = String::from_utf8_lossy(&err_bytes).trim().to_string();
+            return Err(CoreError::ExternalBinaryFailed {
+                message: format!(
+                    "AutoDock Vina timed out after {reported_timeout_secs}s"
+                ),
+                detail: Some(if err_tail.is_empty() {
+                    "VINA_TIMEOUT".to_string()
+                } else {
+                    format!("VINA_TIMEOUT: {err_tail}")
+                }),
             });
         }
         match child.try_wait() {
@@ -2902,6 +2945,7 @@ fn is_vina_batch_flag_unsupported(err: &CoreError) -> bool {
                 && (hay.contains("--batch")
                     || hay.contains("--dir")
                     || hay.contains("--verbosity")
+                    || hay.contains("scoring")
                     || hay.contains("batch"))
         }
         _ => false,
@@ -3049,7 +3093,7 @@ where
     let bin = resolve_vina_binary(spec.execution.vina_bin_path.as_deref(), core.bundled_bin_dir())?;
     let temp_guard = TempDirGuard::create("kite_studio_vina_batch")?;
     let timeout_secs = spec.execution.timeout_secs.max(1);
-    let deadline = batch_start + Duration::from_secs(timeout_secs);
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
 
     let base_inputs = PreppedDockingInputs {
         complex_id: snapshot.base_report.complex_id.clone(),
@@ -3327,79 +3371,110 @@ where
                 };
 
                 let run_single_item = |item: &VinaPreparedItem<'_>| -> BatchLigandResult {
-                    let legacy_mode = batch_unsupported.load(Ordering::Relaxed);
-                    if legacy_mode && scoring_sf == ScoringFunction::Vinardo {
-                        fail_c.fetch_add(1, Ordering::Relaxed);
-                        return failed_item_result(
-                            item.stored,
-                            0,
-                            "Resolved AutoDock Vina binary does not support Vina v1.2+ `--batch` / `vinardo` scoring".to_string(),
-                            None,
-                        );
-                    }
-                    let item_t0 = Instant::now();
                     let lig_rel = format!("lig_{}.pdbqt", item.orig_idx);
                     let out_rel = format!("out_{}.pdbqt", item.orig_idx);
-                    let mut args = vec![
-                        "--receptor".to_string(),
-                        "receptor.pdbqt".to_string(),
-                        "--ligand".to_string(),
-                        lig_rel,
-                        "--config".to_string(),
-                        if legacy_mode {
-                            "config_legacy.txt".to_string()
-                        } else {
-                            "config.txt".to_string()
-                        },
-                        "--out".to_string(),
-                        out_rel,
-                    ];
-                    if !legacy_mode {
-                        args.push("--verbosity".to_string());
-                        args.push("0".to_string());
-                    }
-                    let run_res = run_vina_subprocess_with_deadline(
-                        bin_path,
-                        &args,
-                        Some(temp_root),
-                        deadline,
-                        timeout_secs,
-                        item_t0,
-                        Some(cf.as_ref()),
-                        |_| {},
-                    );
-                    let item_ms = item_t0.elapsed().as_millis() as u64;
-                    match run_res {
-                        Err(CoreError::BatchCancelled(_)) => {
-                            skipped_item_result(item.stored, "Cancelled by user")
-                        }
-                        Err(err) => {
-                            if is_vina_timeout_error(&err) {
-                                to_flag.store(true, Ordering::Relaxed);
-                            }
+                    for attempt in 0..2 {
+                        let legacy_mode = batch_unsupported.load(Ordering::Relaxed);
+                        if legacy_mode && scoring_sf == ScoringFunction::Vinardo {
                             fail_c.fetch_add(1, Ordering::Relaxed);
-                            failed_item_result(item.stored, item_ms, err.to_string(), None)
+                            return failed_item_result(
+                                item.stored,
+                                0,
+                                "Resolved AutoDock Vina binary does not support Vina v1.2+ `--batch` / `vinardo` scoring".to_string(),
+                                None,
+                            );
                         }
-                        Ok(()) => match try_parse_vina_batch_item_output(
-                            item,
-                            &item.out_pdbqt_path,
-                            item_ms,
-                            bundle.complex.centroid,
-                            snapshot,
-                            metals,
-                            spec,
-                            scoring_arg,
-                        ) {
-                            Ok(res) => {
-                                comp_c.fetch_add(1, Ordering::Relaxed);
-                                res
+                        let item_t0 = Instant::now();
+                        let mut args = vec![
+                            "--receptor".to_string(),
+                            "receptor.pdbqt".to_string(),
+                            "--ligand".to_string(),
+                            lig_rel.clone(),
+                            "--config".to_string(),
+                            if legacy_mode {
+                                "config_legacy.txt".to_string()
+                            } else {
+                                "config.txt".to_string()
+                            },
+                            "--out".to_string(),
+                            out_rel.clone(),
+                        ];
+                        if !legacy_mode {
+                            args.push("--verbosity".to_string());
+                            args.push("0".to_string());
+                        }
+                        let run_res = run_vina_subprocess_with_deadline(
+                            bin_path,
+                            &args,
+                            Some(temp_root),
+                            deadline,
+                            timeout_secs,
+                            item_t0,
+                            Some(cf.as_ref()),
+                            |_| {},
+                        );
+                        let item_ms = item_t0.elapsed().as_millis() as u64;
+                        match run_res {
+                            Err(CoreError::BatchCancelled(_)) => {
+                                return skipped_item_result(item.stored, "Cancelled by user");
                             }
                             Err(err) => {
+                                if !legacy_mode
+                                    && attempt == 0
+                                    && is_vina_batch_flag_unsupported(&err)
+                                    && Instant::now() < deadline
+                                {
+                                    // Singleton chunk on a legacy Vina binary lacking `--verbosity` / `scoring =`:
+                                    // switch to legacy mode and retry once.
+                                    batch_unsupported.store(true, Ordering::Relaxed);
+                                    continue;
+                                }
+                                if is_vina_timeout_error(&err) {
+                                    to_flag.store(true, Ordering::Relaxed);
+                                }
                                 fail_c.fetch_add(1, Ordering::Relaxed);
-                                failed_item_result(item.stored, item_ms, err.to_string(), None)
+                                return failed_item_result(
+                                    item.stored,
+                                    item_ms,
+                                    err.to_string(),
+                                    None,
+                                );
                             }
-                        },
+                            Ok(()) => {
+                                return match try_parse_vina_batch_item_output(
+                                    item,
+                                    &item.out_pdbqt_path,
+                                    item_ms,
+                                    bundle.complex.centroid,
+                                    snapshot,
+                                    metals,
+                                    spec,
+                                    scoring_arg,
+                                ) {
+                                    Ok(res) => {
+                                        comp_c.fetch_add(1, Ordering::Relaxed);
+                                        res
+                                    }
+                                    Err(err) => {
+                                        fail_c.fetch_add(1, Ordering::Relaxed);
+                                        failed_item_result(
+                                            item.stored,
+                                            item_ms,
+                                            err.to_string(),
+                                            None,
+                                        )
+                                    }
+                                };
+                            }
+                        }
                     }
+                    fail_c.fetch_add(1, Ordering::Relaxed);
+                    failed_item_result(
+                        item.stored,
+                        0,
+                        "AutoDock Vina single-ligand fallback exhausted retries".to_string(),
+                        None,
+                    )
                 };
 
                 loop {

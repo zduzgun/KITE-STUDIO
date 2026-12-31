@@ -460,13 +460,34 @@ fn mock_vina_batch_timeout_returns_failed_and_legacy_binary_falls_back_cleanly()
     assert_eq!(rep_to.completed_ligands, 0);
 
     // 2. Legacy Vina binary rejecting `--batch` / `--verbosity` / `scoring =` falls back cleanly
+    //    both in chunked mode (parallel_jobs=1) AND in singleton-chunk mode (parallel_jobs=4)!
     std::env::set_var("MOCK_VINA_MODE", "legacy_no_batch");
     let rep_leg = core
-        .run_batch_docking(base_spec(&mock, &core, lig_ids, 30, None), |_| {})
-        .expect("legacy fallback completes");
-    std::env::remove_var("MOCK_VINA_MODE");
+        .run_batch_docking(base_spec(&mock, &core, lig_ids.clone(), 30, None), |_| {})
+        .expect("legacy chunked fallback completes");
     assert_eq!(rep_leg.status, BatchJobStatus::Completed);
     assert_eq!(rep_leg.completed_ligands, 4);
+
+    let mut singleton_spec = base_spec(&mock, &core, lig_ids.clone(), 30, None);
+    singleton_spec.parallel_jobs = Some(4);
+    let rep_leg_single = core
+        .run_batch_docking(singleton_spec, |_| {})
+        .expect("legacy singleton-chunk fallback completes");
+    assert_eq!(rep_leg_single.status, BatchJobStatus::Completed);
+    assert_eq!(rep_leg_single.completed_ligands, 4);
+
+    // 3. Relative executable path (e.g. `./mock_vina`) must survive changing working_dir to temp_root!
+    std::env::set_var("MOCK_VINA_MODE", "ok");
+    let orig_cwd = std::env::current_dir().unwrap();
+    let mock_parent = mock.parent().unwrap();
+    let mock_rel = PathBuf::from(".").join(mock.file_name().unwrap());
+    std::env::set_current_dir(mock_parent).unwrap();
+    let rel_res = core.run_batch_docking(base_spec(&mock_rel, &core, lig_ids, 30, None), |_| {});
+    std::env::set_current_dir(&orig_cwd).unwrap();
+    std::env::remove_var("MOCK_VINA_MODE");
+    let rep_rel = rel_res.expect("relative vina binary path must resolve across current_dir");
+    assert_eq!(rep_rel.status, BatchJobStatus::Completed);
+    assert_eq!(rep_rel.completed_ligands, 4);
 }
 
 fn atom(idx: usize, name: &str, elem: &str, xyz: [f32; 3]) -> ParsedAtom {
@@ -492,15 +513,15 @@ fn atom(idx: usize, name: &str, elem: &str, xyz: [f32; 3]) -> ParsedAtom {
 
 #[test]
 fn audit_p0_1_and_p0_3_and_p1_5_chem_graph_diene_benzene_and_explicit_orders() {
-    // 1. Planar 2,3-dimethylbutadiene with elongated outer C=C (1.400 A) and central C-C (1.460 A):
-    // Priority 6b MUST NOT falsely promote the central single bond!
+    // 1. Planar 2,3-dimethylbutadiene with EXACT 1.400-1.460-1.400 A backbone distances:
+    // Both terminal C=C (1.400 A) must be order 2 and the central C-C (1.460 A) must be order 1 ([2,1,2])!
     let diene_atoms = vec![
-        atom(0, "C1", "C", [-1.400, 1.212, 0.0]), // =CH2 (d=1.400 to C2 -> >1.39 cutoff)
-        atom(1, "C2", "C", [-0.730, 0.000, 0.0]),
-        atom(2, "C3", "C", [0.730, 0.000, 0.0]),  // C2-C3 = 1.460 A central single
-        atom(3, "C4", "C", [1.400, -1.212, 0.0]), // =CH2 (d=1.400 to C3)
-        atom(4, "C5", "C", [-1.480, -1.300, 0.0]), // methyl on C2 (d=1.50)
-        atom(5, "C6", "C", [1.480, 1.300, 0.0]),   // methyl on C3 (d=1.50)
+        atom(0, "C1", "C", [-1.430, 1.2124, 0.0]), // exact d(C1, C2) = sqrt(0.70^2 + 1.2124^2) = 1.4000 A
+        atom(1, "C2", "C", [-0.730, 0.0000, 0.0]),
+        atom(2, "C3", "C", [0.730, 0.0000, 0.0]),  // exact d(C2, C3) = 1.4600 A central single
+        atom(3, "C4", "C", [1.430, -1.2124, 0.0]), // exact d(C3, C4) = 1.4000 A
+        atom(4, "C5", "C", [-1.480, -1.2990, 0.0]), // methyl on C2 (d = 1.500 A)
+        atom(5, "C6", "C", [1.480, 1.2990, 0.0]),   // methyl on C3 (d = 1.500 A)
     ];
     let diene_bonds = vec![(0, 1), (1, 2), (2, 3), (1, 4), (2, 5)];
     let g_diene = kite_studio_core::chem_graph::build_chem_graph_with_inputs(
@@ -511,9 +532,13 @@ fn audit_p0_1_and_p0_3_and_p1_5_chem_graph_diene_benzene_and_explicit_orders() {
     );
     let bo_diene = kite_studio_core::chem_graph::bond_order_map_from_graph(&g_diene);
     assert_eq!(
-        bo_diene.get(&(1, 2)).copied(),
-        Some(1),
-        "2,3-dimethylbutadiene central single bond (1.460 A) must NEVER be promoted to double"
+        (
+            bo_diene.get(&(0, 1)).copied(),
+            bo_diene.get(&(1, 2)).copied(),
+            bo_diene.get(&(2, 3)).copied(),
+        ),
+        (Some(2), Some(1), Some(2)),
+        "Exact 1.400-1.460-1.400 A 2,3-dimethylbutadiene must perceive [2, 1, 2], never [1, 2, 1] or [1, 1, 1]"
     );
 
     // 2. Flat saturated CH-CH with explicit hydrogens -> MUST NOT be promoted to double
@@ -572,7 +597,21 @@ fn audit_p0_1_and_p0_3_and_p1_5_chem_graph_diene_benzene_and_explicit_orders() {
         "Explicitly declared single C-C bond must stay rotatable in PrepReport even if coplanar"
     );
 
-    // 4. Strict ENDMDL parser must reject truncated output
+    // 4. Flat CH-CH with explicit H passed to PrepReport (no explicit orders) must stay rotatable
+    let prepped_with_h = prepare_batch_ligand_inputs_from_snapshot_with_orders(
+        &snap,
+        &flat_ch_atoms,
+        Some(&flat_ch_bonds),
+        None,
+        &flat_h,
+        &PrepConfig::default(),
+    );
+    assert_eq!(
+        prepped_with_h.prep_report.ligand_rotatable_bonds, 1,
+        "Flat CH-CH with explicit H coordinates must remain rotatable in PrepReport"
+    );
+
+    // 5. Strict ENDMDL parser must reject both EOF-truncated MODEL and nested unterminated MODEL!
     let truncated_pdbqt = "\
 MODEL 1
 REMARK VINA RESULT:    -7.123      0.000      0.000
@@ -583,4 +622,21 @@ ENDROOT
     let err = parse_vina_output_pdbqt_strict(truncated_pdbqt, 1, None, [0.0, 0.0, 0.0])
         .expect_err("strict parser must reject truncated MODEL missing ENDMDL");
     assert!(err.to_string().contains("ENDMDL"), "err={err}");
+
+    let nested_unterminated = "\
+MODEL 1
+REMARK VINA RESULT:    -7.123      0.000      0.000
+ROOT
+HETATM    1  C1  LIG     1       0.000   0.000   0.000  1.00  0.00    +0.000 C
+ENDROOT
+MODEL 2
+REMARK VINA RESULT:    -6.500      0.000      0.000
+ROOT
+HETATM    1  C1  LIG     1       0.000   0.000   0.000  1.00  0.00    +0.000 C
+ENDROOT
+ENDMDL
+";
+    let err2 = parse_vina_output_pdbqt_strict(nested_unterminated, 1, None, [0.0, 0.0, 0.0])
+        .expect_err("strict parser must reject a second MODEL started before closing the first");
+    assert!(err2.to_string().contains("ENDMDL"), "err2={err2}");
 }

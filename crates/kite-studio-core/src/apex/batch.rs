@@ -2287,6 +2287,7 @@ where
                         raw_coords_exact: Some(&placed.exact_world_coords),
                         source_dim_code: (!stored_lig.parsed.source_dim_code.is_empty())
                             .then_some(stored_lig.parsed.source_dim_code.as_str()),
+                        explicit_h: Some(&placed.explicit_h_centered),
                     },
                 )?;
 

@@ -153,16 +153,25 @@ pub(crate) fn infer_kekule_bond_orders_from_3d(
     atoms: &[ParsedAtom],
     bonds: &[(usize, usize)],
 ) -> Vec<u8> {
+    infer_kekule_bond_orders_from_3d_with_h(atoms, bonds, &[])
+}
+
+pub(crate) fn infer_kekule_bond_orders_from_3d_with_h(
+    atoms: &[ParsedAtom],
+    bonds: &[(usize, usize)],
+    explicit_h: &[[f64; 3]],
+) -> Vec<u8> {
     let n = atoms.len();
     if bonds.is_empty() {
         return Vec::new();
     }
 
     // Use unified `chem_graph` perception for aromatic ring identification and valence-aware
-    // non-aromatic double/triple bonds (including elongated conjugated exocyclic C=C in 1U4D),
-    // then run graph-based Kekulization on aromatic edges so benzene/heterocycles always receive
-    // alternating 1/2 Kekule bond orders rather than over-promoted [2,2,2,2,2,2] cumulenes.
-    let cg = crate::chem_graph::build_chem_graph_with_inputs(atoms, Some(bonds), None, &[]);
+    // non-aromatic double/triple bonds (including elongated conjugated exocyclic C=C in 1U4D
+    // while respecting explicit-H occupancy), then run graph-based Kekulization on aromatic edges
+    // so benzene/heterocycles always receive alternating 1/2 Kekule bond orders.
+    let cg =
+        crate::chem_graph::build_chem_graph_with_inputs(atoms, Some(bonds), None, explicit_h);
     let hi_map = crate::chem_graph::heavy_index_map(&cg, n);
     let cg_orders = crate::chem_graph::bond_order_map_from_graph(&cg);
 
@@ -197,6 +206,7 @@ pub(crate) struct SdfWriteMeta<'a> {
     pub atom_parities: Option<&'a [u8]>,
     pub raw_coords_exact: Option<&'a [[f64; 3]]>,
     pub source_dim_code: Option<&'a str>,
+    pub explicit_h: Option<&'a [[f64; 3]]>,
 }
 
 pub(crate) fn format_single_sdf_record(
@@ -376,7 +386,11 @@ pub(crate) fn write_ligand_kekule_sdf_with_meta(
         Some(raw) if raw.len() == bonds.len() && !raw.is_empty() => {
             kekulize_bond_orders(atoms, bonds, raw)
         }
-        _ => infer_kekule_bond_orders_from_3d(atoms, bonds),
+        _ => infer_kekule_bond_orders_from_3d_with_h(
+            atoms,
+            bonds,
+            meta.explicit_h.unwrap_or(&[]),
+        ),
     };
     let out = format_single_sdf_record_with_meta(
         mol_name,
@@ -734,6 +748,7 @@ mod tests {
                 atom_parities: Some(&parities),
                 raw_coords_exact: Some(&raw_exact),
                 source_dim_code: Some("3D"),
+                explicit_h: None,
             },
         );
         let lines_3d: Vec<&str> = sdf_3d.lines().collect();

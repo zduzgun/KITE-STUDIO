@@ -744,6 +744,7 @@ where
                     atom_parities: target.atom_parities.as_deref(),
                     raw_coords_exact: target.exact_world_coords.as_deref(),
                     source_dim_code: target.source_dim_code.as_deref(),
+                    explicit_h: Some(&target.explicit_h),
                 },
             )?;
 
@@ -1412,6 +1413,7 @@ where
                             raw_coords_exact: Some(&placed.exact_world_coords),
                             source_dim_code: (!stored.parsed.source_dim_code.is_empty())
                                 .then_some(stored.parsed.source_dim_code.as_str()),
+                            explicit_h: Some(&placed.explicit_h_centered),
                         },
                     ) {
                         failed_ligands += 1;

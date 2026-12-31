@@ -712,6 +712,13 @@ pub fn build_chem_graph_with_inputs(
                 let d = norm3(sub3(coords[i], coords[j]));
                 let (e1, e2) = (elems[i].as_str(), elems[j].as_str());
                 let thresh_ideal: Option<(f64, f64)> = match (e1, e2) {
+                    ("C", "C")
+                        if (adj[i].len() == 1 || adj[j].len() == 1)
+                            && explicit_h[i] == 0
+                            && explicit_h[j] == 0 =>
+                    {
+                        Some((1.41, 1.34))
+                    }
                     ("C", "C") => Some((1.39, 1.34)),
                     ("C", "N") | ("N", "C") => Some((1.33, 1.28)),
                     ("N", "N") => Some((1.30, 1.25)),

@@ -785,6 +785,7 @@ where
             atom_parities: atom_parities.as_deref(),
             raw_coords_exact: exact_world_coords.as_deref(),
             source_dim_code: source_dim_code.as_deref(),
+            explicit_h: Some(&explicit_h),
         },
     )?;
 
