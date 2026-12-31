@@ -31,8 +31,8 @@ function shortSha(hex, len = 16) {
   return s.length > len ? `${s.slice(0, len)}...` : s;
 }
 
-export function renderAppUpdateTopbarChipHtml({ desktopOnly = '', currentVersion = '1.0.0-beta.3' } = {}) {
-  const ver = String(currentVersion || '1.0.0-beta.3').replace(/^v/i, '');
+export function renderAppUpdateTopbarChipHtml({ desktopOnly = '', currentVersion = '1.0.0-beta.4' } = {}) {
+  const ver = String(currentVersion || '1.0.0-beta.4').replace(/^v/i, '');
   return `<button id="btn-app-update" data-testid="topbar-app-update-btn" class="kite-update-chip"${desktopOnly} type="button" title="Check for KITE Studio updates on GitHub Releases">v${escapeHtml(ver)}</button>`;
 }
 
@@ -56,7 +56,7 @@ export function renderAppUpdateModalHtml({ desktopOnly = '' } = {}) {
               </div>
               <div class="kite-kv-grid">
                 <span class="kite-kv-k">installed version</span>
-                <span class="kite-kv-v mono" id="app-update-current-ver">v1.0.0-beta.3</span>
+                <span class="kite-kv-v mono" id="app-update-current-ver">v1.0.0-beta.4</span>
                 <span class="kite-kv-k">latest GitHub release</span>
                 <span class="kite-kv-v mono" id="app-update-latest-ver">—</span>
                 <span class="kite-kv-k">target platform</span>
@@ -204,7 +204,7 @@ export function bindAppUpdateModal({
     }
   }
 
-  let currentVersion = '1.0.0-beta.3';
+  let currentVersion = '1.0.0-beta.4';
   let latestReport = null;
   let lastDownload = null;
   let checking = false;
@@ -227,7 +227,7 @@ export function bindAppUpdateModal({
 
   function renderChip() {
     if (!chipBtn) return;
-    const cleanCur = String(currentVersion || '1.0.0-beta.3').replace(/^v/i, '');
+    const cleanCur = String(currentVersion || '1.0.0-beta.4').replace(/^v/i, '');
     if (latestReport?.update_available && latestReport.latest_version) {
       chipBtn.textContent = `↑ v${latestReport.latest_version}`;
       chipBtn.classList.add('has-update');
@@ -289,7 +289,7 @@ export function bindAppUpdateModal({
 
   function renderModal() {
     renderChip();
-    const cleanCur = String(currentVersion || '1.0.0-beta.3').replace(/^v/i, '');
+    const cleanCur = String(currentVersion || '1.0.0-beta.4').replace(/^v/i, '');
     if (currentVerEl) currentVerEl.textContent = `v${cleanCur}`;
     if (recheckBtn) recheckBtn.disabled = checking || downloading || !isDesktop || offlineEnforced;
     if (autoCheckCb) {
