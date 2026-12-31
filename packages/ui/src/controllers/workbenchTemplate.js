@@ -984,7 +984,7 @@ export function mountWorkbenchShellTemplate($c) {
                   Single-ligand <strong>AutoDock Vina / Vinardo</strong> docking runs 100% locally in your browser above. For multi-core Batch Screening, KITE Apex+, GNINA 3-CNN, AutoDock-GPU, or Boltz-2 GPU affinity, use KITE Studio Desktop or connect a local <code>kite-cli serve</code> engine:
                 </p>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-                  <a id="btn-web-download-desktop" class="kite-btn soft sm" data-web-ext-link="1" href="https://github.com/zduzgun/KITE-STUDIO/releases/tag/v1.0.0-beta.1" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v1.0 Beta &rarr;</a>
+                  <a id="btn-web-download-desktop" class="kite-btn soft sm" data-web-ext-link="1" href="https://github.com/zduzgun/KITE-STUDIO/releases/tag/v1.0.0-beta.2" target="_blank" rel="noopener" style="text-decoration:none;">Download Desktop v1.0 Beta &rarr;</a>
                   <a id="btn-web-open-portal" class="kite-btn sm" data-web-ext-link="1" href="https://kitestudio.duzgunlab.com/#download" target="_blank" rel="noopener" style="text-decoration:none;">Portal &amp; Docs</a>
                 </div>
                 <details class="kite-details" style="margin-top:8px;">

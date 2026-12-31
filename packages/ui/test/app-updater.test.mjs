@@ -177,7 +177,7 @@ test('app updater lifecycle: silent check, safe release notes, SHA-256 download,
     },
   });
 
-  assert.equal(mount.map.get('btn-app-update').textContent, 'v1.0.0-beta.1');
+  assert.equal(mount.map.get('btn-app-update').textContent, 'v1.0.0-beta.2');
   assert.equal(mount.map.get('btn-app-update').classList.contains('has-update'), false);
 
   await ctrl.checkNow({ silent: true });
@@ -428,30 +428,30 @@ test('AppUpdateModal fails closed when release asset lacks SHA-256 checksum or r
   const externalUrls = [];
 
   const noShaReport = {
-    current_version: '1.0.0-beta.1',
-    latest_version: '1.0.0-beta.1',
-    latest_tag: 'v1.0.0-beta.1',
+    current_version: '1.0.0-beta.2',
+    latest_version: '1.0.0-beta.2',
+    latest_tag: 'v1.0.0-beta.2',
     update_available: true,
     prerelease: true,
-    release_name: 'KITE Studio v1.0.0-beta.1',
-    release_url: 'https://github.com/zduzgun/KITE-STUDIO/releases/tag/v1.0.0-beta.1',
+    release_name: 'KITE Studio v1.0.0-beta.2',
+    release_url: 'https://github.com/zduzgun/KITE-STUDIO/releases/tag/v1.0.0-beta.2',
     release_notes: 'Beta release',
     platform_key: 'macos-aarch64',
     recommended_asset: {
-      name: 'KITE.Studio_1.0.0-beta.1_universal.dmg',
+      name: 'KITE.Studio_1.0.0-beta.2_universal.dmg',
       label: 'macOS Universal Installer (.dmg)',
       download_url:
-        'https://github.com/zduzgun/KITE-STUDIO/releases/download/v1.0.0-beta.1/KITE.Studio_1.0.0-beta.1_universal.dmg',
+        'https://github.com/zduzgun/KITE-STUDIO/releases/download/v1.0.0-beta.2/KITE.Studio_1.0.0-beta.2_universal.dmg',
       size_bytes: 42 * 1024 * 1024,
       sha256: null,
       recommended: true,
     },
     platform_assets: [
       {
-        name: 'KITE.Studio_1.0.0-beta.1_universal.dmg',
+        name: 'KITE.Studio_1.0.0-beta.2_universal.dmg',
         label: 'macOS Universal Installer (.dmg)',
         download_url:
-          'https://github.com/zduzgun/KITE-STUDIO/releases/download/v1.0.0-beta.1/KITE.Studio_1.0.0-beta.1_universal.dmg',
+          'https://github.com/zduzgun/KITE-STUDIO/releases/download/v1.0.0-beta.2/KITE.Studio_1.0.0-beta.2_universal.dmg',
         size_bytes: 42 * 1024 * 1024,
         sha256: null,
         recommended: true,
