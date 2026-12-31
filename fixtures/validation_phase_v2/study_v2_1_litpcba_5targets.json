@@ -1,0 +1,241 @@
+{
+  "suite": "litpcba_5targets_25131",
+  "total_targets": 5,
+  "total_compounds_all_targets": 25131,
+  "total_actives_all_targets": 529,
+  "total_docked_ok_all_targets": 25121,
+  "macro_average_kite_vina": {
+    "roc_auc": 0.6207,
+    "pr_auc": 0.037,
+    "bedroc_alpha20": 0.1312,
+    "ef_1pct": 4.6029,
+    "ef_5pct": 2.1907,
+    "ef_10pct": 1.9388
+  },
+  "macro_average_mw_null": {
+    "roc_auc": 0.6455,
+    "pr_auc": 0.0289,
+    "bedroc_alpha20": 0.0836,
+    "ef_1pct": 0.4448,
+    "ef_5pct": 1.2439,
+    "ef_10pct": 1.6206
+  },
+  "enrichment_rs_vs_rdkit_parity": {
+    "compounds_verified": 10596,
+    "targets_verified": [
+      "ESR1_ago",
+      "MAPK1"
+    ],
+    "max_abs_diff": {
+      "roc_auc": 0.0001,
+      "pr_auc": 0.0,
+      "bedroc_alpha20": 0.0002,
+      "ef_1pct": 0.0,
+      "ef_5pct": 0.0,
+      "ef_10pct": 0.0
+    }
+  },
+  "targets": [
+    {
+      "target": "TP53",
+      "pdb_id": "3ZME",
+      "full_official_set": true,
+      "total_compounds": 4247,
+      "active_count": 79,
+      "inactive_count": 4168,
+      "docked_scored_ok": 4247,
+      "dock_throughput_lig_per_sec": 2.6,
+      "dock_ms": 1613103,
+      "rust_enrichment": {
+        "roc_auc": 0.6426,
+        "pr_auc": 0.0361,
+        "bedroc_alpha20": 0.1396,
+        "ef_1pct": 2.5004,
+        "ef_5pct": 2.5239,
+        "ef_10pct": 2.0239
+      },
+      "mw_null_baseline": {
+        "roc_auc": 0.6128,
+        "pr_auc": 0.0241,
+        "bedroc_alpha20": 0.0663,
+        "ef_1pct": 1.2502,
+        "ef_5pct": 1.0096,
+        "ef_10pct": 1.0119
+      },
+      "active_scaffolds_rdkit": 46,
+      "source_run": "task-16522 (pre-reboot persisted log)"
+    },
+    {
+      "target": "ESR1_ant",
+      "pdb_id": "5UFX",
+      "full_official_set": true,
+      "total_compounds": 5050,
+      "active_count": 102,
+      "inactive_count": 4948,
+      "docked_scored_ok": 5049,
+      "dock_throughput_lig_per_sec": 2.8,
+      "dock_ms": 1832871,
+      "rust_enrichment": {
+        "roc_auc": 0.6552,
+        "pr_auc": 0.0414,
+        "bedroc_alpha20": 0.1343,
+        "ef_1pct": 3.8831,
+        "ef_5pct": 1.7612,
+        "ef_10pct": 2.3529
+      },
+      "mw_null_baseline": {
+        "roc_auc": 0.6602,
+        "pr_auc": 0.0333,
+        "bedroc_alpha20": 0.1017,
+        "ef_1pct": 0.0,
+        "ef_5pct": 2.1526,
+        "ef_10pct": 1.8627
+      },
+      "active_scaffolds_rdkit": 70,
+      "source_run": "task-16522 (pre-reboot persisted log)"
+    },
+    {
+      "target": "PPARG",
+      "pdb_id": "3B1M",
+      "full_official_set": true,
+      "total_compounds": 5238,
+      "active_count": 27,
+      "inactive_count": 5211,
+      "docked_scored_ok": 5237,
+      "dock_throughput_lig_per_sec": 3.4,
+      "dock_ms": 1535993,
+      "rust_enrichment": {
+        "roc_auc": 0.7236,
+        "pr_auc": 0.016,
+        "bedroc_alpha20": 0.1593,
+        "ef_1pct": 7.3208,
+        "ef_5pct": 3.7023,
+        "ef_10pct": 2.2214
+      },
+      "mw_null_baseline": {
+        "roc_auc": 0.7421,
+        "pr_auc": 0.0106,
+        "bedroc_alpha20": 0.0659,
+        "ef_1pct": 0.0,
+        "ef_5pct": 0.7405,
+        "ef_10pct": 1.8511
+      },
+      "active_scaffolds_rdkit": 20,
+      "source_run": "task-16522 (pre-reboot persisted log)"
+    },
+    {
+      "target": "ESR1_ago",
+      "pdb_id": "2QZO",
+      "full_official_set": true,
+      "total_compounds": 5596,
+      "active_count": 13,
+      "inactive_count": 5583,
+      "docked_scored_ok": 5595,
+      "dock_throughput_lig_per_sec": 2.9985,
+      "dock_ms": 1865927,
+      "rust_enrichment": {
+        "bedroc_alpha20": 0.0967,
+        "ef_10pct": 1.5374,
+        "ef_1pct": 7.6868,
+        "ef_5pct": 1.5374,
+        "pr_auc": 0.0047,
+        "roc_auc": 0.4639
+      },
+      "rdkit_ref_enrichment": {
+        "roc_auc": 0.464,
+        "pr_auc": 0.0047,
+        "bedroc_alpha20": 0.0968,
+        "ef_1pct": 7.6868,
+        "ef_5pct": 1.5374,
+        "ef_10pct": 1.5374
+      },
+      "abs_parity_diff": {
+        "roc_auc": 0.0001,
+        "pr_auc": 0.0,
+        "bedroc_alpha20": 0.0001,
+        "ef_1pct": 0.0,
+        "ef_5pct": 0.0,
+        "ef_10pct": 0.0
+      },
+      "scaffold_bootstrap_ci95": {
+        "scaffolds_clustered": 1589,
+        "roc_auc_ci95": [
+          0.2493,
+          0.6673
+        ],
+        "ef_1pct_ci95": [
+          0.0,
+          24.8518
+        ]
+      },
+      "mw_null_baseline": {
+        "roc_auc": 0.6417,
+        "pr_auc": 0.0048,
+        "bedroc_alpha20": 0.0984,
+        "ef_1pct": 0.0,
+        "ef_5pct": 1.5374,
+        "ef_10pct": 2.306
+      },
+      "active_scaffolds_rust": 13,
+      "active_scaffolds_rdkit": 12,
+      "source_run": "resumed persisted scratch"
+    },
+    {
+      "target": "MAPK1",
+      "pdb_id": "4ZZN",
+      "full_official_set": false,
+      "total_compounds": 5000,
+      "active_count": 308,
+      "inactive_count": 4692,
+      "docked_scored_ok": 4993,
+      "dock_throughput_lig_per_sec": 1.7584,
+      "dock_ms": 2839591,
+      "rust_enrichment": {
+        "bedroc_alpha20": 0.1259,
+        "ef_10pct": 1.5584,
+        "ef_1pct": 1.6234,
+        "ef_5pct": 1.4286,
+        "pr_auc": 0.0869,
+        "roc_auc": 0.6181
+      },
+      "rdkit_ref_enrichment": {
+        "roc_auc": 0.6182,
+        "pr_auc": 0.0869,
+        "bedroc_alpha20": 0.1261,
+        "ef_1pct": 1.6234,
+        "ef_5pct": 1.4286,
+        "ef_10pct": 1.5584
+      },
+      "abs_parity_diff": {
+        "roc_auc": 0.0001,
+        "pr_auc": 0.0,
+        "bedroc_alpha20": 0.0002,
+        "ef_1pct": 0.0,
+        "ef_5pct": 0.0,
+        "ef_10pct": 0.0
+      },
+      "scaffold_bootstrap_ci95": {
+        "scaffolds_clustered": 3981,
+        "roc_auc_ci95": [
+          0.5802,
+          0.6553
+        ],
+        "ef_1pct_ci95": [
+          0.346,
+          3.0916
+        ]
+      },
+      "mw_null_baseline": {
+        "roc_auc": 0.5705,
+        "pr_auc": 0.0715,
+        "bedroc_alpha20": 0.0859,
+        "ef_1pct": 0.974,
+        "ef_5pct": 0.7792,
+        "ef_10pct": 1.0714
+      },
+      "active_scaffolds_rust": 308,
+      "active_scaffolds_rdkit": 281,
+      "source_run": "resumed persisted scratch"
+    }
+  ]
+}

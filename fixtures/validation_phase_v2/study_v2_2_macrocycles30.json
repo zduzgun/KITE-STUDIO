@@ -1,0 +1,328 @@
+{
+  "suite": "rcsb_xray_macrocycles_30",
+  "total": 30,
+  "kite_conformer3d": {
+    "completed": 30,
+    "le_2a_count": 23,
+    "le_2a_rate_all30": 0.7667,
+    "le_1_5a_count": 14,
+    "le_1_5a_rate_all30": 0.4667,
+    "median_best_rms": 1.6269,
+    "mean_best_rms": 1.6111,
+    "pb_mol_valid_count": 29,
+    "zero_chirality_inv_count": 30,
+    "mean_ms": 143.9
+  },
+  "rdkit_etkdgv3_macrocycle": {
+    "completed": 30,
+    "le_2a_count": 28,
+    "le_2a_rate_all30": 0.9333,
+    "le_1_5a_count": 18,
+    "le_1_5a_rate_all30": 0.6,
+    "median_best_rms": 1.3505,
+    "mean_best_rms": 1.4399,
+    "pb_mol_valid_count": 30,
+    "mean_ms": 405.0
+  },
+  "paired_le_2a_delta_kite_minus_rdkit_ci95": {
+    "point_estimate": -0.1667,
+    "ci95_low": -0.3333,
+    "ci95_high": 0.0,
+    "excludes_zero": false
+  },
+  "ring_size_strata": {
+    "12_14": {
+      "n": 15,
+      "kite_le_2a": 10,
+      "kite_med_rms": 1.3621,
+      "rdkit_le_2a": 13,
+      "rdkit_med_rms": 1.255
+    },
+    "15_17": {
+      "n": 10,
+      "kite_le_2a": 8,
+      "kite_med_rms": 1.4861,
+      "rdkit_le_2a": 10,
+      "rdkit_med_rms": 1.427
+    },
+    "18_20": {
+      "n": 5,
+      "kite_le_2a": 5,
+      "kite_med_rms": 1.825,
+      "rdkit_le_2a": 5,
+      "rdkit_med_rms": 1.8363
+    }
+  },
+  "per_molecule": [
+    {
+      "pdb_id": "8ZST",
+      "ccd_id": "DO3",
+      "max_ring_size": 12,
+      "kite_best_rms": 2.0082,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.1146,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "7AOT",
+      "ccd_id": "RTQ",
+      "max_ring_size": 17,
+      "kite_best_rms": 1.4865,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.2104,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "7MBO",
+      "ccd_id": "YXG",
+      "max_ring_size": 12,
+      "kite_best_rms": 1.1192,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.1918,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "1BXO",
+      "ccd_id": "PP7",
+      "max_ring_size": 15,
+      "kite_best_rms": 1.8218,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.372,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "4N0K",
+      "ccd_id": "T3Y",
+      "max_ring_size": 16,
+      "kite_best_rms": 0.5569,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 0.5219,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "12FN",
+      "ccd_id": "A1DI4",
+      "max_ring_size": 16,
+      "kite_best_rms": 1.4249,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 0.9316,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "3SU6",
+      "ccd_id": "SU3",
+      "max_ring_size": 20,
+      "kite_best_rms": 1.7002,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.7938,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "8BA6",
+      "ccd_id": "S8N",
+      "max_ring_size": 17,
+      "kite_best_rms": 1.3378,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.8516,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "37OH",
+      "ccd_id": "OJC",
+      "max_ring_size": 13,
+      "kite_best_rms": 1.0059,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 0.8422,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "7BA0",
+      "ccd_id": "T5H",
+      "max_ring_size": 20,
+      "kite_best_rms": 1.8763,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.201,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "9BG4",
+      "ccd_id": "A1AOG",
+      "max_ring_size": 18,
+      "kite_best_rms": 1.8095,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.9844,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "9G4B",
+      "ccd_id": "A1IIU",
+      "max_ring_size": 14,
+      "kite_best_rms": 1.1084,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.329,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "6BID",
+      "ccd_id": "DW4",
+      "max_ring_size": 17,
+      "kite_best_rms": 1.5703,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.4819,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "3SU0",
+      "ccd_id": "TSV",
+      "max_ring_size": 15,
+      "kite_best_rms": 2.0121,
+      "kite_pb_mol_valid": false,
+      "rdkit_best_rms": 1.6336,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "7AOU",
+      "ccd_id": "RTT",
+      "max_ring_size": 17,
+      "kite_best_rms": 1.4858,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.0628,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "3I6O",
+      "ccd_id": "GR6",
+      "max_ring_size": 13,
+      "kite_best_rms": 1.6836,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.9904,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "5IGI",
+      "ccd_id": "ZIT",
+      "max_ring_size": 15,
+      "kite_best_rms": 2.0537,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.7593,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "7B5U",
+      "ccd_id": "2BA",
+      "max_ring_size": 12,
+      "kite_best_rms": 2.0259,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.3254,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "9BFW",
+      "ccd_id": "A1AOM",
+      "max_ring_size": 18,
+      "kite_best_rms": 1.825,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.8877,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "9BG8",
+      "ccd_id": "A1AHB",
+      "max_ring_size": 18,
+      "kite_best_rms": 1.883,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.8363,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "8V9F",
+      "ccd_id": "YPB",
+      "max_ring_size": 13,
+      "kite_best_rms": 0.893,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 0.3998,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "5LFT",
+      "ccd_id": "6VB",
+      "max_ring_size": 16,
+      "kite_best_rms": 0.4227,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.9909,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "2WEA",
+      "ccd_id": "PP6",
+      "max_ring_size": 12,
+      "kite_best_rms": 2.2228,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.255,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "6T6X",
+      "ccd_id": "MQW",
+      "max_ring_size": 12,
+      "kite_best_rms": 4.1556,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 3.319,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "9GGY",
+      "ccd_id": "A1IK3",
+      "max_ring_size": 14,
+      "kite_best_rms": 1.3621,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.8218,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "8V92",
+      "ccd_id": "A1AAL",
+      "max_ring_size": 14,
+      "kite_best_rms": 0.7741,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 0.5243,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "5WLO",
+      "ccd_id": "GR7",
+      "max_ring_size": 13,
+      "kite_best_rms": 1.9832,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 2.2716,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "4B1Y",
+      "ccd_id": "LAB",
+      "max_ring_size": 14,
+      "kite_best_rms": 1.2269,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 0.683,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "5IWU",
+      "ccd_id": "ERY",
+      "max_ring_size": 14,
+      "kite_best_rms": 2.2254,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.3969,
+      "rdkit_pb_mol_valid": true
+    },
+    {
+      "pdb_id": "9GGX",
+      "ccd_id": "A1IMB",
+      "max_ring_size": 13,
+      "kite_best_rms": 1.2725,
+      "kite_pb_mol_valid": true,
+      "rdkit_best_rms": 1.2141,
+      "rdkit_pb_mol_valid": true
+    }
+  ]
+}
