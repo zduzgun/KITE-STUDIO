@@ -303,29 +303,56 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     h
 }
 
+/// Scaffold reduction convention for Bemis-Murcko molecular framework signatures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MurckoScaffoldMode {
+    /// Strict Bemis & Murcko (1996) / RDKit `MurckoScaffold.GetScaffoldForMol` parity:
+    /// retains rings, inter-ring linkers, and exocyclic double-bonded atoms (`=O`, `=N`, `=S`, `=C`)
+    /// directly attached to a ring or inter-ring linker atom; hashes aromatic bonds canonically
+    /// independent of Kekulé resonance assignment.
+    #[default]
+    StrictRdkitMurcko,
+    /// Pure carbon/heteroatom ring + inter-ring linker core with all degree-1 exocyclic stubs
+    /// pruned (including exocyclic `=O`/`=N`/`=S`), still using canonical aromatic bond hashing.
+    PrunedExocyclic,
+}
+
 /// Extracts an atom-order-invariant Bemis-Murcko molecular framework signature from a SMILES
-/// string: parses the molecular heavy-atom graph, iteratively prunes all acyclic terminal
-/// side-chain atoms (degree <= 1), retains ring systems + inter-ring linkers, and computes a
-/// 3-iteration Weisfeiler-Lehman graph invariant (fast graph signature suitable for scaffold
-/// diversity ratios; note that 3-round WL is an invariant rather than a complete canonical form
-/// and non-isomorphic graphs can theoretically collide).
+/// string using [`MurckoScaffoldMode::StrictRdkitMurcko`] (RDKit `MurckoScaffold` parity).
 pub fn extract_bemis_murcko_scaffold_signature(smiles: &str) -> Option<String> {
+    extract_bemis_murcko_scaffold_signature_with_mode(smiles, MurckoScaffoldMode::StrictRdkitMurcko)
+}
+
+/// Extracts an atom-order-invariant Bemis-Murcko molecular framework signature from a SMILES
+/// string under the specified [`MurckoScaffoldMode`]: parses the molecular heavy-atom graph,
+/// iteratively prunes acyclic terminal side-chain atoms (degree <= 1), optionally restores
+/// exocyclic double-bonded atoms directly attached to the ring/linker core (`StrictRdkitMurcko`),
+/// and computes a 3-iteration Weisfeiler-Lehman graph invariant with canonical aromatic bond tags
+/// (immune to Kekulé resonance alternation).
+pub fn extract_bemis_murcko_scaffold_signature_with_mode(
+    smiles: &str,
+    mode: MurckoScaffoldMode,
+) -> Option<String> {
     let mol = parse_smiles(smiles).ok()?;
     let n = mol.atoms.len();
     if n == 0 {
         return None;
     }
 
-    // Build heavy-atom adjacency list with bond orders
-    let mut adj: Vec<Vec<(usize, u8)>> = vec![Vec::new(); n];
+    // Build heavy-atom adjacency list preserving both Kekulé bond order and aromatic flag.
+    // Using a canonical aromatic bond tag (4) prevents Kekulé resonance alternation from splitting
+    // identical aromatic scaffolds into distinct WL signatures.
+    let mut adj: Vec<Vec<(usize, u8, bool)>> = vec![Vec::new(); n];
     for b in &mol.bonds {
         if b.u < n && b.v < n && b.u != b.v {
-            adj[b.u].push((b.v, b.order));
-            adj[b.v].push((b.u, b.order));
+            adj[b.u].push((b.v, b.order, b.aromatic));
+            adj[b.v].push((b.u, b.order, b.aromatic));
         }
     }
 
-    // Iterative Bemis-Murcko pruning: remove all degree-1 terminal atoms until only rings + linkers remain
+    // Step 1: Iterative Bemis-Murcko pruning: remove all degree <= 1 terminal atoms until only
+    // rings + inter-ring linkers remain.
     let mut alive = vec![true; n];
     let mut deg: Vec<usize> = adj.iter().map(Vec::len).collect();
     let mut changed = true;
@@ -335,7 +362,7 @@ pub fn extract_bemis_murcko_scaffold_signature(smiles: &str) -> Option<String> {
             if alive[i] && deg[i] <= 1 {
                 alive[i] = false;
                 changed = true;
-                for &(nb, _) in &adj[i] {
+                for &(nb, _, _) in &adj[i] {
                     if alive[nb] && deg[nb] > 0 {
                         deg[nb] -= 1;
                     }
@@ -345,12 +372,31 @@ pub fn extract_bemis_murcko_scaffold_signature(smiles: &str) -> Option<String> {
         }
     }
 
+    // Step 2: Under StrictRdkitMurcko, restore any pruned atom directly double-bonded (=O, =N, =S, =C)
+    // to a surviving ring or inter-ring linker atom (matches RDKit Chem.MurckoDecompose).
+    if mode == MurckoScaffoldMode::StrictRdkitMurcko {
+        let core_alive = alive.clone();
+        for i in 0..n {
+            if !core_alive[i]
+                && adj[i]
+                    .iter()
+                    .any(|&(nb, ord, is_arom)| core_alive[nb] && !is_arom && ord >= 2)
+            {
+                alive[i] = true;
+            }
+        }
+    }
+
     let kept: Vec<usize> = (0..n).filter(|&i| alive[i]).collect();
     if kept.is_empty() {
         return Some("acyclic".to_string());
     }
+    for &i in &kept {
+        deg[i] = adj[i].iter().filter(|&&(nb, _, _)| alive[nb]).count();
+    }
 
-    // Compute 3-round Weisfeiler-Lehman color refinement on the remaining scaffold subgraph
+    // Step 3: Compute 3-round Weisfeiler-Lehman color refinement on the remaining scaffold subgraph
+    // with canonical aromatic bond tags (`4` when aromatic, else `ord`).
     let mut colors: Vec<u64> = vec![0; n];
     for &i in &kept {
         let a = &mol.atoms[i];
@@ -367,13 +413,13 @@ pub fn extract_bemis_murcko_scaffold_signature(smiles: &str) -> Option<String> {
         for &i in &kept {
             let mut nb_tags: Vec<(u8, u64)> = adj[i]
                 .iter()
-                .filter(|&&(nb, _)| alive[nb])
-                .map(|&(nb, ord)| (ord, prev[nb]))
+                .filter(|&&(nb, _, _)| alive[nb])
+                .map(|&(nb, ord, is_arom)| (if is_arom { 4u8 } else { ord }, prev[nb]))
                 .collect();
             nb_tags.sort();
             let mut buf = format!("{:016x}", prev[i]);
-            for (ord, col) in nb_tags {
-                buf.push_str(&format!("|{ord}:{col:016x}"));
+            for (btag, col) in nb_tags {
+                buf.push_str(&format!("|{btag}:{col:016x}"));
             }
             colors[i] = fnv1a64(buf.as_bytes());
         }
@@ -381,7 +427,11 @@ pub fn extract_bemis_murcko_scaffold_signature(smiles: &str) -> Option<String> {
 
     let mut multiset: Vec<u64> = kept.iter().map(|&i| colors[i]).collect();
     multiset.sort();
-    let mut sig = format!("bm{}:", kept.len());
+    let prefix = match mode {
+        MurckoScaffoldMode::StrictRdkitMurcko => "bmr",
+        MurckoScaffoldMode::PrunedExocyclic => "bmp",
+    };
+    let mut sig = format!("{prefix}{}:", kept.len());
     for (idx, c) in multiset.iter().enumerate() {
         if idx > 0 {
             sig.push(',');
@@ -394,13 +444,21 @@ pub fn extract_bemis_murcko_scaffold_signature(smiles: &str) -> Option<String> {
 /// Computes Bemis-Murcko graph scaffold diversity (`unique_scaffolds / total_compounds`) across a
 /// library of SMILES strings using [`extract_bemis_murcko_scaffold_signature`].
 pub fn compute_scaffold_diversity(smiles_list: &[String]) -> (usize, usize, f64) {
+    compute_scaffold_diversity_with_mode(smiles_list, MurckoScaffoldMode::StrictRdkitMurcko)
+}
+
+/// Computes Bemis-Murcko graph scaffold diversity under the specified [`MurckoScaffoldMode`].
+pub fn compute_scaffold_diversity_with_mode(
+    smiles_list: &[String],
+    mode: MurckoScaffoldMode,
+) -> (usize, usize, f64) {
     let total = smiles_list.len();
     if total == 0 {
         return (0, 0, 0.0);
     }
     let mut unique: BTreeSet<String> = BTreeSet::new();
     for smi in smiles_list {
-        if let Some(sig) = extract_bemis_murcko_scaffold_signature(smi) {
+        if let Some(sig) = extract_bemis_murcko_scaffold_signature_with_mode(smi, mode) {
             unique.insert(sig);
         }
     }
@@ -437,6 +495,54 @@ mod tests {
         assert_eq!(s_benz, s_toluene, "benzene and toluene share identical Bemis-Murcko scaffold");
         assert_ne!(s_benz, s_pyridine, "pyridine scaffold must differ from benzene");
         assert_ne!(s_benz, s_naphth, "naphthalene scaffold must differ from benzene");
+
+        // Canonical aromatic bond hashing: alternate SMILES writings of the same aromatic heterocycle
+        // must produce the exact same Bemis-Murcko signature regardless of Kekule assignment.
+        let ind1 = extract_bemis_murcko_scaffold_signature("c1ccc2[nH]ccc2c1").unwrap();
+        let ind2 = extract_bemis_murcko_scaffold_signature("Cc1cc2ccccc2[nH]1").unwrap();
+        assert_eq!(ind1, ind2, "Kekule-invariant aromatic WL hash must match across SMILES orders");
+
+        // StrictRdkitMurcko retains exocyclic =O on rings/linkers while PrunedExocyclic strips it.
+        let lactam_strict = extract_bemis_murcko_scaffold_signature_with_mode(
+            "O=C1CCCCN1",
+            MurckoScaffoldMode::StrictRdkitMurcko,
+        )
+        .unwrap();
+        let pip_strict = extract_bemis_murcko_scaffold_signature_with_mode(
+            "C1CCCCN1",
+            MurckoScaffoldMode::StrictRdkitMurcko,
+        )
+        .unwrap();
+        assert_ne!(
+            lactam_strict, pip_strict,
+            "StrictRdkitMurcko must retain exocyclic ring =O matching RDKit MurckoScaffold"
+        );
+        let lactam_pruned = extract_bemis_murcko_scaffold_signature_with_mode(
+            "O=C1CCCCN1",
+            MurckoScaffoldMode::PrunedExocyclic,
+        )
+        .unwrap();
+        let pip_pruned = extract_bemis_murcko_scaffold_signature_with_mode(
+            "C1CCCCN1",
+            MurckoScaffoldMode::PrunedExocyclic,
+        )
+        .unwrap();
+        assert_eq!(
+            lactam_pruned, pip_pruned,
+            "PrunedExocyclic must collapse exocyclic =O to bare ring framework"
+        );
+
+        // Substituted exocyclic double bonds (e.g. N-methyl imine, isopropylidene) must retain
+        // the directly double-bonded exocyclic atom under StrictRdkitMurcko, while side-chain
+        // carbonyls attached via a single bond are fully pruned (matching RDKit MurckoDecompose).
+        let exo_imine_sub = extract_bemis_murcko_scaffold_signature("CN=C1CCCCC1").unwrap();
+        let exo_imine_bare = extract_bemis_murcko_scaffold_signature("N=C1CCCCC1").unwrap();
+        assert_eq!(exo_imine_sub, exo_imine_bare);
+        let exo_alkene_sub = extract_bemis_murcko_scaffold_signature("CC(=C1CCCCC1)C").unwrap();
+        let exo_alkene_bare = extract_bemis_murcko_scaffold_signature("C=C1CCCCC1").unwrap();
+        assert_eq!(exo_alkene_sub, exo_alkene_bare);
+        let aryl_ketone = extract_bemis_murcko_scaffold_signature("CC(=O)c1ccccc1").unwrap();
+        assert_eq!(aryl_ketone, s_benz);
     }
 
     #[test]

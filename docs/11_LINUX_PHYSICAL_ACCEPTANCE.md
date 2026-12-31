@@ -1,4 +1,4 @@
-# KITE Studio — Physical Linux Desktop Acceptance Guide (`v1.0.0-beta.1` → `v1.0.0` GA Gate)
+# KITE Studio — Physical Linux Desktop Acceptance Guide (`v1.0.0-beta.4` → `v1.0.0` GA Gate)
 
 Bu belge, `v1.0.0` GA etiketi kesilmeden önce fiziksel bir Linux masaüstünde (Ubuntu 22.04/24.04 veya Fedora 40+, gerçek GPU + X11/Wayland ekran) yürütülecek son donanım kabul protokolünü ve otomatik doğrulama betiğini ([verify_linux_desktop.sh](../scripts/verify_linux_desktop.sh)) tanımlar.
 
@@ -6,10 +6,10 @@ Bu belge, `v1.0.0` GA etiketi kesilmeden önce fiziksel bir Linux masaüstünde 
 
 ## 1. İndirme ve SHA-256 Bütünlük Doğrulaması
 
-[`v1.0.0-beta.1` GitHub Release](https://github.com/zduzgun/KITE-STUDIO/releases/tag/v1.0.0-beta.1) sayfasından `SHA256SUMS.txt` ve paketlerden en az birini indirin:
-- `KITE-Studio-1.0.0-beta.1-linux-x86_64.AppImage`
-- `KITE-Studio-1.0.0-beta.1-linux-amd64.deb`
-- `KITE-Studio-1.0.0-beta.1-linux-x86_64.rpm`
+[`v1.0.0-beta.4` GitHub Release](https://github.com/zduzgun/KITE-STUDIO/releases/tag/v1.0.0-beta.4) sayfasından `SHA256SUMS.txt` ve paketlerden en az birini indirin:
+- `KITE.Studio_1.0.0-beta.4_amd64.AppImage`
+- `KITE.Studio_1.0.0-beta.4_amd64.deb`
+- `KITE.Studio-1.0.0-beta.4-1.x86_64.rpm`
 
 ```bash
 bash scripts/verify_linux_desktop.sh --artifacts-dir ~/Downloads
@@ -21,13 +21,13 @@ bash scripts/verify_linux_desktop.sh --artifacts-dir ~/Downloads
 
 ## 2. Kurulum ve Başlatma Kapısı
 
-- **AppImage:** `chmod +x KITE-Studio-*.AppImage && ./KITE-Studio-*.AppImage`
-- **Debian/Ubuntu:** `sudo apt install ./KITE-Studio-*-linux-amd64.deb && kite-studio-desktop`
-- **Fedora/RHEL:** `sudo dnf install ./KITE-Studio-*-linux-x86_64.rpm && kite-studio-desktop`
+- **AppImage:** `chmod +x KITE.Studio_*.AppImage && ./KITE.Studio_*.AppImage`
+- **Debian/Ubuntu:** `sudo apt install ./KITE.Studio_*_amd64.deb && kite-studio-desktop`
+- **Fedora/RHEL:** `sudo dnf install ./KITE.Studio-*.x86_64.rpm && kite-studio-desktop`
 
 **Kabul ölçütü:**
 - Eksik `.so` (ör. `libwebkit2gtk-4.1`, `libgtk-3`, `libayatana-appindicator`) veya açılış çökmesi yok.
-- Welcome ekranında sürüm rozeti `1.0.0-beta.1` görünür; 7 rehber tur (`T0`–`T6`) ve 5 sınıf laboratuvarı listelenir.
+- Welcome ekranında sürüm rozeti `1.0.0-beta.4` görünür; 8 rehber tur (`T0`–`T7`, yeni **`T7: MD Movie`** dahil) ve 5 sınıf laboratuvarı listelenir.
 - Çevre bilgisini kaydedin: dağıtım/çekirdek, X11 vs Wayland, GPU sürücüsü (`glxinfo -B` / `vulkaninfo --summary`), WebKitGTK sürümü.
 
 ---
@@ -45,9 +45,9 @@ bash scripts/verify_linux_desktop.sh --artifacts-dir ~/Downloads
 
 ## 4. Bilimsel Motor, MD ve Studio Render Kabul Kontrolleri
 
-### 4A. Etkileşimli Rehber Tur (`T5: MD Trajectory`)
-1. Welcome ekranından **`T5`** (`MD Trajectory`) turunu başlatın ve yalnızca **`Next →`** tuşuyla `1/10 → 10/10` tamamlayın.
-2. **Kabul ölçütü:** `3HTB L99A/M102Q` MD örneği (`60` kare) native `kite-md` ile analiz edilir; `GLN A:102 ↔ JZ4 %100`, zaman çizelgesi oynatımı akıcıdır ve hata bandı açılmaz.
+### 4A. Etkileşimli Rehber Turlar (`T5: MD Trajectory` & `T7: MD Movie`)
+1. Welcome ekranından **`T5`** (`MD Trajectory`) ve **`T7`** (`MD Movie`) turlarını başlatın ve yalnızca **`Next →`** tuşuyla tamamlayın.
+2. **Kabul ölçütü:** `3HTB L99A/M102Q` MD örneği (`60` kare) native `kite-md` ile analiz edilir (`GLN A:102 ↔ JZ4 %100`), `T7` senaryo panosu + yakılmış provönans filigranlı klip çıktısı (WebCodecs H.264 yoksa dürüstçe etiketlenmiş PNG-ZIP yedeğiyle) hatasız tamamlanır.
 
 ### 4B. Studio Render (`Tab 3`)
 1. `2HYY` üzerinde `Tab 3: Studio Render` sekmesine geçin.
@@ -64,8 +64,8 @@ bash scripts/verify_linux_desktop.sh --live-bridge
 
 Betik otomatik olarak şunları doğrular:
 1. `kite_status` → `ui_connected: true`, `vina: true`.
-2. `3HTB` AutoDock Vina `v1.2.7` redocking → kristal RMSD **`< 1.0 Å`** (referans ~`0.28 Å`).
-3. `kite_render` geçersiz anahtar (`{"engine":"workbench_capture"}`) → fail-closed **`HTTP 400`** (`INVALID_DOCKING_CONFIG`).
+2. `3HTB` AutoDock Vina `v1.2.7` redocking → kristal RMSD **`< 1.5 Å`** (tipik ~`0.45 Å`).
+3. `kite_render` geçersiz anahtar (`{"engine":"workbench_capture"}`) → fail-closed red (sıfırdan farklı çıkış kodu).
 4. `workbench_capture` PNG çıktısı → geçerli PNG başlığı (`> 10 KiB`).
 5. `.kiteproj` kayıt + SHA-256 doğrulama (`manifest_sha256_ok: true`, `verified: true`).
 
@@ -83,13 +83,13 @@ Betik otomatik olarak şunları doğrular:
 Test tamamlandığında çıktıyı `docs/08_SCIENTIFIC_VALIDATION_REPORT.md` ekine veya release notlarına işleyin:
 
 ```text
-Linux Acceptance Sign-Off (v1.0.0-beta.1):
+Linux Acceptance Sign-Off (v1.0.0-beta.4):
 - Distro / Kernel / Session: <e.g., Ubuntu 24.04.1 / 6.8 / Wayland>
 - GPU / Driver / WebKitGTK:  <e.g., RTX 4070 / 550.x / webkit2gtk-4.1 2.46>
 - Package Tested:            <AppImage | deb | rpm> (SHA-256 OK)
 - Mol* 3D FPS (2HYY):        <XX FPS> (Gate >= 30 FPS: PASS/FAIL)
 - Vina v1.2.7 3HTB RMSD:     <0.XX Å>
-- T5 MD Demo (60 frames):    PASS/FAIL
+- T5 MD & T7 MD Movie:       PASS/FAIL (MP4 H.264 / PNG-ZIP fallback)
 - Studio Render Backend:     <WebGPU+OIDN | WebGL2 PBR fallback> (PNG OK)
 - verify_linux_desktop.sh:   PASS/FAIL
 ```

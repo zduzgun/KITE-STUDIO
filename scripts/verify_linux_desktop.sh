@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Physical Linux desktop acceptance helper for KITE Studio (v1.0.0-beta.1 -> v1.0.0 GA).
+# Physical Linux desktop acceptance helper for KITE Studio (v1.0.0-beta.4 -> v1.0.0 GA).
 #
 # Usage:
 #   bash scripts/verify_linux_desktop.sh --artifacts-dir ~/Downloads
@@ -99,25 +99,31 @@ if [[ "$RUN_LIVE_BRIDGE" -eq 1 ]]; then
     exit 1
   fi
 
-  status_json="$("$KITE_CLI" ctl --session live status --json)"
+  status_json="$("$KITE_CLI" ctl --session live status)"
   python3 - "$status_json" <<'PY'
 import json, sys
 st = json.loads(sys.argv[1])
 assert st.get("ui_connected") is True, f"Expected ui_connected=true, got: {st}"
-engines = st.get("engines") or {}
-assert engines.get("vina") is True, f"Expected bundled Vina available, got: {engines}"
+caps = st.get("capabilities") or {}
+assert caps.get("vina") is True, f"Expected bundled Vina available, got: {caps}"
 print(f"[PASS] kite_status: version={st.get('version')}, ui_connected=true, vina=true")
 PY
 
+  echo "Loading 3HTB builtin structure and configuring auto grid box..."
+  "$KITE_CLI" ctl --session live call kite_load_structure --json '{"fixture_id":"3HTB"}' >/dev/null
+  "$KITE_CLI" ctl --session live call kite_set_box --json '{"complex_id":"3HTB","mode":"auto","padding_angstrom":4.0}' >/dev/null
+
   echo "Running 3HTB AutoDock Vina v1.2.7 redocking..."
-  dock_json="$("$KITE_CLI" ctl --session live call kite_dock --json '{"complex_id":"3HTB","engine":"vina","exhaustiveness":8,"seed":42}')"
+  dock_json="$("$KITE_CLI" ctl --session live call kite_dock --json '{"complex_id":"3HTB","pipeline":"vina","scoring":"vina","exhaustiveness":8,"seed":42,"wait_secs":25}')"
   python3 - "$dock_json" <<'PY'
 import json, sys
 res = json.loads(sys.argv[1])
-poses = res.get("poses") or []
+poses = res.get("top_poses") or res.get("poses") or []
 assert len(poses) > 0, f"Expected >=1 pose, got: {res}"
 top = poses[0]
 rmsd = top.get("crystal_rmsd_angstrom")
+if rmsd is None:
+    rmsd = res.get("best_crystal_rmsd_angstrom")
 aff = top.get("affinity_kcal")
 assert rmsd is not None and float(rmsd) < 1.5, f"Unexpected 3HTB redock RMSD: {rmsd}"
 print(f"[PASS] 3HTB Vina redock: affinity={aff} kcal/mol, crystal_rmsd={rmsd} A")
@@ -146,14 +152,33 @@ assert sig == b"\x89PNG\r\n\x1a\n", f"Invalid PNG header in {p}"
 print(f"[PASS] workbench_capture PNG: {p} ({size} bytes)")
 PY
 
-  echo "Saving and verifying .kiteproj integrity..."
+  echo "Saving and cryptographically verifying .kiteproj integrity..."
   proj_json="$("$KITE_CLI" ctl --session live call kite_project_save --json '{"name":"linux_acceptance_bundle"}')"
-  python3 - "$proj_json" <<'PY'
+  proj_path="$(python3 - "$proj_json" <<'PY'
 import json, sys
 res = json.loads(sys.argv[1])
 art = res.get("artifact") or {}
-assert art.get("path"), f"Missing saved project path: {res}"
-print(f"[PASS] kite_project_save: {art['path']} (sha256={art.get('sha256','')[:12]}...)")
+p = art.get("path")
+assert p, f"Missing saved project path: {res}"
+print(p)
+PY
+)"
+  inspect_arg="$(python3 - "$proj_path" <<'PY'
+import json, sys
+print(json.dumps({"path": sys.argv[1]}))
+PY
+)"
+  inspect_json="$("$KITE_CLI" ctl --session live call kite_project_inspect --json "$inspect_arg")"
+  python3 - "$proj_json" "$inspect_json" <<'PY'
+import json, sys
+saved = json.loads(sys.argv[1])
+insp = json.loads(sys.argv[2])
+integ = insp.get("integrity") or {}
+assert integ.get("verified") is True, f".kiteproj integrity verification failed: {insp}"
+assert integ.get("manifest_sha256_ok") is True, f".kiteproj manifest SHA-256 mismatch: {insp}"
+assert not (integ.get("tampered_blobs") or []), f".kiteproj reported tampered blobs: {insp}"
+art = saved.get("artifact") or {}
+print(f"[PASS] kite_project_save + inspect: {art.get('path')} (verified=true, blobs={integ.get('verified_blob_count')}, sha256={art.get('sha256','')[:12]}...)")
 PY
 fi
 

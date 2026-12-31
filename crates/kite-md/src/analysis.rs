@@ -947,17 +947,33 @@ pub fn analyze_trajectory(
     let rg_indices = rg_selection_indices(topo);
     let solute_masses = compute_solute_masses(topo);
 
-    // Precompute bonded heavy antecedents per solute atom for directional H-bond filtering.
+    // Precompute bonded heavy antecedents and bonded explicit hydrogens per polar solute atom
+    // for physically accurate directional H-bond filtering (Phase V3: explicit-H donor gating).
     let n_solute = topo.solute_atoms.len();
     let mut polar_heavy_antecedents: Vec<Vec<usize>> = vec![Vec::new(); n_solute];
+    let mut polar_bonded_h: Vec<Vec<usize>> = vec![Vec::new(); n_solute];
+    let mut has_explicit_prot_h = false;
+    let mut has_explicit_lig_h = false;
     for r in &topo.residues {
+        let res_has_h = r
+            .atom_solute_indices
+            .iter()
+            .any(|&idx| matches!(topo.solute_atoms[idx].elem.as_str(), "H" | "D"));
+        if res_has_h {
+            has_explicit_prot_h = true;
+        }
         for &ai in &r.atom_solute_indices {
             if !matches!(topo.solute_atoms[ai].elem.as_str(), "N" | "O" | "S") {
                 continue;
             }
             let ao = ai * 3;
+            let h_bond_max_d2 = if topo.solute_atoms[ai].elem == "S" {
+                2.10
+            } else {
+                1.69
+            };
             for &bi in &r.atom_solute_indices {
-                if ai == bi || topo.solute_atoms[bi].elem == "H" {
+                if ai == bi {
                     continue;
                 }
                 let bo = bi * 3;
@@ -965,17 +981,38 @@ pub fn analyze_trajectory(
                 let dy = ref_solute[ao + 1] - ref_solute[bo + 1];
                 let dz = ref_solute[ao + 2] - ref_solute[bo + 2];
                 let d2 = dx * dx + dy * dy + dz * dz;
-                if (0.20..=3.80).contains(&d2) {
+                if matches!(topo.solute_atoms[bi].elem.as_str(), "H" | "D") {
+                    if (0.36..=h_bond_max_d2).contains(&d2) {
+                        polar_bonded_h[ai].push(bi);
+                    }
+                } else if (0.20..=3.80).contains(&d2) {
                     polar_heavy_antecedents[ai].push(bi);
                 }
             }
         }
     }
     if !topo.ligand_indices.is_empty() {
+        // NOTE: `topo.ligand_indices` contains heavy ligand atoms only (excluding H/D).
+        // Collect all solute indices with `AtomRole::Ligand` (including explicit H/D) to detect
+        // covalently bonded ligand hydrogens for physically accurate explicit-H donor gating.
+        let all_lig_solute_indices: Vec<usize> = topo
+            .solute_atoms
+            .iter()
+            .enumerate()
+            .filter_map(|(i, a)| (a.role == AtomRole::Ligand).then_some(i))
+            .collect();
+        has_explicit_lig_h = all_lig_solute_indices
+            .iter()
+            .any(|&idx| matches!(topo.solute_atoms[idx].elem.as_str(), "H" | "D"));
         for &ai in &topo.ligand_polar_indices {
             let ao = ai * 3;
-            for &bi in &topo.ligand_indices {
-                if ai == bi || topo.solute_atoms[bi].elem == "H" {
+            let h_bond_max_d2 = if topo.solute_atoms[ai].elem == "S" {
+                2.10
+            } else {
+                1.69
+            };
+            for &bi in &all_lig_solute_indices {
+                if ai == bi {
                     continue;
                 }
                 let bo = bi * 3;
@@ -983,7 +1020,11 @@ pub fn analyze_trajectory(
                 let dy = ref_solute[ao + 1] - ref_solute[bo + 1];
                 let dz = ref_solute[ao + 2] - ref_solute[bo + 2];
                 let d2 = dx * dx + dy * dy + dz * dz;
-                if (0.20..=3.80).contains(&d2) {
+                if matches!(topo.solute_atoms[bi].elem.as_str(), "H" | "D") {
+                    if (0.36..=h_bond_max_d2).contains(&d2) {
+                        polar_bonded_h[ai].push(bi);
+                    }
+                } else if (0.20..=3.80).contains(&d2) {
                     polar_heavy_antecedents[ai].push(bi);
                 }
             }
@@ -995,10 +1036,36 @@ pub fn analyze_trajectory(
         if a.role == AtomRole::Protein {
             let an = a.name.trim().to_ascii_uppercase();
             let rn = a.res_name.trim().to_ascii_uppercase();
-            let can_donate = !matches!(an.as_str(), "O" | "OXT" | "OD1" | "OD2" | "OE1" | "OE2")
-                && !(an == "N" && rn == "PRO");
-            let can_accept = !matches!(an.as_str(), "N" | "NZ" | "NE" | "NH1" | "NH2" | "NE1" | "ND2" | "NE2")
-                || matches!((rn.as_str(), an.as_str()), ("SER", "OG") | ("THR", "OG1") | ("TYR", "OH") | ("HIS" | "HID" | "HIE" | "HIP", "ND1" | "NE2"));
+            let can_donate = if has_explicit_prot_h {
+                !polar_bonded_h[idx].is_empty()
+            } else {
+                !matches!(an.as_str(), "O" | "OXT" | "OD1" | "OD2" | "OE1" | "OE2")
+                    && !(an == "N" && rn == "PRO")
+            };
+            let can_accept = if has_explicit_prot_h
+                && matches!(
+                    (rn.as_str(), an.as_str()),
+                    ("HIS" | "HID" | "HIE" | "HIP", "ND1" | "NE2")
+                ) {
+                polar_bonded_h[idx].is_empty()
+            } else {
+                !matches!(
+                    an.as_str(),
+                    "N" | "NZ" | "NE" | "NH1" | "NH2" | "NE1" | "ND2" | "NE2"
+                ) || matches!(
+                    (rn.as_str(), an.as_str()),
+                    ("SER", "OG")
+                        | ("THR", "OG1")
+                        | ("TYR", "OH")
+                        | ("HIS" | "HID" | "HIE" | "HIP", "ND1" | "NE2")
+                )
+            };
+            return (can_donate, can_accept);
+        }
+        if has_explicit_lig_h {
+            let can_donate = !polar_bonded_h[idx].is_empty();
+            let total_deg = polar_heavy_antecedents[idx].len() + polar_bonded_h[idx].len();
+            let can_accept = !(a.elem == "N" && total_deg >= 4);
             return (can_donate, can_accept);
         }
         (true, true)
@@ -1111,12 +1178,35 @@ pub fn analyze_trajectory(
                 return false;
             }
             let check_dir = |donor: usize, acc: usize| -> bool {
+                let doff = donor * 3;
+                let aoff = acc * 3;
+                let hs = &polar_bonded_h[donor];
+                if !hs.is_empty() {
+                    // Explicit-H directional geometry: require at least one bonded H with
+                    // D-H...A angle >= 120 deg (cos <= -0.5, matching GROMACS gmx hbond / Baker-Hubbard).
+                    for &h_idx in hs {
+                        let hoff = h_idx * 3;
+                        let hdx = f64::from(frame_coords[doff] - frame_coords[hoff]);
+                        let hdy = f64::from(frame_coords[doff + 1] - frame_coords[hoff + 1]);
+                        let hdz = f64::from(frame_coords[doff + 2] - frame_coords[hoff + 2]);
+                        let hd_len = (hdx * hdx + hdy * hdy + hdz * hdz).sqrt();
+                        let hax = f64::from(frame_coords[aoff] - frame_coords[hoff]);
+                        let hay = f64::from(frame_coords[aoff + 1] - frame_coords[hoff + 1]);
+                        let haz = f64::from(frame_coords[aoff + 2] - frame_coords[hoff + 2]);
+                        let ha_len = (hax * hax + hay * hay + haz * haz).sqrt();
+                        if hd_len > 1e-6 && hd_len <= 1.8 && ha_len > 1e-6 {
+                            let cos_dha = (hdx * hax + hdy * hay + hdz * haz) / (hd_len * ha_len);
+                            if cos_dha <= -0.5 {
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                }
                 let ants = &polar_heavy_antecedents[donor];
                 if ants.is_empty() {
                     return true;
                 }
-                let doff = donor * 3;
-                let aoff = acc * 3;
                 let mut rx = 0.0f64;
                 let mut ry = 0.0f64;
                 let mut rz = 0.0f64;
@@ -1854,5 +1944,73 @@ END\n";
                 "calculator must honor passed indices including H when supplied: heavy={rg_heavy}, all={rg_all_atom}"
             );
         }
+    }
+
+    #[test]
+    fn explicit_h_donor_gating_rejects_acceptor_acceptor_and_verifies_dha_angle() {
+        // Explicit-H multi-model PDB with:
+        //   - GLU A:106 (acceptor-only OE1, 0 attached H)
+        //   - LIG L:200 with:
+        //       * O2 (sulfonyl =O acceptor-only, 0 attached H) at 2.80 A from GLU OE1 -> MUST NOT form H-bond!
+        //       * N1 (donor with explicit H1 pointing linearly toward GLU OE2 at 2.90 A, angle 180 deg) -> MUST form 100% H-bond!
+        //       * N2 (donor with explicit H2 pointing AWAY from GLU OE2 at 2.90 A, angle ~60 deg) -> MUST NOT form H-bond!
+        let pdb = "\
+MODEL        1
+ATOM      1  N   GLU A 106       0.000   0.000   0.000  1.00 20.00           N
+ATOM      2  H   GLU A 106      -0.950   0.000   0.000  1.00 20.00           H
+ATOM      3  CA  GLU A 106       1.458   0.000   0.000  1.00 20.00           C
+ATOM      4  C   GLU A 106       2.009   1.420   0.000  1.00 20.00           C
+ATOM      5  O   GLU A 106       1.251   2.390   0.000  1.00 20.00           O
+ATOM      6  CD  GLU A 106       4.000   0.000   0.000  1.00 20.00           C
+ATOM      7  OE1 GLU A 106       5.000   0.800   0.000  1.00 20.00           O
+ATOM      8  OE2 GLU A 106       5.000  -0.800   0.000  1.00 20.00           O
+HETATM    9  S   LIG L 200       8.800   0.800   0.000  1.00 20.00           S
+HETATM   10  O2  LIG L 200       7.800   0.800   0.000  1.00 20.00           O
+HETATM   11  N1  LIG L 200       7.900  -0.800   0.000  1.00 20.00           N
+HETATM   12  H1  LIG L 200       6.900  -0.800   0.000  1.00 20.00           H
+HETATM   13  N2  LIG L 200       5.000  -3.700   0.000  1.00 20.00           N
+HETATM   14  H2  LIG L 200       5.000  -4.700   0.000  1.00 20.00           H
+ENDMDL
+END
+";
+        let topo = MdTopology::from_text("explicit_h_hbond.pdb", pdb, true, Some("LIG"))
+            .expect("parse explicit-H fixture");
+        let traj = TrajectoryIndex::open_memory(
+            "explicit_h_hbond.pdb",
+            std::sync::Arc::new(pdb.as_bytes().to_vec()),
+        )
+        .expect("index explicit-H trajectory");
+        let req = kite_proto::MdAnalyzeRequest {
+            session_id: "test_explicit_h".to_string(),
+            compute_sasa: false,
+            compute_advanced_dynamics: false,
+            hbond_cutoff_angstrom: 3.5,
+            ..Default::default()
+        };
+        let report = analyze_trajectory("test_explicit_h", &topo, &traj, &req).expect("analyze");
+        assert!(
+            report
+                .hbonds
+                .iter()
+                .any(|h| h.protein_atom == "OE2" && h.partner_atom == "N1" && h.occupancy_pct > 99.0),
+            "linear explicit-H donor N1-H1...OE2 must be detected: {:?}",
+            report.hbonds
+        );
+        assert!(
+            !report
+                .hbonds
+                .iter()
+                .any(|h| h.protein_atom == "OE1" && h.partner_atom == "O2"),
+            "acceptor-acceptor OE1...O2 (0 attached H) must be rejected: {:?}",
+            report.hbonds
+        );
+        assert!(
+            !report
+                .hbonds
+                .iter()
+                .any(|h| h.protein_atom == "OE2" && h.partner_atom == "N2"),
+            "pointing-away explicit-H donor N2-H2...OE2 (angle < 120 deg) must be rejected: {:?}",
+            report.hbonds
+        );
     }
 }

@@ -45,7 +45,7 @@ pub(crate) struct SmilesBond {
     pub(crate) u: usize,
     pub(crate) v: usize,
     pub(crate) order: u8, // 1, 2, 3
-    aromatic: bool,
+    pub(crate) aromatic: bool,
     /// Directional stereo tag along `u -> v`: +1 for '/', -1 for '\', 0 for none.
     ez_dir: i8,
 }
@@ -1008,13 +1008,22 @@ struct RingPlanarQuad {
     d: usize,
 }
 
+#[derive(Clone, Copy)]
+enum TorsionKind {
+    /// Directional target dihedral `phi0`: `E = w * (1 - cos(phi - phi0))`.
+    Target { phi0: f64, is_ez_double: bool },
+    /// Planar preference (`0°` or `180°`): `E = w * sin^2(phi)`.
+    Planar,
+    /// Three-fold staggered `sp3-sp3` preference (`±60°`, `180°`): `E = w * (1 + cos(3*phi))`.
+    Staggered3,
+}
+
 struct TorsionTerm {
     a: usize,
     b: usize,
     c: usize,
     d: usize,
-    /// `Some(0.0)` for cis, `Some(PI)` for trans, `None` for planar `sin^2(phi)` (amide/alkene).
-    target_phi: Option<f64>,
+    kind: TorsionKind,
     weight: f64,
 }
 
@@ -1216,8 +1225,31 @@ fn build_component_force_field(
         }
     }
 
-    // Torsions: E/Z stereo double bonds + planar amides & non-ring alkenes
+    // Precompute minimum ring size per local bond edge & macrocycle ring-edge membership (`>= 9`)
+    let mut bond_min_ring: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    let mut macrocycle_edges: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut macrocycle_atoms: BTreeSet<usize> = BTreeSet::new();
+    for r in &local_rings {
+        let rlen = r.len();
+        for k in 0..rlen {
+            let u = r[k];
+            let v = r[(k + 1) % rlen];
+            let key = (u.min(v), u.max(v));
+            bond_min_ring
+                .entry(key)
+                .and_modify(|cur| *cur = (*cur).min(rlen))
+                .or_insert(rlen);
+            if rlen >= 9 {
+                macrocycle_edges.insert(key);
+                macrocycle_atoms.insert(u);
+                macrocycle_atoms.insert(v);
+            }
+        }
+    }
+
+    // Torsions: E/Z stereo double bonds + trans-amide/s-trans-ester + macrocycle staggered sp3-sp3
     let mut torsions: Vec<TorsionTerm> = Vec::new();
+    let mut ez_14_targets: Vec<(usize, usize, usize, usize, bool)> = Vec::new(); // (a, u, v, d, is_trans)
     let mut ez_bonds: BTreeMap<(usize, usize), i8> = BTreeMap::new();
     for &(u, v, _, _, ez) in &local_bonds_raw {
         if ez != 0 {
@@ -1229,6 +1261,9 @@ fn build_component_force_field(
         if arom {
             continue;
         }
+        let edge_key = (u.min(v), u.max(v));
+        let in_small_ring = bond_min_ring.get(&edge_key).is_some_and(|&rlen| rlen <= 8);
+
         // Double bond C=C / C=N
         if order == 2 && local_adj[u].len() >= 2 && local_adj[v].len() >= 2 {
             let u_nbrs: Vec<usize> = local_adj[u]
@@ -1248,23 +1283,27 @@ fn build_component_force_field(
                     }
                     let ez_u = ez_bonds.get(&(a, u)).copied().unwrap_or(0);
                     let ez_v = ez_bonds.get(&(v, d)).copied().unwrap_or(0);
-                    let target_phi = if ez_u != 0 && ez_v != 0 {
+                    let (kind, weight) = if ez_u != 0 && ez_v != 0 {
                         // In SMILES a/u=v/d is trans (180°), a/u=v\d is cis (0°)
-                        if ez_u == ez_v {
-                            Some(PI)
-                        } else {
-                            Some(0.0)
-                        }
+                        let is_trans = ez_u == ez_v;
+                        ez_14_targets.push((a, u, v, d, is_trans));
+                        (
+                            TorsionKind::Target {
+                                phi0: if is_trans { PI } else { 0.0 },
+                                is_ez_double: true,
+                            },
+                            110.0,
+                        )
                     } else {
-                        None
+                        (TorsionKind::Planar, 25.0)
                     };
                     torsions.push(TorsionTerm {
                         a,
                         b: u,
                         c: v,
                         d,
-                        target_phi,
-                        weight: if target_phi.is_some() { 90.0 } else { 25.0 },
+                        kind,
+                        weight,
                     });
                 }
             }
@@ -1292,14 +1331,69 @@ fn build_component_force_field(
                         .find(|&&(k, o2, _)| k != n_idx && o2 == 2 && mol.atoms[comp_atoms[k]].elem == "O"),
                     local_adj[n_idx].iter().find(|&&(k, _, _)| k != c_idx),
                 ) {
+                    let x_atom = &mol.atoms[comp_atoms[n_idx]];
+                    let is_ester = x_atom.elem == "O" && local_adj[n_idx].len() == 2;
+                    let is_secondary_amide = x_atom.elem == "N"
+                        && local_adj[n_idx].len() == 2
+                        && x_atom.implicit_h == 1;
+                    // Always enforce amide/ester planarity (0° or 180°). Outside small 3-8 rings,
+                    // add a gentle s-trans preference (O=C-X-R = 0°) while keeping cis accessible
+                    // when cyclic strain favors cis-amide / cis-lactone conformations.
                     torsions.push(TorsionTerm {
                         a: o_idx,
                         b: c_idx,
                         c: n_idx,
                         d: r_idx,
-                        target_phi: None, // planar (0° or 180°)
+                        kind: TorsionKind::Planar,
                         weight: 18.0,
                     });
+                    if !in_small_ring && (is_ester || is_secondary_amide) {
+                        torsions.push(TorsionTerm {
+                            a: o_idx,
+                            b: c_idx,
+                            c: n_idx,
+                            d: r_idx,
+                            kind: TorsionKind::Target {
+                                phi0: 0.0,
+                                is_ez_double: false,
+                            },
+                            weight: 3.5,
+                        });
+                    }
+                }
+            } else if !in_small_ring
+                && mol.atoms[comp_atoms[u]].hybrid == 3
+                && mol.atoms[comp_atoms[v]].hybrid == 3
+                && local_adj[u].len() >= 2
+                && local_adj[v].len() >= 2
+            {
+                // Macrocycle & aliphatic sp3-sp3 staggered torsion preference (±60°, 180°).
+                let in_macro = macrocycle_edges.contains(&edge_key);
+                let pick_nbr = |center: usize, other: usize| -> Option<usize> {
+                    if in_macro {
+                        if let Some(&(k, _, _)) = local_adj[center].iter().find(|&&(k, _, _)| {
+                            k != other
+                                && macrocycle_edges.contains(&(center.min(k), center.max(k)))
+                        }) {
+                            return Some(k);
+                        }
+                    }
+                    local_adj[center]
+                        .iter()
+                        .map(|&(k, _, _)| k)
+                        .find(|&k| k != other)
+                };
+                if let (Some(a), Some(d)) = (pick_nbr(u, v), pick_nbr(v, u)) {
+                    if a != d {
+                        torsions.push(TorsionTerm {
+                            a,
+                            b: u,
+                            c: v,
+                            d,
+                            kind: TorsionKind::Staggered3,
+                            weight: if in_macro { 2.0 } else { 1.0 },
+                        });
+                    }
                 }
             }
         }
@@ -1379,9 +1473,9 @@ fn build_component_force_field(
             let sum_vdw =
                 bondi_vdw(&mol.atoms[comp_atoms[i]].elem) + bondi_vdw(&mol.atoms[comp_atoms[j]].elem);
             let (r_min, weight) = if d == 3 {
-                ((0.72 * sum_vdw).min(2.55), 35.0)
+                ((0.73 * sum_vdw).min(2.62), 50.0)
             } else {
-                ((0.86 * sum_vdw).max(2.65), 75.0)
+                ((0.86 * sum_vdw).max(2.68), 160.0)
             };
             vdw_pairs.push(VdwPair {
                 i,
@@ -1437,6 +1531,40 @@ fn build_component_force_field(
             }
             lb[j][i] = lb[i][j];
             ub[j][i] = ub[i][j];
+        }
+    }
+
+    // Tighten 1-4 Distance Geometry bounds for explicit E/Z stereo double bonds so initial
+    // metric-matrix embeddings respect cis vs trans geometry from iteration 0.
+    for &(a, u, v, d, is_trans) in &ez_14_targets {
+        let r1 = bond_len_map.get(&(a.min(u), a.max(u))).copied().unwrap_or(1.50);
+        let r2 = bond_len_map.get(&(u.min(v), u.max(v))).copied().unwrap_or(1.34);
+        let r3 = bond_len_map.get(&(v.min(d), v.max(d))).copied().unwrap_or(1.50);
+        let ang1 = angle_deg_map
+            .get(&(a.min(v), u, a.max(v)))
+            .copied()
+            .unwrap_or(120.0)
+            * DEG;
+        let ang2 = angle_deg_map
+            .get(&(u.min(d), v, u.max(d)))
+            .copied()
+            .unwrap_or(120.0)
+            * DEG;
+        // Exact planar 1-4 distance in 2D: u=(0,0), v=(r2,0), a=(r1*cos(ang1), r1*sin(ang1))
+        let ax = r1 * ang1.cos();
+        let ay = r1 * ang1.sin();
+        let dx = r2 - r3 * ang2.cos();
+        let dy = if is_trans { -r3 * ang2.sin() } else { r3 * ang2.sin() };
+        let d14 = ((dx - ax).powi(2) + (dy - ay).powi(2)).sqrt();
+        if d14.is_finite() && d14 > 1.8 {
+            let new_lb = lb[a][d].max(d14 - 0.14);
+            let new_ub = ub[a][d].min(d14 + 0.14);
+            if new_lb <= new_ub {
+                lb[a][d] = new_lb;
+                ub[a][d] = new_ub;
+                lb[d][a] = new_lb;
+                ub[d][a] = new_ub;
+            }
         }
     }
 
@@ -1774,8 +1902,8 @@ fn eval_energy_and_grad(ff: &ForceField, x: &[[f64; 3]], chiral_weight: f64) -> 
         }
         let cos_phi = (dot3(n1, n2) / (nn1 * nn2)).clamp(-1.0, 1.0);
         let sin_phi = (dot3(cross3(n1, n2), scale3(b2, 1.0 / nb2)) / (nn1 * nn2)).clamp(-1.0, 1.0);
-        let (e_term, d_e_d_phi) = match tt.target_phi {
-            Some(phi0) => {
+        let (e_term, d_e_d_phi) = match tt.kind {
+            TorsionKind::Target { phi0, .. } => {
                 // E = w * (1 - cos(phi - phi0)); dE/dphi = w * sin(phi - phi0)
                 let c0 = phi0.cos();
                 let s0 = phi0.sin();
@@ -1783,9 +1911,15 @@ fn eval_energy_and_grad(ff: &ForceField, x: &[[f64; 3]], chiral_weight: f64) -> 
                 let sin_diff = sin_phi * c0 - cos_phi * s0;
                 (tt.weight * (1.0 - cos_diff), tt.weight * sin_diff)
             }
-            None => {
+            TorsionKind::Planar => {
                 // Planar preference (0° or 180°): E = w * sin^2(phi); dE/dphi = 2 * w * sin(phi) * cos(phi)
                 (tt.weight * sin_phi * sin_phi, 2.0 * tt.weight * sin_phi * cos_phi)
+            }
+            TorsionKind::Staggered3 => {
+                // 3-fold staggered preference (minima at ±60°, 180°): E = w * (1 + cos(3*phi)); dE/dphi = -3*w*sin(3*phi)
+                let cos3 = 4.0 * cos_phi * cos_phi * cos_phi - 3.0 * cos_phi;
+                let sin3 = 3.0 * sin_phi - 4.0 * sin_phi * sin_phi * sin_phi;
+                (tt.weight * (1.0 + cos3), -3.0 * tt.weight * sin3)
             }
         };
         e += e_term;
@@ -1867,6 +2001,37 @@ fn eval_energy_and_grad(ff: &ForceField, x: &[[f64; 3]], chiral_weight: f64) -> 
     }
 
     (e, g)
+}
+
+fn count_flipped_ez_bonds(ff: &ForceField, x: &[[f64; 3]]) -> usize {
+    let mut flipped = 0usize;
+    for tt in &ff.torsions {
+        let TorsionKind::Target {
+            phi0,
+            is_ez_double: true,
+        } = tt.kind
+        else {
+            continue;
+        };
+        let b1 = sub3(x[tt.b], x[tt.a]);
+        let b2 = sub3(x[tt.c], x[tt.b]);
+        let b3 = sub3(x[tt.d], x[tt.c]);
+        let n1 = cross3(b1, b2);
+        let n2 = cross3(b2, b3);
+        let nn1 = norm3(n1);
+        let nn2 = norm3(n2);
+        let nb2 = norm3(b2);
+        if nn1 < 1e-6 || nn2 < 1e-6 || nb2 < 1e-6 {
+            continue;
+        }
+        let cos_phi = (dot3(n1, n2) / (nn1 * nn2)).clamp(-1.0, 1.0);
+        let sin_phi = (dot3(cross3(n1, n2), scale3(b2, 1.0 / nb2)) / (nn1 * nn2)).clamp(-1.0, 1.0);
+        let cos_diff = cos_phi * phi0.cos() + sin_phi * phi0.sin();
+        if cos_diff < 0.0 {
+            flipped += 1;
+        }
+    }
+    flipped
 }
 
 fn count_inverted_chirals(ff: &ForceField, x: &[[f64; 3]]) -> usize {
@@ -2094,8 +2259,10 @@ fn embed_component(
     let mut best_score = f64::INFINITY;
     let mut best_energy = f64::INFINITY;
 
+    const BIAS_SPECTRUM: [f64; 5] = [0.68, 0.88, 1.0, 1.25, 1.50];
+    let bias_offset = (seed as usize) % BIAS_SPECTRUM.len();
     for t in 0..trials {
-        let bias = if t % 2 == 0 { 1.35 } else { 1.0 };
+        let bias = BIAS_SPECTRUM[(bias_offset + t) % BIAS_SPECTRUM.len()];
         let mut coords = metric_matrix_embed(&lb, &ub, &mut rng, bias);
 
         // Chiral pre-reflection: if mirroring z improves chiral parity, reflect immediately
@@ -2141,8 +2308,9 @@ fn embed_component(
             }
         }
 
-        // Penalize any remaining chiral inversion strongly when ranking trials
-        let rank_score = opt_e + (inv_after as f64) * 50_000.0;
+        // Penalize any remaining chiral inversion or E/Z double-bond flip strongly when ranking trials
+        let ez_flipped = count_flipped_ez_bonds(&ff, &opt_x);
+        let rank_score = opt_e + (inv_after as f64) * 50_000.0 + (ez_flipped as f64) * 20_000.0;
         if rank_score < best_score {
             best_score = rank_score;
             best_energy = opt_e;
@@ -2967,5 +3135,26 @@ mod tests {
             vol(lp),
             vol(dp)
         );
+    }
+
+    #[test]
+    fn macrocycle_cis_alkene_and_sterics_are_preserved() {
+        // 15-membered cyclic peptide/alkene macrocycle (3SU0/TSV HCV protease inhibitor chemotype)
+        let smi = "CC(C)(C)OC(=O)N[C@H]1CCCCC/C=C\\[C@@H]2C[C@@]2(C(=O)NS(=O)(=O)C2CC2)NC(=O)[C@@H]2C[C@@H](OC(=O)n3cc4cccc(F)c4c3)CN2C1=O";
+        let req = GenerateConformerRequest {
+            smiles: smi.to_string(),
+            name: Some("TSV_macrocycle".to_string()),
+            seed: 42,
+            num_conformers: 8,
+            add_explicit_hydrogens: false,
+            add_to_library: false,
+        };
+        let ens = generate_conformer_ensemble(&req, 0.25, 4).expect("macrocycle ensemble");
+        assert!(ens.conformers_retained >= 1);
+        assert_eq!(ens.max_ring_size_perceived, 15);
+        for m in &ens.members {
+            assert_eq!(m.chirality_inverted_count, 0);
+            assert_ne!(m.pose_trust_status, "invalid");
+        }
     }
 }
