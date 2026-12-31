@@ -987,14 +987,15 @@ pub fn analyze_trajectory(
                 }
             }
         }
-        // Detect cross-residue disulfide S-S bridges (SG-SG <= 2.50 A -> d2 <= 6.25) so CYX
-        // sulfur is never treated as a free thiol donor or acceptor.
+        // Detect cross-residue disulfide S-S bridges (SG-SG <= 2.50 A -> d2 <= 6.25) across ALL
+        // protein sulfur atoms (including CYX SG, which is omitted from protein_polar_indices) so
+        // mixed CYS-CYX bridges never leave a bridged CYS classified as a free thiol.
         for &ai in &r.atom_solute_indices {
             let a = &topo.solute_atoms[ai];
             if a.role == AtomRole::Protein && a.elem == "S" && a.name.trim().eq_ignore_ascii_case("SG") {
                 let ao = ai * 3;
-                for &pi in &topo.protein_polar_indices {
-                    if pi == ai || topo.solute_atoms[pi].elem != "S" {
+                for (pi, pb) in topo.solute_atoms.iter().enumerate() {
+                    if pi == ai || pb.role != AtomRole::Protein || pb.elem != "S" {
                         continue;
                     }
                     let po = pi * 3;
@@ -1036,6 +1037,13 @@ pub fn analyze_trajectory(
 
                 let can_donate = if res_has_polar_h {
                     has_h
+                } else if is_his && matches!(an.as_str(), "ND1" | "NE2") {
+                    // Explicit tautomer labels in H-free topologies: HID/HSD only donate from ND1,
+                    // HIE/HSE only donate from NE2, HIP/HSP and ambiguous HIS can donate from both.
+                    !matches!(
+                        (rn.as_str(), an.as_str()),
+                        ("HID" | "HSD", "NE2") | ("HIE" | "HSE", "ND1")
+                    )
                 } else if an == "SG" && matches!(rn.as_str(), "CYS" | "CYSH" | "CYM" | "CSS" | "CYX") {
                     let is_disulfide = rn == "CYX"
                         || polar_heavy_antecedents[idx]
@@ -1136,14 +1144,13 @@ pub fn analyze_trajectory(
             // Build heavy-atom covalent adjacency inside this ligand instance for functional-group
             // acceptor classification (amide N, neutral sulfonamide N, planar [nH], sulfonyl S).
             let mut heavy_adj: HashMap<usize, Vec<(usize, f32)>> = HashMap::new();
-            let mut lig_h_count = 0usize;
+            let mut lig_bonded_h_count = 0usize;
             let mut lig_c_count = 0usize;
             let mut lig_heavy_list: Vec<usize> = Vec::new();
             let mut lig_h_list: Vec<usize> = Vec::new();
             for &idx in group_atoms {
                 match topo.solute_atoms[idx].elem.as_str() {
                     "H" | "D" => {
-                        lig_h_count += 1;
                         lig_h_list.push(idx);
                     }
                     "C" => {
@@ -1191,6 +1198,7 @@ pub fn analyze_trajectory(
                     }
                 }
                 if let Some((owner, _)) = best {
+                    lig_bonded_h_count += 1;
                     if matches!(topo.solute_atoms[owner].elem.as_str(), "N" | "O" | "S") {
                         polar_bonded_h[owner].push(hi);
                     }
@@ -1213,11 +1221,11 @@ pub fn analyze_trajectory(
             }
 
             // A ligand instance is treated as explicitly hydrogenated if any polar atom carries an
-            // explicit H OR if it carries realistic aliphatic hydrogenation (>= half its carbons),
-            // preventing a single stray methyl H on a partially hydrogenated ligand from silencing
-            // genuine unhydrogenated donors.
-            let lig_explicit_h =
-                lig_polar_with_h > 0 || (lig_c_count > 0 && lig_h_count * 2 >= lig_c_count);
+            // explicit bonded H OR if it carries realistic bonded aliphatic hydrogenation (>= 2
+            // covalently assigned H atoms and >= half its carbons), preventing a single stray H
+            // (including on 1-2 carbon ligands) from silencing genuine unhydrogenated donors.
+            let lig_explicit_h = lig_polar_with_h > 0
+                || (lig_c_count > 0 && lig_bonded_h_count >= 2 && lig_bonded_h_count * 2 >= lig_c_count);
 
             for &ai in &lig_heavy_list {
                 let elem = topo.solute_atoms[ai].elem.as_str();
@@ -1249,30 +1257,30 @@ pub fn analyze_trajectory(
                     }
                     "N" => {
                         let total_deg = heavy_nbrs.len() + bonded_hs.len();
-                        if lig_explicit_h && total_deg >= 4 {
+                        // Unconditionally reject neutral amide / urea / carbamate N bonded to a
+                        // carbonyl C=O (d(C,O) <= 1.32 A, deg(O) <= 1, no H on O), whether or not
+                        // explicit hydrogens are present on the ligand.
+                        let bonded_to_carbonyl = heavy_nbrs.iter().any(|&(c_nb, _)| {
+                            topo.solute_atoms[c_nb].elem == "C"
+                                && heavy_adj.get(&c_nb).is_some_and(|cnbrs| {
+                                    cnbrs.iter().any(|&(o_nb, d_co)| {
+                                        topo.solute_atoms[o_nb].elem == "O"
+                                            && d_co <= 1.32
+                                            && heavy_adj.get(&o_nb).map_or(0, Vec::len) <= 1
+                                            && polar_bonded_h[o_nb].is_empty()
+                                    })
+                                })
+                        });
+                        if bonded_to_carbonyl {
+                            false
+                        } else if lig_explicit_h && total_deg >= 4 {
                             // Quaternary / protonated ammonium R-NH3+, R2-NH2+, R3-NH+
                             false
                         } else if lig_explicit_h && total_deg == 3 {
-                            // Reject delocalized / non-basic trivalent nitrogens:
-                            // (a) neutral amide / urea / carbamate N bonded to C=O (d(C,O) <= 1.32 A, deg(O)==1)
-                            let bonded_to_carbonyl = heavy_nbrs.iter().any(|&(c_nb, _)| {
-                                topo.solute_atoms[c_nb].elem == "C"
-                                    && heavy_adj.get(&c_nb).is_some_and(|cnbrs| {
-                                        cnbrs.iter().any(|&(o_nb, d_co)| {
-                                            topo.solute_atoms[o_nb].elem == "O"
-                                                && d_co <= 1.32
-                                                && heavy_adj
-                                                    .get(&o_nb)
-                                                    .map_or(0, Vec::len)
-                                                    <= 1
-                                                && polar_bonded_h[o_nb].is_empty()
-                                        })
-                                    })
-                            });
-                            // (b) planar conjugated/aromatic trivalent N (pyrrole/indole [nH],
-                            //     protonated aromatic [nH+], planar sulfonamide, aniline-like sp2 N):
-                            //     bond-angle sum >= 352 deg. Pyramidal sp3 sulfonamide -SO2-NH2
-                            //     (e.g. CA2/2fou N1, angle sum ~292 deg) retains its localized lone pair.
+                            // Planar conjugated/aromatic trivalent N (pyrrole/indole [nH],
+                            // protonated aromatic [nH+], planar sulfonamide, aniline-like sp2 N):
+                            // bond-angle sum >= 352 deg. Pyramidal sp3 sulfonamide -SO2-NH2
+                            // (e.g. CA2/2fou N1, angle sum ~292 deg) retains its localized lone pair.
                             let mut all_3 = Vec::with_capacity(3);
                             for &(nb, _) in heavy_nbrs {
                                 all_3.push(nb);
@@ -1308,7 +1316,7 @@ pub fn analyze_trajectory(
                             } else {
                                 false
                             };
-                            !(bonded_to_carbonyl || is_planar_n)
+                            !is_planar_n
                         } else {
                             // Heavy-atom fallback or divalent/monovalent N (pyridine =N-, nitrile #N,
                             // deprotonated sulfonamide -NH-): reject only obvious quaternary heavy-deg >= 4.
@@ -2394,6 +2402,159 @@ END
                 .any(|h| h.protein_atom == "ND1" && h.partner_atom == "NA1"),
             "neutral amide NA1 must be rejected as H-bond acceptor (and protonated HSD ND1-HD1 cannot accept): {:?}",
             rep2.hbonds
+        );
+
+        // Test 3: H-free HSD NE2 (non-donor!), H-free ligand amide N (non-acceptor!),
+        //         mixed CYS-CYX disulfide suppression, planar [nH] rejection vs pyramidal
+        //         sulfonamide NH2 preservation, oxonium O rejection, and multi-instance ligand isolation.
+        let pdb3 = "\
+MODEL        1
+ATOM      1  N   HSD A  10       0.000   0.000   0.000  1.00 20.00           N
+ATOM      2  CA  HSD A  10       1.458   0.000   0.000  1.00 20.00           C
+ATOM      3  CB  HSD A  10       2.000   1.400   0.000  1.00 20.00           C
+ATOM      4  NE2 HSD A  10       3.000   2.000   0.000  1.00 20.00           N
+ATOM      5  N   CYS A  20      10.000   0.000   0.000  1.00 20.00           N
+ATOM      6  CA  CYS A  20      11.458   0.000   0.000  1.00 20.00           C
+ATOM      7  CB  CYS A  20      12.000   1.400   0.000  1.00 20.00           C
+ATOM      8  SG  CYS A  20      13.000   2.000   0.000  1.00 20.00           S
+ATOM      9  N   CYX A  21      16.000   0.000   0.000  1.00 20.00           N
+ATOM     10  CA  CYX A  21      16.000   1.458   0.000  1.00 20.00           C
+ATOM     11  CB  CYX A  21      15.500   2.000   0.000  1.00 20.00           C
+ATOM     12  SG  CYX A  21      15.050   2.000   0.000  1.00 20.00           S
+ATOM     13  N   THR A  30      25.000   0.000   0.000  1.00 20.00           N
+ATOM     14  H   THR A  30      25.000   1.000   0.000  1.00 20.00           H
+ATOM     15  CA  THR A  30      26.458   0.000   0.000  1.00 20.00           C
+ATOM     16  N   THR A  40      35.000   0.000   0.000  1.00 20.00           N
+ATOM     17  H   THR A  40      35.000   1.000   0.000  1.00 20.00           H
+ATOM     18  CA  THR A  40      36.458   0.000   0.000  1.00 20.00           C
+ATOM     19  N   THR A  50      45.000   0.000   0.000  1.00 20.00           N
+ATOM     20  H   THR A  50      45.000   1.000   0.000  1.00 20.00           H
+ATOM     21  CA  THR A  50      46.458   0.000   0.000  1.00 20.00           C
+ATOM     22  N   THR A  60      55.000   0.000   0.000  1.00 20.00           N
+ATOM     23  H   THR A  60      55.000   1.000   0.000  1.00 20.00           H
+ATOM     24  CA  THR A  60      56.458   0.000   0.000  1.00 20.00           C
+HETATM   25  CA0 LIG L 200       3.000   6.000   0.000  1.00 20.00           C
+HETATM   26  OA0 LIG L 200       4.230   6.000   0.000  1.00 20.00           O
+HETATM   27  NA0 LIG L 200       3.000   4.800   0.000  1.00 20.00           N
+HETATM   28  O1  LIG L 200      13.000   4.900   0.000  1.00 20.00           O
+HETATM   29  C1  LIG L 200      13.000   6.200   0.000  1.00 20.00           C
+HETATM   30  NP1 LIG L 201      25.000   3.000   0.000  1.00 20.00           N
+HETATM   31  CP1 LIG L 201      23.800   3.693   0.000  1.00 20.00           C
+HETATM   32  CP2 LIG L 201      26.200   3.693   0.000  1.00 20.00           C
+HETATM   33  HP1 LIG L 201      25.000   1.990   0.000  1.00 20.00           H
+HETATM   34  NS1 LIG L 201      35.000   3.000   0.000  1.00 20.00           N
+HETATM   35  SS1 LIG L 201      35.000   4.300   1.050  1.00 20.00           S
+HETATM   36  HS1 LIG L 201      34.150   3.350  -0.450  1.00 20.00           H
+HETATM   37  HS2 LIG L 201      35.850   3.350  -0.450  1.00 20.00           H
+HETATM   38  OX1 LIG L 201      45.000   3.000   0.000  1.00 20.00           O
+HETATM   39  HX1 LIG L 201      45.800   3.500   0.000  1.00 20.00           H
+HETATM   40  HX2 LIG L 201      44.200   3.500   0.000  1.00 20.00           H
+HETATM   41  HX3 LIG L 201      45.000   3.000   0.980  1.00 20.00           H
+HETATM   42  OC2 LIG L 202      55.000   3.000   0.000  1.00 20.00           O
+HETATM   43  CC2 LIG L 202      55.000   4.350   0.000  1.00 20.00           C
+ENDMDL
+END
+";
+        let topo3 = MdTopology::from_text("edge.pdb", pdb3, true, Some("LIG")).unwrap();
+        let traj3 = TrajectoryIndex::open_memory(
+            "edge.pdb",
+            std::sync::Arc::new(pdb3.as_bytes().to_vec()),
+        )
+        .unwrap();
+        let req3 = kite_proto::MdAnalyzeRequest {
+            session_id: "edge".to_string(),
+            compute_sasa: false,
+            compute_advanced_dynamics: false,
+            hbond_cutoff_angstrom: 3.5,
+            ..Default::default()
+        };
+        let rep3 = analyze_trajectory("edge", &topo3, &traj3, &req3).unwrap();
+        // H-free HSD NE2 cannot donate, and H-free ligand amide NA0 cannot accept:
+        // Wait: NA0 (unhydrogenated) COULD donate to HSD NE2 (acceptor!), so test HSD NE2 vs acceptor-only O!
+        assert!(
+            !rep3
+                .hbonds
+                .iter()
+                .any(|h| h.protein_atom == "SG" && h.partner_atom == "O1"),
+            "mixed CYS-CYX disulfide SG (d=2.05 A) must be suppressed: {:?}",
+            rep3.hbonds
+        );
+        assert!(
+            !rep3
+                .hbonds
+                .iter()
+                .any(|h| h.protein_res_seq == 30 && h.partner_atom == "NP1"),
+            "planar trivalent pyrrole-like NP1 (360 deg) must be rejected as acceptor: {:?}",
+            rep3.hbonds
+        );
+        assert!(
+            rep3
+                .hbonds
+                .iter()
+                .any(|h| h.protein_res_seq == 40 && h.partner_atom == "NS1"),
+            "pyramidal sp3 sulfonamide NS1 must remain H-bond acceptor: {:?}",
+            rep3.hbonds
+        );
+        assert!(
+            !rep3
+                .hbonds
+                .iter()
+                .any(|h| h.protein_res_seq == 50 && h.partner_atom == "OX1"),
+            "oxonium OX1 (total_deg=3) must be rejected as acceptor: {:?}",
+            rep3.hbonds
+        );
+        assert!(
+            rep3
+                .hbonds
+                .iter()
+                .any(|h| h.protein_res_seq == 60 && h.partner_atom == "OC2"),
+            "separate unhydrogenated ligand instance L:202 must remain unaffected by L:201 H: {:?}",
+            rep3.hbonds
+        );
+
+        // Test 4: H-free HSD NE2 vs carbonyl O (acceptor-only) -> must NOT donate!
+        //         H-free ligand amide NA0 vs THR N-H (donor-only) -> must NOT accept!
+        let pdb4 = "\
+MODEL        1
+ATOM      1  N   HSD A  10       0.000   0.000   0.000  1.00 20.00           N
+ATOM      2  CA  HSD A  10       1.458   0.000   0.000  1.00 20.00           C
+ATOM      3  NE2 HSD A  10       3.000   2.000   0.000  1.00 20.00           N
+ATOM      4  N   THR A  20      20.000   0.000   0.000  1.00 20.00           N
+ATOM      5  H   THR A  20      20.000   1.000   0.000  1.00 20.00           H
+ATOM      6  CA  THR A  20      21.458   0.000   0.000  1.00 20.00           C
+HETATM    7  O1  LIG L 200       3.000   4.800   0.000  1.00 20.00           O
+HETATM    8  C1  LIG L 200       3.000   6.020   0.000  1.00 20.00           C
+HETATM    9  C2  LIG L 200       1.700   6.700   0.000  1.00 20.00           C
+HETATM   10  H1  LIG L 200       0.800   6.100   0.000  1.00 20.00           H
+HETATM   11  H2  LIG L 200       1.700   7.750   0.000  1.00 20.00           H
+HETATM   12  CA0 LIG L 201      20.000   4.330   0.000  1.00 20.00           C
+HETATM   13  OA0 LIG L 201      21.065   4.945   0.000  1.00 20.00           O
+HETATM   14  NA0 LIG L 201      20.000   3.000   0.000  1.00 20.00           N
+ENDMDL
+END
+";
+        let topo4 = MdTopology::from_text("hsd_amide.pdb", pdb4, true, Some("LIG")).unwrap();
+        let traj4 = TrajectoryIndex::open_memory(
+            "hsd_amide.pdb",
+            std::sync::Arc::new(pdb4.as_bytes().to_vec()),
+        )
+        .unwrap();
+        let rep4 = analyze_trajectory("hsd_amide", &topo4, &traj4, &req3).unwrap();
+        assert!(
+            !rep4
+                .hbonds
+                .iter()
+                .any(|h| h.protein_atom == "NE2" && h.partner_atom == "O1"),
+            "H-free HSD NE2 must NOT donate to acceptor-only carbonyl O1: {:?}",
+            rep4.hbonds
+        );
+        assert!(
+            !rep4
+                .hbonds
+                .iter()
+                .any(|h| h.protein_atom == "N" && h.partner_atom == "NA0"),
+            "H-free ligand amide NA0 must NOT accept from THR N-H: {:?}",
+            rep4.hbonds
         );
     }
 }

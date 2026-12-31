@@ -930,6 +930,7 @@ END
             assert_eq!(od2.polar_h_count, 1, "mode={mode:?}");
             assert_eq!(od2.formal_charge, 0, "mode={mode:?}");
             assert!(od2.is_donor && !od2.is_acceptor, "mode={mode:?}");
+            assert_eq!(od2.ad4_type, "OA", "mode={mode:?}");
 
             let nd1 = inputs
                 .receptor_atoms
@@ -945,6 +946,14 @@ END
             assert_eq!(nd1.ad4_type, "N", "mode={mode:?}");
             assert_eq!(ne2.polar_h_count, 0, "mode={mode:?}");
             assert_eq!(ne2.ad4_type, "NA", "mode={mode:?}");
+            for ring_c in ["CG", "CD2", "CE1"] {
+                let c = inputs
+                    .receptor_atoms
+                    .iter()
+                    .find(|a| a.res_name == "HSD" && a.atom_name == ring_c)
+                    .expect("HSD ring carbon");
+                assert_eq!(c.ad4_type, "A", "HSD {ring_c} must be aromatic AD4 'A' (mode={mode:?})");
+            }
         }
     }
 }

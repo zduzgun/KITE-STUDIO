@@ -16,7 +16,11 @@ KITE_CLI="${KITE_CLI:-kite-cli}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --artifacts-dir)
-      ARTIFACTS_DIR="${2:-}"
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "ERROR: --artifacts-dir requires a non-empty directory path." >&2
+        exit 2
+      fi
+      ARTIFACTS_DIR="$2"
       shift 2
       ;;
     --live-bridge)
@@ -24,7 +28,11 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --kite-cli)
-      KITE_CLI="${2:-kite-cli}"
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "ERROR: --kite-cli requires a non-empty executable path." >&2
+        exit 2
+      fi
+      KITE_CLI="$2"
       shift 2
       ;;
     -h|--help)
@@ -74,7 +82,7 @@ if [[ -n "$ARTIFACTS_DIR" ]]; then
     checked=0
     linux_checked=0
     manifest_files=()
-    while read -r expected file; do
+    while read -r expected file || [[ -n "${expected:-}" ]]; do
       [[ -z "${expected:-}" || -z "${file:-}" ]] && continue
       if [[ "$file" == */* || "$file" == *".."* ]]; then
         echo "ERROR: Non-basename path in SHA256SUMS.txt rejected: $file" >&2
@@ -91,8 +99,8 @@ if [[ -n "$ARTIFACTS_DIR" ]]; then
         esac
       fi
     done < SHA256SUMS.txt
-    # Reject any local Linux installer artifact present in ARTIFACTS_DIR that is unlisted in SHA256SUMS.txt
-    shopt -s nullglob
+    # Reject any local Linux installer artifact (including dot-prefixed hidden files) in ARTIFACTS_DIR unlisted in SHA256SUMS.txt
+    shopt -s nullglob dotglob
     for local_pkg in *.AppImage *.deb *.rpm; do
       listed=0
       for mf in "${manifest_files[@]}"; do
@@ -127,7 +135,7 @@ if [[ "$RUN_LIVE_BRIDGE" -eq 1 ]]; then
   fi
 
   status_json="$("$KITE_CLI" ctl --session live status)"
-  python3 - "$status_json" <<'PY'
+  python3 -I - "$status_json" <<'PY'
 import json, sys
 st = json.loads(sys.argv[1])
 if st.get("ui_connected") is not True:
@@ -146,7 +154,7 @@ PY
   dock_json="$("$KITE_CLI" ctl --session live call kite_dock --json '{"complex_id":"3HTB","pipeline":"vina","scoring":"vina","exhaustiveness":8,"seed":42,"wait_secs":25}')"
   # If Vina is still running after initial 25s window, poll kite_job up to 90s total.
   for _poll in 1 2 3 4; do
-    job_id="$(python3 - "$dock_json" <<'PY'
+    job_id="$(python3 -I - "$dock_json" <<'PY'
 import json, sys
 res = json.loads(sys.argv[1])
 if res.get("status") in ("running", "queued", "pending") and res.get("job_id"):
@@ -154,14 +162,14 @@ if res.get("status") in ("running", "queued", "pending") and res.get("job_id"):
 PY
 )"
     [[ -z "$job_id" ]] && break
-    poll_arg="$(python3 - "$job_id" <<'PY'
+    poll_arg="$(python3 -I - "$job_id" <<'PY'
 import json, sys
 print(json.dumps({"job_id": sys.argv[1], "wait_secs": 20}))
 PY
 )"
     dock_json="$("$KITE_CLI" ctl --session live call kite_job --json "$poll_arg")"
   done
-  python3 - "$dock_json" <<'PY'
+  python3 -I - "$dock_json" <<'PY'
 import json, math, sys
 res = json.loads(sys.argv[1])
 status = res.get("status")
@@ -169,20 +177,17 @@ if status != "completed":
     raise SystemExit(f"Expected status='completed' for 3HTB redocking job, got status={status!r}: {res}")
 if res.get("is_redocking") is not True:
     raise SystemExit(f"Expected is_redocking=true for 3HTB redock, got: {res}")
-engine_mode = str(res.get("engine_mode") or "")
-if "vina" not in engine_mode.lower():
-    raise SystemExit(f"Expected Vina engine_mode for 3HTB redock, got: {engine_mode!r}")
+engine_mode = res.get("engine_mode")
+if not isinstance(engine_mode, str) or engine_mode.strip().lower() != "vina:vina":
+    raise SystemExit(f"Expected exact engine_mode='vina:vina' for 3HTB redock, got: {engine_mode!r}")
 poses = res.get("top_poses") or res.get("poses") or []
 if len(poses) == 0:
     raise SystemExit(f"Expected >=1 pose, got: {res}")
 top = poses[0]
 top_rmsd = top.get("crystal_rmsd_angstrom")
-if top_rmsd is None:
-    raise SystemExit(f"Missing top-ranked pose crystal_rmsd_angstrom (refusing fallback to best-of-N): {res}")
-try:
-    top_rmsd_f = float(top_rmsd)
-except (TypeError, ValueError) as exc:
-    raise SystemExit(f"Non-numeric top-ranked crystal_rmsd_angstrom: {top_rmsd!r}") from exc
+if isinstance(top_rmsd, bool) or not isinstance(top_rmsd, (int, float)):
+    raise SystemExit(f"Missing or non-numeric top-ranked pose crystal_rmsd_angstrom (refusing bool/fallback): {top_rmsd!r}")
+top_rmsd_f = float(top_rmsd)
 if not math.isfinite(top_rmsd_f) or top_rmsd_f < 0.0 or top_rmsd_f >= 1.5:
     raise SystemExit(f"Unexpected 3HTB top-1 redock RMSD (expected finite [0, 1.5)): {top_rmsd_f}")
 aff = top.get("affinity_kcal")
@@ -200,34 +205,37 @@ PY
     echo "ERROR: kite_render accepted invalid parameter 'engine' instead of failing closed: $neg_out" >&2
     exit 1
   fi
-  python3 - "$neg_out" <<'PY'
+  python3 -I - "$neg_out" <<'PY'
 import json, sys
 raw = sys.argv[1].strip()
-# Extract structured JSON error payload if present, and confirm the failure explicitly targets 'engine'.
+# Parse complete JSON payloads (including pretty-printed multi-line JSON or prefixed stderr)
+# and strictly require structured error.field == "engine" (zero loose keyword fallback).
+dec = json.JSONDecoder()
 matched = False
-for line in raw.splitlines():
-    s = line.strip()
-    if s.startswith("{") and s.endswith("}"):
-        try:
-            obj = json.loads(s)
-        except Exception:
-            continue
+idx = 0
+while idx < len(raw):
+    brace = raw.find("{", idx)
+    if brace < 0:
+        break
+    try:
+        obj, end = dec.raw_decode(raw, brace)
+    except json.JSONDecodeError:
+        idx = brace + 1
+        continue
+    if isinstance(obj, dict):
         err = obj.get("error") if isinstance(obj.get("error"), dict) else obj
         if isinstance(err, dict) and err.get("field") == "engine":
             matched = True
             break
+    idx = end
 if not matched:
-    low = raw.lower()
-    if ("engine" in low) and any(k in low for k in ("unknown", "unsupported", "invalid", "backend")):
-        matched = True
-if not matched:
-    raise SystemExit(f"kite_render failed for an unrelated reason instead of rejecting unknown parameter 'engine': {raw}")
-print("[PASS] kite_render rejected unknown parameter 'engine' with structured validation error (fail-closed).")
+    raise SystemExit(f"kite_render did not return a structured validation error with field=='engine': {raw}")
+print("[PASS] kite_render rejected unknown parameter 'engine' with structured validation error (field='engine').")
 PY
 
   echo "Capturing live workbench PNG..."
   cap_json="$("$KITE_CLI" ctl --session live call kite_render --json '{"backend":"workbench_capture","name":"linux_acceptance_wb"}')"
-  python3 - "$cap_json" <<'PY'
+  python3 -I - "$cap_json" <<'PY'
 import json, os, sys
 res = json.loads(sys.argv[1])
 art = res.get("artifact") or {}
@@ -246,7 +254,7 @@ PY
 
   echo "Saving and cryptographically verifying .kiteproj integrity..."
   proj_json="$("$KITE_CLI" ctl --session live call kite_project_save --json '{"name":"linux_acceptance_bundle"}')"
-  proj_path="$(python3 - "$proj_json" <<'PY'
+  proj_path="$(python3 -I - "$proj_json" <<'PY'
 import json, sys
 res = json.loads(sys.argv[1])
 art = res.get("artifact") or {}
@@ -256,13 +264,13 @@ if not p:
 print(p)
 PY
 )"
-  inspect_arg="$(python3 - "$proj_path" <<'PY'
+  inspect_arg="$(python3 -I - "$proj_path" <<'PY'
 import json, sys
 print(json.dumps({"path": sys.argv[1]}))
 PY
 )"
   inspect_json="$("$KITE_CLI" ctl --session live call kite_project_inspect --json "$inspect_arg")"
-  python3 - "$proj_json" "$inspect_json" <<'PY'
+  python3 -I - "$proj_json" "$inspect_json" <<'PY'
 import json, sys
 saved = json.loads(sys.argv[1])
 insp = json.loads(sys.argv[2])

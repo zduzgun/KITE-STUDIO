@@ -368,8 +368,10 @@ pub(crate) fn vina_receptor_ad4_type(atom: &PreppedAtom) -> Result<&'static str,
     let aname = atom.atom_name.as_str();
     match up.as_str() {
         "C" => {
-            if matches!(res, "PHE" | "TYR" | "TRP" | "HIS")
-                && !matches!(aname, "CA" | "C" | "CB")
+            if matches!(
+                res,
+                "PHE" | "TYR" | "TRP" | "HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP"
+            ) && !matches!(aname, "CA" | "C" | "CB")
             {
                 Ok("A")
             } else {
@@ -379,13 +381,15 @@ pub(crate) fn vina_receptor_ad4_type(atom: &PreppedAtom) -> Result<&'static str,
         "O" => Ok("OA"),
         "N" => {
             // Amide / positively charged / non-acceptor donor nitrogens -> N;
-            // acceptor-capable ring N (e.g. deprotonated His or cofactor N) -> NA.
+            // acceptor-capable ring N (e.g. deprotonated His, neutral LYN, or cofactor N) -> NA.
             if aname == "N"
                 || matches!(res, "ARG" | "LYS")
                 || (res == "ASN" && aname == "ND2")
                 || (res == "GLN" && aname == "NE2")
                 || (res == "TRP" && aname == "NE1")
-                || (res == "HIS" && matches!(aname, "ND1" | "NE2") && !atom.is_acceptor)
+                || (matches!(res, "HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP")
+                    && matches!(aname, "ND1" | "NE2")
+                    && !atom.is_acceptor)
             {
                 Ok("N")
             } else {
@@ -393,7 +397,7 @@ pub(crate) fn vina_receptor_ad4_type(atom: &PreppedAtom) -> Result<&'static str,
             }
         }
         "S" => {
-            if matches!(res, "MET" | "CYS") || atom.is_donor || atom.is_acceptor {
+            if matches!(res, "MET" | "CYS" | "CYM") || atom.is_donor || atom.is_acceptor {
                 Ok("SA")
             } else {
                 Ok("S")
