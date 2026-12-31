@@ -326,10 +326,15 @@ pub fn extract_bemis_murcko_scaffold_signature(smiles: &str) -> Option<String> {
 
 /// Extracts an atom-order-invariant Bemis-Murcko molecular framework signature from a SMILES
 /// string under the specified [`MurckoScaffoldMode`]: parses the molecular heavy-atom graph,
-/// iteratively prunes acyclic terminal side-chain atoms (degree <= 1), optionally restores
-/// exocyclic double-bonded atoms directly attached to the ring/linker core (`StrictRdkitMurcko`),
-/// and computes a 3-iteration Weisfeiler-Lehman graph invariant with canonical aromatic bond tags
-/// (immune to Kekulé resonance alternation).
+/// normalizes Hückel `4n+2` aromaticity across 5- and 6-membered rings (so explicit Kekulé
+/// SMILES such as `C1=CC=CC=C1` match lowercase aromatic `c1ccccc1`), iteratively prunes acyclic
+/// terminal side-chain atoms (degree <= 1), optionally restores exocyclic double-bonded atoms
+/// directly attached to the ring/linker core (`StrictRdkitMurcko`), and computes a 3-iteration
+/// Weisfeiler-Lehman graph invariant with canonical aromatic bond tags (`4`) and formal charges.
+///
+/// Note: 3-round WL is a fast graph invariant rather than a complete canonical form (non-isomorphic
+/// regular graphs can theoretically collide), and versioned signature prefixes (`bmr`/`bmp`)
+/// intentionally supersede legacy `bm` prefixes so persisted caches do not conflate conventions.
 pub fn extract_bemis_murcko_scaffold_signature_with_mode(
     smiles: &str,
     mode: MurckoScaffoldMode,
@@ -341,13 +346,130 @@ pub fn extract_bemis_murcko_scaffold_signature_with_mode(
     }
 
     // Build heavy-atom adjacency list preserving both Kekulé bond order and aromatic flag.
-    // Using a canonical aromatic bond tag (4) prevents Kekulé resonance alternation from splitting
-    // identical aromatic scaffolds into distinct WL signatures.
     let mut adj: Vec<Vec<(usize, u8, bool)>> = vec![Vec::new(); n];
+    let mut atom_arom: Vec<bool> = mol.atoms.iter().map(|a| a.aromatic).collect();
+    let mut arom_edges: BTreeSet<(usize, usize)> = BTreeSet::new();
     for b in &mol.bonds {
         if b.u < n && b.v < n && b.u != b.v {
             adj[b.u].push((b.v, b.order, b.aromatic));
             adj[b.v].push((b.u, b.order, b.aromatic));
+            if b.aromatic {
+                arom_edges.insert((b.u.min(b.v), b.u.max(b.v)));
+            }
+        }
+    }
+
+    // Step 0: Perceive Hückel 6-pi-electron aromaticity on 5- and 6-membered rings so explicit
+    // Kekulé uppercase SMILES (e.g. C1=CC=CC=C1, C1=CC=C2C(=C1)C=CN2, O=C1C=CC=CN1) normalize to
+    // the exact same aromatic atom/bond flags as lowercase aromatic SMILES.
+    let mut arom_changed = true;
+    for _pass in 0..4 {
+        if !arom_changed {
+            break;
+        }
+        arom_changed = false;
+        for ring in &mol.small_rings {
+            let rlen = ring.len();
+            if rlen != 5 && rlen != 6 {
+                continue;
+            }
+            let mut ring_set: BTreeSet<usize> = BTreeSet::new();
+            for &u in ring {
+                ring_set.insert(u);
+            }
+            if ring.iter().all(|&u| atom_arom[u])
+                && (0..rlen).all(|k| {
+                    let u = ring[k];
+                    let v = ring[(k + 1) % rlen];
+                    arom_edges.contains(&(u.min(v), u.max(v)))
+                })
+            {
+                continue;
+            }
+            let mut pi_sum = 0usize;
+            let mut any_inring_pi = false;
+            let mut eligible = true;
+            for &u in ring {
+                let a = &mol.atoms[u];
+                let deg_u = adj[u].len();
+                let has_inring_pi = adj[u].iter().any(|&(nb, ord, is_a)| {
+                    ring_set.contains(&nb)
+                        && (ord == 2 || is_a || arom_edges.contains(&(u.min(nb), u.max(nb))))
+                });
+                if has_inring_pi {
+                    any_inring_pi = true;
+                }
+                let has_exo_hetero_dbl = adj[u].iter().any(|&(nb, ord, _)| {
+                    !ring_set.contains(&nb)
+                        && ord >= 2
+                        && matches!(mol.atoms[nb].elem.as_str(), "O" | "S" | "N")
+                });
+                let contrib = match a.elem.as_str() {
+                    "C" => {
+                        if has_inring_pi && a.hybrid <= 2 {
+                            Some(1)
+                        } else if has_exo_hetero_dbl && a.formal_charge == 0 {
+                            Some(0)
+                        } else if a.formal_charge == -1 && deg_u <= 3 {
+                            Some(2)
+                        } else if a.formal_charge == 1 && deg_u <= 3 {
+                            Some(0)
+                        } else {
+                            None
+                        }
+                    }
+                    "N" => {
+                        if has_inring_pi && a.formal_charge >= 0 && deg_u <= 3 {
+                            Some(1)
+                        } else if !has_inring_pi
+                            && ((a.formal_charge == 0 && deg_u <= 3)
+                                || (a.formal_charge == -1 && deg_u <= 2))
+                        {
+                            Some(2)
+                        } else {
+                            None
+                        }
+                    }
+                    "O" | "S" => {
+                        if !has_inring_pi && a.formal_charge == 0 && deg_u == 2 {
+                            Some(2)
+                        } else if has_inring_pi && a.formal_charge == 1 && deg_u == 2 {
+                            Some(1)
+                        } else {
+                            None
+                        }
+                    }
+                    "B" if a.formal_charge == 0 && deg_u <= 3 => Some(0),
+                    _ => None,
+                };
+                match contrib {
+                    Some(c) => pi_sum += c,
+                    None => {
+                        eligible = false;
+                        break;
+                    }
+                }
+            }
+            if eligible && any_inring_pi && pi_sum == 6 {
+                for k in 0..rlen {
+                    let u = ring[k];
+                    let v = ring[(k + 1) % rlen];
+                    if !atom_arom[u] {
+                        atom_arom[u] = true;
+                        arom_changed = true;
+                    }
+                    if arom_edges.insert((u.min(v), u.max(v))) {
+                        arom_changed = true;
+                    }
+                }
+            }
+        }
+    }
+    for (u, edges) in adj.iter_mut().enumerate() {
+        for edge in edges {
+            if arom_edges.contains(&(u.min(edge.0), u.max(edge.0))) {
+                edge.2 = true;
+            }
         }
     }
 
@@ -396,14 +518,15 @@ pub fn extract_bemis_murcko_scaffold_signature_with_mode(
     }
 
     // Step 3: Compute 3-round Weisfeiler-Lehman color refinement on the remaining scaffold subgraph
-    // with canonical aromatic bond tags (`4` when aromatic, else `ord`).
+    // with normalized aromaticity, formal charge, and canonical aromatic bond tags (`4`).
     let mut colors: Vec<u64> = vec![0; n];
     for &i in &kept {
         let a = &mol.atoms[i];
         let tag = format!(
-            "{}:{}:{}",
+            "{}:{}:{}:{}",
             a.elem.to_ascii_uppercase(),
-            u8::from(a.aromatic),
+            u8::from(atom_arom[i]),
+            a.formal_charge,
             deg[i]
         );
         colors[i] = fnv1a64(tag.as_bytes());
@@ -543,6 +666,45 @@ mod tests {
         assert_eq!(exo_alkene_sub, exo_alkene_bare);
         let aryl_ketone = extract_bemis_murcko_scaffold_signature("CC(=O)c1ccccc1").unwrap();
         assert_eq!(aryl_ketone, s_benz);
+
+        // Explicit Kekule uppercase SMILES must normalize to the exact same aromatic signature
+        // as lowercase aromatic SMILES (benzene, naphthalene, indole, 2-pyridone).
+        assert_eq!(
+            extract_bemis_murcko_scaffold_signature("C1=CC=CC=C1").unwrap(),
+            s_benz,
+            "explicit Kekule benzene must match aromatic c1ccccc1"
+        );
+        assert_eq!(
+            extract_bemis_murcko_scaffold_signature("C1=CC=C2C=CC=CC2=C1").unwrap(),
+            s_naphth,
+            "explicit Kekule naphthalene must match aromatic c1ccc2ccccc2c1"
+        );
+        assert_eq!(
+            extract_bemis_murcko_scaffold_signature("C1=CC=C2C(=C1)C=CN2").unwrap(),
+            ind1,
+            "explicit Kekule indole must match aromatic c1ccc2[nH]ccc2c1"
+        );
+        assert_eq!(
+            extract_bemis_murcko_scaffold_signature("O=C1C=CC=CN1").unwrap(),
+            extract_bemis_murcko_scaffold_signature("O=c1cccc[nH]1").unwrap(),
+            "explicit Kekule 2-pyridone must match aromatic O=c1cccc[nH]1"
+        );
+        // Non-aromatic benzoquinone (4 pi-e) must NOT falsely match aromatic hydroquinone scaffold
+        assert_ne!(
+            extract_bemis_murcko_scaffold_signature("O=C1C=CC(=O)C=C1").unwrap(),
+            s_benz
+        );
+        // Formal charge on ring heteroatoms must distinguish protonated vs neutral heterocycles
+        assert_ne!(
+            extract_bemis_murcko_scaffold_signature("N1CCCCC1").unwrap(),
+            extract_bemis_murcko_scaffold_signature("[NH2+]1CCCCC1").unwrap(),
+            "charged piperidinium must differ from neutral piperidine scaffold"
+        );
+        // Disconnected counterions/salts (degree 0) prune cleanly leaving parent scaffold
+        assert_eq!(
+            extract_bemis_murcko_scaffold_signature("Cc1ccccc1.[Na+]").unwrap(),
+            s_benz
+        );
     }
 
     #[test]

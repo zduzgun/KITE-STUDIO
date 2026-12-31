@@ -1120,7 +1120,12 @@ fn build_topology(
                     if matches!(name_up.as_str(), "N" | "CA" | "C" | "O") {
                         backbone_indices.push(s_idx);
                     }
-                    if matches!(elem_up.as_str(), "N" | "O") {
+                    let res_up = a.res_name.trim().to_ascii_uppercase();
+                    if matches!(elem_up.as_str(), "N" | "O")
+                        || (elem_up == "S"
+                            && name_up == "SG"
+                            && matches!(res_up.as_str(), "CYS" | "CYSH" | "CYM" | "CSS"))
+                    {
                         protein_polar_indices.push(s_idx);
                     }
                 }
@@ -1129,7 +1134,12 @@ fn build_topology(
                 chain_set.insert(a.chain.clone());
                 if is_heavy {
                     protein_indices.push(s_idx);
-                    if matches!(elem_up.as_str(), "N" | "O") {
+                    let res_up = a.res_name.trim().to_ascii_uppercase();
+                    if matches!(elem_up.as_str(), "N" | "O")
+                        || (elem_up == "S"
+                            && name_up == "SG"
+                            && matches!(res_up.as_str(), "CYS" | "CYSH" | "CYM" | "CSS"))
+                    {
                         protein_polar_indices.push(s_idx);
                     }
                 }

@@ -947,21 +947,18 @@ pub fn analyze_trajectory(
     let rg_indices = rg_selection_indices(topo);
     let solute_masses = compute_solute_masses(topo);
 
-    // Precompute bonded heavy antecedents and bonded explicit hydrogens per polar solute atom
-    // for physically accurate directional H-bond filtering (Phase V3: explicit-H donor gating).
+    // Precompute bonded heavy antecedents, bonded explicit hydrogens, and per-atom (donor, acceptor)
+    // flags once on `ref_solute` (Phase V3/beta.4: per-residue & per-ligand-instance explicit-H gating,
+    // protein/nucleic/ligand separation, CHARMM/Amber protonation aliases, and ligand acceptor chemistry).
     let n_solute = topo.solute_atoms.len();
     let mut polar_heavy_antecedents: Vec<Vec<usize>> = vec![Vec::new(); n_solute];
     let mut polar_bonded_h: Vec<Vec<usize>> = vec![Vec::new(); n_solute];
-    let mut has_explicit_prot_h = false;
-    let mut has_explicit_lig_h = false;
+    let mut da_flags: Vec<(bool, bool)> = vec![(false, false); n_solute];
+
+    // 1. Protein & Nucleic residues: track explicit-H completeness PER RESIDUE (never global across
+    //    the whole chain or bleeding from nucleic acids into protein) so partially hydrogenated
+    //    structures only enforce explicit-H donor gating on residues that actually carry polar H.
     for r in &topo.residues {
-        let res_has_h = r
-            .atom_solute_indices
-            .iter()
-            .any(|&idx| matches!(topo.solute_atoms[idx].elem.as_str(), "H" | "D"));
-        if res_has_h {
-            has_explicit_prot_h = true;
-        }
         for &ai in &r.atom_solute_indices {
             if !matches!(topo.solute_atoms[ai].elem.as_str(), "N" | "O" | "S") {
                 continue;
@@ -990,86 +987,341 @@ pub fn analyze_trajectory(
                 }
             }
         }
-    }
-    if !topo.ligand_indices.is_empty() {
-        // NOTE: `topo.ligand_indices` contains heavy ligand atoms only (excluding H/D).
-        // Collect all solute indices with `AtomRole::Ligand` (including explicit H/D) to detect
-        // covalently bonded ligand hydrogens for physically accurate explicit-H donor gating.
-        let all_lig_solute_indices: Vec<usize> = topo
-            .solute_atoms
-            .iter()
-            .enumerate()
-            .filter_map(|(i, a)| (a.role == AtomRole::Ligand).then_some(i))
-            .collect();
-        has_explicit_lig_h = all_lig_solute_indices
-            .iter()
-            .any(|&idx| matches!(topo.solute_atoms[idx].elem.as_str(), "H" | "D"));
-        for &ai in &topo.ligand_polar_indices {
-            let ao = ai * 3;
-            let h_bond_max_d2 = if topo.solute_atoms[ai].elem == "S" {
-                2.10
-            } else {
-                1.69
-            };
-            for &bi in &all_lig_solute_indices {
-                if ai == bi {
-                    continue;
-                }
-                let bo = bi * 3;
-                let dx = ref_solute[ao] - ref_solute[bo];
-                let dy = ref_solute[ao + 1] - ref_solute[bo + 1];
-                let dz = ref_solute[ao + 2] - ref_solute[bo + 2];
-                let d2 = dx * dx + dy * dy + dz * dz;
-                if matches!(topo.solute_atoms[bi].elem.as_str(), "H" | "D") {
-                    if (0.36..=h_bond_max_d2).contains(&d2) {
-                        polar_bonded_h[ai].push(bi);
+        // Detect cross-residue disulfide S-S bridges (SG-SG <= 2.50 A -> d2 <= 6.25) so CYX
+        // sulfur is never treated as a free thiol donor or acceptor.
+        for &ai in &r.atom_solute_indices {
+            let a = &topo.solute_atoms[ai];
+            if a.role == AtomRole::Protein && a.elem == "S" && a.name.trim().eq_ignore_ascii_case("SG") {
+                let ao = ai * 3;
+                for &pi in &topo.protein_polar_indices {
+                    if pi == ai || topo.solute_atoms[pi].elem != "S" {
+                        continue;
                     }
-                } else if (0.20..=3.80).contains(&d2) {
-                    polar_heavy_antecedents[ai].push(bi);
+                    let po = pi * 3;
+                    let dx = ref_solute[ao] - ref_solute[po];
+                    let dy = ref_solute[ao + 1] - ref_solute[po + 1];
+                    let dz = ref_solute[ao + 2] - ref_solute[po + 2];
+                    let d2 = dx * dx + dy * dy + dz * dz;
+                    if (2.25..=6.25).contains(&d2) && !polar_heavy_antecedents[ai].contains(&pi) {
+                        polar_heavy_antecedents[ai].push(pi);
+                    }
                 }
+            }
+        }
+
+        let res_has_polar_h = r.atom_solute_indices.iter().any(|&idx| {
+            matches!(topo.solute_atoms[idx].elem.as_str(), "N" | "O" | "S")
+                && !polar_bonded_h[idx].is_empty()
+        });
+
+        for &idx in &r.atom_solute_indices {
+            let a = &topo.solute_atoms[idx];
+            if !matches!(a.elem.as_str(), "N" | "O" | "S") {
+                continue;
+            }
+            if a.role == AtomRole::Protein {
+                let an = a.name.trim().to_ascii_uppercase();
+                let rn = a.res_name.trim().to_ascii_uppercase();
+                let is_his = matches!(
+                    rn.as_str(),
+                    "HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP"
+                );
+                let is_carboxyl_o = matches!(
+                    an.as_str(),
+                    "OD1" | "OD2" | "OE1" | "OE2" | "OXT" | "OT1" | "OT2"
+                );
+                let is_protonated_acid_res =
+                    matches!(rn.as_str(), "ASH" | "ASPP" | "GLH" | "GLUP");
+                let has_h = !polar_bonded_h[idx].is_empty();
+
+                let can_donate = if res_has_polar_h {
+                    has_h
+                } else if an == "SG" && matches!(rn.as_str(), "CYS" | "CYSH" | "CYM" | "CSS" | "CYX") {
+                    let is_disulfide = rn == "CYX"
+                        || polar_heavy_antecedents[idx]
+                            .iter()
+                            .any(|&nb| topo.solute_atoms[nb].elem == "S");
+                    !is_disulfide && rn != "CYM"
+                } else if is_protonated_acid_res && matches!(an.as_str(), "OD2" | "OE2") {
+                    true
+                } else {
+                    !matches!(
+                        an.as_str(),
+                        "O" | "OXT" | "OT1" | "OT2" | "OD1" | "OD2" | "OE1" | "OE2"
+                    ) && !(an == "N" && rn == "PRO")
+                };
+
+                let can_accept = if is_his && matches!(an.as_str(), "ND1" | "NE2") {
+                    if res_has_polar_h {
+                        !has_h
+                    } else {
+                        !matches!(
+                            (rn.as_str(), an.as_str()),
+                            ("HIP" | "HSP", _)
+                                | ("HID" | "HSD", "ND1")
+                                | ("HIE" | "HSE", "NE2")
+                        )
+                    }
+                } else if is_carboxyl_o {
+                    // Unprotonated carboxylate/carbonyl O accepts; protonated carboxyl hydroxyl -OH
+                    // has its lone pair delocalized into the carbonyl pi* system and acts as donor.
+                    if res_has_polar_h {
+                        !has_h
+                    } else {
+                        !(is_protonated_acid_res && matches!(an.as_str(), "OD2" | "OE2"))
+                    }
+                } else if an == "O" {
+                    // Backbone carbonyl O (or protonated C-terminal O with bonded H)
+                    !(res_has_polar_h && has_h)
+                } else if an == "SG" && matches!(rn.as_str(), "CYS" | "CYSH" | "CYM" | "CSS" | "CYX") {
+                    let is_disulfide = rn == "CYX"
+                        || polar_heavy_antecedents[idx]
+                            .iter()
+                            .any(|&nb| topo.solute_atoms[nb].elem == "S");
+                    !is_disulfide
+                } else {
+                    !matches!(
+                        an.as_str(),
+                        "N" | "NZ" | "NE" | "NH1" | "NH2" | "NE1" | "ND2" | "NE2"
+                    ) || matches!(
+                        (rn.as_str(), an.as_str()),
+                        ("SER", "OG") | ("THR", "OG1") | ("TYR", "OH")
+                    )
+                };
+                da_flags[idx] = (can_donate, can_accept);
+            } else if a.role == AtomRole::Nucleic {
+                let has_h = !polar_bonded_h[idx].is_empty();
+                let can_donate = if res_has_polar_h { has_h } else { true };
+                let total_deg = polar_heavy_antecedents[idx].len() + polar_bonded_h[idx].len();
+                let can_accept = if res_has_polar_h {
+                    !(a.elem == "N" && (total_deg >= 4 || (total_deg == 3 && has_h)))
+                } else {
+                    true
+                };
+                da_flags[idx] = (can_donate, can_accept);
             }
         }
     }
 
-    let md_atom_da_flags = |idx: usize| -> (bool, bool) {
-        let a = &topo.solute_atoms[idx];
-        if a.role == AtomRole::Protein {
-            let an = a.name.trim().to_ascii_uppercase();
-            let rn = a.res_name.trim().to_ascii_uppercase();
-            let can_donate = if has_explicit_prot_h {
-                !polar_bonded_h[idx].is_empty()
-            } else {
-                !matches!(an.as_str(), "O" | "OXT" | "OD1" | "OD2" | "OE1" | "OE2")
-                    && !(an == "N" && rn == "PRO")
-            };
-            let can_accept = if has_explicit_prot_h
-                && matches!(
-                    (rn.as_str(), an.as_str()),
-                    ("HIS" | "HID" | "HIE" | "HIP", "ND1" | "NE2")
-                ) {
-                polar_bonded_h[idx].is_empty()
-            } else {
-                !matches!(
-                    an.as_str(),
-                    "N" | "NZ" | "NE" | "NH1" | "NH2" | "NE1" | "ND2" | "NE2"
-                ) || matches!(
-                    (rn.as_str(), an.as_str()),
-                    ("SER", "OG")
-                        | ("THR", "OG1")
-                        | ("TYR", "OH")
-                        | ("HIS" | "HID" | "HIE" | "HIP", "ND1" | "NE2")
-                )
-            };
-            return (can_donate, can_accept);
+    // 2. Ligand instances: group by `(res_name, chain, res_seq, ins_code)` so explicit-H completeness
+    //    and covalent bond perception never bleed across distinct ligand/cofactor instances.
+    if !topo.ligand_indices.is_empty() {
+        let mut lig_groups: HashMap<(String, String, i32, char), Vec<usize>> = HashMap::new();
+        for (i, a) in topo.solute_atoms.iter().enumerate() {
+            if a.role == AtomRole::Ligand {
+                lig_groups
+                    .entry((a.res_name.clone(), a.chain.clone(), a.res_seq, a.ins_code))
+                    .or_default()
+                    .push(i);
+            }
         }
-        if has_explicit_lig_h {
-            let can_donate = !polar_bonded_h[idx].is_empty();
-            let total_deg = polar_heavy_antecedents[idx].len() + polar_bonded_h[idx].len();
-            let can_accept = !(a.elem == "N" && total_deg >= 4);
-            return (can_donate, can_accept);
+
+        let cov_radius = |elem: &str| -> f32 {
+            match elem {
+                "H" | "D" => 0.31,
+                "C" => 0.76,
+                "N" => 0.71,
+                "O" => 0.66,
+                "F" => 0.57,
+                "P" => 1.07,
+                "S" => 1.05,
+                "CL" => 1.02,
+                "BR" => 1.20,
+                "I" => 1.39,
+                _ => 0.85,
+            }
+        };
+
+        for group_atoms in lig_groups.values() {
+            // Build heavy-atom covalent adjacency inside this ligand instance for functional-group
+            // acceptor classification (amide N, neutral sulfonamide N, planar [nH], sulfonyl S).
+            let mut heavy_adj: HashMap<usize, Vec<(usize, f32)>> = HashMap::new();
+            let mut lig_h_count = 0usize;
+            let mut lig_c_count = 0usize;
+            let mut lig_heavy_list: Vec<usize> = Vec::new();
+            let mut lig_h_list: Vec<usize> = Vec::new();
+            for &idx in group_atoms {
+                match topo.solute_atoms[idx].elem.as_str() {
+                    "H" | "D" => {
+                        lig_h_count += 1;
+                        lig_h_list.push(idx);
+                    }
+                    "C" => {
+                        lig_c_count += 1;
+                        lig_heavy_list.push(idx);
+                    }
+                    _ => lig_heavy_list.push(idx),
+                }
+            }
+            for (ii, &ai) in lig_heavy_list.iter().enumerate() {
+                let ao = ai * 3;
+                let ra = cov_radius(&topo.solute_atoms[ai].elem);
+                for &bi in &lig_heavy_list[ii + 1..] {
+                    let bo = bi * 3;
+                    let rb = cov_radius(&topo.solute_atoms[bi].elem);
+                    let dx = ref_solute[ao] - ref_solute[bo];
+                    let dy = ref_solute[ao + 1] - ref_solute[bo + 1];
+                    let dz = ref_solute[ao + 2] - ref_solute[bo + 2];
+                    let d2 = dx * dx + dy * dy + dz * dz;
+                    let max_d = ra + rb + 0.45;
+                    if d2 >= 0.20 && d2 <= max_d * max_d {
+                        let d = d2.sqrt();
+                        heavy_adj.entry(ai).or_default().push((bi, d));
+                        heavy_adj.entry(bi).or_default().push((ai, d));
+                    }
+                }
+            }
+            // Assign each ligand H to its single nearest heavy atom within covalent H bond cutoff.
+            for &hi in &lig_h_list {
+                let ho = hi * 3;
+                let mut best: Option<(usize, f32)> = None;
+                for &ai in &lig_heavy_list {
+                    let ao = ai * 3;
+                    let max_d2 = if topo.solute_atoms[ai].elem == "S" {
+                        2.10
+                    } else {
+                        1.69
+                    };
+                    let dx = ref_solute[ao] - ref_solute[ho];
+                    let dy = ref_solute[ao + 1] - ref_solute[ho + 1];
+                    let dz = ref_solute[ao + 2] - ref_solute[ho + 2];
+                    let d2 = dx * dx + dy * dy + dz * dz;
+                    if (0.36..=max_d2).contains(&d2) && best.is_none_or(|(_, bd2)| d2 < bd2) {
+                        best = Some((ai, d2));
+                    }
+                }
+                if let Some((owner, _)) = best {
+                    if matches!(topo.solute_atoms[owner].elem.as_str(), "N" | "O" | "S") {
+                        polar_bonded_h[owner].push(hi);
+                    }
+                }
+            }
+
+            let mut lig_polar_with_h = 0usize;
+            for &ai in &lig_heavy_list {
+                if !matches!(topo.solute_atoms[ai].elem.as_str(), "N" | "O" | "S") {
+                    continue;
+                }
+                if let Some(nbrs) = heavy_adj.get(&ai) {
+                    for &(bi, _) in nbrs {
+                        polar_heavy_antecedents[ai].push(bi);
+                    }
+                }
+                if !polar_bonded_h[ai].is_empty() {
+                    lig_polar_with_h += 1;
+                }
+            }
+
+            // A ligand instance is treated as explicitly hydrogenated if any polar atom carries an
+            // explicit H OR if it carries realistic aliphatic hydrogenation (>= half its carbons),
+            // preventing a single stray methyl H on a partially hydrogenated ligand from silencing
+            // genuine unhydrogenated donors.
+            let lig_explicit_h =
+                lig_polar_with_h > 0 || (lig_c_count > 0 && lig_h_count * 2 >= lig_c_count);
+
+            for &ai in &lig_heavy_list {
+                let elem = topo.solute_atoms[ai].elem.as_str();
+                if !matches!(elem, "N" | "O" | "S") {
+                    continue;
+                }
+                let heavy_nbrs = heavy_adj.get(&ai).map(Vec::as_slice).unwrap_or(&[]);
+                let bonded_hs = &polar_bonded_h[ai];
+                let can_donate = if lig_explicit_h {
+                    !bonded_hs.is_empty()
+                } else {
+                    true
+                };
+
+                let can_accept = match elem {
+                    "O" => {
+                        let total_deg = heavy_nbrs.len() + bonded_hs.len();
+                        total_deg < 3
+                    }
+                    "S" => {
+                        // Oxidized sulfur (sulfonyl -SO2-, sulfate, sulfoxide S=O) does not accept H-bonds
+                        // on the sulfur center (its oxygens accept instead).
+                        let bonded_o_count = heavy_nbrs
+                            .iter()
+                            .filter(|&&(nb, _)| topo.solute_atoms[nb].elem == "O")
+                            .count();
+                        let total_deg = heavy_nbrs.len() + bonded_hs.len();
+                        bonded_o_count == 0 && total_deg <= 2
+                    }
+                    "N" => {
+                        let total_deg = heavy_nbrs.len() + bonded_hs.len();
+                        if lig_explicit_h && total_deg >= 4 {
+                            // Quaternary / protonated ammonium R-NH3+, R2-NH2+, R3-NH+
+                            false
+                        } else if lig_explicit_h && total_deg == 3 {
+                            // Reject delocalized / non-basic trivalent nitrogens:
+                            // (a) neutral amide / urea / carbamate N bonded to C=O (d(C,O) <= 1.32 A, deg(O)==1)
+                            let bonded_to_carbonyl = heavy_nbrs.iter().any(|&(c_nb, _)| {
+                                topo.solute_atoms[c_nb].elem == "C"
+                                    && heavy_adj.get(&c_nb).is_some_and(|cnbrs| {
+                                        cnbrs.iter().any(|&(o_nb, d_co)| {
+                                            topo.solute_atoms[o_nb].elem == "O"
+                                                && d_co <= 1.32
+                                                && heavy_adj
+                                                    .get(&o_nb)
+                                                    .map_or(0, Vec::len)
+                                                    <= 1
+                                                && polar_bonded_h[o_nb].is_empty()
+                                        })
+                                    })
+                            });
+                            // (b) planar conjugated/aromatic trivalent N (pyrrole/indole [nH],
+                            //     protonated aromatic [nH+], planar sulfonamide, aniline-like sp2 N):
+                            //     bond-angle sum >= 352 deg. Pyramidal sp3 sulfonamide -SO2-NH2
+                            //     (e.g. CA2/2fou N1, angle sum ~292 deg) retains its localized lone pair.
+                            let mut all_3 = Vec::with_capacity(3);
+                            for &(nb, _) in heavy_nbrs {
+                                all_3.push(nb);
+                            }
+                            for &hi in bonded_hs {
+                                all_3.push(hi);
+                            }
+                            let is_planar_n = if all_3.len() == 3 {
+                                let ao = ai * 3;
+                                let vec_to = |j: usize| -> [f64; 3] {
+                                    let jo = j * 3;
+                                    [
+                                        f64::from(ref_solute[jo] - ref_solute[ao]),
+                                        f64::from(ref_solute[jo + 1] - ref_solute[ao + 1]),
+                                        f64::from(ref_solute[jo + 2] - ref_solute[ao + 2]),
+                                    ]
+                                };
+                                let ang_deg = |u: [f64; 3], v: [f64; 3]| -> f64 {
+                                    let nu = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
+                                    let nv = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                                    if nu <= 1e-6 || nv <= 1e-6 {
+                                        return 0.0;
+                                    }
+                                    ((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (nu * nv))
+                                        .clamp(-1.0, 1.0)
+                                        .acos()
+                                        .to_degrees()
+                                };
+                                let v0 = vec_to(all_3[0]);
+                                let v1 = vec_to(all_3[1]);
+                                let v2 = vec_to(all_3[2]);
+                                ang_deg(v0, v1) + ang_deg(v1, v2) + ang_deg(v2, v0) >= 352.0
+                            } else {
+                                false
+                            };
+                            !(bonded_to_carbonyl || is_planar_n)
+                        } else {
+                            // Heavy-atom fallback or divalent/monovalent N (pyridine =N-, nitrile #N,
+                            // deprotonated sulfonamide -NH-): reject only obvious quaternary heavy-deg >= 4.
+                            heavy_nbrs.len() < 4
+                        }
+                    }
+                    _ => false,
+                };
+
+                da_flags[ai] = (can_donate, can_accept);
+            }
         }
-        (true, true)
-    };
+    }
 
     // Determine evenly spaced indices within frame_indices for SASA sampling
     let sasa_max = req.sasa_max_samples.max(1);
@@ -1172,8 +1424,8 @@ pub fn analyze_trajectory(
         unwrap_pbc_solute_coords(topo, &mut coords, raw.box_angstrom);
 
         let passes_md_hbond_geom = |ai: usize, bi: usize, frame_coords: &[f32]| -> bool {
-            let (da, aa) = md_atom_da_flags(ai);
-            let (db, ab) = md_atom_da_flags(bi);
+            let (da, aa) = da_flags[ai];
+            let (db, ab) = da_flags[bi];
             if !((da && ab) || (db && aa)) {
                 return false;
             }
@@ -1182,8 +1434,10 @@ pub fn analyze_trajectory(
                 let aoff = acc * 3;
                 let hs = &polar_bonded_h[donor];
                 if !hs.is_empty() {
-                    // Explicit-H directional geometry: require at least one bonded H with
-                    // D-H...A angle >= 120 deg (cos <= -0.5, matching GROMACS gmx hbond / Baker-Hubbard).
+                    // Explicit-H directional geometry: require at least one covalently bonded H/D
+                    // (within <= 1.8 A to reject broken PBC wraps) with D-H...A >= 120 deg (cos <= -0.5).
+                    // Note: combined with the outer D...A <= hbond_cutoff_angstrom (default 3.5 A) gate
+                    // (similar in angle threshold to gmx hbond / Baker-Hubbard, using a D...A cutoff).
                     for &h_idx in hs {
                         let hoff = h_idx * 3;
                         let hdx = f64::from(frame_coords[doff] - frame_coords[hoff]);
@@ -1948,12 +2202,12 @@ END\n";
 
     #[test]
     fn explicit_h_donor_gating_rejects_acceptor_acceptor_and_verifies_dha_angle() {
-        // Explicit-H multi-model PDB with:
-        //   - GLU A:106 (acceptor-only OE1, 0 attached H)
+        // Explicit-H single-model PDB with:
+        //   - GLU A:106 (acceptor-only OE1/OE2, 0 attached H)
         //   - LIG L:200 with:
         //       * O2 (sulfonyl =O acceptor-only, 0 attached H) at 2.80 A from GLU OE1 -> MUST NOT form H-bond!
         //       * N1 (donor with explicit H1 pointing linearly toward GLU OE2 at 2.90 A, angle 180 deg) -> MUST form 100% H-bond!
-        //       * N2 (donor with explicit H2 pointing AWAY from GLU OE2 at 2.90 A, angle ~60 deg) -> MUST NOT form H-bond!
+        //       * N2 (donor with explicit H2 pointing directly AWAY from GLU OE2 at 2.90 A, angle 0 deg) -> MUST NOT form H-bond!
         let pdb = "\
 MODEL        1
 ATOM      1  N   GLU A 106       0.000   0.000   0.000  1.00 20.00           N
@@ -2009,8 +2263,137 @@ END
                 .hbonds
                 .iter()
                 .any(|h| h.protein_atom == "OE2" && h.partner_atom == "N2"),
-            "pointing-away explicit-H donor N2-H2...OE2 (angle < 120 deg) must be rejected: {:?}",
+            "pointing-away explicit-H donor N2-H2...OE2 (angle 0 deg < 120 deg) must be rejected: {:?}",
             report.hbonds
+        );
+    }
+
+    #[test]
+    fn explicit_h_boundary_angles_deuterium_cys_charmm_his_partial_h_and_ligand_nonacceptors() {
+        // Test 1: Exact 119 deg (reject) vs 121 deg (pass) D-H...A angle + deuterium (D) donor
+        //   Place D=(0,0,0), H=(1,0,0), so vector H->D is (-1,0,0).
+        //   Place A = H + 2.0 * (cos(180-theta), sin(180-theta), 0):
+        //     theta = 119 deg -> cos_dha = -cos(61 deg) = -0.4848 > -0.5 -> REJECT
+        //     theta = 121 deg -> cos_dha = -cos(59 deg) = -0.5150 <= -0.5 -> PASS
+        //   Check D...A distance: for theta=121 deg, |A-D| = sqrt((1 + 2*cos(59))^2 + (2*sin(59))^2) = 2.66 A <= 3.5 A.
+        let run_angle_case = |theta_deg: f64, h_elem: &str| -> bool {
+            let alpha = (180.0 - theta_deg).to_radians();
+            let ax = 1.0 + 2.0 * alpha.cos();
+            let ay = 2.0 * alpha.sin();
+            let pdb = format!(
+                "\
+MODEL        1
+ATOM      1  N   GLU A 106      -5.000   0.000   0.000  1.00 20.00           N
+ATOM      2  H   GLU A 106      -5.950   0.000   0.000  1.00 20.00           H
+ATOM      3  CA  GLU A 106      -3.500   0.000   0.000  1.00 20.00           C
+ATOM      4  OE1 GLU A 106    {ax:8.3}{ay:8.3}   0.000  1.00 20.00           O
+HETATM    5  N1  LIG L 200       0.000   0.000   0.000  1.00 20.00           N
+HETATM    6  H1  LIG L 200       1.000   0.000   0.000  1.00 20.00          {h_elem:>2}
+ENDMDL
+END
+"
+            );
+            let topo = MdTopology::from_text("ang.pdb", &pdb, true, Some("LIG")).unwrap();
+            let traj = TrajectoryIndex::open_memory(
+                "ang.pdb",
+                std::sync::Arc::new(pdb.as_bytes().to_vec()),
+            )
+            .unwrap();
+            let req = kite_proto::MdAnalyzeRequest {
+                session_id: "ang".to_string(),
+                compute_sasa: false,
+                compute_advanced_dynamics: false,
+                hbond_cutoff_angstrom: 3.5,
+                ..Default::default()
+            };
+            let rep = analyze_trajectory("ang", &topo, &traj, &req).unwrap();
+            rep.hbonds
+                .iter()
+                .any(|h| h.protein_atom == "OE1" && h.partner_atom == "N1")
+        };
+        assert!(!run_angle_case(119.0, "H"), "119 deg must be rejected");
+        assert!(run_angle_case(121.0, "H"), "121 deg must pass");
+        assert!(run_angle_case(121.0, "D"), "deuterium D donor at 121 deg must pass");
+
+        // Test 2: CYS SG-HG donor (S-H bond 1.34 A) + CHARMM HSD + partial-H isolation +
+        //         ligand sulfonyl S and neutral amide N rejected as acceptors!
+        let pdb2 = "\
+MODEL        1
+ATOM      1  N   CYS A  10      -3.000   0.000   0.000  1.00 20.00           N
+ATOM      2  H   CYS A  10      -3.950   0.000   0.000  1.00 20.00           H
+ATOM      3  CA  CYS A  10      -1.500   0.000   0.000  1.00 20.00           C
+ATOM      4  CB  CYS A  10      -1.000   1.400   0.000  1.00 20.00           C
+ATOM      5  SG  CYS A  10       0.000   0.000   0.000  1.00 20.00           S
+ATOM      6  HG  CYS A  10       1.340   0.000   0.000  1.00 20.00           H
+ATOM      7  N   SER A  20      10.000   0.000   0.000  1.00 20.00           N
+ATOM      8  CA  SER A  20      11.500   0.000   0.000  1.00 20.00           C
+ATOM      9  CB  SER A  20      12.000   1.400   0.000  1.00 20.00           C
+ATOM     10  OG  SER A  20      13.400   1.400   0.000  1.00 20.00           O
+ATOM     11  N   HSD A  30      20.000   0.000   0.000  1.00 20.00           N
+ATOM     12  H   HSD A  30      20.000  -1.000   0.000  1.00 20.00           H
+ATOM     13  CA  HSD A  30      21.400   0.000   0.000  1.00 20.00           C
+ATOM     14  ND1 HSD A  30      22.000   2.000   0.000  1.00 20.00           N
+ATOM     15  HD1 HSD A  30      22.000   3.000   0.000  1.00 20.00           H
+ATOM     16  N   THR A  40      30.000   0.000   0.000  1.00 20.00           N
+ATOM     17  H   THR A  40      30.000   1.000   0.000  1.00 20.00           H
+ATOM     18  CA  THR A  40      31.500   0.000   0.000  1.00 20.00           C
+HETATM   19  O1  LIG L 200       3.200   0.000   0.000  1.00 20.00           O
+HETATM   20  C1  LIG L 200       4.450   0.000   0.000  1.00 20.00           C
+HETATM   21  O2  LIG L 200      16.200   1.400   0.000  1.00 20.00           O
+HETATM   22  S1  LIG L 200      30.000   3.000   0.000  1.00 20.00           S
+HETATM   23  OS1 LIG L 200      31.400   3.400   0.000  1.00 20.00           O
+HETATM   24  OS2 LIG L 200      28.600   3.400   0.000  1.00 20.00           O
+HETATM   25  CA1 LIG L 200      22.000   6.000   0.000  1.00 20.00           C
+HETATM   26  OA1 LIG L 200      23.220   6.000   0.000  1.00 20.00           O
+HETATM   27  NA1 LIG L 200      21.300   4.900   0.000  1.00 20.00           N
+HETATM   28  HA1 LIG L 200      20.300   4.900   0.000  1.00 20.00           H
+HETATM   29  HA2 LIG L 200      21.800   4.000   0.000  1.00 20.00           H
+ENDMDL
+END
+";
+        let topo2 = MdTopology::from_text("chem.pdb", pdb2, true, Some("LIG")).unwrap();
+        let traj2 = TrajectoryIndex::open_memory(
+            "chem.pdb",
+            std::sync::Arc::new(pdb2.as_bytes().to_vec()),
+        )
+        .unwrap();
+        let req2 = kite_proto::MdAnalyzeRequest {
+            session_id: "chem".to_string(),
+            compute_sasa: false,
+            compute_advanced_dynamics: false,
+            hbond_cutoff_angstrom: 3.5,
+            ..Default::default()
+        };
+        let rep2 = analyze_trajectory("chem", &topo2, &traj2, &req2).unwrap();
+        assert!(
+            rep2.hbonds
+                .iter()
+                .any(|h| h.protein_atom == "SG" && h.partner_atom == "O1"),
+            "CYS SG-HG (1.34 A) must donate to LIG O1: {:?}",
+            rep2.hbonds
+        );
+        assert!(
+            rep2.hbonds
+                .iter()
+                .any(|h| h.protein_atom == "OG" && h.partner_atom == "O2"),
+            "unhydrogenated SER A:20 must fall back per-residue and still donate to LIG O2: {:?}",
+            rep2.hbonds
+        );
+        assert!(
+            !rep2
+                .hbonds
+                .iter()
+                .any(|h| h.protein_atom == "N" && h.partner_atom == "S1"),
+            "oxidized sulfonyl S1 must be rejected as H-bond acceptor: {:?}",
+            rep2.hbonds
+        );
+        assert!(
+            !rep2
+                .hbonds
+                .iter()
+                .any(|h| h.protein_atom == "ND1" && h.partner_atom == "NA1"),
+            "neutral amide NA1 must be rejected as H-bond acceptor (and protonated HSD ND1-HD1 cannot accept): {:?}",
+            rep2.hbonds
         );
     }
 }

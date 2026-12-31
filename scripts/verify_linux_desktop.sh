@@ -72,18 +72,45 @@ if [[ -n "$ARTIFACTS_DIR" ]]; then
   (
     cd "$ARTIFACTS_DIR"
     checked=0
+    linux_checked=0
+    manifest_files=()
     while read -r expected file; do
       [[ -z "${expected:-}" || -z "${file:-}" ]] && continue
+      if [[ "$file" == */* || "$file" == *".."* ]]; then
+        echo "ERROR: Non-basename path in SHA256SUMS.txt rejected: $file" >&2
+        exit 1
+      fi
+      manifest_files+=("$file")
       if [[ -f "$file" ]]; then
         printf '%s  %s\n' "$expected" "$file" | sha256sum -c -
         checked=$((checked + 1))
+        case "$file" in
+          *.AppImage|*.deb|*.rpm)
+            linux_checked=$((linux_checked + 1))
+            ;;
+        esac
       fi
     done < SHA256SUMS.txt
-    if [[ "$checked" -eq 0 ]]; then
-      echo "ERROR: No files listed in SHA256SUMS.txt were present in $ARTIFACTS_DIR." >&2
+    # Reject any local Linux installer artifact present in ARTIFACTS_DIR that is unlisted in SHA256SUMS.txt
+    shopt -s nullglob
+    for local_pkg in *.AppImage *.deb *.rpm; do
+      listed=0
+      for mf in "${manifest_files[@]}"; do
+        if [[ "$mf" == "$local_pkg" ]]; then
+          listed=1
+          break
+        fi
+      done
+      if [[ "$listed" -eq 0 ]]; then
+        echo "ERROR: Local Linux package '$local_pkg' is not listed in SHA256SUMS.txt." >&2
+        exit 1
+      fi
+    done
+    if [[ "$linux_checked" -eq 0 ]]; then
+      echo "ERROR: No Linux installer (*.AppImage, *.deb, *.rpm) listed in SHA256SUMS.txt was present in $ARTIFACTS_DIR (non-Linux files checked: $checked)." >&2
       exit 1
     fi
-    echo "[PASS] Verified $checked release artifact(s) against SHA256SUMS.txt."
+    echo "[PASS] Verified $linux_checked Linux installer(s) ($checked total file(s)) against SHA256SUMS.txt."
   )
 fi
 
@@ -103,9 +130,11 @@ if [[ "$RUN_LIVE_BRIDGE" -eq 1 ]]; then
   python3 - "$status_json" <<'PY'
 import json, sys
 st = json.loads(sys.argv[1])
-assert st.get("ui_connected") is True, f"Expected ui_connected=true, got: {st}"
+if st.get("ui_connected") is not True:
+    raise SystemExit(f"Expected ui_connected=true, got: {st}")
 caps = st.get("capabilities") or {}
-assert caps.get("vina") is True, f"Expected bundled Vina available, got: {caps}"
+if caps.get("vina") is not True:
+    raise SystemExit(f"Expected bundled Vina available, got: {caps}")
 print(f"[PASS] kite_status: version={st.get('version')}, ui_connected=true, vina=true")
 PY
 
@@ -115,26 +144,86 @@ PY
 
   echo "Running 3HTB AutoDock Vina v1.2.7 redocking..."
   dock_json="$("$KITE_CLI" ctl --session live call kite_dock --json '{"complex_id":"3HTB","pipeline":"vina","scoring":"vina","exhaustiveness":8,"seed":42,"wait_secs":25}')"
-  python3 - "$dock_json" <<'PY'
+  # If Vina is still running after initial 25s window, poll kite_job up to 90s total.
+  for _poll in 1 2 3 4; do
+    job_id="$(python3 - "$dock_json" <<'PY'
 import json, sys
 res = json.loads(sys.argv[1])
+if res.get("status") in ("running", "queued", "pending") and res.get("job_id"):
+    print(res["job_id"])
+PY
+)"
+    [[ -z "$job_id" ]] && break
+    poll_arg="$(python3 - "$job_id" <<'PY'
+import json, sys
+print(json.dumps({"job_id": sys.argv[1], "wait_secs": 20}))
+PY
+)"
+    dock_json="$("$KITE_CLI" ctl --session live call kite_job --json "$poll_arg")"
+  done
+  python3 - "$dock_json" <<'PY'
+import json, math, sys
+res = json.loads(sys.argv[1])
+status = res.get("status")
+if status != "completed":
+    raise SystemExit(f"Expected status='completed' for 3HTB redocking job, got status={status!r}: {res}")
+if res.get("is_redocking") is not True:
+    raise SystemExit(f"Expected is_redocking=true for 3HTB redock, got: {res}")
+engine_mode = str(res.get("engine_mode") or "")
+if "vina" not in engine_mode.lower():
+    raise SystemExit(f"Expected Vina engine_mode for 3HTB redock, got: {engine_mode!r}")
 poses = res.get("top_poses") or res.get("poses") or []
-assert len(poses) > 0, f"Expected >=1 pose, got: {res}"
+if len(poses) == 0:
+    raise SystemExit(f"Expected >=1 pose, got: {res}")
 top = poses[0]
-rmsd = top.get("crystal_rmsd_angstrom")
-if rmsd is None:
-    rmsd = res.get("best_crystal_rmsd_angstrom")
+top_rmsd = top.get("crystal_rmsd_angstrom")
+if top_rmsd is None:
+    raise SystemExit(f"Missing top-ranked pose crystal_rmsd_angstrom (refusing fallback to best-of-N): {res}")
+try:
+    top_rmsd_f = float(top_rmsd)
+except (TypeError, ValueError) as exc:
+    raise SystemExit(f"Non-numeric top-ranked crystal_rmsd_angstrom: {top_rmsd!r}") from exc
+if not math.isfinite(top_rmsd_f) or top_rmsd_f < 0.0 or top_rmsd_f >= 1.5:
+    raise SystemExit(f"Unexpected 3HTB top-1 redock RMSD (expected finite [0, 1.5)): {top_rmsd_f}")
 aff = top.get("affinity_kcal")
-assert rmsd is not None and float(rmsd) < 1.5, f"Unexpected 3HTB redock RMSD: {rmsd}"
-print(f"[PASS] 3HTB Vina redock: affinity={aff} kcal/mol, crystal_rmsd={rmsd} A")
+best_rmsd = res.get("best_crystal_rmsd_angstrom")
+extra = f", best_of_N={best_rmsd} A" if best_rmsd is not None else ""
+print(f"[PASS] 3HTB Vina redock: affinity={aff} kcal/mol, top1_crystal_rmsd={top_rmsd_f:.3f} A{extra}")
 PY
 
   echo "Checking fail-closed kite_render parameter validation..."
-  if "$KITE_CLI" ctl --session live call kite_render --json '{"engine":"workbench_capture"}' >/dev/null 2>&1; then
-    echo "ERROR: kite_render accepted invalid parameter 'engine' instead of failing closed." >&2
+  set +e
+  neg_out="$("$KITE_CLI" ctl --session live call kite_render --json '{"engine":"workbench_capture"}' 2>&1)"
+  neg_rc=$?
+  set -e
+  if [[ "$neg_rc" -eq 0 ]]; then
+    echo "ERROR: kite_render accepted invalid parameter 'engine' instead of failing closed: $neg_out" >&2
     exit 1
   fi
-  echo "[PASS] kite_render rejected unknown parameter 'engine' (fail-closed)."
+  python3 - "$neg_out" <<'PY'
+import json, sys
+raw = sys.argv[1].strip()
+# Extract structured JSON error payload if present, and confirm the failure explicitly targets 'engine'.
+matched = False
+for line in raw.splitlines():
+    s = line.strip()
+    if s.startswith("{") and s.endswith("}"):
+        try:
+            obj = json.loads(s)
+        except Exception:
+            continue
+        err = obj.get("error") if isinstance(obj.get("error"), dict) else obj
+        if isinstance(err, dict) and err.get("field") == "engine":
+            matched = True
+            break
+if not matched:
+    low = raw.lower()
+    if ("engine" in low) and any(k in low for k in ("unknown", "unsupported", "invalid", "backend")):
+        matched = True
+if not matched:
+    raise SystemExit(f"kite_render failed for an unrelated reason instead of rejecting unknown parameter 'engine': {raw}")
+print("[PASS] kite_render rejected unknown parameter 'engine' with structured validation error (fail-closed).")
+PY
 
   echo "Capturing live workbench PNG..."
   cap_json="$("$KITE_CLI" ctl --session live call kite_render --json '{"backend":"workbench_capture","name":"linux_acceptance_wb"}')"
@@ -143,12 +232,15 @@ import json, os, sys
 res = json.loads(sys.argv[1])
 art = res.get("artifact") or {}
 p = art.get("path")
-assert p and os.path.isfile(p), f"Missing rendered artifact: {res}"
+if not p or not os.path.isfile(p):
+    raise SystemExit(f"Missing rendered artifact: {res}")
 size = os.path.getsize(p)
-assert size > 10000, f"Captured PNG suspiciously small ({size} bytes): {p}"
+if size < 10 * 1024:
+    raise SystemExit(f"Captured PNG smaller than 10 KiB ({size} bytes): {p}")
 with open(p, "rb") as f:
     sig = f.read(8)
-assert sig == b"\x89PNG\r\n\x1a\n", f"Invalid PNG header in {p}"
+if sig != b"\x89PNG\r\n\x1a\n":
+    raise SystemExit(f"Invalid PNG header in {p}")
 print(f"[PASS] workbench_capture PNG: {p} ({size} bytes)")
 PY
 
@@ -159,7 +251,8 @@ import json, sys
 res = json.loads(sys.argv[1])
 art = res.get("artifact") or {}
 p = art.get("path")
-assert p, f"Missing saved project path: {res}"
+if not p:
+    raise SystemExit(f"Missing saved project path: {res}")
 print(p)
 PY
 )"
@@ -174,9 +267,12 @@ import json, sys
 saved = json.loads(sys.argv[1])
 insp = json.loads(sys.argv[2])
 integ = insp.get("integrity") or {}
-assert integ.get("verified") is True, f".kiteproj integrity verification failed: {insp}"
-assert integ.get("manifest_sha256_ok") is True, f".kiteproj manifest SHA-256 mismatch: {insp}"
-assert not (integ.get("tampered_blobs") or []), f".kiteproj reported tampered blobs: {insp}"
+if integ.get("verified") is not True:
+    raise SystemExit(f".kiteproj integrity verification failed: {insp}")
+if integ.get("manifest_sha256_ok") is not True:
+    raise SystemExit(f".kiteproj manifest SHA-256 mismatch: {insp}")
+if integ.get("tampered_blobs"):
+    raise SystemExit(f".kiteproj reported tampered blobs: {insp}")
 art = saved.get("artifact") or {}
 print(f"[PASS] kite_project_save + inspect: {art.get('path')} (verified=true, blobs={integ.get('verified_blob_count')}, sha256={art.get('sha256','')[:12]}...)")
 PY

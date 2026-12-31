@@ -62,12 +62,12 @@ Uygulama üst çubuğundan **`AI Bridge: ON`** konumuna getirin, ardından çal�
 bash scripts/verify_linux_desktop.sh --live-bridge
 ```
 
-Betik otomatik olarak şunları doğrular:
+Betik otomatik olarak şunları doğrular (`PYTHONOPTIMIZE=1` altında dahi atlanmayan koşulsuz denetimlerle):
 1. `kite_status` → `ui_connected: true`, `vina: true`.
-2. `3HTB` AutoDock Vina `v1.2.7` redocking → kristal RMSD **`< 1.5 Å`** (tipik ~`0.45 Å`).
-3. `kite_render` geçersiz anahtar (`{"engine":"workbench_capture"}`) → fail-closed red (sıfırdan farklı çıkış kodu).
-4. `workbench_capture` PNG çıktısı → geçerli PNG başlığı (`> 10 KiB`).
-5. `.kiteproj` kayıt + SHA-256 doğrulama (`manifest_sha256_ok: true`, `verified: true`).
+2. `3HTB` AutoDock Vina `v1.2.7` redocking (`status: "completed"`, `is_redocking: true`, `engine_mode` Vina; gerekirse `kite_job` ile yoklanır) → top-1 poz kristal RMSD'si sonlu **`[0.0, 1.5) Å`** (tipik ~`0.45 Å`).
+3. `kite_render` geçersiz anahtar (`{"engine":"workbench_capture"}`) → fail-closed red ve `"engine"` alanını işaret eden yapısal doğrulama hatası.
+4. `workbench_capture` PNG çıktısı → geçerli PNG başlığı (`≥ 10 KiB` / `10.240` bayt).
+5. `.kiteproj` kayıt + `kite_project_inspect` SHA-256 doğrulaması (`manifest_sha256_ok: true`, `verified: true`, `tampered_blobs: []`).
 
 ---
 

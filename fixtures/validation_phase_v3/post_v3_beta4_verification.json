@@ -1,0 +1,727 @@
+{
+  "artifact": "post_v3_beta4_verification",
+  "target_release": "v1.0.0-beta.4",
+  "date": "2027-01-01",
+  "note": "Post-Phase-V3 engineering verification after Blondel-Karplus central-atom torsion gradient fix (P0-01), ring-closure E/Z sign normalization (P0-02), post-minimization E/Z Pose Trust validation (P1-01), exact 20-membered ring perception (P1-02), per-residue & chemically informed explicit-H MD H-bond gating (P1-03..P1-05), and Huckel Kekule + formal-charge StrictRdkitMurcko normalization (P1-06). Separate from frozen v1.0.0-beta.3 (3606c19) Phase V3 artifacts.",
+  "reference_environment": {
+    "host": "macOS arm64 (Apple Silicon)",
+    "mdtraj_version": "1.11.1.post2",
+    "rdkit_version": "2026.09.3",
+    "posebusters_version": "0.7.1"
+  },
+  "kite_md_explicit_h_hbonds": {
+    "protocol": "kite-md explicit-H per-residue & per-ligand-instance donor gating (D...A <= 3.5 A, D-H...A >= 120 deg, PBC hd_len <= 1.8 A, chemically informed ligand acceptor rules) vs MDTraj 1.11.1 explicit-H Baker-Hubbard (H...A <= 2.5 A, angle >= 120 deg) and heavy-atom <= 3.5 A references",
+    "datasets": [
+      {
+        "dataset": "CA1_2foy_Rep2",
+        "frames_kite": 1001,
+        "frames_mdtraj": 1001,
+        "has_explicit_h": true,
+        "kite_hbonds_ge5pct": 9,
+        "mdtraj_35a_ge5pct": 11,
+        "mdtraj_bh_ge10pct": 2,
+        "common_pair_mae_pp_vs_35a": 0.251,
+        "union_pair_mae_pp_vs_35a": 1.153,
+        "union_pair_r_vs_35a": 0.8301,
+        "baker_hubbard_res_tp": 2,
+        "baker_hubbard_res_fp": 0,
+        "baker_hubbard_res_fn": 2,
+        "baker_hubbard_pair_mae_pp": 0.1,
+        "baker_hubbard_pair_r": null,
+        "top_pairs_comparison": [
+          {
+            "pair": "GLN92:OE1-N1",
+            "kite_occ_pct": 13.09,
+            "mdtraj_35a_pct": 13.99,
+            "mdtraj_bh_pct": 12.89
+          },
+          {
+            "pair": "THR199:N-O1",
+            "kite_occ_pct": 10.89,
+            "mdtraj_35a_pct": 11.59,
+            "mdtraj_bh_pct": 10.89
+          },
+          {
+            "pair": "ARG173:NH2-OXA",
+            "kite_occ_pct": 8.19,
+            "mdtraj_35a_pct": 8.59,
+            "mdtraj_bh_pct": 7.29
+          },
+          {
+            "pair": "ARG173:NH1-OXA",
+            "kite_occ_pct": 8.09,
+            "mdtraj_35a_pct": 8.19,
+            "mdtraj_bh_pct": 7.39
+          },
+          {
+            "pair": "HIS200:NE2-OXB",
+            "kite_occ_pct": 7.19,
+            "mdtraj_35a_pct": 7.29,
+            "mdtraj_bh_pct": 6.89
+          },
+          {
+            "pair": "HIS94:NE2-N1",
+            "kite_occ_pct": 7.09,
+            "mdtraj_35a_pct": 7.29,
+            "mdtraj_bh_pct": 6.99
+          },
+          {
+            "pair": "ARG173:NH2-OXB",
+            "kite_occ_pct": 6.89,
+            "mdtraj_35a_pct": 7.09,
+            "mdtraj_bh_pct": 6.09
+          },
+          {
+            "pair": "ARG173:NH1-OXB",
+            "kite_occ_pct": 6.39,
+            "mdtraj_35a_pct": 6.69,
+            "mdtraj_bh_pct": 5.59
+          },
+          {
+            "pair": "GLN92:NE2-OXA",
+            "kite_occ_pct": 6.19,
+            "mdtraj_35a_pct": 6.19,
+            "mdtraj_bh_pct": 6.09
+          },
+          {
+            "pair": "HIS200:ND1-N1",
+            "kite_occ_pct": 2.5,
+            "mdtraj_35a_pct": 5.69,
+            "mdtraj_bh_pct": 2.2
+          },
+          {
+            "pair": "GLN92:OE1-O2",
+            "kite_occ_pct": 0.0,
+            "mdtraj_35a_pct": 6.59,
+            "mdtraj_bh_pct": 0.0
+          }
+        ]
+      },
+      {
+        "dataset": "CA2_2fou_Rep1",
+        "frames_kite": 1001,
+        "frames_mdtraj": 1001,
+        "has_explicit_h": true,
+        "kite_hbonds_ge5pct": 7,
+        "mdtraj_35a_ge5pct": 14,
+        "mdtraj_bh_ge10pct": 6,
+        "common_pair_mae_pp_vs_35a": 7.619,
+        "union_pair_mae_pp_vs_35a": 28.422,
+        "union_pair_r_vs_35a": 0.426,
+        "baker_hubbard_res_tp": 3,
+        "baker_hubbard_res_fp": 0,
+        "baker_hubbard_res_fn": 0,
+        "baker_hubbard_pair_mae_pp": 4.029,
+        "baker_hubbard_pair_r": 0.9723,
+        "top_pairs_comparison": [
+          {
+            "pair": "THR200:OG1-N1",
+            "kite_occ_pct": 61.44,
+            "mdtraj_35a_pct": 82.92,
+            "mdtraj_bh_pct": 59.74
+          },
+          {
+            "pair": "THR199:N-N1",
+            "kite_occ_pct": 53.45,
+            "mdtraj_35a_pct": 70.33,
+            "mdtraj_bh_pct": 46.55
+          },
+          {
+            "pair": "THR199:OG1-N1",
+            "kite_occ_pct": 49.05,
+            "mdtraj_35a_pct": 71.23,
+            "mdtraj_bh_pct": 47.35
+          },
+          {
+            "pair": "THR199:N-O1",
+            "kite_occ_pct": 46.65,
+            "mdtraj_35a_pct": 46.65,
+            "mdtraj_bh_pct": 43.26
+          },
+          {
+            "pair": "THR200:N-N1",
+            "kite_occ_pct": 45.35,
+            "mdtraj_35a_pct": 61.84,
+            "mdtraj_bh_pct": 35.36
+          },
+          {
+            "pair": "GLN92:NE2-O10",
+            "kite_occ_pct": 15.48,
+            "mdtraj_35a_pct": 17.78,
+            "mdtraj_bh_pct": 14.99
+          },
+          {
+            "pair": "GLU69:OE1-N17",
+            "kite_occ_pct": 7.79,
+            "mdtraj_35a_pct": 7.99,
+            "mdtraj_bh_pct": 7.09
+          },
+          {
+            "pair": "THR199:OG1-O1",
+            "kite_occ_pct": 0.3,
+            "mdtraj_35a_pct": 65.13,
+            "mdtraj_bh_pct": 0.1
+          },
+          {
+            "pair": "GLU106:OE1-O2",
+            "kite_occ_pct": 0.0,
+            "mdtraj_35a_pct": 99.6,
+            "mdtraj_bh_pct": 0.0
+          },
+          {
+            "pair": "GLU106:OE2-O2",
+            "kite_occ_pct": 0.0,
+            "mdtraj_35a_pct": 8.49,
+            "mdtraj_bh_pct": 0.0
+          },
+          {
+            "pair": "HIS94:NE2-O2",
+            "kite_occ_pct": 0.0,
+            "mdtraj_35a_pct": 21.38,
+            "mdtraj_bh_pct": 0.0
+          },
+          {
+            "pair": "THR199:OG1-O2",
+            "kite_occ_pct": 0.0,
+            "mdtraj_35a_pct": 58.74,
+            "mdtraj_bh_pct": 0.0
+          }
+        ]
+      },
+      {
+        "dataset": "CA2_DL_Homocysteine_Rep1",
+        "frames_kite": 1001,
+        "frames_mdtraj": 1001,
+        "has_explicit_h": true,
+        "kite_hbonds_ge5pct": 7,
+        "mdtraj_35a_ge5pct": 10,
+        "mdtraj_bh_ge10pct": 4,
+        "common_pair_mae_pp_vs_35a": 0.636,
+        "union_pair_mae_pp_vs_35a": 1.808,
+        "union_pair_r_vs_35a": 0.989,
+        "baker_hubbard_res_tp": 1,
+        "baker_hubbard_res_fp": 0,
+        "baker_hubbard_res_fn": 0,
+        "baker_hubbard_pair_mae_pp": 0.674,
+        "baker_hubbard_pair_r": 0.9998,
+        "top_pairs_comparison": [
+          {
+            "pair": "ASP175:OD1-N",
+            "kite_occ_pct": 36.96,
+            "mdtraj_35a_pct": 37.76,
+            "mdtraj_bh_pct": 36.26
+          },
+          {
+            "pair": "ASP175:OD2-N",
+            "kite_occ_pct": 28.37,
+            "mdtraj_35a_pct": 29.07,
+            "mdtraj_bh_pct": 27.47
+          },
+          {
+            "pair": "ASP175:OD1-O1",
+            "kite_occ_pct": 27.97,
+            "mdtraj_35a_pct": 28.67,
+            "mdtraj_bh_pct": 27.57
+          },
+          {
+            "pair": "ASP175:OD2-O1",
+            "kite_occ_pct": 13.59,
+            "mdtraj_35a_pct": 13.89,
+            "mdtraj_bh_pct": 12.89
+          },
+          {
+            "pair": "GLN92:OE1-N",
+            "kite_occ_pct": 8.49,
+            "mdtraj_35a_pct": 10.99,
+            "mdtraj_bh_pct": 8.29
+          },
+          {
+            "pair": "ASN67:OD1-N",
+            "kite_occ_pct": 5.29,
+            "mdtraj_35a_pct": 9.29,
+            "mdtraj_bh_pct": 5.19
+          },
+          {
+            "pair": "GLU234:OE2-N",
+            "kite_occ_pct": 5.09,
+            "mdtraj_35a_pct": 5.19,
+            "mdtraj_bh_pct": 5.09
+          },
+          {
+            "pair": "ASN62:OD1-O1",
+            "kite_occ_pct": 5.0,
+            "mdtraj_35a_pct": 5.49,
+            "mdtraj_bh_pct": 5.0
+          },
+          {
+            "pair": "THR177:OG1-N",
+            "kite_occ_pct": 3.9,
+            "mdtraj_35a_pct": 5.89,
+            "mdtraj_bh_pct": 3.6
+          },
+          {
+            "pair": "ASN62:OD1-O",
+            "kite_occ_pct": 0.0,
+            "mdtraj_35a_pct": 6.49,
+            "mdtraj_bh_pct": 0.0
+          }
+        ]
+      },
+      {
+        "dataset": "3HTB_pocket_demo",
+        "frames_kite": 60,
+        "frames_mdtraj": 60,
+        "has_explicit_h": false,
+        "kite_hbonds_ge5pct": 2,
+        "mdtraj_35a_ge5pct": 2,
+        "mdtraj_bh_ge10pct": 0,
+        "common_pair_mae_pp_vs_35a": 10.833,
+        "union_pair_mae_pp_vs_35a": 10.833,
+        "union_pair_r_vs_35a": null,
+        "baker_hubbard_res_tp": 0,
+        "baker_hubbard_res_fp": 1,
+        "baker_hubbard_res_fn": 0,
+        "baker_hubbard_pair_mae_pp": 100.0,
+        "baker_hubbard_pair_r": null,
+        "top_pairs_comparison": [
+          {
+            "pair": "GLN102:OE1-OAB",
+            "kite_occ_pct": 100.0,
+            "mdtraj_35a_pct": 100.0,
+            "mdtraj_bh_pct": 0.0
+          },
+          {
+            "pair": "ALA99:O-OAB",
+            "kite_occ_pct": 8.33,
+            "mdtraj_35a_pct": 30.0,
+            "mdtraj_bh_pct": 0.0
+          }
+        ]
+      }
+    ]
+  },
+  "enrichment_murcko_litpcba15": {
+    "protocol": "KITE MurckoScaffoldMode::StrictRdkitMurcko & PrunedExocyclic (with Huckel 4n+2 Kekule aromaticity normalization and formal charge in WL-3 initial color) vs RDKit 2026.09.3 MurckoScaffold.GetScaffoldForMol(canonical=True, isomericSmiles=False) across all 15 public LIT-PCBA active sets (N = 10,033 compounds)",
+    "targets_evaluated": 15,
+    "total_compounds": 10033,
+    "exact_zero_diff_targets": 13,
+    "pooled_rdkit_2d_scaffolds": 7387,
+    "pooled_kite_strict_scaffolds": 7379,
+    "pooled_kite_pruned_scaffolds": 7222,
+    "pooled_ratio_pct": 99.8917,
+    "per_target": [
+      {
+        "target": "ADRB2",
+        "compounds": 17,
+        "rdkit_2d_scaffolds": 14,
+        "kite_strict_rdkit_murcko": 14,
+        "kite_pruned_exocyclic": 14,
+        "diff_strict_vs_rdkit_2d": 0
+      },
+      {
+        "target": "ALDH1",
+        "compounds": 7168,
+        "rdkit_2d_scaffolds": 5204,
+        "kite_strict_rdkit_murcko": 5197,
+        "kite_pruned_exocyclic": 5072,
+        "diff_strict_vs_rdkit_2d": -7
+      },
+      {
+        "target": "ESR1_ago",
+        "compounds": 13,
+        "rdkit_2d_scaffolds": 12,
+        "kite_strict_rdkit_murcko": 12,
+        "kite_pruned_exocyclic": 12,
+        "diff_strict_vs_rdkit_2d": 0
+      },
+      {
+        "target": "ESR1_ant",
+        "compounds": 102,
+        "rdkit_2d_scaffolds": 70,
+        "kite_strict_rdkit_murcko": 70,
+        "kite_pruned_exocyclic": 68,
+        "diff_strict_vs_rdkit_2d": 0
+      },
+      {
+        "target": "FEN1",
+        "compounds": 369,
+        "rdkit_2d_scaffolds": 274,
+        "kite_strict_rdkit_murcko": 274,
+        "kite_pruned_exocyclic": 270,
+        "diff_strict_vs_rdkit_2d": 0
+      },
+      {
+        "target": "GBA",
+        "compounds": 166,
+        "rdkit_2d_scaffolds": 120,
+        "kite_strict_rdkit_murcko": 120,
+        "kite_pruned_exocyclic": 119,
+        "diff_strict_vs_rdkit_2d": 0
+      },
+      {
+        "target": "IDH1",
+        "compounds": 39,
+        "rdkit_2d_scaffolds": 36,
+        "kite_strict_rdkit_murcko": 36,
+        "kite_pruned_exocyclic": 36,
+        "diff_strict_vs_rdkit_2d": 0
+      },
+      {
+        "target": "KAT2A",
+        "compounds": 194,
+        "rdkit_2d_scaffolds": 167,
+        "kite_strict_rdkit_murcko": 167,
+        "kite_pruned_exocyclic": 167,
+        "diff_strict_vs_rdkit_2d": 0
+      },
+      {
+        "target": "MAPK1",
+        "compounds": 308,
+        "rdkit_2d_scaffolds": 281,
+        "kite_strict_rdkit_murcko": 281,
+        "kite_pruned_exocyclic": 278,
+        "diff_strict_vs_rdkit_2d": 0
+      },
+      {
+        "target": "MTORC1",
+        "compounds": 97,
+        "rdkit_2d_scaffolds": 77,
+        "kite_strict_rdkit_murcko": 77,
+        "kite_pruned_exocyclic": 77,
+        "diff_strict_vs_rdkit_2d": 0
+      },
+      {
+        "target": "OPRK1",
+        "compounds": 24,
+        "rdkit_2d_scaffolds": 22,
+        "kite_strict_rdkit_murcko": 22,
+        "kite_pruned_exocyclic": 22,
+        "diff_strict_vs_rdkit_2d": 0
+      },
+      {
+        "target": "PKM2",
+        "compounds": 546,
+        "rdkit_2d_scaffolds": 427,
+        "kite_strict_rdkit_murcko": 426,
+        "kite_pruned_exocyclic": 419,
+        "diff_strict_vs_rdkit_2d": -1
+      },
+      {
+        "target": "PPARG",
+        "compounds": 27,
+        "rdkit_2d_scaffolds": 20,
+        "kite_strict_rdkit_murcko": 20,
+        "kite_pruned_exocyclic": 20,
+        "diff_strict_vs_rdkit_2d": 0
+      },
+      {
+        "target": "TP53",
+        "compounds": 79,
+        "rdkit_2d_scaffolds": 46,
+        "kite_strict_rdkit_murcko": 46,
+        "kite_pruned_exocyclic": 44,
+        "diff_strict_vs_rdkit_2d": 0
+      },
+      {
+        "target": "VDR",
+        "compounds": 884,
+        "rdkit_2d_scaffolds": 617,
+        "kite_strict_rdkit_murcko": 617,
+        "kite_pruned_exocyclic": 604,
+        "diff_strict_vs_rdkit_2d": 0
+      }
+    ]
+  },
+  "conformer3d_macrocycles30": {
+    "protocol": "30 public atomic-resolution (0.80-1.30 A) RCSB X-ray macrocycles (rings 12-20, SMILES-only, seed=42, num_conformers=24, rmsd_cutoff=0.25 A, max_out=20) evaluated with RDKit symmetric heavy-atom best-of-20 RMSD and official PoseBusters 0.7.1 on the best-RMSD conformer",
+    "summary": {
+      "total": 30,
+      "completed": 30,
+      "le_2a_count": 23,
+      "le_2a_pct": 76.67,
+      "le_1_5a_count": 12,
+      "le_1_5a_pct": 40.0,
+      "median_best_rms": 1.7109,
+      "mean_best_rms": 1.6681,
+      "pb_valid_count": 29,
+      "pb_valid_pct": 96.67,
+      "zero_chirality_inv": 30,
+      "mean_ms": 102.8,
+      "wall_seconds": 3.11
+    },
+    "per_macrocycle": [
+      {
+        "pdb_id": "8ZST",
+        "ccd_id": "DO3",
+        "max_ring_size": 12,
+        "best_rms": 1.865,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 41
+      },
+      {
+        "pdb_id": "7AOT",
+        "ccd_id": "RTQ",
+        "max_ring_size": 17,
+        "best_rms": 1.923,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 102
+      },
+      {
+        "pdb_id": "7MBO",
+        "ccd_id": "YXG",
+        "max_ring_size": 12,
+        "best_rms": 1.1495,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 89
+      },
+      {
+        "pdb_id": "1BXO",
+        "ccd_id": "PP7",
+        "max_ring_size": 15,
+        "best_rms": 1.6179,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 95
+      },
+      {
+        "pdb_id": "4N0K",
+        "ccd_id": "T3Y",
+        "max_ring_size": 16,
+        "best_rms": 0.6607,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 112
+      },
+      {
+        "pdb_id": "12FN",
+        "ccd_id": "A1DI4",
+        "max_ring_size": 16,
+        "best_rms": 1.2881,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 103
+      },
+      {
+        "pdb_id": "3SU6",
+        "ccd_id": "SU3",
+        "max_ring_size": 20,
+        "best_rms": 1.8954,
+        "pb_valid": false,
+        "pb_failed": [
+          "internal_steric_clash"
+        ],
+        "elapsed_ms": 137
+      },
+      {
+        "pdb_id": "8BA6",
+        "ccd_id": "S8N",
+        "max_ring_size": 17,
+        "best_rms": 1.8075,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 113
+      },
+      {
+        "pdb_id": "37OH",
+        "ccd_id": "OJC",
+        "max_ring_size": 13,
+        "best_rms": 0.9495,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 59
+      },
+      {
+        "pdb_id": "7BA0",
+        "ccd_id": "T5H",
+        "max_ring_size": 20,
+        "best_rms": 1.4152,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 147
+      },
+      {
+        "pdb_id": "9BG4",
+        "ccd_id": "A1AOG",
+        "max_ring_size": 18,
+        "best_rms": 1.581,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 164
+      },
+      {
+        "pdb_id": "9G4B",
+        "ccd_id": "A1IIU",
+        "max_ring_size": 14,
+        "best_rms": 1.0603,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 65
+      },
+      {
+        "pdb_id": "6BID",
+        "ccd_id": "DW4",
+        "max_ring_size": 17,
+        "best_rms": 1.7998,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 84
+      },
+      {
+        "pdb_id": "3SU0",
+        "ccd_id": "TSV",
+        "max_ring_size": 15,
+        "best_rms": 1.9486,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 129
+      },
+      {
+        "pdb_id": "7AOU",
+        "ccd_id": "RTT",
+        "max_ring_size": 17,
+        "best_rms": 1.9776,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 111
+      },
+      {
+        "pdb_id": "3I6O",
+        "ccd_id": "GR6",
+        "max_ring_size": 13,
+        "best_rms": 1.7498,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 93
+      },
+      {
+        "pdb_id": "5IGI",
+        "ccd_id": "ZIT",
+        "max_ring_size": 15,
+        "best_rms": 2.0651,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 133
+      },
+      {
+        "pdb_id": "7B5U",
+        "ccd_id": "2BA",
+        "max_ring_size": 12,
+        "best_rms": 2.8335,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 96
+      },
+      {
+        "pdb_id": "9BFW",
+        "ccd_id": "A1AOM",
+        "max_ring_size": 18,
+        "best_rms": 2.0003,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 143
+      },
+      {
+        "pdb_id": "9BG8",
+        "ccd_id": "A1AHB",
+        "max_ring_size": 18,
+        "best_rms": 1.4596,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 170
+      },
+      {
+        "pdb_id": "8V9F",
+        "ccd_id": "YPB",
+        "max_ring_size": 13,
+        "best_rms": 1.0114,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 62
+      },
+      {
+        "pdb_id": "5LFT",
+        "ccd_id": "6VB",
+        "max_ring_size": 16,
+        "best_rms": 2.0038,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 97
+      },
+      {
+        "pdb_id": "2WEA",
+        "ccd_id": "PP6",
+        "max_ring_size": 12,
+        "best_rms": 2.1902,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 73
+      },
+      {
+        "pdb_id": "6T6X",
+        "ccd_id": "MQW",
+        "max_ring_size": 12,
+        "best_rms": 3.5002,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 160
+      },
+      {
+        "pdb_id": "9GGY",
+        "ccd_id": "A1IK3",
+        "max_ring_size": 14,
+        "best_rms": 1.4334,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 114
+      },
+      {
+        "pdb_id": "8V92",
+        "ccd_id": "A1AAL",
+        "max_ring_size": 14,
+        "best_rms": 0.7429,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 62
+      },
+      {
+        "pdb_id": "5WLO",
+        "ccd_id": "GR7",
+        "max_ring_size": 13,
+        "best_rms": 1.6721,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 94
+      },
+      {
+        "pdb_id": "4B1Y",
+        "ccd_id": "LAB",
+        "max_ring_size": 14,
+        "best_rms": 1.0174,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 39
+      },
+      {
+        "pdb_id": "5IWU",
+        "ccd_id": "ERY",
+        "max_ring_size": 14,
+        "best_rms": 2.1642,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 128
+      },
+      {
+        "pdb_id": "9GGX",
+        "ccd_id": "A1IMB",
+        "max_ring_size": 13,
+        "best_rms": 1.2614,
+        "pb_valid": true,
+        "pb_failed": [],
+        "elapsed_ms": 68
+      }
+    ]
+  }
+}

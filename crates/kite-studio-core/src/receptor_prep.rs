@@ -229,15 +229,15 @@ fn expected_heavy_atoms(res_name: &str) -> Option<&'static [&'static str]> {
         "PRO" => &["N", "CA", "C", "O", "CB", "CG", "CD"],
         "SER" => &["N", "CA", "C", "O", "CB", "OG"],
         "THR" => &["N", "CA", "C", "O", "CB", "OG1", "CG2"],
-        "CYS" | "CYX" => &["N", "CA", "C", "O", "CB", "SG"],
+        "CYS" | "CYX" | "CYM" => &["N", "CA", "C", "O", "CB", "SG"],
         "MET" => &["N", "CA", "C", "O", "CB", "CG", "SD", "CE"],
-        "ASP" => &["N", "CA", "C", "O", "CB", "CG", "OD1", "OD2"],
+        "ASP" | "ASH" => &["N", "CA", "C", "O", "CB", "CG", "OD1", "OD2"],
         "ASN" => &["N", "CA", "C", "O", "CB", "CG", "OD1", "ND2"],
-        "GLU" => &["N", "CA", "C", "O", "CB", "CG", "CD", "OE1", "OE2"],
+        "GLU" | "GLH" => &["N", "CA", "C", "O", "CB", "CG", "CD", "OE1", "OE2"],
         "GLN" => &["N", "CA", "C", "O", "CB", "CG", "CD", "OE1", "NE2"],
-        "LYS" => &["N", "CA", "C", "O", "CB", "CG", "CD", "CE", "NZ"],
+        "LYS" | "LYN" => &["N", "CA", "C", "O", "CB", "CG", "CD", "CE", "NZ"],
         "ARG" => &["N", "CA", "C", "O", "CB", "CG", "CD", "NE", "CZ", "NH1", "NH2"],
-        "HIS" | "HID" | "HIE" | "HIP" => {
+        "HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP" => {
             &["N", "CA", "C", "O", "CB", "CG", "ND1", "CD2", "CE1", "NE2"]
         }
         "PHE" => &["N", "CA", "C", "O", "CB", "CG", "CD1", "CD2", "CE1", "CE2", "CZ"],
@@ -269,19 +269,21 @@ fn is_protein_aromatic_atom(res_name: &str, atom_name: &str) -> bool {
             atom_name,
             "CG" | "CD1" | "CD2" | "NE1" | "CE2" | "CE3" | "CZ2" | "CZ3" | "CH2"
         ),
-        "HIS" | "HID" | "HIE" | "HIP" => matches!(atom_name, "CG" | "ND1" | "CD2" | "CE1" | "NE2"),
+        "HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP" => {
+            matches!(atom_name, "CG" | "ND1" | "CD2" | "CE1" | "NE2")
+        }
         _ => false,
     }
 }
 
-/// Checks whether a protein atom is a carbonyl carbon (`C`, `ASP/ASN CG`, `GLU/GLN CD`).
+/// Checks whether a protein atom is a carbonyl carbon (`C`, `ASP/ASH/ASN CG`, `GLU/GLH/GLN CD`).
 fn is_protein_carbonyl_c(res_name: &str, atom_name: &str) -> bool {
     atom_name == "C"
-        || (matches!(res_name, "ASP" | "ASN") && atom_name == "CG")
-        || (matches!(res_name, "GLU" | "GLN") && atom_name == "CD")
+        || (matches!(res_name, "ASP" | "ASH" | "ASN") && atom_name == "CG")
+        || (matches!(res_name, "GLU" | "GLH" | "GLN") && atom_name == "CD")
 }
 
-/// Returns `(polar_h_count, polar_h_charge)` for a typed standard protein heavy atom.
+/// Returns `(polar_h_count, polar_h_charge, formal_charge)` for a typed standard protein heavy atom.
 fn protein_polar_h_profile(
     res_name: &str,
     atom_name: &str,
@@ -296,6 +298,8 @@ fn protein_polar_h_profile(
         return (1, 0.25, 0);
     }
     match (res_name, atom_name) {
+        ("ASH", "OD2") | ("GLH", "OE2") => (1, 0.35, 0),
+        ("ASH", "OD1") | ("GLH", "OE1") => (0, 0.0, 0),
         ("ASP", "OD1" | "OD2") | ("GLU", "OE1" | "OE2") => match mode {
             ProtonationMode::AcidicPh55 if atom_name == "OD2" || atom_name == "OE2" => {
                 (1, 0.35, 0)
@@ -303,6 +307,7 @@ fn protein_polar_h_profile(
             ProtonationMode::AcidicPh55 => (0, 0.0, 0),
             _ => (0, 0.0, if atom_name == "OD2" || atom_name == "OE2" { -1 } else { 0 }),
         },
+        ("LYN", "NZ") => (2, 0.20, 0),
         ("LYS", "NZ") => match mode {
             ProtonationMode::BasicPh85 => (2, 0.20, 0),
             _ => (3, 0.33, 1),
@@ -310,16 +315,21 @@ fn protein_polar_h_profile(
         ("ARG", "NE") => (1, 0.28, 0),
         ("ARG", "NH1") => (2, 0.30, 1),
         ("ARG", "NH2") => (2, 0.30, 0),
-        ("HIS" | "HID" | "HIE" | "HIP", "ND1") => match his_state.unwrap_or("HIE") {
-            "HID" => (1, 0.26, 0),
-            "HIP" => (1, 0.35, 1),
-            _ => (0, 0.0, 0),
-        },
-        ("HIS" | "HID" | "HIE" | "HIP", "NE2") => match his_state.unwrap_or("HIE") {
-            "HIE" => (1, 0.26, 0),
-            "HIP" => (1, 0.35, 0),
-            _ => (0, 0.0, 0),
-        },
+        ("HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP", "ND1") => {
+            match his_state.unwrap_or("HIE") {
+                "HID" => (1, 0.26, 0),
+                "HIP" => (1, 0.35, 1),
+                _ => (0, 0.0, 0),
+            }
+        }
+        ("HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP", "NE2") => {
+            match his_state.unwrap_or("HIE") {
+                "HIE" => (1, 0.26, 0),
+                "HIP" => (1, 0.35, 0),
+                _ => (0, 0.0, 0),
+            }
+        }
+        ("CYM", "SG") => (0, 0.0, -1),
         ("CYS" | "CYX", "SG") => {
             if is_disulfide || mode == ProtonationMode::BasicPh85 {
                 (0, 0.0, if is_disulfide { 0 } else { -1 })
@@ -619,18 +629,23 @@ pub fn optimize_and_audit_receptor_atoms(
             continue;
         };
         let rname = snapshot[first_i].res_name.as_str();
-        if !matches!(rname, "HIS" | "HID" | "HIE" | "HIP") {
+        if !matches!(
+            rname,
+            "HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP"
+        ) {
             continue;
         }
         let nd1_idx = idxs.iter().copied().find(|&i| snapshot[i].atom_name == "ND1");
         let ne2_idx = idxs.iter().copied().find(|&i| snapshot[i].atom_name == "NE2");
 
-        let (state, reason) = if mode == ProtonationMode::AcidicPh55 || rname == "HIP" {
-            ("HIP", "Acidic pH 5.5 / explicit HIP doubly protonated".to_string())
-        } else if rname == "HID" && mode == ProtonationMode::CrystalAsIs {
-            ("HID", "Preserved explicit HID residue label".to_string())
-        } else if rname == "HIE" && mode == ProtonationMode::CrystalAsIs {
-            ("HIE", "Preserved explicit HIE residue label".to_string())
+        let (state, reason) = if mode == ProtonationMode::AcidicPh55
+            || matches!(rname, "HIP" | "HSP")
+        {
+            ("HIP", "Acidic pH 5.5 / explicit HIP/HSP doubly protonated".to_string())
+        } else if matches!(rname, "HID" | "HSD") {
+            ("HID", format!("Preserved explicit {rname} residue label"))
+        } else if matches!(rname, "HIE" | "HSE") {
+            ("HIE", format!("Preserved explicit {rname} residue label"))
         } else if let (Some(i_nd1), Some(i_ne2)) = (nd1_idx, ne2_idx) {
             let p_nd1 = [snapshot[i_nd1].x, snapshot[i_nd1].y, snapshot[i_nd1].z];
             let p_ne2 = [snapshot[i_ne2].x, snapshot[i_ne2].y, snapshot[i_ne2].z];
@@ -772,7 +787,10 @@ pub fn optimize_and_audit_receptor_atoms(
                 protein_polar_h_profile(&rname, &aname, mode, is_disulfide, his_st);
 
             // Apply discrete His tautomer donor/acceptor roles (kills blended HIS bug!)
-            if matches!(rname.as_str(), "HIS" | "HID" | "HIE" | "HIP") {
+            if matches!(
+                rname.as_str(),
+                "HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP"
+            ) {
                 match (his_st.unwrap_or("HIE"), aname.as_str()) {
                     ("HID", "ND1") | ("HIE", "NE2") => {
                         receptor_atoms[i].is_donor = true;
@@ -793,8 +811,23 @@ pub fn optimize_and_audit_receptor_atoms(
                 }
             }
 
+            // Apply explicit protonated acidic (ASH/GLH) & deprotonated thiolate (CYM) overrides
+            if matches!((rname.as_str(), aname.as_str()), ("ASH", "OD2") | ("GLH", "OE2")) {
+                receptor_atoms[i].is_donor = true;
+                receptor_atoms[i].is_acceptor = false;
+                receptor_atoms[i].charge = -0.45;
+            } else if matches!((rname.as_str(), aname.as_str()), ("ASH", "OD1") | ("GLH", "OE1")) {
+                receptor_atoms[i].is_donor = false;
+                receptor_atoms[i].is_acceptor = true;
+                receptor_atoms[i].charge = -0.50;
+            } else if rname == "CYM" && aname == "SG" {
+                receptor_atoms[i].is_donor = false;
+                receptor_atoms[i].is_acceptor = true;
+                receptor_atoms[i].charge = -0.80;
+            }
+
             // Apply disulfide CYX thiol suppression
-            if is_disulfide && rname == "CYS" && aname == "SG" {
+            if is_disulfide && matches!(rname.as_str(), "CYS" | "CYX") && aname == "SG" {
                 receptor_atoms[i].is_donor = false;
                 receptor_atoms[i].is_acceptor = false;
                 receptor_atoms[i].charge = 0.0;
@@ -806,9 +839,12 @@ pub fn optimize_and_audit_receptor_atoms(
             receptor_atoms[i].is_aromatic = is_protein_aromatic_atom(&rname, &aname);
             receptor_atoms[i].is_carbonyl_c = is_protein_carbonyl_c(&rname, &aname);
 
-            let ad4 = if is_disulfide && rname == "CYS" && aname == "SG" {
+            let ad4 = if is_disulfide && matches!(rname.as_str(), "CYS" | "CYX") && aname == "SG" {
                 "S"
-            } else if matches!(rname.as_str(), "HIS" | "HID" | "HIE" | "HIP") {
+            } else if matches!(
+                rname.as_str(),
+                "HIS" | "HID" | "HIE" | "HIP" | "HSD" | "HSE" | "HSP"
+            ) {
                 match (his_st.unwrap_or("HIE"), aname.as_str()) {
                     ("HID", "ND1") | ("HIE", "NE2") | ("HIP", "ND1" | "NE2") => "N",
                     ("HID", "NE2") | ("HIE", "ND1") => "NA",
@@ -836,5 +872,79 @@ pub fn optimize_and_audit_receptor_atoms(
         modified_residues: modified_residues.into_iter().collect(),
         missing_sidechains,
         metal_spheres,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::apex::prep::prepare_docking_inputs_from_parts_with_orders;
+    use crate::formats::parse_receptor_text;
+    use kite_proto::{GridBox, PrepConfig, ReceptorFormat};
+
+    #[test]
+    fn explicit_amber_and_charmm_protonation_labels_are_honored() {
+        let pdb = "\
+ATOM      1  N   ASH A  25       0.000   0.000   0.000  1.00 20.00           N
+ATOM      2  CA  ASH A  25       1.458   0.000   0.000  1.00 20.00           C
+ATOM      3  C   ASH A  25       2.009   1.420   0.000  1.00 20.00           C
+ATOM      4  O   ASH A  25       1.251   2.390   0.000  1.00 20.00           O
+ATOM      5  CB  ASH A  25       1.986  -0.773  -1.213  1.00 20.00           C
+ATOM      6  CG  ASH A  25       3.498  -0.773  -1.213  1.00 20.00           C
+ATOM      7  OD1 ASH A  25       4.100  -1.850  -1.213  1.00 20.00           O
+ATOM      8  OD2 ASH A  25       4.100   0.320  -1.213  1.00 20.00           O
+ATOM      9  N   HSD A  50      10.000   0.000   0.000  1.00 20.00           N
+ATOM     10  CA  HSD A  50      11.458   0.000   0.000  1.00 20.00           C
+ATOM     11  C   HSD A  50      12.009   1.420   0.000  1.00 20.00           C
+ATOM     12  O   HSD A  50      11.251   2.390   0.000  1.00 20.00           O
+ATOM     13  CB  HSD A  50      11.986  -0.773  -1.213  1.00 20.00           C
+ATOM     14  CG  HSD A  50      13.498  -0.773  -1.213  1.00 20.00           C
+ATOM     15  ND1 HSD A  50      14.200  -1.950  -1.213  1.00 20.00           N
+ATOM     16  CD2 HSD A  50      14.400   0.250  -1.213  1.00 20.00           C
+ATOM     17  CE1 HSD A  50      15.480  -1.640  -1.213  1.00 20.00           C
+ATOM     18  NE2 HSD A  50      15.630  -0.310  -1.213  1.00 20.00           N
+END
+";
+        let (complex, aux) =
+            parse_receptor_text("ASH_HSD", pdb, ReceptorFormat::Pdb, "ASH_HSD.pdb".to_string())
+                .expect("parse");
+        let gbox = GridBox {
+            center: [5.0, 0.0, 0.0],
+            size: [30.0, 30.0, 30.0],
+            padding_angstrom: 4.0,
+        };
+        for mode in [ProtonationMode::CrystalAsIs, ProtonationMode::PhysiologicalPh74] {
+            let prep = PrepConfig {
+                protonation_mode: mode,
+                ..Default::default()
+            };
+            let inputs = prepare_docking_inputs_from_parts_with_orders(
+                &complex, &aux, None, None, None, None, &gbox, &prep,
+            )
+            .expect("prep");
+            let od2 = inputs
+                .receptor_atoms
+                .iter()
+                .find(|a| a.res_name == "ASH" && a.atom_name == "OD2")
+                .expect("ASH OD2");
+            assert_eq!(od2.polar_h_count, 1, "mode={mode:?}");
+            assert_eq!(od2.formal_charge, 0, "mode={mode:?}");
+            assert!(od2.is_donor && !od2.is_acceptor, "mode={mode:?}");
+
+            let nd1 = inputs
+                .receptor_atoms
+                .iter()
+                .find(|a| a.res_name == "HSD" && a.atom_name == "ND1")
+                .expect("HSD ND1");
+            let ne2 = inputs
+                .receptor_atoms
+                .iter()
+                .find(|a| a.res_name == "HSD" && a.atom_name == "NE2")
+                .expect("HSD NE2");
+            assert_eq!(nd1.polar_h_count, 1, "mode={mode:?}");
+            assert_eq!(nd1.ad4_type, "N", "mode={mode:?}");
+            assert_eq!(ne2.polar_h_count, 0, "mode={mode:?}");
+            assert_eq!(ne2.ad4_type, "NA", "mode={mode:?}");
+        }
     }
 }

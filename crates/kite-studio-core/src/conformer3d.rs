@@ -37,7 +37,7 @@ pub(crate) struct SmilesAtom {
     /// Exact SMILES neighbor ordering for tetrahedral chirality (`usize::MAX` marks bracket H slot).
     smiles_order: Vec<usize>,
     implicit_h: usize,
-    hybrid: u8, // 1=sp, 2=sp2, 3=sp3
+    pub(crate) hybrid: u8, // 1=sp, 2=sp2, 3=sp3
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -55,7 +55,7 @@ pub(crate) struct ParsedSmilesMol {
     pub(crate) atoms: Vec<SmilesAtom>,
     pub(crate) bonds: Vec<SmilesBond>,
     adj: Vec<Vec<(usize, u8, bool)>>, // (neighbor, order, aromatic)
-    small_rings: Vec<Vec<usize>>,     // cycles of length 3..=7
+    pub(crate) small_rings: Vec<Vec<usize>>, // cycles of length 3..=20
 }
 
 // ---------------------------------------------------------------------------
@@ -349,10 +349,29 @@ pub(crate) fn parse_smiles(raw_smiles: &str) -> Result<ParsedSmilesMol, CoreErro
                     if open_idx == cur {
                         return Err(parse_err("self-loop ring closure in SMILES"));
                     }
-                    let chosen = pending_bond.or(open_bond);
-                    let (order, is_arom, ez_dir) = match chosen {
-                        Some((o, a, ez)) => (o, a, ez),
-                        None => {
+                    // Normalize directional '/' / '\' markers to stored edge orientation `open_idx -> cur`:
+                    // `open_bond` was written at `open_idx` (along `open_idx -> cur`), whereas
+                    // `pending_bond` was written at `cur` (along `cur -> open_idx`), so its E/Z sign
+                    // must be negated when stored as `open_idx -> cur`.
+                    let (order, is_arom, ez_dir) = match (open_bond, pending_bond) {
+                        (Some((oo, oa, oez)), Some((co, ca, cez))) => {
+                            let norm_cez = -cez;
+                            if oez != 0 && norm_cez != 0 && oez != norm_cez {
+                                return Err(parse_err(
+                                    "contradictory E/Z stereo bond directions at SMILES ring closure",
+                                ));
+                            }
+                            if oo != co || oa != ca {
+                                return Err(parse_err(
+                                    "contradictory bond orders at SMILES ring closure",
+                                ));
+                            }
+                            let ez = if oez != 0 { oez } else { norm_cez };
+                            (oo, oa, ez)
+                        }
+                        (Some((oo, oa, oez)), None) => (oo, oa, oez),
+                        (None, Some((co, ca, cez))) => (co, ca, -cez),
+                        (None, None) => {
                             let both_arom = atoms[open_idx].aromatic && atoms[cur].aromatic;
                             (1, both_arom, 0)
                         }
@@ -813,9 +832,6 @@ fn find_small_rings(n: usize, adj: &[Vec<(usize, u8, bool)>], max_len: usize) ->
         seen: &mut BTreeSet<Vec<usize>>,
         rings: &mut Vec<Vec<usize>>,
     ) {
-        if path.len() >= max_len {
-            return;
-        }
         for &(nb, _, _) in &adj[cur] {
             if nb == start && path.len() >= 3 {
                 let mut key = path.clone();
@@ -823,7 +839,7 @@ fn find_small_rings(n: usize, adj: &[Vec<(usize, u8, bool)>], max_len: usize) ->
                 if seen.insert(key) {
                     rings.push(path.clone());
                 }
-            } else if nb > start && !in_path[nb] {
+            } else if path.len() < max_len && nb > start && !in_path[nb] {
                 in_path[nb] = true;
                 path.push(nb);
                 dfs(start, nb, max_len, adj, path, in_path, seen, rings);
@@ -1228,7 +1244,6 @@ fn build_component_force_field(
     // Precompute minimum ring size per local bond edge & macrocycle ring-edge membership (`>= 9`)
     let mut bond_min_ring: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     let mut macrocycle_edges: BTreeSet<(usize, usize)> = BTreeSet::new();
-    let mut macrocycle_atoms: BTreeSet<usize> = BTreeSet::new();
     for r in &local_rings {
         let rlen = r.len();
         for k in 0..rlen {
@@ -1241,13 +1256,11 @@ fn build_component_force_field(
                 .or_insert(rlen);
             if rlen >= 9 {
                 macrocycle_edges.insert(key);
-                macrocycle_atoms.insert(u);
-                macrocycle_atoms.insert(v);
             }
         }
     }
 
-    // Torsions: E/Z stereo double bonds + trans-amide/s-trans-ester + macrocycle staggered sp3-sp3
+    // Torsions: E/Z stereo double bonds + trans-amide/Z-ester + macrocycle staggered sp3-sp3
     let mut torsions: Vec<TorsionTerm> = Vec::new();
     let mut ez_14_targets: Vec<(usize, usize, usize, usize, bool)> = Vec::new(); // (a, u, v, d, is_trans)
     let mut ez_bonds: BTreeMap<(usize, usize), i8> = BTreeMap::new();
@@ -1337,8 +1350,9 @@ fn build_component_force_field(
                         && local_adj[n_idx].len() == 2
                         && x_atom.implicit_h == 1;
                     // Always enforce amide/ester planarity (0° or 180°). Outside small 3-8 rings,
-                    // add a gentle s-trans preference (O=C-X-R = 0°) while keeping cis accessible
-                    // when cyclic strain favors cis-amide / cis-lactone conformations.
+                    // add a gentle trans-amide / Z-ester preference (O=C-X-R = 0°, placing the
+                    // C-substituent and X-R trans at 180°) while keeping cis accessible when
+                    // cyclic strain favors cis-amide / cis-lactone conformations.
                     torsions.push(TorsionTerm {
                         a: o_idx,
                         b: c_idx,
@@ -1473,9 +1487,9 @@ fn build_component_force_field(
             let sum_vdw =
                 bondi_vdw(&mol.atoms[comp_atoms[i]].elem) + bondi_vdw(&mol.atoms[comp_atoms[j]].elem);
             let (r_min, weight) = if d == 3 {
-                ((0.73 * sum_vdw).min(2.62), 50.0)
+                ((0.76 * sum_vdw).min(2.68), 110.0)
             } else {
-                ((0.86 * sum_vdw).max(2.68), 160.0)
+                ((0.86 * sum_vdw).max(2.70), 180.0)
             };
             vdw_pairs.push(VdwPair {
                 i,
@@ -1923,13 +1937,15 @@ fn eval_energy_and_grad(ff: &ForceField, x: &[[f64; 3]], chiral_weight: f64) -> 
             }
         };
         e += e_term;
-        // Standard Blondel-Karplus analytical dihedral gradient
+        // Standard Blondel-Karplus analytical dihedral gradient for b1 = B-A, b2 = C-B, b3 = D-C:
+        //   gb = -(1 + f1) * ga + f2 * gd
+        //   gc =  f1 * ga - (1 + f2) * gd
         let ga = scale3(n1, -d_e_d_phi * nb2 / (nn1 * nn1));
         let gd = scale3(n2, d_e_d_phi * nb2 / (nn2 * nn2));
         let f1 = dot3(b1, b2) / (nb2 * nb2);
         let f2 = dot3(b3, b2) / (nb2 * nb2);
-        let gb = sub3(scale3(ga, f1 - 1.0), scale3(gd, f2));
-        let gc = sub3(scale3(gd, f2 - 1.0), scale3(ga, f1));
+        let gb = add3(scale3(ga, -1.0 - f1), scale3(gd, f2));
+        let gc = add3(scale3(gd, -1.0 - f2), scale3(ga, f1));
         g[tt.a] = add3(g[tt.a], ga);
         g[tt.b] = add3(g[tt.b], gb);
         g[tt.c] = add3(g[tt.c], gc);
@@ -2004,7 +2020,7 @@ fn eval_energy_and_grad(ff: &ForceField, x: &[[f64; 3]], chiral_weight: f64) -> 
 }
 
 fn count_flipped_ez_bonds(ff: &ForceField, x: &[[f64; 3]]) -> usize {
-    let mut flipped = 0usize;
+    let mut violated_edges: BTreeSet<(usize, usize)> = BTreeSet::new();
     for tt in &ff.torsions {
         let TorsionKind::Target {
             phi0,
@@ -2013,6 +2029,7 @@ fn count_flipped_ez_bonds(ff: &ForceField, x: &[[f64; 3]]) -> usize {
         else {
             continue;
         };
+        let edge_key = (tt.b.min(tt.c), tt.b.max(tt.c));
         let b1 = sub3(x[tt.b], x[tt.a]);
         let b2 = sub3(x[tt.c], x[tt.b]);
         let b3 = sub3(x[tt.d], x[tt.c]);
@@ -2021,17 +2038,26 @@ fn count_flipped_ez_bonds(ff: &ForceField, x: &[[f64; 3]]) -> usize {
         let nn1 = norm3(n1);
         let nn2 = norm3(n2);
         let nb2 = norm3(b2);
-        if nn1 < 1e-6 || nn2 < 1e-6 || nb2 < 1e-6 {
+        // Treat degenerate/collinear geometry around an explicit E/Z bond as unresolved/violated.
+        if !nn1.is_finite()
+            || !nn2.is_finite()
+            || !nb2.is_finite()
+            || nn1 < 1e-6
+            || nn2 < 1e-6
+            || nb2 < 1e-6
+        {
+            violated_edges.insert(edge_key);
             continue;
         }
         let cos_phi = (dot3(n1, n2) / (nn1 * nn2)).clamp(-1.0, 1.0);
         let sin_phi = (dot3(cross3(n1, n2), scale3(b2, 1.0 / nb2)) / (nn1 * nn2)).clamp(-1.0, 1.0);
         let cos_diff = cos_phi * phi0.cos() + sin_phi * phi0.sin();
-        if cos_diff < 0.0 {
-            flipped += 1;
+        // Require the double bond to stay within +-60 deg of its requested cis (0) or trans (pi) target.
+        if !cos_diff.is_finite() || cos_diff < 0.5 {
+            violated_edges.insert(edge_key);
         }
     }
-    flipped
+    violated_edges.len()
 }
 
 fn count_inverted_chirals(ff: &ForceField, x: &[[f64; 3]]) -> usize {
@@ -2260,7 +2286,8 @@ fn embed_component(
     let mut best_energy = f64::INFINITY;
 
     const BIAS_SPECTRUM: [f64; 5] = [0.68, 0.88, 1.0, 1.25, 1.50];
-    let bias_offset = (seed as usize) % BIAS_SPECTRUM.len();
+    let bias_offset = (seed % (BIAS_SPECTRUM.len() as u64)) as usize;
+    let mut found_finite = false;
     for t in 0..trials {
         let bias = BIAS_SPECTRUM[(bias_offset + t) % BIAS_SPECTRUM.len()];
         let mut coords = metric_matrix_embed(&lb, &ub, &mut rng, bias);
@@ -2310,12 +2337,20 @@ fn embed_component(
 
         // Penalize any remaining chiral inversion or E/Z double-bond flip strongly when ranking trials
         let ez_flipped = count_flipped_ez_bonds(&ff, &opt_x);
+        let coords_finite = opt_x
+            .iter()
+            .all(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite());
         let rank_score = opt_e + (inv_after as f64) * 50_000.0 + (ez_flipped as f64) * 20_000.0;
-        if rank_score < best_score {
+        if coords_finite && opt_e.is_finite() && rank_score.is_finite() && rank_score < best_score {
+            found_finite = true;
             best_score = rank_score;
             best_energy = opt_e;
             best_coords = opt_x;
         }
+    }
+
+    if !found_finite {
+        return (best_coords, f64::INFINITY);
     }
 
     // Center component at origin
@@ -2646,6 +2681,19 @@ pub fn generate_3d_conformer(
     for (ci, comp) in components.iter().enumerate() {
         let comp_seed = req.seed.wrapping_add((ci as u64).wrapping_mul(1009));
         let (coords, e) = embed_component(&mol, comp, comp_seed, num_conf);
+        if !e.is_finite()
+            || coords
+                .iter()
+                .any(|p| !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite())
+        {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "smiles".to_string(),
+                reason: format!(
+                    "3D conformer optimization produced non-finite coordinates or energy for '{}'",
+                    req.smiles
+                ),
+            });
+        }
         total_energy += e;
 
         let mut min_x = f64::INFINITY;
@@ -2740,9 +2788,11 @@ pub fn generate_3d_conformer(
         "pass"
     };
 
-    // Absolute angle check vs ForceField ideal angles across every component
+    // Absolute angle, tetrahedral chirality, and E/Z stereochemistry checks across every component
     let mut max_angle_dev = 0.0_f64;
     let mut total_inverted_chirals = 0usize;
+    let mut total_ez_specified = 0usize;
+    let mut total_flipped_ez = 0usize;
     for comp in &components {
         if comp.len() < 3 {
             continue;
@@ -2768,6 +2818,19 @@ pub fn generate_3d_conformer(
             }
         }
         total_inverted_chirals += count_inverted_chirals(&model.ff, &local_x);
+        let ez_edges: BTreeSet<(usize, usize)> = model
+            .ff
+            .torsions
+            .iter()
+            .filter_map(|tt| match tt.kind {
+                TorsionKind::Target {
+                    is_ez_double: true, ..
+                } => Some((tt.b.min(tt.c), tt.b.max(tt.c))),
+                _ => None,
+            })
+            .collect();
+        total_ez_specified += ez_edges.len();
+        total_flipped_ez += count_flipped_ez_bonds(&model.ff, &local_x);
     }
     let angle_sev = if max_angle_dev > 20.0 {
         "fail"
@@ -2776,7 +2839,11 @@ pub fn generate_3d_conformer(
     } else {
         "pass"
     };
-    let chiral_sev = if total_inverted_chirals > 0 { "fail" } else { "pass" };
+    let chiral_sev = if total_inverted_chirals > 0 || total_flipped_ez > 0 {
+        "fail"
+    } else {
+        "pass"
+    };
 
     for chk in &mut pose_trust.checks {
         match chk.name.as_str() {
@@ -2801,15 +2868,25 @@ pub fn generate_3d_conformer(
             }
             "chirality_preserved" => {
                 let n_chiral = mol.atoms.iter().filter(|a| a.chiral != 0).count();
-                chk.passed = total_inverted_chirals == 0;
+                chk.passed = total_inverted_chirals == 0 && total_flipped_ez == 0;
                 chk.severity = chiral_sev.to_string();
-                chk.value = total_inverted_chirals as f32;
-                chk.detail = if n_chiral == 0 {
-                    "No SMILES @/@@ stereocenters specified".to_string()
-                } else if total_inverted_chirals == 0 {
-                    format!("All {n_chiral}/{n_chiral} SMILES @/@@ stereocenters match target handedness")
+                chk.value = (total_inverted_chirals + total_flipped_ez) as f32;
+                chk.detail = if total_inverted_chirals == 0 && total_flipped_ez == 0 {
+                    if n_chiral == 0 && total_ez_specified == 0 {
+                        "No SMILES @/@@ stereocenters or E/Z double bonds specified".to_string()
+                    } else if total_ez_specified == 0 {
+                        format!(
+                            "All {n_chiral}/{n_chiral} SMILES @/@@ stereocenters match target handedness"
+                        )
+                    } else {
+                        format!(
+                            "All {n_chiral}/{n_chiral} @/@@ stereocenters and {total_ez_specified}/{total_ez_specified} E/Z double bonds preserved"
+                        )
+                    }
                 } else {
-                    format!("{total_inverted_chirals}/{n_chiral} SMILES stereocenter(s) inverted")
+                    format!(
+                        "{total_inverted_chirals}/{n_chiral} @/@@ stereocenter(s) inverted; {total_flipped_ez}/{total_ez_specified} E/Z double bond(s) violated"
+                    )
                 };
             }
             _ => {}
@@ -3138,6 +3215,122 @@ mod tests {
     }
 
     #[test]
+    fn torsion_analytical_gradients_match_central_finite_differences() {
+        // Test all 12 Cartesian gradient components (a,b,c,d x x,y,z) for all TorsionKind variants
+        let x0 = [
+            [-1.0_f64, 1.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [2.0, 1.0, 1.0],
+        ];
+        let h = 1e-6_f64;
+        for kind in [
+            TorsionKind::Target {
+                phi0: 0.0,
+                is_ez_double: true,
+            },
+            TorsionKind::Target {
+                phi0: PI,
+                is_ez_double: true,
+            },
+            TorsionKind::Planar,
+            TorsionKind::Staggered3,
+        ] {
+            let ff = ForceField {
+                n: 4,
+                bonds: Vec::new(),
+                angles: Vec::new(),
+                planar_centers: Vec::new(),
+                ring_quads: Vec::new(),
+                torsions: vec![TorsionTerm {
+                    a: 0,
+                    b: 1,
+                    c: 2,
+                    d: 3,
+                    kind,
+                    weight: 3.7,
+                }],
+                chirals: Vec::new(),
+                vdw_pairs: Vec::new(),
+            };
+            let (_e0, g_ana) = eval_energy_and_grad(&ff, &x0, 0.0);
+            for atom in 0..4 {
+                for axis in 0..3 {
+                    let mut xp = x0;
+                    let mut xm = x0;
+                    xp[atom][axis] += h;
+                    xm[atom][axis] -= h;
+                    let (ep, _) = eval_energy_and_grad(&ff, &xp, 0.0);
+                    let (em, _) = eval_energy_and_grad(&ff, &xm, 0.0);
+                    let fd = (ep - em) / (2.0 * h);
+                    assert!(
+                        (g_ana[atom][axis] - fd).abs() < 1e-7,
+                        "torsion grad mismatch atom={atom} axis={axis}: analytical={} fd={}",
+                        g_ana[atom][axis],
+                        fd
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ring_closure_ez_stereo_and_20_membered_ring_perception() {
+        // Equivalent trans-cyclododecene SMILES (closing /1 vs opening \1) must both yield trans (~180 deg)
+        let trans_a = "C1CCCCCCCC/C=C/1";
+        let trans_b = "C\\1CCCCCCCC/C=C1";
+        let cis_a = "C1CCCCCCCC/C=C\\1";
+        let cis_b = "C/1CCCCCCCC/C=C1";
+        let measure_ez_cos = |smi: &str| -> f64 {
+            let req = GenerateConformerRequest {
+                smiles: smi.to_string(),
+                name: None,
+                seed: 42,
+                num_conformers: 8,
+                add_explicit_hydrogens: false,
+                add_to_library: false,
+            };
+            let resp = generate_3d_conformer(&req).expect("conformer");
+            assert_ne!(resp.pose_trust.status, "invalid", "{smi}: {:?}", resp.pose_trust);
+            let mol = parse_smiles(smi).unwrap();
+            let pts = parse_heavy_coords_from_sdf(&resp.sdf, mol.atoms.len());
+            let mut g2l = BTreeMap::new();
+            let comp: Vec<usize> = (0..mol.atoms.len()).collect();
+            for (i, &gi) in comp.iter().enumerate() {
+                g2l.insert(gi, i);
+            }
+            let model = build_component_force_field(&mol, &comp, &g2l);
+            assert_eq!(count_flipped_ez_bonds(&model.ff, &pts), 0, "{smi}");
+            let tt = model
+                .ff
+                .torsions
+                .iter()
+                .find(|t| matches!(t.kind, TorsionKind::Target { is_ez_double: true, .. }))
+                .expect("expected E/Z torsion");
+            let b1 = sub3(pts[tt.b], pts[tt.a]);
+            let b2 = sub3(pts[tt.c], pts[tt.b]);
+            let b3 = sub3(pts[tt.d], pts[tt.c]);
+            let n1 = cross3(b1, b2);
+            let n2 = cross3(b2, b3);
+            dot3(n1, n2) / (norm3(n1) * norm3(n2))
+        };
+        assert!(measure_ez_cos(trans_a) < -0.8, "trans_a must be trans");
+        assert!(measure_ez_cos(trans_b) < -0.8, "trans_b must be trans");
+        assert!(measure_ez_cos(cis_a) > 0.8, "cis_a must be cis");
+        assert!(measure_ez_cos(cis_b) > 0.8, "cis_b must be cis");
+        // Contradictory ring-closure E/Z markers must fail closed
+        assert!(parse_smiles("C/1CCCCCCCC/C=C/1").is_err());
+
+        // Exact ring perception boundary: 19 and 20 recorded; 21 outside max_len=20
+        let r19 = parse_smiles("C1CCCCCCCCCCCCCCCCCC1").unwrap();
+        let r20 = parse_smiles("C1CCCCCCCCCCCCCCCCCCC1").unwrap();
+        let r21 = parse_smiles("C1CCCCCCCCCCCCCCCCCCCC1").unwrap();
+        assert_eq!(r19.small_rings.iter().map(Vec::len).max().unwrap_or(0), 19);
+        assert_eq!(r20.small_rings.iter().map(Vec::len).max().unwrap_or(0), 20);
+        assert_eq!(r21.small_rings.iter().map(Vec::len).max().unwrap_or(0), 0);
+    }
+
+    #[test]
     fn macrocycle_cis_alkene_and_sterics_are_preserved() {
         // 15-membered cyclic peptide/alkene macrocycle (3SU0/TSV HCV protease inhibitor chemotype)
         let smi = "CC(C)(C)OC(=O)N[C@H]1CCCCC/C=C\\[C@@H]2C[C@@]2(C(=O)NS(=O)(=O)C2CC2)NC(=O)[C@@H]2C[C@@H](OC(=O)n3cc4cccc(F)c4c3)CN2C1=O";
@@ -3152,9 +3345,58 @@ mod tests {
         let ens = generate_conformer_ensemble(&req, 0.25, 4).expect("macrocycle ensemble");
         assert!(ens.conformers_retained >= 1);
         assert_eq!(ens.max_ring_size_perceived, 15);
+        let mol = parse_smiles(smi).unwrap();
+        let comp: Vec<usize> = (0..mol.atoms.len()).collect();
+        let g2l: BTreeMap<usize, usize> = comp.iter().enumerate().map(|(i, &g)| (g, i)).collect();
+        let model = build_component_force_field(&mol, &comp, &g2l);
+        // Build shortest path distance matrix to check nonbonded (d >= 4) minimum separation
+        let n = mol.atoms.len();
+        let mut gdist = vec![vec![99usize; n]; n];
+        for (i, row) in gdist.iter_mut().enumerate() {
+            row[i] = 0;
+            let mut q = VecDeque::new();
+            q.push_back(i);
+            while let Some(u) = q.pop_front() {
+                for &(v, _, _) in &mol.adj[u] {
+                    if row[v] > row[u] + 1 {
+                        row[v] = row[u] + 1;
+                        q.push_back(v);
+                    }
+                }
+            }
+        }
         for m in &ens.members {
             assert_eq!(m.chirality_inverted_count, 0);
             assert_ne!(m.pose_trust_status, "invalid");
+            let pts = parse_heavy_coords_from_sdf(&m.sdf, n);
+            assert_eq!(count_flipped_ez_bonds(&model.ff, &pts), 0);
+            // Verify cis alkene dihedral directly (cos(phi) > 0.85 -> |phi| < 32 deg)
+            let tt = model
+                .ff
+                .torsions
+                .iter()
+                .find(|t| matches!(t.kind, TorsionKind::Target { is_ez_double: true, .. }))
+                .expect("cis alkene torsion");
+            let b1 = sub3(pts[tt.b], pts[tt.a]);
+            let b2 = sub3(pts[tt.c], pts[tt.b]);
+            let b3 = sub3(pts[tt.d], pts[tt.c]);
+            let n1 = cross3(b1, b2);
+            let n2 = cross3(b2, b3);
+            let cos_phi = dot3(n1, n2) / (norm3(n1) * norm3(n2));
+            assert!(cos_phi > 0.85, "expected cis alkene dihedral ~0 deg, got cos={cos_phi}");
+            // Verify no severe nonbonded (d >= 4) heavy-atom steric clashes (< 2.2 A)
+            let mut min_nb = f64::INFINITY;
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    if gdist[i][j] >= 4 {
+                        let d = norm3(sub3(pts[i], pts[j]));
+                        if d < min_nb {
+                            min_nb = d;
+                        }
+                    }
+                }
+            }
+            assert!(min_nb >= 2.2, "nonbonded heavy clash detected: min_nb={min_nb:.3} A");
         }
     }
 }
