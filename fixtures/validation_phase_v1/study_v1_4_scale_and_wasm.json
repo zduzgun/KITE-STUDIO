@@ -1,0 +1,617 @@
+{
+  "study_v1_4a_stream_sdf_10k": {
+    "file_bytes": 16824600,
+    "file_path": "/tmp/kite_10k.sdf",
+    "file_sha256": "729e3bbe8c9dc82dd9e121e816afd4863bc81fbb54cca043d20bd5c558404ed5",
+    "index_ms": 55,
+    "random_access_200_ms": 1,
+    "random_access_verified": 200,
+    "record_count": 10000,
+    "span_index_est_bytes": 480000,
+    "kernel_max_rss_bytes": 3440640,
+    "kernel_peak_footprint_bytes": 1966392
+  },
+  "study_v1_4a_live_1k_checkpoint_recovery": {
+    "audit_slice_bit_identical_scores": 50,
+    "audit_slice_count": 50,
+    "audit_slice_max_abs_diff_kcal": 0.0,
+    "jsonl_bytes_pre_crash": 2496936,
+    "phase1_interrupted_completed": 503,
+    "phase1_ms": 172215,
+    "phase2_ms": 167836,
+    "phase2_resumed_completed": 1000,
+    "receptor": "3HTB",
+    "summary_json_deleted_before_resume": true,
+    "throughput_ligands_per_sec": 2.9407,
+    "top5_ligands": [
+      {
+        "best_affinity_kcal": -7.385000228881836,
+        "name": "KITE10K_00715_Indole_3_acetic",
+        "rank": 1
+      },
+      {
+        "best_affinity_kcal": -7.383999824523926,
+        "name": "KITE10K_00301_JZ4_2Propylphenol",
+        "rank": 2
+      },
+      {
+        "best_affinity_kcal": -7.379000186920166,
+        "name": "KITE10K_00001_JZ4_2Propylphenol",
+        "rank": 3
+      },
+      {
+        "best_affinity_kcal": -7.375999927520752,
+        "name": "KITE10K_00601_JZ4_2Propylphenol",
+        "rank": 4
+      },
+      {
+        "best_affinity_kcal": -7.375,
+        "name": "KITE10K_00251_JZ4_2Propylphenol",
+        "rank": 5
+      }
+    ],
+    "torn_tail_injected": true,
+    "total_elapsed_ms": 348375,
+    "total_ligands": 1000,
+    "kernel_max_rss_bytes": 625786880,
+    "kernel_peak_footprint_bytes": 331350568
+  },
+  "study_v1_4b_chrome_wasm_multiworker": {
+    "coi": false,
+    "runs": {
+      "1": {
+        "workerCount": 1,
+        "elapsedMs": 2795.8,
+        "ligandsPerSec": 5.723,
+        "scores": [
+          {
+            "name": "JZ4_2Propylphenol",
+            "ok": true,
+            "top1": -7.254,
+            "c0": [
+              1.3268379,
+              0.7518718,
+              3.276721
+            ],
+            "err": null
+          },
+          {
+            "name": "Aspirin",
+            "ok": true,
+            "top1": -5.44,
+            "c0": [
+              0.9877922,
+              0.9162362,
+              3.0972707
+            ],
+            "err": null
+          },
+          {
+            "name": "Ibuprofen",
+            "ok": true,
+            "top1": -2.605,
+            "c0": [
+              -0.5552266,
+              -2.604399,
+              -1.3580221
+            ],
+            "err": null
+          },
+          {
+            "name": "Naproxen",
+            "ok": true,
+            "top1": 1.504,
+            "c0": [
+              -0.8825452,
+              -3.7727559,
+              -3.8078022
+            ],
+            "err": null
+          },
+          {
+            "name": "Acetaminophen",
+            "ok": true,
+            "top1": -6.224,
+            "c0": [
+              1.1148385,
+              1.6765865,
+              3.3889582
+            ],
+            "err": null
+          },
+          {
+            "name": "Caffeine",
+            "ok": true,
+            "top1": 3.204,
+            "c0": [
+              8.529187,
+              4.9557133,
+              3.8446212
+            ],
+            "err": null
+          },
+          {
+            "name": "Benzamidine",
+            "ok": true,
+            "top1": -6.882,
+            "c0": [
+              2.0025692,
+              0.61814785,
+              1.076888
+            ],
+            "err": null
+          },
+          {
+            "name": "Salicylic_acid",
+            "ok": true,
+            "top1": -6.489,
+            "c0": [
+              -0.51025456,
+              0.71120435,
+              1.9124521
+            ],
+            "err": null
+          },
+          {
+            "name": "Flurbiprofen",
+            "ok": true,
+            "top1": 5.938,
+            "c0": [
+              1.7967328,
+              2.661066,
+              3.9797235
+            ],
+            "err": null
+          },
+          {
+            "name": "Ketoprofen",
+            "ok": true,
+            "top1": 2.354,
+            "c0": [
+              8.509566,
+              1.6578943,
+              9.799724
+            ],
+            "err": null
+          },
+          {
+            "name": "Diclofenac",
+            "ok": true,
+            "top1": 0.113,
+            "c0": [
+              -2.8777394,
+              -1.6376415,
+              0.55961835
+            ],
+            "err": null
+          },
+          {
+            "name": "Lidocaine",
+            "ok": true,
+            "top1": -1.245,
+            "c0": [
+              0.43561772,
+              -0.35419184,
+              3.9107969
+            ],
+            "err": null
+          },
+          {
+            "name": "Nicotinamide",
+            "ok": true,
+            "top1": -5.916,
+            "c0": [
+              1.7655481,
+              0.66895497,
+              0.9250337
+            ],
+            "err": null
+          },
+          {
+            "name": "Theophylline",
+            "ok": true,
+            "top1": -4.014,
+            "c0": [
+              -0.74315864,
+              -1.7740235,
+              -2.742557
+            ],
+            "err": null
+          },
+          {
+            "name": "Indole_3_acetic",
+            "ok": true,
+            "top1": -7.374,
+            "c0": [
+              1.4208914,
+              0.19095273,
+              3.7943347
+            ],
+            "err": null
+          },
+          {
+            "name": "Thymol",
+            "ok": true,
+            "top1": -6.554,
+            "c0": [
+              1.5504975,
+              1.2567079,
+              3.3283572
+            ],
+            "err": null
+          }
+        ]
+      },
+      "2": {
+        "workerCount": 2,
+        "elapsedMs": 1596.6,
+        "ligandsPerSec": 10.021,
+        "scores": [
+          {
+            "name": "JZ4_2Propylphenol",
+            "ok": true,
+            "top1": -7.254,
+            "c0": [
+              1.3268379,
+              0.7518718,
+              3.276721
+            ],
+            "err": null
+          },
+          {
+            "name": "Aspirin",
+            "ok": true,
+            "top1": -5.44,
+            "c0": [
+              0.9877922,
+              0.9162362,
+              3.0972707
+            ],
+            "err": null
+          },
+          {
+            "name": "Ibuprofen",
+            "ok": true,
+            "top1": -2.605,
+            "c0": [
+              -0.5552266,
+              -2.604399,
+              -1.3580221
+            ],
+            "err": null
+          },
+          {
+            "name": "Naproxen",
+            "ok": true,
+            "top1": 1.504,
+            "c0": [
+              -0.8825452,
+              -3.7727559,
+              -3.8078022
+            ],
+            "err": null
+          },
+          {
+            "name": "Acetaminophen",
+            "ok": true,
+            "top1": -6.224,
+            "c0": [
+              1.1148385,
+              1.6765865,
+              3.3889582
+            ],
+            "err": null
+          },
+          {
+            "name": "Caffeine",
+            "ok": true,
+            "top1": 3.204,
+            "c0": [
+              8.529187,
+              4.9557133,
+              3.8446212
+            ],
+            "err": null
+          },
+          {
+            "name": "Benzamidine",
+            "ok": true,
+            "top1": -6.882,
+            "c0": [
+              2.0025692,
+              0.61814785,
+              1.076888
+            ],
+            "err": null
+          },
+          {
+            "name": "Salicylic_acid",
+            "ok": true,
+            "top1": -6.489,
+            "c0": [
+              -0.51025456,
+              0.71120435,
+              1.9124521
+            ],
+            "err": null
+          },
+          {
+            "name": "Flurbiprofen",
+            "ok": true,
+            "top1": 5.938,
+            "c0": [
+              1.7967328,
+              2.661066,
+              3.9797235
+            ],
+            "err": null
+          },
+          {
+            "name": "Ketoprofen",
+            "ok": true,
+            "top1": 2.354,
+            "c0": [
+              8.509566,
+              1.6578943,
+              9.799724
+            ],
+            "err": null
+          },
+          {
+            "name": "Diclofenac",
+            "ok": true,
+            "top1": 0.113,
+            "c0": [
+              -2.8777394,
+              -1.6376415,
+              0.55961835
+            ],
+            "err": null
+          },
+          {
+            "name": "Lidocaine",
+            "ok": true,
+            "top1": -1.245,
+            "c0": [
+              0.43561772,
+              -0.35419184,
+              3.9107969
+            ],
+            "err": null
+          },
+          {
+            "name": "Nicotinamide",
+            "ok": true,
+            "top1": -5.916,
+            "c0": [
+              1.7655481,
+              0.66895497,
+              0.9250337
+            ],
+            "err": null
+          },
+          {
+            "name": "Theophylline",
+            "ok": true,
+            "top1": -4.014,
+            "c0": [
+              -0.74315864,
+              -1.7740235,
+              -2.742557
+            ],
+            "err": null
+          },
+          {
+            "name": "Indole_3_acetic",
+            "ok": true,
+            "top1": -7.374,
+            "c0": [
+              1.4208914,
+              0.19095273,
+              3.7943347
+            ],
+            "err": null
+          },
+          {
+            "name": "Thymol",
+            "ok": true,
+            "top1": -6.554,
+            "c0": [
+              1.5504975,
+              1.2567079,
+              3.3283572
+            ],
+            "err": null
+          }
+        ]
+      },
+      "4": {
+        "workerCount": 4,
+        "elapsedMs": 918.5,
+        "ligandsPerSec": 17.42,
+        "scores": [
+          {
+            "name": "JZ4_2Propylphenol",
+            "ok": true,
+            "top1": -7.254,
+            "c0": [
+              1.3268379,
+              0.7518718,
+              3.276721
+            ],
+            "err": null
+          },
+          {
+            "name": "Aspirin",
+            "ok": true,
+            "top1": -5.44,
+            "c0": [
+              0.9877922,
+              0.9162362,
+              3.0972707
+            ],
+            "err": null
+          },
+          {
+            "name": "Ibuprofen",
+            "ok": true,
+            "top1": -2.605,
+            "c0": [
+              -0.5552266,
+              -2.604399,
+              -1.3580221
+            ],
+            "err": null
+          },
+          {
+            "name": "Naproxen",
+            "ok": true,
+            "top1": 1.504,
+            "c0": [
+              -0.8825452,
+              -3.7727559,
+              -3.8078022
+            ],
+            "err": null
+          },
+          {
+            "name": "Acetaminophen",
+            "ok": true,
+            "top1": -6.224,
+            "c0": [
+              1.1148385,
+              1.6765865,
+              3.3889582
+            ],
+            "err": null
+          },
+          {
+            "name": "Caffeine",
+            "ok": true,
+            "top1": 3.204,
+            "c0": [
+              8.529187,
+              4.9557133,
+              3.8446212
+            ],
+            "err": null
+          },
+          {
+            "name": "Benzamidine",
+            "ok": true,
+            "top1": -6.882,
+            "c0": [
+              2.0025692,
+              0.61814785,
+              1.076888
+            ],
+            "err": null
+          },
+          {
+            "name": "Salicylic_acid",
+            "ok": true,
+            "top1": -6.489,
+            "c0": [
+              -0.51025456,
+              0.71120435,
+              1.9124521
+            ],
+            "err": null
+          },
+          {
+            "name": "Flurbiprofen",
+            "ok": true,
+            "top1": 5.938,
+            "c0": [
+              1.7967328,
+              2.661066,
+              3.9797235
+            ],
+            "err": null
+          },
+          {
+            "name": "Ketoprofen",
+            "ok": true,
+            "top1": 2.354,
+            "c0": [
+              8.509566,
+              1.6578943,
+              9.799724
+            ],
+            "err": null
+          },
+          {
+            "name": "Diclofenac",
+            "ok": true,
+            "top1": 0.113,
+            "c0": [
+              -2.8777394,
+              -1.6376415,
+              0.55961835
+            ],
+            "err": null
+          },
+          {
+            "name": "Lidocaine",
+            "ok": true,
+            "top1": -1.245,
+            "c0": [
+              0.43561772,
+              -0.35419184,
+              3.9107969
+            ],
+            "err": null
+          },
+          {
+            "name": "Nicotinamide",
+            "ok": true,
+            "top1": -5.916,
+            "c0": [
+              1.7655481,
+              0.66895497,
+              0.9250337
+            ],
+            "err": null
+          },
+          {
+            "name": "Theophylline",
+            "ok": true,
+            "top1": -4.014,
+            "c0": [
+              -0.74315864,
+              -1.7740235,
+              -2.742557
+            ],
+            "err": null
+          },
+          {
+            "name": "Indole_3_acetic",
+            "ok": true,
+            "top1": -7.374,
+            "c0": [
+              1.4208914,
+              0.19095273,
+              3.7943347
+            ],
+            "err": null
+          },
+          {
+            "name": "Thymol",
+            "ok": true,
+            "top1": -6.554,
+            "c0": [
+              1.5504975,
+              1.2567079,
+              3.3283572
+            ],
+            "err": null
+          }
+        ]
+      }
+    },
+    "speedup_2w": 1.751,
+    "speedup_4w": 3.044,
+    "deterministic_1_vs_2": true,
+    "deterministic_1_vs_4": true
+  }
+}

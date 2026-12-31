@@ -1,0 +1,358 @@
+{
+  "suite": "astex85",
+  "posebusters_version": "0.7.1",
+  "posebusters_config": "redock",
+  "total_runs": 255,
+  "dock_completed_runs": 252,
+  "pb_evaluated_runs": 252,
+  "pb_build_or_error_runs": 0,
+  "pb_phys_valid_count": 231,
+  "pb_phys_valid_rate_all255": 0.9059,
+  "pb_phys_valid_rate_evaluated": 0.9167,
+  "pb_full_redock_valid_count": 180,
+  "pb_full_redock_valid_rate_all255": 0.7059,
+  "pb_full_redock_valid_rate_evaluated": 0.7143,
+  "pb_phys_valid_and_kite_rmsd_le_2a_count": 180,
+  "pb_phys_valid_and_kite_rmsd_le_2a_rate_all255": 0.7059,
+  "check_fail_counts": {
+    "mol_pred_loaded": 0,
+    "mol_true_loaded": 0,
+    "mol_cond_loaded": 0,
+    "sanitization": 0,
+    "inchi_convertible": 0,
+    "all_atoms_connected": 0,
+    "no_radicals": 0,
+    "molecular_formula": 0,
+    "molecular_bonds": 0,
+    "double_bond_stereochemistry": 3,
+    "tetrahedral_chirality": 0,
+    "bond_lengths": 0,
+    "bond_angles": 0,
+    "internal_steric_clash": 3,
+    "aromatic_ring_flatness": 0,
+    "non-aromatic_ring_non-flatness": 12,
+    "double_bond_flatness": 3,
+    "internal_energy": 0,
+    "protein-ligand_maximum_distance": 0,
+    "minimum_distance_to_protein": 0,
+    "minimum_distance_to_organic_cofactors": 0,
+    "minimum_distance_to_inorganic_cofactors": 3,
+    "minimum_distance_to_waters": 0,
+    "volume_overlap_with_protein": 0,
+    "volume_overlap_with_organic_cofactors": 0,
+    "volume_overlap_with_inorganic_cofactors": 0,
+    "volume_overlap_with_waters": 0,
+    "rmsd_\u2264_2\u00e5": 63
+  },
+  "check_pass_rates": {
+    "mol_pred_loaded": 1.0,
+    "mol_true_loaded": 1.0,
+    "mol_cond_loaded": 1.0,
+    "sanitization": 1.0,
+    "inchi_convertible": 1.0,
+    "all_atoms_connected": 1.0,
+    "no_radicals": 1.0,
+    "molecular_formula": 1.0,
+    "molecular_bonds": 1.0,
+    "double_bond_stereochemistry": 0.9881,
+    "tetrahedral_chirality": 1.0,
+    "bond_lengths": 1.0,
+    "bond_angles": 1.0,
+    "internal_steric_clash": 0.9881,
+    "aromatic_ring_flatness": 1.0,
+    "non-aromatic_ring_non-flatness": 0.9524,
+    "double_bond_flatness": 0.9881,
+    "internal_energy": 1.0,
+    "protein-ligand_maximum_distance": 1.0,
+    "minimum_distance_to_protein": 1.0,
+    "minimum_distance_to_organic_cofactors": 1.0,
+    "minimum_distance_to_inorganic_cofactors": 0.9881,
+    "minimum_distance_to_waters": 1.0,
+    "volume_overlap_with_protein": 1.0,
+    "volume_overlap_with_organic_cofactors": 1.0,
+    "volume_overlap_with_inorganic_cofactors": 1.0,
+    "volume_overlap_with_waters": 1.0,
+    "rmsd_\u2264_2\u00e5": 0.75
+  },
+  "confusion_matrix_posetrust_vs_pb_physical": {
+    "tp": 231,
+    "fp": 21,
+    "fn": 0,
+    "tn": 0
+  },
+  "confusion_matrix_posetrust_vs_pb_full_redock": {
+    "tp": 180,
+    "fp": 72,
+    "fn": 0,
+    "tn": 0
+  },
+  "pose_rank_ablation_astex85": {
+    "vina_top1_rate": 0.7412,
+    "rerank_top1_rate": 0.7098,
+    "paired_delta_ci95": {
+      "point_estimate": -0.0314,
+      "ci95_low": -0.098,
+      "ci95_high": 0.0353,
+      "excludes_zero": false,
+      "resamples": 10000
+    },
+    "complexes_improved": 5,
+    "complexes_regressed": 8,
+    "complexes_tied": 72
+  },
+  "bond_source_counts": {
+    "ccd_template": 237,
+    "pdb_connect_fallback": 15
+  },
+  "per_run_failures": [
+    {
+      "complex_id": "1JD0",
+      "seed": 42,
+      "status": "ok",
+      "failed_checks": [
+        "internal_steric_clash",
+        "rmsd_\u2264_2\u00e5"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 3.107
+    },
+    {
+      "complex_id": "1LPZ",
+      "seed": 42,
+      "status": "ok",
+      "failed_checks": [
+        "non-aromatic_ring_non-flatness"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 0.503
+    },
+    {
+      "complex_id": "1OWE",
+      "seed": 42,
+      "status": "ok",
+      "failed_checks": [
+        "non-aromatic_ring_non-flatness"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 1.8
+    },
+    {
+      "complex_id": "1U1C",
+      "seed": 42,
+      "status": "ok",
+      "failed_checks": [
+        "minimum_distance_to_inorganic_cofactors"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 1.619
+    },
+    {
+      "complex_id": "1U4D",
+      "seed": 42,
+      "status": "ok",
+      "failed_checks": [
+        "double_bond_stereochemistry",
+        "double_bond_flatness",
+        "rmsd_\u2264_2\u00e5"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 2.742
+    },
+    {
+      "complex_id": "1UOU",
+      "seed": 42,
+      "status": "ok",
+      "failed_checks": [
+        "non-aromatic_ring_non-flatness",
+        "rmsd_\u2264_2\u00e5"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 6.621
+    },
+    {
+      "complex_id": "1YGC",
+      "seed": 42,
+      "status": "ok",
+      "failed_checks": [
+        "non-aromatic_ring_non-flatness",
+        "rmsd_\u2264_2\u00e5"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 3.916
+    },
+    {
+      "complex_id": "1YV3",
+      "seed": 42,
+      "status": "dock_failed",
+      "failed_checks": [],
+      "error": "run_docking_job: invalid docking configuration for receptor: Unsupported AD4 receptor element 'V' at A:998.V (VO4) \u2014 silent fallback typing is disabled",
+      "vina_top1_rmsd": null
+    },
+    {
+      "complex_id": "1JD0",
+      "seed": 43,
+      "status": "ok",
+      "failed_checks": [
+        "internal_steric_clash",
+        "rmsd_\u2264_2\u00e5"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 3.125
+    },
+    {
+      "complex_id": "1LPZ",
+      "seed": 43,
+      "status": "ok",
+      "failed_checks": [
+        "non-aromatic_ring_non-flatness"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 0.489
+    },
+    {
+      "complex_id": "1OWE",
+      "seed": 43,
+      "status": "ok",
+      "failed_checks": [
+        "non-aromatic_ring_non-flatness"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 1.829
+    },
+    {
+      "complex_id": "1U1C",
+      "seed": 43,
+      "status": "ok",
+      "failed_checks": [
+        "minimum_distance_to_inorganic_cofactors"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 1.617
+    },
+    {
+      "complex_id": "1U4D",
+      "seed": 43,
+      "status": "ok",
+      "failed_checks": [
+        "double_bond_stereochemistry",
+        "double_bond_flatness",
+        "rmsd_\u2264_2\u00e5"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 2.752
+    },
+    {
+      "complex_id": "1UOU",
+      "seed": 43,
+      "status": "ok",
+      "failed_checks": [
+        "non-aromatic_ring_non-flatness",
+        "rmsd_\u2264_2\u00e5"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 6.606
+    },
+    {
+      "complex_id": "1YGC",
+      "seed": 43,
+      "status": "ok",
+      "failed_checks": [
+        "non-aromatic_ring_non-flatness",
+        "rmsd_\u2264_2\u00e5"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 3.91
+    },
+    {
+      "complex_id": "1YV3",
+      "seed": 43,
+      "status": "dock_failed",
+      "failed_checks": [],
+      "error": "run_docking_job: invalid docking configuration for receptor: Unsupported AD4 receptor element 'V' at A:998.V (VO4) \u2014 silent fallback typing is disabled",
+      "vina_top1_rmsd": null
+    },
+    {
+      "complex_id": "1JD0",
+      "seed": 44,
+      "status": "ok",
+      "failed_checks": [
+        "internal_steric_clash",
+        "rmsd_\u2264_2\u00e5"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 3.117
+    },
+    {
+      "complex_id": "1LPZ",
+      "seed": 44,
+      "status": "ok",
+      "failed_checks": [
+        "non-aromatic_ring_non-flatness"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 0.476
+    },
+    {
+      "complex_id": "1OWE",
+      "seed": 44,
+      "status": "ok",
+      "failed_checks": [
+        "non-aromatic_ring_non-flatness"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 1.786
+    },
+    {
+      "complex_id": "1U1C",
+      "seed": 44,
+      "status": "ok",
+      "failed_checks": [
+        "minimum_distance_to_inorganic_cofactors"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 1.633
+    },
+    {
+      "complex_id": "1U4D",
+      "seed": 44,
+      "status": "ok",
+      "failed_checks": [
+        "double_bond_stereochemistry",
+        "double_bond_flatness",
+        "rmsd_\u2264_2\u00e5"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 2.756
+    },
+    {
+      "complex_id": "1UOU",
+      "seed": 44,
+      "status": "ok",
+      "failed_checks": [
+        "non-aromatic_ring_non-flatness",
+        "rmsd_\u2264_2\u00e5"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 6.614
+    },
+    {
+      "complex_id": "1YGC",
+      "seed": 44,
+      "status": "ok",
+      "failed_checks": [
+        "non-aromatic_ring_non-flatness",
+        "rmsd_\u2264_2\u00e5"
+      ],
+      "error": null,
+      "vina_top1_rmsd": 3.913
+    },
+    {
+      "complex_id": "1YV3",
+      "seed": 44,
+      "status": "dock_failed",
+      "failed_checks": [],
+      "error": "run_docking_job: invalid docking configuration for receptor: Unsupported AD4 receptor element 'V' at A:998.V (VO4) \u2014 silent fallback typing is disabled",
+      "vina_top1_rmsd": null
+    }
+  ]
+}
