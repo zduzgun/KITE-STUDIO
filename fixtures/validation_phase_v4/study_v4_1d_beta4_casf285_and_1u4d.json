@@ -1,0 +1,142 @@
+{
+  "study": "V4.1D — Frozen v1.0.0-beta.4 Verification (1U4D PoseBusters & CASF-2016 Pure-Rust Scoring Coverage)",
+  "software_version": "v1.0.0-beta.4 (commit 45b2a31)",
+  "date": "2027-01-01",
+  "u4d_verification": {
+    "cpp_vina": {
+      "status": "completed",
+      "error": null,
+      "elapsed_ms": 1572,
+      "affinity_top1": -8.865,
+      "top1_rmsd": 0.289,
+      "top3_rmsd": 0.289,
+      "top5_rmsd": 0.289,
+      "pose_trust_valid": true,
+      "ligand_torsions": 0
+    },
+    "cpp_vina_pb": {
+      "pb_phys_valid": true,
+      "failed_checks": [],
+      "pb_rmsd_le_2a": true,
+      "tpl_src": "ccd_ideal"
+    },
+    "wasm_vina": {
+      "status": "completed",
+      "error": null,
+      "elapsed_ms": 123,
+      "affinity_top1": -8.881,
+      "top1_rmsd": 0.335,
+      "top3_rmsd": 0.335,
+      "top5_rmsd": 0.335,
+      "pose_trust_valid": true,
+      "ligand_torsions": 0
+    },
+    "wasm_vina_pb": {
+      "pb_phys_valid": true,
+      "failed_checks": [],
+      "pb_rmsd_le_2a": true,
+      "tpl_src": "ccd_ideal"
+    }
+  },
+  "casf2016_pure_rust_scoring": {
+    "total": 285,
+    "scored_count": 280,
+    "blocked_or_failed_count": 5,
+    "blocked_records": [
+      {
+        "pdb_id": "3bv9",
+        "error": "Blocked before docking \"3bv9_ligand\": stripping explicit hydrogens removes stereo-defining H on [N1=C5 (0-based 1-9)]. Explicit H on N1 (0-based atom 1) defines Z/E stereochemistry of double bond N1=C5 (0-based 1-9); stripping H leaves N1 terminal (STEREONONE). Disable 'Strip H' to preserve polar hydrogens in AutoDock Vina, or explicitly confirm lossy stereo H stripping. Cancel to preserve stereochemistry, or explicitly confirm 'Allow lossy stereo-H strip' to proceed (recorded in RunManifest)."
+      },
+      {
+        "pdb_id": "3kwa",
+        "error": "invalid docking configuration for ligand: Unsupported AutoDock4 atom type 'Hg' for pure-Rust WASM Vina/Vinardo scoring (silent fallback to polar carbon is disabled)"
+      },
+      {
+        "pdb_id": "4w9c",
+        "error": "invalid docking configuration for ligand: Unsupported AutoDock4 atom type 'As' for pure-Rust WASM Vina/Vinardo scoring (silent fallback to polar carbon is disabled)"
+      },
+      {
+        "pdb_id": "4w9h",
+        "error": "invalid docking configuration for ligand: Unsupported AutoDock4 atom type 'As' for pure-Rust WASM Vina/Vinardo scoring (silent fallback to polar carbon is disabled)"
+      },
+      {
+        "pdb_id": "4w9i",
+        "error": "invalid docking configuration for ligand: Unsupported AutoDock4 atom type 'As' for pure-Rust WASM Vina/Vinardo scoring (silent fallback to polar carbon is disabled)"
+      }
+    ],
+    "unblocked_beta3_chalcogens": {
+      "3dx2": {
+        "pdb_id": "3dx2",
+        "cluster": 12,
+        "pkd": 6.82,
+        "status": "completed",
+        "error": null,
+        "rust_vina_kcal": -6.858122708239255,
+        "rust_vinardo_kcal": -7.376619199602041,
+        "active_torsions": 1
+      },
+      "3g2z": {
+        "pdb_id": "3g2z",
+        "cluster": 44,
+        "pkd": 2.36,
+        "status": "completed",
+        "error": null,
+        "rust_vina_kcal": -4.444054246542049,
+        "rust_vinardo_kcal": -3.5766895789374327,
+        "active_torsions": 0
+      }
+    },
+    "rust_vina": {
+      "n_scored": 280,
+      "scoring_r": 0.5707,
+      "scoring_r_ci95": [
+        0.4744,
+        0.6549
+      ],
+      "scoring_rho": 0.5628,
+      "scoring_tau": 0.3962,
+      "scoring_sd_pkd": 1.7973,
+      "ranking_clusters": 57,
+      "ranking_mean_rho": 0.4737,
+      "ranking_rho_ci95": [
+        0.3526,
+        0.5912
+      ],
+      "ranking_median_rho": 0.6,
+      "ranking_mean_tau": 0.4094,
+      "ranking_tau_ci95": [
+        0.2959,
+        0.5181
+      ]
+    },
+    "rust_vinardo": {
+      "n_scored": 280,
+      "scoring_r": 0.4922,
+      "scoring_r_ci95": [
+        0.3873,
+        0.587
+      ],
+      "scoring_rho": 0.4726,
+      "scoring_tau": 0.3318,
+      "scoring_sd_pkd": 1.9053,
+      "ranking_clusters": 57,
+      "ranking_mean_rho": 0.4754,
+      "ranking_rho_ci95": [
+        0.3421,
+        0.5965
+      ],
+      "ranking_median_rho": 0.6,
+      "ranking_mean_tau": 0.4211,
+      "ranking_tau_ci95": [
+        0.3053,
+        0.5333
+      ]
+    },
+    "rust_vina_vs_cpp_vina_parity": {
+      "n_matched": 280,
+      "pearson_r": 0.99755,
+      "mae_kcal_mol": 0.0779,
+      "max_abs_delta_kcal_mol": 0.9703
+    }
+  }
+}

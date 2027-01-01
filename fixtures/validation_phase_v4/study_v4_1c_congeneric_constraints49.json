@@ -1,0 +1,1820 @@
+{
+  "study": "V4.1C — Leak-Free 3D Pharmacophore & Conserved-Core MCS Rescoring on CASF-2016 Congeneric Cross-Docking",
+  "software_version": "v1.0.0-beta.4 (commit 45b2a31)",
+  "date": "2027-01-01",
+  "denominator": {
+    "pairs": 49,
+    "protein_clusters": 23
+  },
+  "summary": {
+    "arm1_unconstrained_vina": {
+      "top1_le_2a_count": 21,
+      "top1_le_2a_pct": 42.86,
+      "median_rmsd": 2.6855,
+      "mean_rmsd": 4.0107,
+      "posebusters_phys_valid_count": 47,
+      "posebusters_phys_valid_pct": 95.92,
+      "posebusters_valid_and_le_2a_count": 21,
+      "posebusters_valid_and_le_2a_pct": 42.86,
+      "pb_failure_counts": {
+        "internal_steric_clash": 1,
+        "minimum_distance_to_inorganic_cofactors": 1
+      }
+    },
+    "arm2_3d_pharmacophore_spheres": {
+      "top1_le_2a_count": 25,
+      "top1_le_2a_pct": 51.02,
+      "median_rmsd": 1.8278,
+      "mean_rmsd": 3.5314,
+      "posebusters_phys_valid_count": 48,
+      "posebusters_phys_valid_pct": 97.96,
+      "posebusters_valid_and_le_2a_count": 25,
+      "posebusters_valid_and_le_2a_pct": 51.02,
+      "pb_failure_counts": {
+        "internal_steric_clash": 1
+      }
+    },
+    "arm3_conserved_core_mcs": {
+      "top1_le_2a_count": 29,
+      "top1_le_2a_pct": 59.18,
+      "median_rmsd": 1.4592,
+      "mean_rmsd": 2.716,
+      "posebusters_phys_valid_count": 46,
+      "posebusters_phys_valid_pct": 93.88,
+      "posebusters_valid_and_le_2a_count": 27,
+      "posebusters_valid_and_le_2a_pct": 55.1,
+      "pb_failure_counts": {
+        "internal_steric_clash": 1,
+        "minimum_distance_to_protein": 1,
+        "minimum_distance_to_inorganic_cofactors": 1
+      }
+    },
+    "oracle_best_of_20": {
+      "top1_le_2a_count": 35,
+      "top1_le_2a_pct": 71.43,
+      "median_rmsd": 1.1692
+    },
+    "paired_23cluster_10k_bootstrap": {
+      "pharm_vs_vina_top1_pp": {
+        "delta": 8.16,
+        "ci95_low": -3.85,
+        "ci95_high": 20.75
+      },
+      "pharm_vs_vina_pb_both_pp": {
+        "delta": 8.16,
+        "ci95_low": -3.7,
+        "ci95_high": 20.75
+      },
+      "pharm_vs_vina_med_rmsd": {
+        "delta": -0.8577,
+        "ci95_low": -2.5944,
+        "ci95_high": 0.4952
+      },
+      "core_vs_vina_top1_pp": {
+        "delta": 16.33,
+        "ci95_low": 3.92,
+        "ci95_high": 29.09
+      },
+      "core_vs_vina_pb_both_pp": {
+        "delta": 12.24,
+        "ci95_low": 0.0,
+        "ci95_high": 24.53
+      },
+      "core_vs_vina_med_rmsd": {
+        "delta": -1.2263,
+        "ci95_low": -2.8853,
+        "ci95_high": 0.0096
+      }
+    }
+  },
+  "per_pair": [
+    {
+      "cluster_id": 2,
+      "ref_pdb": "3utu",
+      "target_pdb": "2zda",
+      "ca_rmsd": 1.4784,
+      "mcs_atoms": 23,
+      "target_heavy_atoms": 29,
+      "pharm_sphere_count": 6,
+      "modes_count": 10,
+      "oracle_best_rmsd": 0.7446,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.083,
+        "rdkit_sym_rmsd": 0.7446,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.083,
+        "rdkit_sym_rmsd": 0.7446,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.083,
+        "rdkit_sym_rmsd": 0.7446,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 3,
+      "ref_pdb": "2qbp",
+      "target_pdb": "2hb1",
+      "ca_rmsd": 0.2327,
+      "mcs_atoms": 14,
+      "target_heavy_atoms": 14,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 0.9964,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -5.92,
+        "rdkit_sym_rmsd": 0.9964,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 3,
+        "affinity_kcal": -5.459,
+        "rdkit_sym_rmsd": 1.1214,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -5.92,
+        "rdkit_sym_rmsd": 0.9964,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 3,
+      "ref_pdb": "2qbp",
+      "target_pdb": "2qbq",
+      "ca_rmsd": 0.1838,
+      "mcs_atoms": 22,
+      "target_heavy_atoms": 31,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 3.7425,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -7.508,
+        "rdkit_sym_rmsd": 6.4982,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 2,
+        "affinity_kcal": -7.214,
+        "rdkit_sym_rmsd": 5.5109,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 2,
+        "affinity_kcal": -7.214,
+        "rdkit_sym_rmsd": 5.5109,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 3,
+      "ref_pdb": "2qbp",
+      "target_pdb": "2qbr",
+      "ca_rmsd": 0.2299,
+      "mcs_atoms": 21,
+      "target_heavy_atoms": 28,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 3.0841,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.214,
+        "rdkit_sym_rmsd": 5.8701,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.214,
+        "rdkit_sym_rmsd": 5.8701,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.214,
+        "rdkit_sym_rmsd": 5.8701,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 4,
+      "ref_pdb": "1sqa",
+      "target_pdb": "1owh",
+      "ca_rmsd": 0.209,
+      "mcs_atoms": 24,
+      "target_heavy_atoms": 24,
+      "pharm_sphere_count": 6,
+      "modes_count": 19,
+      "oracle_best_rmsd": 0.9251,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.486,
+        "rdkit_sym_rmsd": 2.6855,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 1,
+        "affinity_kcal": -8.392,
+        "rdkit_sym_rmsd": 1.1594,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 1,
+        "affinity_kcal": -8.392,
+        "rdkit_sym_rmsd": 1.1594,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 5,
+      "ref_pdb": "1e66",
+      "target_pdb": "1gpk",
+      "ca_rmsd": 0.2372,
+      "mcs_atoms": 14,
+      "target_heavy_atoms": 18,
+      "pharm_sphere_count": 6,
+      "modes_count": 7,
+      "oracle_best_rmsd": 0.4569,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -11.168,
+        "rdkit_sym_rmsd": 0.4569,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 1,
+        "affinity_kcal": -9.965,
+        "rdkit_sym_rmsd": 5.0328,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 1,
+        "affinity_kcal": -9.965,
+        "rdkit_sym_rmsd": 5.0328,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 5,
+      "ref_pdb": "1e66",
+      "target_pdb": "1gpn",
+      "ca_rmsd": 0.281,
+      "mcs_atoms": 14,
+      "target_heavy_atoms": 19,
+      "pharm_sphere_count": 6,
+      "modes_count": 5,
+      "oracle_best_rmsd": 0.7943,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -11.467,
+        "rdkit_sym_rmsd": 4.4206,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -11.467,
+        "rdkit_sym_rmsd": 4.4206,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 2,
+        "affinity_kcal": -9.899,
+        "rdkit_sym_rmsd": 4.4899,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 8,
+      "ref_pdb": "4f3c",
+      "target_pdb": "1y6r",
+      "ca_rmsd": 0.3885,
+      "mcs_atoms": 10,
+      "target_heavy_atoms": 20,
+      "pharm_sphere_count": 6,
+      "modes_count": 1,
+      "oracle_best_rmsd": 0.6477,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.592,
+        "rdkit_sym_rmsd": 0.6477,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.592,
+        "rdkit_sym_rmsd": 0.6477,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.592,
+        "rdkit_sym_rmsd": 0.6477,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 8,
+      "ref_pdb": "4f3c",
+      "target_pdb": "4f2w",
+      "ca_rmsd": 0.3585,
+      "mcs_atoms": 20,
+      "target_heavy_atoms": 20,
+      "pharm_sphere_count": 6,
+      "modes_count": 1,
+      "oracle_best_rmsd": 0.2663,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.479,
+        "rdkit_sym_rmsd": 0.2663,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.479,
+        "rdkit_sym_rmsd": 0.2663,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.479,
+        "rdkit_sym_rmsd": 0.2663,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 10,
+      "ref_pdb": "1u1b",
+      "target_pdb": "1o0h",
+      "ca_rmsd": 0.6613,
+      "mcs_atoms": 27,
+      "target_heavy_atoms": 27,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 1.4592,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -7.699,
+        "rdkit_sym_rmsd": 9.2951,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 1,
+        "affinity_kcal": -7.661,
+        "rdkit_sym_rmsd": 8.298,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 10,
+        "affinity_kcal": -6.777,
+        "rdkit_sym_rmsd": 1.4592,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 10,
+      "ref_pdb": "1u1b",
+      "target_pdb": "1w4o",
+      "ca_rmsd": 0.6391,
+      "mcs_atoms": 20,
+      "target_heavy_atoms": 21,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 1.51,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -7.475,
+        "rdkit_sym_rmsd": 4.2587,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 2,
+        "affinity_kcal": -6.867,
+        "rdkit_sym_rmsd": 1.51,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 2,
+        "affinity_kcal": -6.867,
+        "rdkit_sym_rmsd": 1.51,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 10,
+      "ref_pdb": "1u1b",
+      "target_pdb": "3d6q",
+      "ca_rmsd": 0.657,
+      "mcs_atoms": 15,
+      "target_heavy_atoms": 22,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 1.9665,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.511,
+        "rdkit_sym_rmsd": 6.3599,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 2,
+        "affinity_kcal": -6.463,
+        "rdkit_sym_rmsd": 2.375,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 2,
+        "affinity_kcal": -6.463,
+        "rdkit_sym_rmsd": 2.375,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 10,
+      "ref_pdb": "1u1b",
+      "target_pdb": "3dxg",
+      "ca_rmsd": 0.6486,
+      "mcs_atoms": 20,
+      "target_heavy_atoms": 21,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 2.1072,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.538,
+        "rdkit_sym_rmsd": 6.0136,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 2,
+        "affinity_kcal": -6.102,
+        "rdkit_sym_rmsd": 2.5932,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 5,
+        "affinity_kcal": -5.995,
+        "rdkit_sym_rmsd": 2.1072,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 15,
+      "ref_pdb": "4tmn",
+      "target_pdb": "1z9g",
+      "ca_rmsd": 0.1041,
+      "mcs_atoms": 11,
+      "target_heavy_atoms": 17,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 7.047,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.526,
+        "rdkit_sym_rmsd": 7.047,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.526,
+        "rdkit_sym_rmsd": 7.047,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 7,
+        "affinity_kcal": -5.522,
+        "rdkit_sym_rmsd": 9.8525,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 15,
+      "ref_pdb": "4tmn",
+      "target_pdb": "5tmn",
+      "ca_rmsd": 0.1083,
+      "mcs_atoms": 29,
+      "target_heavy_atoms": 32,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 2.0723,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.773,
+        "rdkit_sym_rmsd": 2.0723,
+        "pb_phys_valid": false,
+        "pb_failed": [
+          "internal_steric_clash"
+        ],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.773,
+        "rdkit_sym_rmsd": 2.0723,
+        "pb_phys_valid": false,
+        "pb_failed": [
+          "internal_steric_clash"
+        ],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.773,
+        "rdkit_sym_rmsd": 2.0723,
+        "pb_phys_valid": false,
+        "pb_failed": [
+          "internal_steric_clash"
+        ],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 17,
+      "ref_pdb": "3ge7",
+      "target_pdb": "1r5y",
+      "ca_rmsd": 0.5796,
+      "mcs_atoms": 12,
+      "target_heavy_atoms": 13,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 0.1523,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.349,
+        "rdkit_sym_rmsd": 0.1523,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 4,
+        "affinity_kcal": -6.532,
+        "rdkit_sym_rmsd": 2.6993,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.349,
+        "rdkit_sym_rmsd": 0.1523,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 17,
+      "ref_pdb": "3ge7",
+      "target_pdb": "1s38",
+      "ca_rmsd": 0.776,
+      "mcs_atoms": 13,
+      "target_heavy_atoms": 13,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 0.4206,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.448,
+        "rdkit_sym_rmsd": 0.4206,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.448,
+        "rdkit_sym_rmsd": 0.4206,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.448,
+        "rdkit_sym_rmsd": 0.4206,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 17,
+      "ref_pdb": "3ge7",
+      "target_pdb": "3gc5",
+      "ca_rmsd": 0.5217,
+      "mcs_atoms": 20,
+      "target_heavy_atoms": 20,
+      "pharm_sphere_count": 6,
+      "modes_count": 19,
+      "oracle_best_rmsd": 0.4697,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.372,
+        "rdkit_sym_rmsd": 0.4697,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.372,
+        "rdkit_sym_rmsd": 0.4697,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.372,
+        "rdkit_sym_rmsd": 0.4697,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 17,
+      "ref_pdb": "3ge7",
+      "target_pdb": "3rr4",
+      "ca_rmsd": 0.548,
+      "mcs_atoms": 17,
+      "target_heavy_atoms": 18,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 4.8789,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.196,
+        "rdkit_sym_rmsd": 6.5837,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.196,
+        "rdkit_sym_rmsd": 6.5837,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 8,
+        "affinity_kcal": -6.898,
+        "rdkit_sym_rmsd": 4.8789,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 18,
+      "ref_pdb": "3fv1",
+      "target_pdb": "3fv2",
+      "ca_rmsd": 0.6153,
+      "mcs_atoms": 19,
+      "target_heavy_atoms": 20,
+      "pharm_sphere_count": 6,
+      "modes_count": 2,
+      "oracle_best_rmsd": 0.4592,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.491,
+        "rdkit_sym_rmsd": 0.4592,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.491,
+        "rdkit_sym_rmsd": 0.4592,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.491,
+        "rdkit_sym_rmsd": 0.4592,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 29,
+      "ref_pdb": "2vvn",
+      "target_pdb": "2w4x",
+      "ca_rmsd": 1.1643,
+      "mcs_atoms": 10,
+      "target_heavy_atoms": 18,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 1.3488,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -7.384,
+        "rdkit_sym_rmsd": 6.3171,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 1,
+        "affinity_kcal": -7.253,
+        "rdkit_sym_rmsd": 3.6838,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 12,
+        "affinity_kcal": -4.88,
+        "rdkit_sym_rmsd": 1.3488,
+        "pb_phys_valid": false,
+        "pb_failed": [
+          "minimum_distance_to_protein"
+        ],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 29,
+      "ref_pdb": "2vvn",
+      "target_pdb": "2wca",
+      "ca_rmsd": 0.9471,
+      "mcs_atoms": 10,
+      "target_heavy_atoms": 27,
+      "pharm_sphere_count": 6,
+      "modes_count": 9,
+      "oracle_best_rmsd": 1.9734,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.467,
+        "rdkit_sym_rmsd": 3.3998,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 2,
+        "affinity_kcal": -9.375,
+        "rdkit_sym_rmsd": 2.57,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.467,
+        "rdkit_sym_rmsd": 3.3998,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 35,
+      "ref_pdb": "3e93",
+      "target_pdb": "2zb1",
+      "ca_rmsd": 1.3609,
+      "mcs_atoms": 13,
+      "target_heavy_atoms": 26,
+      "pharm_sphere_count": 6,
+      "modes_count": 13,
+      "oracle_best_rmsd": 1.8278,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.418,
+        "rdkit_sym_rmsd": 1.8278,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.418,
+        "rdkit_sym_rmsd": 1.8278,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.418,
+        "rdkit_sym_rmsd": 1.8278,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 36,
+      "ref_pdb": "2zcq",
+      "target_pdb": "2zcr",
+      "ca_rmsd": 0.9469,
+      "mcs_atoms": 18,
+      "target_heavy_atoms": 28,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 1.884,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.584,
+        "rdkit_sym_rmsd": 3.4514,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 1,
+        "affinity_kcal": -9.57,
+        "rdkit_sym_rmsd": 2.8399,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 5,
+        "affinity_kcal": -9.079,
+        "rdkit_sym_rmsd": 1.884,
+        "pb_phys_valid": false,
+        "pb_failed": [
+          "minimum_distance_to_inorganic_cofactors"
+        ],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 36,
+      "ref_pdb": "2zcq",
+      "target_pdb": "2zy1",
+      "ca_rmsd": 0.7092,
+      "mcs_atoms": 16,
+      "target_heavy_atoms": 24,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 2.3955,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.227,
+        "rdkit_sym_rmsd": 3.0607,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 10,
+        "affinity_kcal": -8.169,
+        "rdkit_sym_rmsd": 4.0441,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 16,
+        "affinity_kcal": -7.853,
+        "rdkit_sym_rmsd": 4.3166,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 37,
+      "ref_pdb": "3zso",
+      "target_pdb": "3zsx",
+      "ca_rmsd": 0.3008,
+      "mcs_atoms": 34,
+      "target_heavy_atoms": 34,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 2.1381,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -7.604,
+        "rdkit_sym_rmsd": 5.7966,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 9,
+        "affinity_kcal": -7.053,
+        "rdkit_sym_rmsd": 4.3486,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 4,
+        "affinity_kcal": -7.449,
+        "rdkit_sym_rmsd": 2.1381,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 37,
+      "ref_pdb": "3zso",
+      "target_pdb": "3zt2",
+      "ca_rmsd": 0.4177,
+      "mcs_atoms": 13,
+      "target_heavy_atoms": 23,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 0.5993,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.934,
+        "rdkit_sym_rmsd": 0.5993,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.934,
+        "rdkit_sym_rmsd": 0.5993,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.934,
+        "rdkit_sym_rmsd": 0.5993,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 37,
+      "ref_pdb": "3zso",
+      "target_pdb": "4cig",
+      "ca_rmsd": 0.8272,
+      "mcs_atoms": 31,
+      "target_heavy_atoms": 37,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 4.867,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.518,
+        "rdkit_sym_rmsd": 6.3303,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.518,
+        "rdkit_sym_rmsd": 6.3303,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 10,
+        "affinity_kcal": -7.306,
+        "rdkit_sym_rmsd": 4.867,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 40,
+      "ref_pdb": "3coy",
+      "target_pdb": "3coz",
+      "ca_rmsd": 0.6047,
+      "mcs_atoms": 30,
+      "target_heavy_atoms": 30,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 0.6419,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -11.068,
+        "rdkit_sym_rmsd": 0.6419,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -11.068,
+        "rdkit_sym_rmsd": 0.6419,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -11.068,
+        "rdkit_sym_rmsd": 0.6419,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 44,
+      "ref_pdb": "4de1",
+      "target_pdb": "4de2",
+      "ca_rmsd": 0.2431,
+      "mcs_atoms": 20,
+      "target_heavy_atoms": 24,
+      "pharm_sphere_count": 5,
+      "modes_count": 20,
+      "oracle_best_rmsd": 0.4891,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.216,
+        "rdkit_sym_rmsd": 0.4891,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.216,
+        "rdkit_sym_rmsd": 0.4891,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.216,
+        "rdkit_sym_rmsd": 0.4891,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 44,
+      "ref_pdb": "4de1",
+      "target_pdb": "4de3",
+      "ca_rmsd": 0.4714,
+      "mcs_atoms": 20,
+      "target_heavy_atoms": 21,
+      "pharm_sphere_count": 5,
+      "modes_count": 20,
+      "oracle_best_rmsd": 0.6165,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.688,
+        "rdkit_sym_rmsd": 8.2453,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 1,
+        "affinity_kcal": -8.548,
+        "rdkit_sym_rmsd": 0.6165,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 1,
+        "affinity_kcal": -8.548,
+        "rdkit_sym_rmsd": 0.6165,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 46,
+      "ref_pdb": "3uex",
+      "target_pdb": "3nq9",
+      "ca_rmsd": 1.1744,
+      "mcs_atoms": 10,
+      "target_heavy_atoms": 10,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 2.2911,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -5.519,
+        "rdkit_sym_rmsd": 9.3494,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 1,
+        "affinity_kcal": -5.349,
+        "rdkit_sym_rmsd": 10.4887,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 12,
+        "affinity_kcal": -3.524,
+        "rdkit_sym_rmsd": 2.3023,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 46,
+      "ref_pdb": "3uex",
+      "target_pdb": "3uev",
+      "ca_rmsd": 0.8293,
+      "mcs_atoms": 16,
+      "target_heavy_atoms": 16,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 2.0569,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.63,
+        "rdkit_sym_rmsd": 5.529,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 1,
+        "affinity_kcal": -6.558,
+        "rdkit_sym_rmsd": 9.846,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 6,
+        "affinity_kcal": -5.329,
+        "rdkit_sym_rmsd": 2.0569,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 48,
+      "ref_pdb": "3p5o",
+      "target_pdb": "3u5j",
+      "ca_rmsd": 0.2247,
+      "mcs_atoms": 21,
+      "target_heavy_atoms": 22,
+      "pharm_sphere_count": 5,
+      "modes_count": 17,
+      "oracle_best_rmsd": 0.2748,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.182,
+        "rdkit_sym_rmsd": 0.2748,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.182,
+        "rdkit_sym_rmsd": 0.2748,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.182,
+        "rdkit_sym_rmsd": 0.2748,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 50,
+      "ref_pdb": "3qqs",
+      "target_pdb": "3r88",
+      "ca_rmsd": 0.3877,
+      "mcs_atoms": 10,
+      "target_heavy_atoms": 14,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 34.6456,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.314,
+        "rdkit_sym_rmsd": 43.0563,
+        "pb_phys_valid": false,
+        "pb_failed": [
+          "minimum_distance_to_inorganic_cofactors"
+        ],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 5,
+        "affinity_kcal": -5.844,
+        "rdkit_sym_rmsd": 35.0077,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 9,
+        "affinity_kcal": -5.485,
+        "rdkit_sym_rmsd": 34.6456,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 50,
+      "ref_pdb": "3qqs",
+      "target_pdb": "4gkm",
+      "ca_rmsd": 0.2661,
+      "mcs_atoms": 19,
+      "target_heavy_atoms": 20,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 0.8302,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.356,
+        "rdkit_sym_rmsd": 5.2453,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 5,
+        "affinity_kcal": -8.035,
+        "rdkit_sym_rmsd": 0.8302,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 5,
+        "affinity_kcal": -8.035,
+        "rdkit_sym_rmsd": 0.8302,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 50,
+      "ref_pdb": "3qqs",
+      "target_pdb": "4owm",
+      "ca_rmsd": 0.6217,
+      "mcs_atoms": 10,
+      "target_heavy_atoms": 11,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 1.608,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.362,
+        "rdkit_sym_rmsd": 5.0669,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 17,
+        "affinity_kcal": -4.877,
+        "rdkit_sym_rmsd": 1.608,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 17,
+        "affinity_kcal": -4.877,
+        "rdkit_sym_rmsd": 1.608,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 51,
+      "ref_pdb": "3u8n",
+      "target_pdb": "3u8k",
+      "ca_rmsd": 0.6664,
+      "mcs_atoms": 16,
+      "target_heavy_atoms": 16,
+      "pharm_sphere_count": 3,
+      "modes_count": 4,
+      "oracle_best_rmsd": 1.0791,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -7.699,
+        "rdkit_sym_rmsd": 1.0791,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -7.699,
+        "rdkit_sym_rmsd": 1.0791,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -7.699,
+        "rdkit_sym_rmsd": 1.0791,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 53,
+      "ref_pdb": "4agq",
+      "target_pdb": "4agn",
+      "ca_rmsd": 0.1899,
+      "mcs_atoms": 23,
+      "target_heavy_atoms": 24,
+      "pharm_sphere_count": 3,
+      "modes_count": 20,
+      "oracle_best_rmsd": 1.1692,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.426,
+        "rdkit_sym_rmsd": 4.5293,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.426,
+        "rdkit_sym_rmsd": 4.5293,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 1,
+        "affinity_kcal": -6.353,
+        "rdkit_sym_rmsd": 1.1692,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 53,
+      "ref_pdb": "4agq",
+      "target_pdb": "4agp",
+      "ca_rmsd": 0.0628,
+      "mcs_atoms": 23,
+      "target_heavy_atoms": 30,
+      "pharm_sphere_count": 3,
+      "modes_count": 20,
+      "oracle_best_rmsd": 3.4348,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.848,
+        "rdkit_sym_rmsd": 4.1772,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 1,
+        "affinity_kcal": -5.774,
+        "rdkit_sym_rmsd": 4.9409,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.848,
+        "rdkit_sym_rmsd": 4.1772,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 53,
+      "ref_pdb": "4agq",
+      "target_pdb": "5a7b",
+      "ca_rmsd": 0.5528,
+      "mcs_atoms": 22,
+      "target_heavy_atoms": 31,
+      "pharm_sphere_count": 3,
+      "modes_count": 20,
+      "oracle_best_rmsd": 1.6684,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -7.095,
+        "rdkit_sym_rmsd": 2.486,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 1,
+        "affinity_kcal": -7.077,
+        "rdkit_sym_rmsd": 1.6684,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -7.095,
+        "rdkit_sym_rmsd": 2.486,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 53,
+      "ref_pdb": "4agq",
+      "target_pdb": "5aba",
+      "ca_rmsd": 0.2478,
+      "mcs_atoms": 14,
+      "target_heavy_atoms": 23,
+      "pharm_sphere_count": 3,
+      "modes_count": 20,
+      "oracle_best_rmsd": 1.2919,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.668,
+        "rdkit_sym_rmsd": 1.2919,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.668,
+        "rdkit_sym_rmsd": 1.2919,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.668,
+        "rdkit_sym_rmsd": 1.2919,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 54,
+      "ref_pdb": "4w9h",
+      "target_pdb": "4bkt",
+      "ca_rmsd": 0.8344,
+      "mcs_atoms": 13,
+      "target_heavy_atoms": 19,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 0.4506,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.177,
+        "rdkit_sym_rmsd": 0.4506,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.177,
+        "rdkit_sym_rmsd": 0.4506,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -6.177,
+        "rdkit_sym_rmsd": 0.4506,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 54,
+      "ref_pdb": "4w9h",
+      "target_pdb": "4w9c",
+      "ca_rmsd": 0.4508,
+      "mcs_atoms": 24,
+      "target_heavy_atoms": 28,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 0.7994,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.033,
+        "rdkit_sym_rmsd": 0.7994,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.033,
+        "rdkit_sym_rmsd": 0.7994,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.033,
+        "rdkit_sym_rmsd": 0.7994,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 54,
+      "ref_pdb": "4w9h",
+      "target_pdb": "4w9l",
+      "ca_rmsd": 0.6906,
+      "mcs_atoms": 33,
+      "target_heavy_atoms": 41,
+      "pharm_sphere_count": 6,
+      "modes_count": 12,
+      "oracle_best_rmsd": 0.6248,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.129,
+        "rdkit_sym_rmsd": 2.2278,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.129,
+        "rdkit_sym_rmsd": 2.2278,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.129,
+        "rdkit_sym_rmsd": 2.2278,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 55,
+      "ref_pdb": "4ty7",
+      "target_pdb": "4x6p",
+      "ca_rmsd": 0.5274,
+      "mcs_atoms": 26,
+      "target_heavy_atoms": 40,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 0.7542,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.809,
+        "rdkit_sym_rmsd": 0.7542,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.809,
+        "rdkit_sym_rmsd": 0.7542,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -10.809,
+        "rdkit_sym_rmsd": 0.7542,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 56,
+      "ref_pdb": "4ivc",
+      "target_pdb": "4e5w",
+      "ca_rmsd": 0.9283,
+      "mcs_atoms": 13,
+      "target_heavy_atoms": 28,
+      "pharm_sphere_count": 6,
+      "modes_count": 20,
+      "oracle_best_rmsd": 3.1973,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.568,
+        "rdkit_sym_rmsd": 3.3854,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm2_pharm": {
+        "pose_idx": 13,
+        "affinity_kcal": -6.951,
+        "rdkit_sym_rmsd": 9.0063,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -8.568,
+        "rdkit_sym_rmsd": 3.3854,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "cluster_id": 56,
+      "ref_pdb": "4ivc",
+      "target_pdb": "4ivb",
+      "ca_rmsd": 0.4846,
+      "mcs_atoms": 22,
+      "target_heavy_atoms": 23,
+      "pharm_sphere_count": 6,
+      "modes_count": 7,
+      "oracle_best_rmsd": 0.358,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.773,
+        "rdkit_sym_rmsd": 0.358,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.773,
+        "rdkit_sym_rmsd": 0.358,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.773,
+        "rdkit_sym_rmsd": 0.358,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "cluster_id": 56,
+      "ref_pdb": "4ivc",
+      "target_pdb": "4ivd",
+      "ca_rmsd": 0.7445,
+      "mcs_atoms": 23,
+      "target_heavy_atoms": 25,
+      "pharm_sphere_count": 6,
+      "modes_count": 11,
+      "oracle_best_rmsd": 0.5842,
+      "arm1_vina": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.487,
+        "rdkit_sym_rmsd": 0.5842,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm2_pharm": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.487,
+        "rdkit_sym_rmsd": 0.5842,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      },
+      "arm3_core": {
+        "pose_idx": 0,
+        "affinity_kcal": -9.487,
+        "rdkit_sym_rmsd": 0.5842,
+        "pb_phys_valid": true,
+        "pb_failed": [],
+        "pb_rmsd_le_2a": true
+      }
+    }
+  ],
+  "posebusters_receptor_mode": "dry_protein_matching_docking_input (HOH stripped)"
+}

@@ -1,0 +1,4530 @@
+{
+  "study": "V4.1A — Pure-Rust WASM Vina & Vinardo vs C++ AutoDock Vina v1.2.7 on Astex85",
+  "software_version": "v1.0.0-beta.4 (commit 45b2a31)",
+  "protocol_doc": "docs/19_PHASE_V4_VALIDATION_PROTOCOL.md",
+  "date": "2027-01-01",
+  "settings": {
+    "exhaustiveness": 8,
+    "num_modes": 9,
+    "seed": 42,
+    "padding_angstrom": 4.0,
+    "protonation": "PhysiologicalPh74"
+  },
+  "summary": {
+    "cpp_vina": {
+      "completed": 84,
+      "total": 85,
+      "top1_le_2a_count": 63,
+      "top1_le_2a_pct_all85": 74.12,
+      "top1_le_2a_pct_completed": 75.0,
+      "top3_le_2a_count": 75,
+      "top3_le_2a_pct_all85": 88.24,
+      "top5_le_2a_count": 77,
+      "top5_le_2a_pct_all85": 90.59,
+      "median_top1_rmsd": 0.799,
+      "mean_top1_rmsd": 1.8473,
+      "pose_trust_valid_count": 84,
+      "mean_ms": 9028.8,
+      "median_ms": 6833.0,
+      "posebusters_evaluated": 84,
+      "posebusters_phys_valid_count": 78,
+      "posebusters_phys_valid_pct_completed": 92.86,
+      "posebusters_phys_valid_pct_all85": 91.76,
+      "posebusters_valid_and_le_2a_count": 60,
+      "posebusters_valid_and_le_2a_pct_all85": 70.59,
+      "docking_induced_pb_failures": [
+        "1U1C"
+      ],
+      "docking_artifact_free_pct_completed": 98.81
+    },
+    "wasm_vina": {
+      "completed": 83,
+      "total": 85,
+      "top1_le_2a_count": 57,
+      "top1_le_2a_pct_all85": 67.06,
+      "top1_le_2a_pct_completed": 68.67,
+      "top3_le_2a_count": 67,
+      "top3_le_2a_pct_all85": 78.82,
+      "top5_le_2a_count": 70,
+      "top5_le_2a_pct_all85": 82.35,
+      "median_top1_rmsd": 0.724,
+      "mean_top1_rmsd": 2.0753,
+      "pose_trust_valid_count": 83,
+      "mean_ms": 396.7,
+      "median_ms": 370.0,
+      "posebusters_evaluated": 83,
+      "posebusters_phys_valid_count": 77,
+      "posebusters_phys_valid_pct_completed": 92.77,
+      "posebusters_phys_valid_pct_all85": 90.59,
+      "posebusters_valid_and_le_2a_count": 54,
+      "posebusters_valid_and_le_2a_pct_all85": 63.53,
+      "docking_induced_pb_failures": [
+        "1U1C"
+      ],
+      "docking_artifact_free_pct_completed": 98.8
+    },
+    "wasm_vinardo": {
+      "completed": 83,
+      "total": 85,
+      "top1_le_2a_count": 66,
+      "top1_le_2a_pct_all85": 77.65,
+      "top1_le_2a_pct_completed": 79.52,
+      "top3_le_2a_count": 71,
+      "top3_le_2a_pct_all85": 83.53,
+      "top5_le_2a_count": 76,
+      "top5_le_2a_pct_all85": 89.41,
+      "median_top1_rmsd": 0.74,
+      "mean_top1_rmsd": 1.6959,
+      "pose_trust_valid_count": 83,
+      "mean_ms": 420.7,
+      "median_ms": 377.0
+    },
+    "paired_10k_bootstrap": {
+      "wasm_vina_vs_cpp_vina_top1": {
+        "delta_pp": -7.06,
+        "ci95_low_pp": -14.12,
+        "ci95_high_pp": -1.18,
+        "wins": 1,
+        "ties": 77,
+        "losses": 7
+      },
+      "wasm_vina_vs_cpp_vina_top5": {
+        "delta_pp": -8.24,
+        "ci95_low_pp": -14.12,
+        "ci95_high_pp": -3.53,
+        "wins": 0,
+        "ties": 78,
+        "losses": 7
+      },
+      "wasm_vinardo_vs_cpp_vina_top1": {
+        "delta_pp": 3.53,
+        "ci95_low_pp": -4.71,
+        "ci95_high_pp": 12.94,
+        "wins": 9,
+        "ties": 70,
+        "losses": 6
+      },
+      "wasm_vinardo_vs_cpp_vina_top5": {
+        "delta_pp": -1.18,
+        "ci95_low_pp": -7.06,
+        "ci95_high_pp": 4.71,
+        "wins": 3,
+        "ties": 78,
+        "losses": 4
+      },
+      "wasm_vinardo_vs_wasm_vina_top1": {
+        "delta_pp": 10.59,
+        "ci95_low_pp": 1.18,
+        "ci95_high_pp": 20.0,
+        "wins": 13,
+        "ties": 68,
+        "losses": 4
+      }
+    },
+    "speedup_wasm_vina_vs_cpp": 22.76,
+    "speedup_wasm_vinardo_vs_cpp": 21.46
+  },
+  "compiled_wasm_binary_fidelity_n5": [
+    {
+      "pdb_id": "1GPK",
+      "native_affinity": -10.803,
+      "wasm_binary_affinity": -10.77,
+      "abs_delta_affinity": 0.033,
+      "native_rmsd": 0.211,
+      "wasm_binary_rmsd": 1.629,
+      "abs_delta_rmsd": 1.418,
+      "native_ms": 121,
+      "wasm_binary_ms": 202
+    },
+    {
+      "pdb_id": "1HQ2",
+      "native_affinity": -9.762,
+      "wasm_binary_affinity": -9.762,
+      "abs_delta_affinity": 0,
+      "native_rmsd": 0.292,
+      "wasm_binary_rmsd": 0.292,
+      "abs_delta_rmsd": 0,
+      "native_ms": 100,
+      "wasm_binary_ms": 121
+    },
+    {
+      "pdb_id": "1OQ5",
+      "native_affinity": -8.566,
+      "wasm_binary_affinity": -8.329,
+      "abs_delta_affinity": 0.237,
+      "native_rmsd": 4.978,
+      "wasm_binary_rmsd": 7.514,
+      "abs_delta_rmsd": 2.536,
+      "native_ms": 485,
+      "wasm_binary_ms": 376
+    },
+    {
+      "pdb_id": "1U4D",
+      "native_affinity": -8.881,
+      "wasm_binary_affinity": -8.874,
+      "abs_delta_affinity": 0.007,
+      "native_rmsd": 0.335,
+      "wasm_binary_rmsd": 0.337,
+      "abs_delta_rmsd": 0.002,
+      "native_ms": 123,
+      "wasm_binary_ms": 109
+    },
+    {
+      "pdb_id": "1XM6",
+      "native_affinity": -8.781,
+      "wasm_binary_affinity": -8.768,
+      "abs_delta_affinity": 0.013,
+      "native_rmsd": 1.168,
+      "wasm_binary_rmsd": 1.202,
+      "abs_delta_rmsd": 0.034,
+      "native_ms": 302,
+      "wasm_binary_ms": 295
+    }
+  ],
+  "per_complex": [
+    {
+      "pdb_id": "1G9V",
+      "ligand_ccd": "RQ3",
+      "heavy_atoms": 25,
+      "rotatable_bonds": 6,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 11525,
+        "affinity_top1": -8.34,
+        "top1_rmsd": 10.061,
+        "top3_rmsd": 4.509,
+        "top5_rmsd": 4.509,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 458,
+        "affinity_top1": -8.052,
+        "top1_rmsd": 10.082,
+        "top3_rmsd": 4.469,
+        "top5_rmsd": 4.469,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 508,
+        "affinity_top1": -6.056,
+        "top1_rmsd": 10.198,
+        "top3_rmsd": 10.069,
+        "top5_rmsd": 9.824,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      }
+    },
+    {
+      "pdb_id": "1GKC",
+      "ligand_ccd": "NFH",
+      "heavy_atoms": 22,
+      "rotatable_bonds": 8,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 10778,
+        "affinity_top1": -7.16,
+        "top1_rmsd": 1.769,
+        "top3_rmsd": 1.769,
+        "top5_rmsd": 1.769,
+        "pose_trust_valid": true,
+        "ligand_torsions": 8
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 497,
+        "affinity_top1": -6.894,
+        "top1_rmsd": 1.701,
+        "top3_rmsd": 1.251,
+        "top5_rmsd": 1.187,
+        "pose_trust_valid": true,
+        "ligand_torsions": 8
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 543,
+        "affinity_top1": -4.888,
+        "top1_rmsd": 1.927,
+        "top3_rmsd": 1.065,
+        "top5_rmsd": 1.065,
+        "pose_trust_valid": true,
+        "ligand_torsions": 8
+      }
+    },
+    {
+      "pdb_id": "1GM8",
+      "ligand_ccd": "SOX",
+      "heavy_atoms": 24,
+      "rotatable_bonds": 4,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 9005,
+        "affinity_top1": -8.328,
+        "top1_rmsd": 3.448,
+        "top3_rmsd": 3.448,
+        "top5_rmsd": 3.448,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 384,
+        "affinity_top1": -8.205,
+        "top1_rmsd": 3.469,
+        "top3_rmsd": 3.463,
+        "top5_rmsd": 2.526,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 418,
+        "affinity_top1": -5.48,
+        "top1_rmsd": 3.518,
+        "top3_rmsd": 2.629,
+        "top5_rmsd": 2.629,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      }
+    },
+    {
+      "pdb_id": "1GPK",
+      "ligand_ccd": "HUP",
+      "heavy_atoms": 18,
+      "rotatable_bonds": 0,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 1347,
+        "affinity_top1": -10.743,
+        "top1_rmsd": 0.278,
+        "top3_rmsd": 0.278,
+        "top5_rmsd": 0.278,
+        "pose_trust_valid": true,
+        "ligand_torsions": 0
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 121,
+        "affinity_top1": -10.803,
+        "top1_rmsd": 0.211,
+        "top3_rmsd": 0.211,
+        "top5_rmsd": 0.211,
+        "pose_trust_valid": true,
+        "ligand_torsions": 0
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 115,
+        "affinity_top1": -8.257,
+        "top1_rmsd": 1.616,
+        "top3_rmsd": 1.616,
+        "top5_rmsd": 0.374,
+        "pose_trust_valid": true,
+        "ligand_torsions": 0
+      }
+    },
+    {
+      "pdb_id": "1HNN",
+      "ligand_ccd": "SKF",
+      "heavy_atoms": 14,
+      "rotatable_bonds": 1,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 1511,
+        "affinity_top1": -9.053,
+        "top1_rmsd": 1.004,
+        "top3_rmsd": 1.004,
+        "top5_rmsd": 1.004,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 105,
+        "affinity_top1": -9.067,
+        "top1_rmsd": 1.039,
+        "top3_rmsd": 1.039,
+        "top5_rmsd": 1.039,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 105,
+        "affinity_top1": -7.817,
+        "top1_rmsd": 1.023,
+        "top3_rmsd": 1.023,
+        "top5_rmsd": 1.023,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      }
+    },
+    {
+      "pdb_id": "1HP0",
+      "ligand_ccd": "AD3",
+      "heavy_atoms": 19,
+      "rotatable_bonds": 2,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 2959,
+        "affinity_top1": -10.516,
+        "top1_rmsd": 0.395,
+        "top3_rmsd": 0.395,
+        "top5_rmsd": 0.395,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 201,
+        "affinity_top1": -10.152,
+        "top1_rmsd": 0.475,
+        "top3_rmsd": 0.475,
+        "top5_rmsd": 0.475,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 222,
+        "affinity_top1": -7.448,
+        "top1_rmsd": 2.652,
+        "top3_rmsd": 0.18,
+        "top5_rmsd": 0.18,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      }
+    },
+    {
+      "pdb_id": "1HQ2",
+      "ligand_ccd": "PH2",
+      "heavy_atoms": 14,
+      "rotatable_bonds": 1,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 1372,
+        "affinity_top1": -9.777,
+        "top1_rmsd": 0.31,
+        "top3_rmsd": 0.31,
+        "top5_rmsd": 0.31,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 100,
+        "affinity_top1": -9.762,
+        "top1_rmsd": 0.292,
+        "top3_rmsd": 0.292,
+        "top5_rmsd": 0.292,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 104,
+        "affinity_top1": -8.108,
+        "top1_rmsd": 0.275,
+        "top3_rmsd": 0.275,
+        "top5_rmsd": 0.275,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      }
+    },
+    {
+      "pdb_id": "1HVY",
+      "ligand_ccd": "D16",
+      "heavy_atoms": 32,
+      "rotatable_bonds": 9,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 22807,
+        "affinity_top1": -10.239,
+        "top1_rmsd": 9.26,
+        "top3_rmsd": 3.233,
+        "top5_rmsd": 2.945,
+        "pose_trust_valid": true,
+        "ligand_torsions": 9
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 885,
+        "affinity_top1": -9.793,
+        "top1_rmsd": 9.327,
+        "top3_rmsd": 9.215,
+        "top5_rmsd": 2.867,
+        "pose_trust_valid": true,
+        "ligand_torsions": 9
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 986,
+        "affinity_top1": -6.678,
+        "top1_rmsd": 9.246,
+        "top3_rmsd": 3.513,
+        "top5_rmsd": 3.513,
+        "pose_trust_valid": true,
+        "ligand_torsions": 9
+      }
+    },
+    {
+      "pdb_id": "1HWI",
+      "ligand_ccd": "115",
+      "heavy_atoms": 30,
+      "rotatable_bonds": 7,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 14342,
+        "affinity_top1": -9.713,
+        "top1_rmsd": 0.883,
+        "top3_rmsd": 0.883,
+        "top5_rmsd": 0.883,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 719,
+        "affinity_top1": -9.578,
+        "top1_rmsd": 0.849,
+        "top3_rmsd": 0.506,
+        "top5_rmsd": 0.506,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 797,
+        "affinity_top1": -6.195,
+        "top1_rmsd": 0.471,
+        "top3_rmsd": 0.471,
+        "top5_rmsd": 0.471,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      }
+    },
+    {
+      "pdb_id": "1HWW",
+      "ligand_ccd": "SWA",
+      "heavy_atoms": 12,
+      "rotatable_bonds": 0,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 1101,
+        "affinity_top1": -8.215,
+        "top1_rmsd": 0.254,
+        "top3_rmsd": 0.254,
+        "top5_rmsd": 0.254,
+        "pose_trust_valid": true,
+        "ligand_torsions": 0
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 114,
+        "affinity_top1": -8.233,
+        "top1_rmsd": 0.246,
+        "top3_rmsd": 0.246,
+        "top5_rmsd": 0.246,
+        "pose_trust_valid": true,
+        "ligand_torsions": 0
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 122,
+        "affinity_top1": -7.838,
+        "top1_rmsd": 0.199,
+        "top3_rmsd": 0.199,
+        "top5_rmsd": 0.199,
+        "pose_trust_valid": true,
+        "ligand_torsions": 0
+      }
+    },
+    {
+      "pdb_id": "1IA1",
+      "ligand_ccd": "TQ3",
+      "heavy_atoms": 19,
+      "rotatable_bonds": 2,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 3525,
+        "affinity_top1": -9.198,
+        "top1_rmsd": 0.228,
+        "top3_rmsd": 0.228,
+        "top5_rmsd": 0.228,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 173,
+        "affinity_top1": -9.019,
+        "top1_rmsd": 0.245,
+        "top3_rmsd": 0.245,
+        "top5_rmsd": 0.245,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 180,
+        "affinity_top1": -7.658,
+        "top1_rmsd": 0.726,
+        "top3_rmsd": 0.726,
+        "top5_rmsd": 0.726,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      }
+    },
+    {
+      "pdb_id": "1IG3",
+      "ligand_ccd": "VIB",
+      "heavy_atoms": 18,
+      "rotatable_bonds": 4,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 4591,
+        "affinity_top1": -7.837,
+        "top1_rmsd": 0.833,
+        "top3_rmsd": 0.833,
+        "top5_rmsd": 0.833,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 241,
+        "affinity_top1": -6.866,
+        "top1_rmsd": 7.722,
+        "top3_rmsd": 7.269,
+        "top5_rmsd": 3.196,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 241,
+        "affinity_top1": -6.474,
+        "top1_rmsd": 1.033,
+        "top3_rmsd": 0.532,
+        "top5_rmsd": 0.532,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      }
+    },
+    {
+      "pdb_id": "1J3J",
+      "ligand_ccd": "CP6",
+      "heavy_atoms": 17,
+      "rotatable_bonds": 2,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 2852,
+        "affinity_top1": -9.346,
+        "top1_rmsd": 0.343,
+        "top3_rmsd": 0.343,
+        "top5_rmsd": 0.343,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 211,
+        "affinity_top1": -9.223,
+        "top1_rmsd": 0.348,
+        "top3_rmsd": 0.348,
+        "top5_rmsd": 0.348,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 204,
+        "affinity_top1": -7.994,
+        "top1_rmsd": 0.35,
+        "top3_rmsd": 0.35,
+        "top5_rmsd": 0.35,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      }
+    },
+    {
+      "pdb_id": "1JD0",
+      "ligand_ccd": "AZM",
+      "heavy_atoms": 13,
+      "rotatable_bonds": 1,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 1773,
+        "affinity_top1": -6.424,
+        "top1_rmsd": 3.107,
+        "top3_rmsd": 2.106,
+        "top5_rmsd": 1.465,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": false,
+        "failed_checks": [
+          "internal_steric_clash"
+        ],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 126,
+        "affinity_top1": -6.417,
+        "top1_rmsd": 3.106,
+        "top3_rmsd": 1.8,
+        "top5_rmsd": 1.8,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": false,
+        "failed_checks": [
+          "internal_steric_clash"
+        ],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 129,
+        "affinity_top1": -5.49,
+        "top1_rmsd": 3.162,
+        "top3_rmsd": 1.121,
+        "top5_rmsd": 1.121,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      }
+    },
+    {
+      "pdb_id": "1JJE",
+      "ligand_ccd": "BYS",
+      "heavy_atoms": 25,
+      "rotatable_bonds": 7,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 14320,
+        "affinity_top1": -8.99,
+        "top1_rmsd": 7.79,
+        "top3_rmsd": 3.143,
+        "top5_rmsd": 0.539,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 508,
+        "affinity_top1": -8.797,
+        "top1_rmsd": 7.776,
+        "top3_rmsd": 3.077,
+        "top5_rmsd": 3.077,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 584,
+        "affinity_top1": -7.173,
+        "top1_rmsd": 1.449,
+        "top3_rmsd": 1.449,
+        "top5_rmsd": 1.449,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      }
+    },
+    {
+      "pdb_id": "1JLA",
+      "ligand_ccd": "TNK",
+      "heavy_atoms": 27,
+      "rotatable_bonds": 7,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 12294,
+        "affinity_top1": -11.591,
+        "top1_rmsd": 0.535,
+        "top3_rmsd": 0.535,
+        "top5_rmsd": 0.535,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 716,
+        "affinity_top1": -11.166,
+        "top1_rmsd": 0.516,
+        "top3_rmsd": 0.45,
+        "top5_rmsd": 0.416,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 783,
+        "affinity_top1": -9.234,
+        "top1_rmsd": 0.521,
+        "top3_rmsd": 0.359,
+        "top5_rmsd": 0.359,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      }
+    },
+    {
+      "pdb_id": "1K3U",
+      "ligand_ccd": "IAD",
+      "heavy_atoms": 21,
+      "rotatable_bonds": 7,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 7016,
+        "affinity_top1": -9.963,
+        "top1_rmsd": 0.276,
+        "top3_rmsd": 0.276,
+        "top5_rmsd": 0.276,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 434,
+        "affinity_top1": -8.887,
+        "top1_rmsd": 0.229,
+        "top3_rmsd": 0.229,
+        "top5_rmsd": 0.229,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 432,
+        "affinity_top1": -8.164,
+        "top1_rmsd": 0.19,
+        "top3_rmsd": 0.19,
+        "top5_rmsd": 0.19,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      }
+    },
+    {
+      "pdb_id": "1KE5",
+      "ligand_ccd": "LS1",
+      "heavy_atoms": 23,
+      "rotatable_bonds": 3,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 6416,
+        "affinity_top1": -9.838,
+        "top1_rmsd": 1.314,
+        "top3_rmsd": 1.314,
+        "top5_rmsd": 1.314,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 247,
+        "affinity_top1": -9.736,
+        "top1_rmsd": 0.38,
+        "top3_rmsd": 0.38,
+        "top5_rmsd": 0.38,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 265,
+        "affinity_top1": -7.789,
+        "top1_rmsd": 1.391,
+        "top3_rmsd": 0.51,
+        "top5_rmsd": 0.51,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      }
+    },
+    {
+      "pdb_id": "1KZK",
+      "ligand_ccd": "JE2",
+      "heavy_atoms": 41,
+      "rotatable_bonds": 10,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 38580,
+        "affinity_top1": -12.571,
+        "top1_rmsd": 0.297,
+        "top3_rmsd": 0.297,
+        "top5_rmsd": 0.297,
+        "pose_trust_valid": true,
+        "ligand_torsions": 10
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 1407,
+        "affinity_top1": -12.608,
+        "top1_rmsd": 0.284,
+        "top3_rmsd": 0.284,
+        "top5_rmsd": 0.284,
+        "pose_trust_valid": true,
+        "ligand_torsions": 9
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 1566,
+        "affinity_top1": -9.589,
+        "top1_rmsd": 0.273,
+        "top3_rmsd": 0.273,
+        "top5_rmsd": 0.273,
+        "pose_trust_valid": true,
+        "ligand_torsions": 9
+      }
+    },
+    {
+      "pdb_id": "1L2S",
+      "ligand_ccd": "STC",
+      "heavy_atoms": 19,
+      "rotatable_bonds": 4,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 4834,
+        "affinity_top1": -7.672,
+        "top1_rmsd": 0.747,
+        "top3_rmsd": 0.747,
+        "top5_rmsd": 0.747,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 276,
+        "affinity_top1": -7.026,
+        "top1_rmsd": 2.349,
+        "top3_rmsd": 0.983,
+        "top5_rmsd": 0.983,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 283,
+        "affinity_top1": -5.801,
+        "top1_rmsd": 0.656,
+        "top3_rmsd": 0.639,
+        "top5_rmsd": 0.639,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      }
+    },
+    {
+      "pdb_id": "1L7F",
+      "ligand_ccd": "BCZ",
+      "heavy_atoms": 23,
+      "rotatable_bonds": 7,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 9065,
+        "affinity_top1": -8.599,
+        "top1_rmsd": 0.38,
+        "top3_rmsd": 0.38,
+        "top5_rmsd": 0.38,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "pdb_connect"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 456,
+        "affinity_top1": -8.179,
+        "top1_rmsd": 0.375,
+        "top3_rmsd": 0.375,
+        "top5_rmsd": 0.375,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "pdb_connect"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 501,
+        "affinity_top1": -5.931,
+        "top1_rmsd": 0.522,
+        "top3_rmsd": 0.522,
+        "top5_rmsd": 0.522,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      }
+    },
+    {
+      "pdb_id": "1LPZ",
+      "ligand_ccd": "CMB",
+      "heavy_atoms": 32,
+      "rotatable_bonds": 6,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 20174,
+        "affinity_top1": -10.959,
+        "top1_rmsd": 0.503,
+        "top3_rmsd": 0.503,
+        "top5_rmsd": 0.503,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": false,
+        "failed_checks": [
+          "non-aromatic_ring_non-flatness"
+        ],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "pdb_connect"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 676,
+        "affinity_top1": -9.86,
+        "top1_rmsd": 0.477,
+        "top3_rmsd": 0.429,
+        "top5_rmsd": 0.429,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": false,
+        "failed_checks": [
+          "non-aromatic_ring_non-flatness"
+        ],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "pdb_connect"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 845,
+        "affinity_top1": -6.319,
+        "top1_rmsd": 8.059,
+        "top3_rmsd": 7.865,
+        "top5_rmsd": 7.215,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      }
+    },
+    {
+      "pdb_id": "1LRH",
+      "ligand_ccd": "NLA",
+      "heavy_atoms": 14,
+      "rotatable_bonds": 2,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 1834,
+        "affinity_top1": -7.56,
+        "top1_rmsd": 0.882,
+        "top3_rmsd": 0.882,
+        "top5_rmsd": 0.882,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 157,
+        "affinity_top1": -7.576,
+        "top1_rmsd": 0.932,
+        "top3_rmsd": 0.932,
+        "top5_rmsd": 0.932,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 135,
+        "affinity_top1": -6.711,
+        "top1_rmsd": 0.836,
+        "top3_rmsd": 0.836,
+        "top5_rmsd": 0.836,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      }
+    },
+    {
+      "pdb_id": "1M2Z",
+      "ligand_ccd": "DEX",
+      "heavy_atoms": 28,
+      "rotatable_bonds": 2,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 4957,
+        "affinity_top1": -13.187,
+        "top1_rmsd": 0.335,
+        "top3_rmsd": 0.335,
+        "top5_rmsd": 0.335,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 276,
+        "affinity_top1": -12.988,
+        "top1_rmsd": 0.341,
+        "top3_rmsd": 0.341,
+        "top5_rmsd": 0.341,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 251,
+        "affinity_top1": -8.373,
+        "top1_rmsd": 0.917,
+        "top3_rmsd": 0.5,
+        "top5_rmsd": 0.5,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      }
+    },
+    {
+      "pdb_id": "1MEH",
+      "ligand_ccd": "MOA",
+      "heavy_atoms": 23,
+      "rotatable_bonds": 6,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 9615,
+        "affinity_top1": -7.629,
+        "top1_rmsd": 3.132,
+        "top3_rmsd": 0.882,
+        "top5_rmsd": 0.882,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 370,
+        "affinity_top1": -7.635,
+        "top1_rmsd": 3.076,
+        "top3_rmsd": 0.986,
+        "top5_rmsd": 0.986,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 392,
+        "affinity_top1": -5.793,
+        "top1_rmsd": 6.395,
+        "top3_rmsd": 2.534,
+        "top5_rmsd": 1.014,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      }
+    },
+    {
+      "pdb_id": "1MMV",
+      "ligand_ccd": "3AR",
+      "heavy_atoms": 15,
+      "rotatable_bonds": 7,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 6650,
+        "affinity_top1": -7.605,
+        "top1_rmsd": 6.867,
+        "top3_rmsd": 6.171,
+        "top5_rmsd": 6.171,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 335,
+        "affinity_top1": -7.629,
+        "top1_rmsd": 6.894,
+        "top3_rmsd": 6.894,
+        "top5_rmsd": 6.832,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 339,
+        "affinity_top1": -5.659,
+        "top1_rmsd": 1.623,
+        "top3_rmsd": 1.623,
+        "top5_rmsd": 1.623,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      }
+    },
+    {
+      "pdb_id": "1MZC",
+      "ligand_ccd": "BNE",
+      "heavy_atoms": 35,
+      "rotatable_bonds": 7,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 30196,
+        "affinity_top1": -10.259,
+        "top1_rmsd": 7.78,
+        "top3_rmsd": 4.782,
+        "top5_rmsd": 2.14,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 684,
+        "affinity_top1": -9.463,
+        "top1_rmsd": 7.758,
+        "top3_rmsd": 4.741,
+        "top5_rmsd": 4.741,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 903,
+        "affinity_top1": -7.602,
+        "top1_rmsd": 1.141,
+        "top3_rmsd": 1.141,
+        "top5_rmsd": 1.141,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      }
+    },
+    {
+      "pdb_id": "1N1M",
+      "ligand_ccd": "A3M",
+      "heavy_atoms": 12,
+      "rotatable_bonds": 3,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 2295,
+        "affinity_top1": -6.234,
+        "top1_rmsd": 4.598,
+        "top3_rmsd": 0.637,
+        "top5_rmsd": 0.637,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "failed",
+        "error": "invalid docking configuration for ligand: Unsupported AutoDock4 atom type 'Hg' for pure-Rust WASM Vina/Vinardo scoring (silent fallback to polar carbon is disabled)",
+        "elapsed_ms": 45,
+        "affinity_top1": null,
+        "top1_rmsd": null,
+        "top3_rmsd": null,
+        "top5_rmsd": null,
+        "pose_trust_valid": null,
+        "ligand_torsions": null
+      },
+      "wasm_vina_pb": null,
+      "wasm_vinardo": {
+        "status": "failed",
+        "error": "invalid docking configuration for ligand: Unsupported AutoDock4 atom type 'Hg' for pure-Rust WASM Vina/Vinardo scoring (silent fallback to polar carbon is disabled)",
+        "elapsed_ms": 47,
+        "affinity_top1": null,
+        "top1_rmsd": null,
+        "top3_rmsd": null,
+        "top5_rmsd": null,
+        "pose_trust_valid": null,
+        "ligand_torsions": null
+      }
+    },
+    {
+      "pdb_id": "1N2J",
+      "ligand_ccd": "PAF",
+      "heavy_atoms": 10,
+      "rotatable_bonds": 3,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 1737,
+        "affinity_top1": -4.814,
+        "top1_rmsd": 1.459,
+        "top3_rmsd": 1.459,
+        "top5_rmsd": 0.935,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 105,
+        "affinity_top1": -4.573,
+        "top1_rmsd": 5.815,
+        "top3_rmsd": 0.813,
+        "top5_rmsd": 0.813,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 103,
+        "affinity_top1": -3.396,
+        "top1_rmsd": 0.717,
+        "top3_rmsd": 0.717,
+        "top5_rmsd": 0.717,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      }
+    },
+    {
+      "pdb_id": "1N2V",
+      "ligand_ccd": "BDI",
+      "heavy_atoms": 15,
+      "rotatable_bonds": 3,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 2371,
+        "affinity_top1": -7.305,
+        "top1_rmsd": 2.806,
+        "top3_rmsd": 0.71,
+        "top5_rmsd": 0.71,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 157,
+        "affinity_top1": -7.201,
+        "top1_rmsd": 2.763,
+        "top3_rmsd": 1.722,
+        "top5_rmsd": 0.351,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 161,
+        "affinity_top1": -5.458,
+        "top1_rmsd": 2.931,
+        "top3_rmsd": 2.298,
+        "top5_rmsd": 0.36,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      }
+    },
+    {
+      "pdb_id": "1N46",
+      "ligand_ccd": "PFA",
+      "heavy_atoms": 27,
+      "rotatable_bonds": 4,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 8124,
+        "affinity_top1": -12.298,
+        "top1_rmsd": 0.291,
+        "top3_rmsd": 0.291,
+        "top5_rmsd": 0.291,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 509,
+        "affinity_top1": -12.225,
+        "top1_rmsd": 0.276,
+        "top3_rmsd": 0.276,
+        "top5_rmsd": 0.276,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 533,
+        "affinity_top1": -9.712,
+        "top1_rmsd": 0.233,
+        "top3_rmsd": 0.233,
+        "top5_rmsd": 0.233,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      }
+    },
+    {
+      "pdb_id": "1NAV",
+      "ligand_ccd": "IH5",
+      "heavy_atoms": 23,
+      "rotatable_bonds": 5,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 5820,
+        "affinity_top1": -10.397,
+        "top1_rmsd": 0.507,
+        "top3_rmsd": 0.434,
+        "top5_rmsd": 0.434,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 423,
+        "affinity_top1": -10.011,
+        "top1_rmsd": 0.367,
+        "top3_rmsd": 0.367,
+        "top5_rmsd": 0.367,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 425,
+        "affinity_top1": -7.661,
+        "top1_rmsd": 0.526,
+        "top3_rmsd": 0.517,
+        "top5_rmsd": 0.517,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      }
+    },
+    {
+      "pdb_id": "1OF1",
+      "ligand_ccd": "SCT",
+      "heavy_atoms": 18,
+      "rotatable_bonds": 2,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 2929,
+        "affinity_top1": -10.238,
+        "top1_rmsd": 0.494,
+        "top3_rmsd": 0.494,
+        "top5_rmsd": 0.494,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 214,
+        "affinity_top1": -9.67,
+        "top1_rmsd": 0.484,
+        "top3_rmsd": 0.484,
+        "top5_rmsd": 0.484,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 236,
+        "affinity_top1": -7.687,
+        "top1_rmsd": 0.623,
+        "top3_rmsd": 0.623,
+        "top5_rmsd": 0.623,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      }
+    },
+    {
+      "pdb_id": "1OF6",
+      "ligand_ccd": "DTY",
+      "heavy_atoms": 13,
+      "rotatable_bonds": 3,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 2399,
+        "affinity_top1": -7.738,
+        "top1_rmsd": 0.663,
+        "top3_rmsd": 0.663,
+        "top5_rmsd": 0.663,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 343,
+        "affinity_top1": -7.681,
+        "top1_rmsd": 0.659,
+        "top3_rmsd": 0.659,
+        "top5_rmsd": 0.659,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 339,
+        "affinity_top1": -6.564,
+        "top1_rmsd": 0.341,
+        "top3_rmsd": 0.341,
+        "top5_rmsd": 0.341,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      }
+    },
+    {
+      "pdb_id": "1OPK",
+      "ligand_ccd": "P16",
+      "heavy_atoms": 29,
+      "rotatable_bonds": 3,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 7670,
+        "affinity_top1": -13.011,
+        "top1_rmsd": 1.829,
+        "top3_rmsd": 0.577,
+        "top5_rmsd": 0.577,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 421,
+        "affinity_top1": -12.463,
+        "top1_rmsd": 1.833,
+        "top3_rmsd": 0.565,
+        "top5_rmsd": 0.565,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 446,
+        "affinity_top1": -9.116,
+        "top1_rmsd": 1.837,
+        "top3_rmsd": 0.644,
+        "top5_rmsd": 0.644,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      }
+    },
+    {
+      "pdb_id": "1OQ5",
+      "ligand_ccd": "CEL",
+      "heavy_atoms": 26,
+      "rotatable_bonds": 4,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 8090,
+        "affinity_top1": -9.208,
+        "top1_rmsd": 0.49,
+        "top3_rmsd": 0.49,
+        "top5_rmsd": 0.49,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 485,
+        "affinity_top1": -8.566,
+        "top1_rmsd": 4.978,
+        "top3_rmsd": 4.978,
+        "top5_rmsd": 4.964,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 475,
+        "affinity_top1": -6.584,
+        "top1_rmsd": 4.984,
+        "top3_rmsd": 0.8,
+        "top5_rmsd": 0.8,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      }
+    },
+    {
+      "pdb_id": "1OWE",
+      "ligand_ccd": "675",
+      "heavy_atoms": 22,
+      "rotatable_bonds": 3,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 5212,
+        "affinity_top1": -8.307,
+        "top1_rmsd": 1.8,
+        "top3_rmsd": 0.922,
+        "top5_rmsd": 0.922,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": false,
+        "failed_checks": [
+          "non-aromatic_ring_non-flatness"
+        ],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "pdb_connect"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 225,
+        "affinity_top1": -8.262,
+        "top1_rmsd": 1.483,
+        "top3_rmsd": 0.561,
+        "top5_rmsd": 0.561,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": false,
+        "failed_checks": [
+          "non-aromatic_ring_non-flatness"
+        ],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "pdb_connect"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 236,
+        "affinity_top1": -6.284,
+        "top1_rmsd": 1.506,
+        "top3_rmsd": 0.852,
+        "top5_rmsd": 0.852,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      }
+    },
+    {
+      "pdb_id": "1OYT",
+      "ligand_ccd": "FSN",
+      "heavy_atoms": 30,
+      "rotatable_bonds": 4,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 10132,
+        "affinity_top1": -11.213,
+        "top1_rmsd": 0.229,
+        "top3_rmsd": 0.229,
+        "top5_rmsd": 0.229,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 462,
+        "affinity_top1": -10.867,
+        "top1_rmsd": 0.23,
+        "top3_rmsd": 0.23,
+        "top5_rmsd": 0.23,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 486,
+        "affinity_top1": -7.996,
+        "top1_rmsd": 0.465,
+        "top3_rmsd": 0.465,
+        "top5_rmsd": 0.465,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      }
+    },
+    {
+      "pdb_id": "1P2Y",
+      "ligand_ccd": "NCT",
+      "heavy_atoms": 12,
+      "rotatable_bonds": 1,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 1367,
+        "affinity_top1": -7.207,
+        "top1_rmsd": 4.372,
+        "top3_rmsd": 0.497,
+        "top5_rmsd": 0.497,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 125,
+        "affinity_top1": -7.14,
+        "top1_rmsd": 4.374,
+        "top3_rmsd": 0.54,
+        "top5_rmsd": 0.54,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 105,
+        "affinity_top1": -5.242,
+        "top1_rmsd": 0.458,
+        "top3_rmsd": 0.458,
+        "top5_rmsd": 0.458,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      }
+    },
+    {
+      "pdb_id": "1P62",
+      "ligand_ccd": "GEO",
+      "heavy_atoms": 18,
+      "rotatable_bonds": 2,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 3439,
+        "affinity_top1": -8.522,
+        "top1_rmsd": 5.691,
+        "top3_rmsd": 0.419,
+        "top5_rmsd": 0.419,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 250,
+        "affinity_top1": -7.741,
+        "top1_rmsd": 0.456,
+        "top3_rmsd": 0.456,
+        "top5_rmsd": 0.456,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 230,
+        "affinity_top1": -6.016,
+        "top1_rmsd": 1.637,
+        "top3_rmsd": 0.401,
+        "top5_rmsd": 0.401,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      }
+    },
+    {
+      "pdb_id": "1PMN",
+      "ligand_ccd": "984",
+      "heavy_atoms": 33,
+      "rotatable_bonds": 5,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 11730,
+        "affinity_top1": -10.69,
+        "top1_rmsd": 0.557,
+        "top3_rmsd": 0.557,
+        "top5_rmsd": 0.557,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 558,
+        "affinity_top1": -9.751,
+        "top1_rmsd": 0.594,
+        "top3_rmsd": 0.594,
+        "top5_rmsd": 0.594,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 671,
+        "affinity_top1": -6.925,
+        "top1_rmsd": 0.515,
+        "top3_rmsd": 0.515,
+        "top5_rmsd": 0.515,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      }
+    },
+    {
+      "pdb_id": "1Q1G",
+      "ligand_ccd": "MTI",
+      "heavy_atoms": 20,
+      "rotatable_bonds": 3,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 4804,
+        "affinity_top1": -9.501,
+        "top1_rmsd": 0.635,
+        "top3_rmsd": 0.635,
+        "top5_rmsd": 0.635,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 341,
+        "affinity_top1": -9.151,
+        "top1_rmsd": 0.265,
+        "top3_rmsd": 0.265,
+        "top5_rmsd": 0.265,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 332,
+        "affinity_top1": -6.612,
+        "top1_rmsd": 0.335,
+        "top3_rmsd": 0.335,
+        "top5_rmsd": 0.335,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      }
+    },
+    {
+      "pdb_id": "1Q41",
+      "ligand_ccd": "IXM",
+      "heavy_atoms": 21,
+      "rotatable_bonds": 0,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 1811,
+        "affinity_top1": -10.887,
+        "top1_rmsd": 6.812,
+        "top3_rmsd": 0.372,
+        "top5_rmsd": 0.372,
+        "pose_trust_valid": true,
+        "ligand_torsions": 0
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 145,
+        "affinity_top1": -10.896,
+        "top1_rmsd": 6.816,
+        "top3_rmsd": 0.29,
+        "top5_rmsd": 0.29,
+        "pose_trust_valid": true,
+        "ligand_torsions": 0
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 144,
+        "affinity_top1": -8.124,
+        "top1_rmsd": 6.799,
+        "top3_rmsd": 0.521,
+        "top5_rmsd": 0.521,
+        "pose_trust_valid": true,
+        "ligand_torsions": 0
+      }
+    },
+    {
+      "pdb_id": "1Q4G",
+      "ligand_ccd": "BFL",
+      "heavy_atoms": 17,
+      "rotatable_bonds": 3,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 2591,
+        "affinity_top1": -9.397,
+        "top1_rmsd": 0.505,
+        "top3_rmsd": 0.505,
+        "top5_rmsd": 0.505,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 242,
+        "affinity_top1": -9.395,
+        "top1_rmsd": 0.377,
+        "top3_rmsd": 0.377,
+        "top5_rmsd": 0.377,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 224,
+        "affinity_top1": -7.733,
+        "top1_rmsd": 0.74,
+        "top3_rmsd": 0.579,
+        "top5_rmsd": 0.321,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      }
+    },
+    {
+      "pdb_id": "1R1H",
+      "ligand_ccd": "BIR",
+      "heavy_atoms": 29,
+      "rotatable_bonds": 9,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 28248,
+        "affinity_top1": -9.992,
+        "top1_rmsd": 1.029,
+        "top3_rmsd": 1.029,
+        "top5_rmsd": 1.029,
+        "pose_trust_valid": true,
+        "ligand_torsions": 9
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 800,
+        "affinity_top1": -9.807,
+        "top1_rmsd": 1.011,
+        "top3_rmsd": 0.906,
+        "top5_rmsd": 0.906,
+        "pose_trust_valid": true,
+        "ligand_torsions": 9
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 902,
+        "affinity_top1": -8.375,
+        "top1_rmsd": 0.955,
+        "top3_rmsd": 0.892,
+        "top5_rmsd": 0.868,
+        "pose_trust_valid": true,
+        "ligand_torsions": 9
+      }
+    },
+    {
+      "pdb_id": "1R55",
+      "ligand_ccd": "097",
+      "heavy_atoms": 23,
+      "rotatable_bonds": 8,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 13543,
+        "affinity_top1": -6.907,
+        "top1_rmsd": 2.961,
+        "top3_rmsd": 1.689,
+        "top5_rmsd": 1.689,
+        "pose_trust_valid": true,
+        "ligand_torsions": 8
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 473,
+        "affinity_top1": -6.581,
+        "top1_rmsd": 2.96,
+        "top3_rmsd": 1.662,
+        "top5_rmsd": 1.662,
+        "pose_trust_valid": true,
+        "ligand_torsions": 8
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 517,
+        "affinity_top1": -4.981,
+        "top1_rmsd": 3.697,
+        "top3_rmsd": 3.44,
+        "top5_rmsd": 3.44,
+        "pose_trust_valid": true,
+        "ligand_torsions": 8
+      }
+    },
+    {
+      "pdb_id": "1R58",
+      "ligand_ccd": "AO5",
+      "heavy_atoms": 23,
+      "rotatable_bonds": 9,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 16508,
+        "affinity_top1": -8.429,
+        "top1_rmsd": 2.975,
+        "top3_rmsd": 1.246,
+        "top5_rmsd": 1.246,
+        "pose_trust_valid": true,
+        "ligand_torsions": 9
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 564,
+        "affinity_top1": -8.297,
+        "top1_rmsd": 2.966,
+        "top3_rmsd": 2.917,
+        "top5_rmsd": 2.262,
+        "pose_trust_valid": true,
+        "ligand_torsions": 8
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 620,
+        "affinity_top1": -6.162,
+        "top1_rmsd": 1.785,
+        "top3_rmsd": 0.823,
+        "top5_rmsd": 0.813,
+        "pose_trust_valid": true,
+        "ligand_torsions": 8
+      }
+    },
+    {
+      "pdb_id": "1R9O",
+      "ligand_ccd": "FLP",
+      "heavy_atoms": 18,
+      "rotatable_bonds": 3,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 2865,
+        "affinity_top1": -8.767,
+        "top1_rmsd": 1.697,
+        "top3_rmsd": 0.495,
+        "top5_rmsd": 0.495,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 208,
+        "affinity_top1": -8.664,
+        "top1_rmsd": 0.454,
+        "top3_rmsd": 0.454,
+        "top5_rmsd": 0.454,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 207,
+        "affinity_top1": -6.509,
+        "top1_rmsd": 1.719,
+        "top3_rmsd": 0.419,
+        "top5_rmsd": 0.419,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      }
+    },
+    {
+      "pdb_id": "1S19",
+      "ligand_ccd": "MC9",
+      "heavy_atoms": 30,
+      "rotatable_bonds": 5,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 9516,
+        "affinity_top1": -13.607,
+        "top1_rmsd": 0.523,
+        "top3_rmsd": 0.523,
+        "top5_rmsd": 0.523,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 537,
+        "affinity_top1": -13.327,
+        "top1_rmsd": 0.504,
+        "top3_rmsd": 0.504,
+        "top5_rmsd": 0.504,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 501,
+        "affinity_top1": -10.173,
+        "top1_rmsd": 0.482,
+        "top3_rmsd": 0.482,
+        "top5_rmsd": 0.482,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      }
+    },
+    {
+      "pdb_id": "1S3V",
+      "ligand_ccd": "TQD",
+      "heavy_atoms": 27,
+      "rotatable_bonds": 6,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 10381,
+        "affinity_top1": -9.466,
+        "top1_rmsd": 0.348,
+        "top3_rmsd": 0.348,
+        "top5_rmsd": 0.348,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 421,
+        "affinity_top1": -9.489,
+        "top1_rmsd": 0.356,
+        "top3_rmsd": 0.354,
+        "top5_rmsd": 0.354,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 450,
+        "affinity_top1": -7.326,
+        "top1_rmsd": 0.425,
+        "top3_rmsd": 0.4,
+        "top5_rmsd": 0.4,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      }
+    },
+    {
+      "pdb_id": "1SG0",
+      "ligand_ccd": "STL",
+      "heavy_atoms": 17,
+      "rotatable_bonds": 3,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 3735,
+        "affinity_top1": -10.873,
+        "top1_rmsd": 0.407,
+        "top3_rmsd": 0.367,
+        "top5_rmsd": 0.367,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 210,
+        "affinity_top1": -10.962,
+        "top1_rmsd": 1.246,
+        "top3_rmsd": 0.392,
+        "top5_rmsd": 0.392,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 234,
+        "affinity_top1": -9.641,
+        "top1_rmsd": 1.468,
+        "top3_rmsd": 1.459,
+        "top5_rmsd": 0.286,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      }
+    },
+    {
+      "pdb_id": "1SJ0",
+      "ligand_ccd": "E4D",
+      "heavy_atoms": 33,
+      "rotatable_bonds": 6,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 16927,
+        "affinity_top1": -11.661,
+        "top1_rmsd": 5.262,
+        "top3_rmsd": 5.262,
+        "top5_rmsd": 5.262,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 816,
+        "affinity_top1": -11.673,
+        "top1_rmsd": 5.263,
+        "top3_rmsd": 5.263,
+        "top5_rmsd": 5.263,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 769,
+        "affinity_top1": -9.112,
+        "top1_rmsd": 0.515,
+        "top3_rmsd": 0.515,
+        "top5_rmsd": 0.515,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      }
+    },
+    {
+      "pdb_id": "1SQ5",
+      "ligand_ccd": "PAU",
+      "heavy_atoms": 15,
+      "rotatable_bonds": 6,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 4299,
+        "affinity_top1": -6.102,
+        "top1_rmsd": 4.564,
+        "top3_rmsd": 4.564,
+        "top5_rmsd": 4.032,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 270,
+        "affinity_top1": -5.697,
+        "top1_rmsd": 4.214,
+        "top3_rmsd": 2.528,
+        "top5_rmsd": 2.528,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 288,
+        "affinity_top1": -4.174,
+        "top1_rmsd": 5.731,
+        "top3_rmsd": 4.219,
+        "top5_rmsd": 4.219,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      }
+    },
+    {
+      "pdb_id": "1SQN",
+      "ligand_ccd": "NDR",
+      "heavy_atoms": 22,
+      "rotatable_bonds": 1,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 3078,
+        "affinity_top1": -11.329,
+        "top1_rmsd": 0.407,
+        "top3_rmsd": 0.386,
+        "top5_rmsd": 0.386,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 147,
+        "affinity_top1": -11.31,
+        "top1_rmsd": 0.426,
+        "top3_rmsd": 0.426,
+        "top5_rmsd": 0.426,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 125,
+        "affinity_top1": -8.26,
+        "top1_rmsd": 0.459,
+        "top3_rmsd": 0.459,
+        "top5_rmsd": 0.459,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      }
+    },
+    {
+      "pdb_id": "1T40",
+      "ligand_ccd": "ID5",
+      "heavy_atoms": 28,
+      "rotatable_bonds": 6,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 13686,
+        "affinity_top1": -11.577,
+        "top1_rmsd": 0.265,
+        "top3_rmsd": 0.265,
+        "top5_rmsd": 0.265,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 552,
+        "affinity_top1": -10.411,
+        "top1_rmsd": 0.228,
+        "top3_rmsd": 0.228,
+        "top5_rmsd": 0.228,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 609,
+        "affinity_top1": -7.994,
+        "top1_rmsd": 0.237,
+        "top3_rmsd": 0.237,
+        "top5_rmsd": 0.237,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      }
+    },
+    {
+      "pdb_id": "1T46",
+      "ligand_ccd": "STI",
+      "heavy_atoms": 37,
+      "rotatable_bonds": 5,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 17155,
+        "affinity_top1": -15.461,
+        "top1_rmsd": 0.204,
+        "top3_rmsd": 0.204,
+        "top5_rmsd": 0.204,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 817,
+        "affinity_top1": -15.176,
+        "top1_rmsd": 0.218,
+        "top3_rmsd": 0.218,
+        "top5_rmsd": 0.218,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 675,
+        "affinity_top1": -11.102,
+        "top1_rmsd": 0.167,
+        "top3_rmsd": 0.167,
+        "top5_rmsd": 0.167,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      }
+    },
+    {
+      "pdb_id": "1T9B",
+      "ligand_ccd": "1CS",
+      "heavy_atoms": 23,
+      "rotatable_bonds": 3,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 5869,
+        "affinity_top1": -9.35,
+        "top1_rmsd": 0.432,
+        "top3_rmsd": 0.432,
+        "top5_rmsd": 0.432,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 352,
+        "affinity_top1": -7.69,
+        "top1_rmsd": 6.733,
+        "top3_rmsd": 6.475,
+        "top5_rmsd": 6.343,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 347,
+        "affinity_top1": -6.871,
+        "top1_rmsd": 0.299,
+        "top3_rmsd": 0.299,
+        "top5_rmsd": 0.299,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      }
+    },
+    {
+      "pdb_id": "1TOW",
+      "ligand_ccd": "CRZ",
+      "heavy_atoms": 19,
+      "rotatable_bonds": 4,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 3501,
+        "affinity_top1": -7.928,
+        "top1_rmsd": 1.272,
+        "top3_rmsd": 1.229,
+        "top5_rmsd": 1.229,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 219,
+        "affinity_top1": -8.01,
+        "top1_rmsd": 0.724,
+        "top3_rmsd": 0.663,
+        "top5_rmsd": 0.663,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 219,
+        "affinity_top1": -5.775,
+        "top1_rmsd": 0.673,
+        "top3_rmsd": 0.661,
+        "top5_rmsd": 0.661,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      }
+    },
+    {
+      "pdb_id": "1TT1",
+      "ligand_ccd": "KAI",
+      "heavy_atoms": 15,
+      "rotatable_bonds": 4,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 2735,
+        "affinity_top1": -7.851,
+        "top1_rmsd": 0.288,
+        "top3_rmsd": 0.288,
+        "top5_rmsd": 0.288,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 200,
+        "affinity_top1": -7.742,
+        "top1_rmsd": 0.377,
+        "top3_rmsd": 0.377,
+        "top5_rmsd": 0.377,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 212,
+        "affinity_top1": -6.691,
+        "top1_rmsd": 0.287,
+        "top3_rmsd": 0.287,
+        "top5_rmsd": 0.287,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      }
+    },
+    {
+      "pdb_id": "1TZ8",
+      "ligand_ccd": "DES",
+      "heavy_atoms": 20,
+      "rotatable_bonds": 4,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 3868,
+        "affinity_top1": -8.27,
+        "top1_rmsd": 0.422,
+        "top3_rmsd": 0.387,
+        "top5_rmsd": 0.387,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 222,
+        "affinity_top1": -8.244,
+        "top1_rmsd": 0.413,
+        "top3_rmsd": 0.413,
+        "top5_rmsd": 0.413,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 218,
+        "affinity_top1": -6.398,
+        "top1_rmsd": 0.388,
+        "top3_rmsd": 0.388,
+        "top5_rmsd": 0.386,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      }
+    },
+    {
+      "pdb_id": "1U1C",
+      "ligand_ccd": "BAU",
+      "heavy_atoms": 20,
+      "rotatable_bonds": 3,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 4924,
+        "affinity_top1": -10.136,
+        "top1_rmsd": 1.619,
+        "top3_rmsd": 1.619,
+        "top5_rmsd": 1.619,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": false,
+        "failed_checks": [
+          "minimum_distance_to_inorganic_cofactors"
+        ],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 380,
+        "affinity_top1": -9.977,
+        "top1_rmsd": 1.629,
+        "top3_rmsd": 0.598,
+        "top5_rmsd": 0.598,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": false,
+        "failed_checks": [
+          "minimum_distance_to_inorganic_cofactors"
+        ],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 377,
+        "affinity_top1": -8.092,
+        "top1_rmsd": 1.731,
+        "top3_rmsd": 0.501,
+        "top5_rmsd": 0.501,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      }
+    },
+    {
+      "pdb_id": "1U4D",
+      "ligand_ccd": "DBQ",
+      "heavy_atoms": 18,
+      "rotatable_bonds": 0,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 1572,
+        "affinity_top1": -8.865,
+        "top1_rmsd": 0.289,
+        "top3_rmsd": 0.289,
+        "top5_rmsd": 0.289,
+        "pose_trust_valid": true,
+        "ligand_torsions": 0
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 123,
+        "affinity_top1": -8.881,
+        "top1_rmsd": 0.335,
+        "top3_rmsd": 0.335,
+        "top5_rmsd": 0.335,
+        "pose_trust_valid": true,
+        "ligand_torsions": 0
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 111,
+        "affinity_top1": -5.801,
+        "top1_rmsd": 4.321,
+        "top3_rmsd": 0.296,
+        "top5_rmsd": 0.296,
+        "pose_trust_valid": true,
+        "ligand_torsions": 0
+      }
+    },
+    {
+      "pdb_id": "1UML",
+      "ligand_ccd": "FR4",
+      "heavy_atoms": 33,
+      "rotatable_bonds": 9,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 23156,
+        "affinity_top1": -10.214,
+        "top1_rmsd": 1.072,
+        "top3_rmsd": 1.072,
+        "top5_rmsd": 1.072,
+        "pose_trust_valid": true,
+        "ligand_torsions": 9
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 1018,
+        "affinity_top1": -10.2,
+        "top1_rmsd": 1.083,
+        "top3_rmsd": 1.083,
+        "top5_rmsd": 1.083,
+        "pose_trust_valid": true,
+        "ligand_torsions": 9
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 1119,
+        "affinity_top1": -7.198,
+        "top1_rmsd": 1.253,
+        "top3_rmsd": 0.861,
+        "top5_rmsd": 0.861,
+        "pose_trust_valid": true,
+        "ligand_torsions": 9
+      }
+    },
+    {
+      "pdb_id": "1UNL",
+      "ligand_ccd": "RRC",
+      "heavy_atoms": 26,
+      "rotatable_bonds": 6,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 8691,
+        "affinity_top1": -9.423,
+        "top1_rmsd": 0.488,
+        "top3_rmsd": 0.488,
+        "top5_rmsd": 0.488,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 445,
+        "affinity_top1": -9.304,
+        "top1_rmsd": 0.557,
+        "top3_rmsd": 0.557,
+        "top5_rmsd": 0.557,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 508,
+        "affinity_top1": -6.328,
+        "top1_rmsd": 0.464,
+        "top3_rmsd": 0.464,
+        "top5_rmsd": 0.464,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      }
+    },
+    {
+      "pdb_id": "1UOU",
+      "ligand_ccd": "CMU",
+      "heavy_atoms": 16,
+      "rotatable_bonds": 2,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 2660,
+        "affinity_top1": -8.093,
+        "top1_rmsd": 6.621,
+        "top3_rmsd": 0.548,
+        "top5_rmsd": 0.548,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": false,
+        "failed_checks": [
+          "non-aromatic_ring_non-flatness"
+        ],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "pdb_connect"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 210,
+        "affinity_top1": -7.881,
+        "top1_rmsd": 6.505,
+        "top3_rmsd": 6.177,
+        "top5_rmsd": 0.527,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": false,
+        "failed_checks": [
+          "non-aromatic_ring_non-flatness"
+        ],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "pdb_connect"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 188,
+        "affinity_top1": -5.545,
+        "top1_rmsd": 5.598,
+        "top3_rmsd": 4.836,
+        "top5_rmsd": 0.616,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      }
+    },
+    {
+      "pdb_id": "1V0P",
+      "ligand_ccd": "PVB",
+      "heavy_atoms": 30,
+      "rotatable_bonds": 5,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 8793,
+        "affinity_top1": -9.755,
+        "top1_rmsd": 0.907,
+        "top3_rmsd": 0.907,
+        "top5_rmsd": 0.907,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 434,
+        "affinity_top1": -9.436,
+        "top1_rmsd": 0.904,
+        "top3_rmsd": 0.904,
+        "top5_rmsd": 0.904,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 467,
+        "affinity_top1": -6.389,
+        "top1_rmsd": 0.816,
+        "top3_rmsd": 0.816,
+        "top5_rmsd": 0.816,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      }
+    },
+    {
+      "pdb_id": "1V48",
+      "ligand_ccd": "HA1",
+      "heavy_atoms": 22,
+      "rotatable_bonds": 6,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 9377,
+        "affinity_top1": -8.843,
+        "top1_rmsd": 1.029,
+        "top3_rmsd": 1.029,
+        "top5_rmsd": 1.029,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 333,
+        "affinity_top1": -8.367,
+        "top1_rmsd": 0.57,
+        "top3_rmsd": 0.57,
+        "top5_rmsd": 0.57,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 367,
+        "affinity_top1": -6.586,
+        "top1_rmsd": 1.025,
+        "top3_rmsd": 1.025,
+        "top5_rmsd": 0.897,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      }
+    },
+    {
+      "pdb_id": "1V4S",
+      "ligand_ccd": "MRK",
+      "heavy_atoms": 23,
+      "rotatable_bonds": 4,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 8192,
+        "affinity_top1": -9.728,
+        "top1_rmsd": 0.391,
+        "top3_rmsd": 0.391,
+        "top5_rmsd": 0.391,
+        "pose_trust_valid": true,
+        "ligand_torsions": 4
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 301,
+        "affinity_top1": -7.622,
+        "top1_rmsd": 4.9,
+        "top3_rmsd": 4.889,
+        "top5_rmsd": 4.889,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 320,
+        "affinity_top1": -7.072,
+        "top1_rmsd": 0.546,
+        "top3_rmsd": 0.546,
+        "top5_rmsd": 0.546,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      }
+    },
+    {
+      "pdb_id": "1VCJ",
+      "ligand_ccd": "IBA",
+      "heavy_atoms": 25,
+      "rotatable_bonds": 7,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 9234,
+        "affinity_top1": -8.568,
+        "top1_rmsd": 0.86,
+        "top3_rmsd": 0.86,
+        "top5_rmsd": 0.86,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 478,
+        "affinity_top1": -8.278,
+        "top1_rmsd": 0.979,
+        "top3_rmsd": 0.979,
+        "top5_rmsd": 0.754,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 475,
+        "affinity_top1": -6.18,
+        "top1_rmsd": 0.391,
+        "top3_rmsd": 0.391,
+        "top5_rmsd": 0.391,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      }
+    },
+    {
+      "pdb_id": "1W1P",
+      "ligand_ccd": "GIO",
+      "heavy_atoms": 11,
+      "rotatable_bonds": 0,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 980,
+        "affinity_top1": -5.495,
+        "top1_rmsd": 3.418,
+        "top3_rmsd": 1.213,
+        "top5_rmsd": 1.213,
+        "pose_trust_valid": true,
+        "ligand_torsions": 0
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 106,
+        "affinity_top1": -5.485,
+        "top1_rmsd": 3.464,
+        "top3_rmsd": 0.599,
+        "top5_rmsd": 0.599,
+        "pose_trust_valid": true,
+        "ligand_torsions": 0
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 103,
+        "affinity_top1": -4.462,
+        "top1_rmsd": 0.403,
+        "top3_rmsd": 0.403,
+        "top5_rmsd": 0.403,
+        "pose_trust_valid": true,
+        "ligand_torsions": 0
+      }
+    },
+    {
+      "pdb_id": "1W2G",
+      "ligand_ccd": "THM",
+      "heavy_atoms": 17,
+      "rotatable_bonds": 2,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 2701,
+        "affinity_top1": -9.347,
+        "top1_rmsd": 0.765,
+        "top3_rmsd": 0.765,
+        "top5_rmsd": 0.765,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 178,
+        "affinity_top1": -9.315,
+        "top1_rmsd": 0.811,
+        "top3_rmsd": 0.811,
+        "top5_rmsd": 0.811,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 183,
+        "affinity_top1": -7.314,
+        "top1_rmsd": 0.756,
+        "top3_rmsd": 0.756,
+        "top5_rmsd": 0.756,
+        "pose_trust_valid": true,
+        "ligand_torsions": 2
+      }
+    },
+    {
+      "pdb_id": "1X8X",
+      "ligand_ccd": "TYR",
+      "heavy_atoms": 13,
+      "rotatable_bonds": 3,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 2503,
+        "affinity_top1": -7.067,
+        "top1_rmsd": 0.612,
+        "top3_rmsd": 0.612,
+        "top5_rmsd": 0.612,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 143,
+        "affinity_top1": -7.011,
+        "top1_rmsd": 0.676,
+        "top3_rmsd": 0.676,
+        "top5_rmsd": 0.676,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 146,
+        "affinity_top1": -6.101,
+        "top1_rmsd": 0.658,
+        "top3_rmsd": 0.658,
+        "top5_rmsd": 0.658,
+        "pose_trust_valid": true,
+        "ligand_torsions": 3
+      }
+    },
+    {
+      "pdb_id": "1XM6",
+      "ligand_ccd": "5RM",
+      "heavy_atoms": 19,
+      "rotatable_bonds": 5,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 4891,
+        "affinity_top1": -8.781,
+        "top1_rmsd": 1.136,
+        "top3_rmsd": 1.136,
+        "top5_rmsd": 1.136,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 302,
+        "affinity_top1": -8.781,
+        "top1_rmsd": 1.168,
+        "top3_rmsd": 1.168,
+        "top5_rmsd": 1.168,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 351,
+        "affinity_top1": -6.554,
+        "top1_rmsd": 1.224,
+        "top3_rmsd": 1.224,
+        "top5_rmsd": 0.357,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      }
+    },
+    {
+      "pdb_id": "1XOQ",
+      "ligand_ccd": "ROF",
+      "heavy_atoms": 26,
+      "rotatable_bonds": 7,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 11083,
+        "affinity_top1": -9.439,
+        "top1_rmsd": 0.835,
+        "top3_rmsd": 0.835,
+        "top5_rmsd": 0.835,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 685,
+        "affinity_top1": -8.915,
+        "top1_rmsd": 0.65,
+        "top3_rmsd": 0.65,
+        "top5_rmsd": 0.65,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 708,
+        "affinity_top1": -5.913,
+        "top1_rmsd": 3.971,
+        "top3_rmsd": 3.971,
+        "top5_rmsd": 1.235,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      }
+    },
+    {
+      "pdb_id": "1XOZ",
+      "ligand_ccd": "CIA",
+      "heavy_atoms": 29,
+      "rotatable_bonds": 1,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 5964,
+        "affinity_top1": -12.838,
+        "top1_rmsd": 0.251,
+        "top3_rmsd": 0.251,
+        "top5_rmsd": 0.251,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 281,
+        "affinity_top1": -12.576,
+        "top1_rmsd": 0.251,
+        "top3_rmsd": 0.251,
+        "top5_rmsd": 0.251,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 269,
+        "affinity_top1": -9.408,
+        "top1_rmsd": 0.186,
+        "top3_rmsd": 0.186,
+        "top5_rmsd": 0.186,
+        "pose_trust_valid": true,
+        "ligand_torsions": 1
+      }
+    },
+    {
+      "pdb_id": "1Y6B",
+      "ligand_ccd": "AAX",
+      "heavy_atoms": 34,
+      "rotatable_bonds": 8,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 23678,
+        "affinity_top1": -9.893,
+        "top1_rmsd": 0.902,
+        "top3_rmsd": 0.902,
+        "top5_rmsd": 0.902,
+        "pose_trust_valid": true,
+        "ligand_torsions": 8
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 639,
+        "affinity_top1": -8.683,
+        "top1_rmsd": 3.174,
+        "top3_rmsd": 3.174,
+        "top5_rmsd": 1.771,
+        "pose_trust_valid": true,
+        "ligand_torsions": 8
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 707,
+        "affinity_top1": -6.263,
+        "top1_rmsd": 3.091,
+        "top3_rmsd": 3.091,
+        "top5_rmsd": 3.091,
+        "pose_trust_valid": true,
+        "ligand_torsions": 8
+      }
+    },
+    {
+      "pdb_id": "1YGC",
+      "ligand_ccd": "905",
+      "heavy_atoms": 38,
+      "rotatable_bonds": 11,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 32082,
+        "affinity_top1": -10.6,
+        "top1_rmsd": 3.916,
+        "top3_rmsd": 1.619,
+        "top5_rmsd": 1.619,
+        "pose_trust_valid": true,
+        "ligand_torsions": 11
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": false,
+        "failed_checks": [
+          "non-aromatic_ring_non-flatness"
+        ],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "pdb_connect"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 694,
+        "affinity_top1": -10.03,
+        "top1_rmsd": 3.852,
+        "top3_rmsd": 1.12,
+        "top5_rmsd": 1.12,
+        "pose_trust_valid": true,
+        "ligand_torsions": 11
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": false,
+        "failed_checks": [
+          "non-aromatic_ring_non-flatness"
+        ],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "pdb_connect"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 825,
+        "affinity_top1": -8.138,
+        "top1_rmsd": 0.767,
+        "top3_rmsd": 0.767,
+        "top5_rmsd": 0.767,
+        "pose_trust_valid": true,
+        "ligand_torsions": 11
+      }
+    },
+    {
+      "pdb_id": "1YQY",
+      "ligand_ccd": "915",
+      "heavy_atoms": 23,
+      "rotatable_bonds": 5,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 14976,
+        "affinity_top1": -10.37,
+        "top1_rmsd": 0.306,
+        "top3_rmsd": 0.306,
+        "top5_rmsd": 0.306,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 510,
+        "affinity_top1": -9.756,
+        "top1_rmsd": 0.592,
+        "top3_rmsd": 0.592,
+        "top5_rmsd": 0.592,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 514,
+        "affinity_top1": -8.342,
+        "top1_rmsd": 0.473,
+        "top3_rmsd": 0.473,
+        "top5_rmsd": 0.473,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      }
+    },
+    {
+      "pdb_id": "1YV3",
+      "ligand_ccd": "BIT",
+      "heavy_atoms": 22,
+      "rotatable_bonds": 1,
+      "cpp_vina": {
+        "status": "failed",
+        "error": "invalid docking configuration for receptor: Unsupported AD4 receptor element 'V' at A:998.V (VO4) — silent fallback typing is disabled",
+        "elapsed_ms": 14,
+        "affinity_top1": null,
+        "top1_rmsd": null,
+        "top3_rmsd": null,
+        "top5_rmsd": null,
+        "pose_trust_valid": null,
+        "ligand_torsions": null
+      },
+      "cpp_vina_pb": null,
+      "wasm_vina": {
+        "status": "failed",
+        "error": "invalid docking configuration for receptor: Unsupported AD4 receptor element 'V' at A:998.V (VO4)",
+        "elapsed_ms": 11,
+        "affinity_top1": null,
+        "top1_rmsd": null,
+        "top3_rmsd": null,
+        "top5_rmsd": null,
+        "pose_trust_valid": null,
+        "ligand_torsions": null
+      },
+      "wasm_vina_pb": null,
+      "wasm_vinardo": {
+        "status": "failed",
+        "error": "invalid docking configuration for receptor: Unsupported AD4 receptor element 'V' at A:998.V (VO4)",
+        "elapsed_ms": 12,
+        "affinity_top1": null,
+        "top1_rmsd": null,
+        "top3_rmsd": null,
+        "top5_rmsd": null,
+        "pose_trust_valid": null,
+        "ligand_torsions": null
+      }
+    },
+    {
+      "pdb_id": "1YVF",
+      "ligand_ccd": "PH7",
+      "heavy_atoms": 28,
+      "rotatable_bonds": 6,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 17091,
+        "affinity_top1": -8.929,
+        "top1_rmsd": 0.844,
+        "top3_rmsd": 0.844,
+        "top5_rmsd": 0.844,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 545,
+        "affinity_top1": -8.418,
+        "top1_rmsd": 1.039,
+        "top3_rmsd": 0.918,
+        "top5_rmsd": 0.918,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 591,
+        "affinity_top1": -6.171,
+        "top1_rmsd": 0.392,
+        "top3_rmsd": 0.392,
+        "top5_rmsd": 0.392,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      }
+    },
+    {
+      "pdb_id": "1YWR",
+      "ligand_ccd": "LI9",
+      "heavy_atoms": 35,
+      "rotatable_bonds": 5,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 19745,
+        "affinity_top1": -11.018,
+        "top1_rmsd": 0.631,
+        "top3_rmsd": 0.631,
+        "top5_rmsd": 0.631,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 580,
+        "affinity_top1": -10.04,
+        "top1_rmsd": 0.414,
+        "top3_rmsd": 0.414,
+        "top5_rmsd": 0.414,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 655,
+        "affinity_top1": -6.736,
+        "top1_rmsd": 0.351,
+        "top3_rmsd": 0.351,
+        "top5_rmsd": 0.351,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      }
+    },
+    {
+      "pdb_id": "1Z95",
+      "ligand_ccd": "198",
+      "heavy_atoms": 29,
+      "rotatable_bonds": 6,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 13814,
+        "affinity_top1": -11.278,
+        "top1_rmsd": 0.463,
+        "top3_rmsd": 0.463,
+        "top5_rmsd": 0.463,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 580,
+        "affinity_top1": -10.742,
+        "top1_rmsd": 0.32,
+        "top3_rmsd": 0.32,
+        "top5_rmsd": 0.32,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 615,
+        "affinity_top1": -7.292,
+        "top1_rmsd": 0.448,
+        "top3_rmsd": 0.448,
+        "top5_rmsd": 0.448,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      }
+    },
+    {
+      "pdb_id": "2BM2",
+      "ligand_ccd": "PM2",
+      "heavy_atoms": 30,
+      "rotatable_bonds": 7,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 17170,
+        "affinity_top1": -9.274,
+        "top1_rmsd": 0.413,
+        "top3_rmsd": 0.413,
+        "top5_rmsd": 0.413,
+        "pose_trust_valid": true,
+        "ligand_torsions": 7
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 456,
+        "affinity_top1": -9.18,
+        "top1_rmsd": 0.436,
+        "top3_rmsd": 0.436,
+        "top5_rmsd": 0.436,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 514,
+        "affinity_top1": -7.115,
+        "top1_rmsd": 0.419,
+        "top3_rmsd": 0.419,
+        "top5_rmsd": 0.419,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      }
+    },
+    {
+      "pdb_id": "2BR1",
+      "ligand_ccd": "PFP",
+      "heavy_atoms": 29,
+      "rotatable_bonds": 5,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 10091,
+        "affinity_top1": -8.646,
+        "top1_rmsd": 7.097,
+        "top3_rmsd": 1.674,
+        "top5_rmsd": 1.391,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 419,
+        "affinity_top1": -8.625,
+        "top1_rmsd": 7.13,
+        "top3_rmsd": 7.13,
+        "top5_rmsd": 1.609,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 412,
+        "affinity_top1": -5.191,
+        "top1_rmsd": 6.524,
+        "top3_rmsd": 6.365,
+        "top5_rmsd": 1.705,
+        "pose_trust_valid": true,
+        "ligand_torsions": 6
+      }
+    },
+    {
+      "pdb_id": "2BSM",
+      "ligand_ccd": "BSM",
+      "heavy_atoms": 27,
+      "rotatable_bonds": 5,
+      "cpp_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 11179,
+        "affinity_top1": -9.824,
+        "top1_rmsd": 0.502,
+        "top3_rmsd": 0.502,
+        "top5_rmsd": 0.502,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "cpp_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vina": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 395,
+        "affinity_top1": -9.581,
+        "top1_rmsd": 0.449,
+        "top3_rmsd": 0.449,
+        "top5_rmsd": 0.449,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      },
+      "wasm_vina_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true,
+        "tpl_src": "ccd_ideal"
+      },
+      "wasm_vinardo": {
+        "status": "completed",
+        "error": null,
+        "elapsed_ms": 399,
+        "affinity_top1": -6.289,
+        "top1_rmsd": 0.649,
+        "top3_rmsd": 0.649,
+        "top5_rmsd": 0.649,
+        "pose_trust_valid": true,
+        "ligand_torsions": 5
+      }
+    }
+  ]
+}

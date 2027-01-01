@@ -1,0 +1,626 @@
+{
+  "study": "V4.1B — Paired Structural-Water Sensitivity Ablation (water_sensitivity.rs) on Hydrated Astex85",
+  "software_version": "v1.0.0-beta.4 (commit 45b2a31)",
+  "date": "2027-01-01",
+  "scientific_disclaimer": "Comparative structural-water sensitivity analysis on holo crystal pockets (redocking sensitivity, NOT hydration free-energy ΔG and NOT blind apo water prediction).",
+  "total_hydrated_astex85_candidates": 75,
+  "selected_count": 20,
+  "selection_rule": "Top 20 non-fail-closed Astex85 complexes sorted by (bridging_waters_retained DESC, pdb_id ASC)",
+  "summary": {
+    "parity_verified_count": 20,
+    "water_sensitive_pose_shift_count": 13,
+    "mean_bridging_waters": 8.45,
+    "mean_affinity_shift_kcal": -0.485,
+    "stripped": {
+      "top1_le_2a_count": 12,
+      "top1_le_2a_pct": 60.0,
+      "top5_le_2a_count": 15,
+      "median_top1_rmsd": 1.0825,
+      "mean_top1_kcal": -9.135,
+      "posebusters_phys_valid_count": 18,
+      "posebusters_valid_and_le_2a_count": 11
+    },
+    "retained_bridging": {
+      "top1_le_2a_count": 19,
+      "top1_le_2a_pct": 95.0,
+      "top5_le_2a_count": 19,
+      "median_top1_rmsd": 0.6775,
+      "mean_top1_kcal": -9.62,
+      "posebusters_phys_valid_count": 18,
+      "posebusters_valid_and_le_2a_count": 17
+    },
+    "paired_10k_bootstrap": {
+      "top1_le_2a": {
+        "delta_pp": 35.0,
+        "ci95_low_pp": 15.0,
+        "ci95_high_pp": 55.0,
+        "wins": 7,
+        "ties": 13,
+        "losses": 0
+      },
+      "pb_valid_and_le_2a": {
+        "delta_pp": 30.0,
+        "ci95_low_pp": 10.0,
+        "ci95_high_pp": 50.0,
+        "wins": 6,
+        "ties": 14,
+        "losses": 0
+      },
+      "median_rmsd_delta_angstrom": -0.405,
+      "median_rmsd_ci95": [
+        -2.903,
+        -0.0365
+      ]
+    }
+  },
+  "per_complex": [
+    {
+      "pdb_id": "1XM6",
+      "ligand_ccd": "5RM",
+      "total_waters_detected": 224,
+      "bridging_waters_retained": 17,
+      "stripped_top1_kcal": -8.781000137329102,
+      "retained_top1_kcal": -9.381999969482422,
+      "affinity_shift_kcal": -0.6009998321533203,
+      "top1_pose_shift_rmsd": 0.9909999966621399,
+      "stripped_hbond_count": 3,
+      "retained_hbond_count": 2,
+      "water_sensitive_pose_shift": false,
+      "stripped_crystal_top1_rmsd": 1.1360000371932983,
+      "stripped_crystal_top5_rmsd": 1.1360000371932983,
+      "retained_crystal_top1_rmsd": 0.7319999933242798,
+      "retained_crystal_top5_rmsd": 0.7319999933242798,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1XOQ",
+      "ligand_ccd": "ROF",
+      "total_waters_detected": 360,
+      "bridging_waters_retained": 16,
+      "stripped_top1_kcal": -9.439000129699707,
+      "retained_top1_kcal": -10.34000015258789,
+      "affinity_shift_kcal": -0.9010000228881836,
+      "top1_pose_shift_rmsd": 0.19499999284744263,
+      "stripped_hbond_count": 2,
+      "retained_hbond_count": 2,
+      "water_sensitive_pose_shift": true,
+      "stripped_crystal_top1_rmsd": 0.8349999785423279,
+      "stripped_crystal_top5_rmsd": 0.8349999785423279,
+      "retained_crystal_top1_rmsd": 0.7329999804496765,
+      "retained_crystal_top5_rmsd": 0.7329999804496765,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1GKC",
+      "ligand_ccd": "NFH",
+      "total_waters_detected": 120,
+      "bridging_waters_retained": 12,
+      "stripped_top1_kcal": -7.159999847412109,
+      "retained_top1_kcal": -7.1519999504089355,
+      "affinity_shift_kcal": 0.007999897003173828,
+      "top1_pose_shift_rmsd": 0.1080000028014183,
+      "stripped_hbond_count": 5,
+      "retained_hbond_count": 5,
+      "water_sensitive_pose_shift": false,
+      "stripped_crystal_top1_rmsd": 1.7690000534057617,
+      "stripped_crystal_top5_rmsd": 1.7690000534057617,
+      "retained_crystal_top1_rmsd": 1.725000023841858,
+      "retained_crystal_top5_rmsd": 1.725000023841858,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1V48",
+      "ligand_ccd": "HA1",
+      "total_waters_detected": 179,
+      "bridging_waters_retained": 11,
+      "stripped_top1_kcal": -8.843000411987305,
+      "retained_top1_kcal": -9.842000007629395,
+      "affinity_shift_kcal": -0.9989995956420898,
+      "top1_pose_shift_rmsd": 0.9259999990463257,
+      "stripped_hbond_count": 13,
+      "retained_hbond_count": 10,
+      "water_sensitive_pose_shift": true,
+      "stripped_crystal_top1_rmsd": 1.0290000438690186,
+      "stripped_crystal_top5_rmsd": 1.0290000438690186,
+      "retained_crystal_top1_rmsd": 0.44200000166893005,
+      "retained_crystal_top5_rmsd": 0.44200000166893005,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1YGC",
+      "ligand_ccd": "905",
+      "total_waters_detected": 260,
+      "bridging_waters_retained": 11,
+      "stripped_top1_kcal": -10.600000381469727,
+      "retained_top1_kcal": -11.406999588012695,
+      "affinity_shift_kcal": -0.8069992065429688,
+      "top1_pose_shift_rmsd": 3.556999921798706,
+      "stripped_hbond_count": 15,
+      "retained_hbond_count": 11,
+      "water_sensitive_pose_shift": true,
+      "stripped_crystal_top1_rmsd": 3.9159998893737793,
+      "stripped_crystal_top5_rmsd": 1.61899995803833,
+      "retained_crystal_top1_rmsd": 1.3170000314712524,
+      "retained_crystal_top5_rmsd": 1.3170000314712524,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": false,
+        "failed_checks": [
+          "non-aromatic_ring_non-flatness"
+        ],
+        "pb_rmsd_le_2a": false
+      },
+      "retained_pb": {
+        "pb_phys_valid": false,
+        "failed_checks": [
+          "non-aromatic_ring_non-flatness"
+        ],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1XOZ",
+      "ligand_ccd": "CIA",
+      "total_waters_detected": 352,
+      "bridging_waters_retained": 9,
+      "stripped_top1_kcal": -12.838000297546387,
+      "retained_top1_kcal": -13.404999732971191,
+      "affinity_shift_kcal": -0.5669994354248047,
+      "top1_pose_shift_rmsd": 0.19099999964237213,
+      "stripped_hbond_count": 1,
+      "retained_hbond_count": 1,
+      "water_sensitive_pose_shift": false,
+      "stripped_crystal_top1_rmsd": 0.25099998712539673,
+      "stripped_crystal_top5_rmsd": 0.25099998712539673,
+      "retained_crystal_top1_rmsd": 0.14300000667572021,
+      "retained_crystal_top5_rmsd": 0.14300000667572021,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1R1H",
+      "ligand_ccd": "BIR",
+      "total_waters_detected": 295,
+      "bridging_waters_retained": 8,
+      "stripped_top1_kcal": -9.991999626159668,
+      "retained_top1_kcal": -10.607000350952148,
+      "affinity_shift_kcal": -0.6150007247924805,
+      "top1_pose_shift_rmsd": 1.0989999771118164,
+      "stripped_hbond_count": 7,
+      "retained_hbond_count": 7,
+      "water_sensitive_pose_shift": false,
+      "stripped_crystal_top1_rmsd": 1.0290000438690186,
+      "stripped_crystal_top5_rmsd": 1.0290000438690186,
+      "retained_crystal_top1_rmsd": 0.7789999842643738,
+      "retained_crystal_top5_rmsd": 0.7789999842643738,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1X8X",
+      "ligand_ccd": "TYR",
+      "total_waters_detected": 218,
+      "bridging_waters_retained": 8,
+      "stripped_top1_kcal": -7.066999912261963,
+      "retained_top1_kcal": -7.501999855041504,
+      "affinity_shift_kcal": -0.434999942779541,
+      "top1_pose_shift_rmsd": 1.0859999656677246,
+      "stripped_hbond_count": 7,
+      "retained_hbond_count": 4,
+      "water_sensitive_pose_shift": false,
+      "stripped_crystal_top1_rmsd": 0.6119999885559082,
+      "stripped_crystal_top5_rmsd": 0.6119999885559082,
+      "retained_crystal_top1_rmsd": 0.9330000281333923,
+      "retained_crystal_top5_rmsd": 0.9330000281333923,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "2BR1",
+      "ligand_ccd": "PFP",
+      "total_waters_detected": 302,
+      "bridging_waters_retained": 8,
+      "stripped_top1_kcal": -8.645999908447266,
+      "retained_top1_kcal": -8.880999565124512,
+      "affinity_shift_kcal": -0.2349996566772461,
+      "top1_pose_shift_rmsd": 7.144000053405762,
+      "stripped_hbond_count": 2,
+      "retained_hbond_count": 2,
+      "water_sensitive_pose_shift": true,
+      "stripped_crystal_top1_rmsd": 7.0970001220703125,
+      "stripped_crystal_top5_rmsd": 1.3910000324249268,
+      "retained_crystal_top1_rmsd": 1.3539999723434448,
+      "retained_crystal_top5_rmsd": 1.3539999723434448,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1HVY",
+      "ligand_ccd": "D16",
+      "total_waters_detected": 596,
+      "bridging_waters_retained": 7,
+      "stripped_top1_kcal": -10.23900032043457,
+      "retained_top1_kcal": -8.187000274658203,
+      "affinity_shift_kcal": 2.052000045776367,
+      "top1_pose_shift_rmsd": 6.574999809265137,
+      "stripped_hbond_count": 7,
+      "retained_hbond_count": 1,
+      "water_sensitive_pose_shift": true,
+      "stripped_crystal_top1_rmsd": 9.260000228881836,
+      "stripped_crystal_top5_rmsd": 2.944999933242798,
+      "retained_crystal_top1_rmsd": 7.925000190734863,
+      "retained_crystal_top5_rmsd": 5.354000091552734,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false
+      }
+    },
+    {
+      "pdb_id": "1L7F",
+      "ligand_ccd": "BCZ",
+      "total_waters_detected": 642,
+      "bridging_waters_retained": 7,
+      "stripped_top1_kcal": -8.598999977111816,
+      "retained_top1_kcal": -9.741999626159668,
+      "affinity_shift_kcal": -1.1429996490478516,
+      "top1_pose_shift_rmsd": 0.49000000953674316,
+      "stripped_hbond_count": 14,
+      "retained_hbond_count": 17,
+      "water_sensitive_pose_shift": true,
+      "stripped_crystal_top1_rmsd": 0.3799999952316284,
+      "stripped_crystal_top5_rmsd": 0.3799999952316284,
+      "retained_crystal_top1_rmsd": 0.5120000243186951,
+      "retained_crystal_top5_rmsd": 0.5120000243186951,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1OYT",
+      "ligand_ccd": "FSN",
+      "total_waters_detected": 404,
+      "bridging_waters_retained": 7,
+      "stripped_top1_kcal": -11.213000297546387,
+      "retained_top1_kcal": -11.581999778747559,
+      "affinity_shift_kcal": -0.3689994812011719,
+      "top1_pose_shift_rmsd": 0.1889999955892563,
+      "stripped_hbond_count": 6,
+      "retained_hbond_count": 6,
+      "water_sensitive_pose_shift": false,
+      "stripped_crystal_top1_rmsd": 0.2290000021457672,
+      "stripped_crystal_top5_rmsd": 0.2290000021457672,
+      "retained_crystal_top1_rmsd": 0.26600000262260437,
+      "retained_crystal_top5_rmsd": 0.26600000262260437,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1SQ5",
+      "ligand_ccd": "PAU",
+      "total_waters_detected": 885,
+      "bridging_waters_retained": 7,
+      "stripped_top1_kcal": -6.1020002365112305,
+      "retained_top1_kcal": -6.939000129699707,
+      "affinity_shift_kcal": -0.8369998931884766,
+      "top1_pose_shift_rmsd": 4.4120001792907715,
+      "stripped_hbond_count": 10,
+      "retained_hbond_count": 6,
+      "water_sensitive_pose_shift": true,
+      "stripped_crystal_top1_rmsd": 4.564000129699707,
+      "stripped_crystal_top5_rmsd": 4.0320000648498535,
+      "retained_crystal_top1_rmsd": 1.8049999475479126,
+      "retained_crystal_top5_rmsd": 1.6360000371932983,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1T9B",
+      "ligand_ccd": "1CS",
+      "total_waters_detected": 1360,
+      "bridging_waters_retained": 7,
+      "stripped_top1_kcal": -9.350000381469727,
+      "retained_top1_kcal": -10.506999969482422,
+      "affinity_shift_kcal": -1.1569995880126953,
+      "top1_pose_shift_rmsd": 0.20100000500679016,
+      "stripped_hbond_count": 4,
+      "retained_hbond_count": 4,
+      "water_sensitive_pose_shift": true,
+      "stripped_crystal_top1_rmsd": 0.4320000112056732,
+      "stripped_crystal_top5_rmsd": 0.4320000112056732,
+      "retained_crystal_top1_rmsd": 0.2939999997615814,
+      "retained_crystal_top5_rmsd": 0.2939999997615814,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1HQ2",
+      "ligand_ccd": "PH2",
+      "total_waters_detected": 332,
+      "bridging_waters_retained": 6,
+      "stripped_top1_kcal": -9.777000427246094,
+      "retained_top1_kcal": -11.050000190734863,
+      "affinity_shift_kcal": -1.2729997634887695,
+      "top1_pose_shift_rmsd": 0.21699999272823334,
+      "stripped_hbond_count": 6,
+      "retained_hbond_count": 6,
+      "water_sensitive_pose_shift": true,
+      "stripped_crystal_top1_rmsd": 0.3100000023841858,
+      "stripped_crystal_top5_rmsd": 0.3100000023841858,
+      "retained_crystal_top1_rmsd": 0.13300000131130219,
+      "retained_crystal_top5_rmsd": 0.13300000131130219,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1LPZ",
+      "ligand_ccd": "CMB",
+      "total_waters_detected": 291,
+      "bridging_waters_retained": 6,
+      "stripped_top1_kcal": -10.958999633789062,
+      "retained_top1_kcal": -11.211999893188477,
+      "affinity_shift_kcal": -0.25300025939941406,
+      "top1_pose_shift_rmsd": 0.45100000500679016,
+      "stripped_hbond_count": 3,
+      "retained_hbond_count": 4,
+      "water_sensitive_pose_shift": false,
+      "stripped_crystal_top1_rmsd": 0.503000020980835,
+      "stripped_crystal_top5_rmsd": 0.503000020980835,
+      "retained_crystal_top1_rmsd": 0.41999998688697815,
+      "retained_crystal_top5_rmsd": 0.41999998688697815,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": false,
+        "failed_checks": [
+          "non-aromatic_ring_non-flatness"
+        ],
+        "pb_rmsd_le_2a": true
+      },
+      "retained_pb": {
+        "pb_phys_valid": false,
+        "failed_checks": [
+          "non-aromatic_ring_non-flatness"
+        ],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1MZC",
+      "ligand_ccd": "BNE",
+      "total_waters_detected": 703,
+      "bridging_waters_retained": 6,
+      "stripped_top1_kcal": -10.258999824523926,
+      "retained_top1_kcal": -11.116999626159668,
+      "affinity_shift_kcal": -0.8579998016357422,
+      "top1_pose_shift_rmsd": 7.894000053405762,
+      "stripped_hbond_count": 2,
+      "retained_hbond_count": 3,
+      "water_sensitive_pose_shift": true,
+      "stripped_crystal_top1_rmsd": 7.78000020980835,
+      "stripped_crystal_top5_rmsd": 2.140000104904175,
+      "retained_crystal_top1_rmsd": 1.149999976158142,
+      "retained_crystal_top5_rmsd": 1.149999976158142,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1R55",
+      "ligand_ccd": "097",
+      "total_waters_detected": 201,
+      "bridging_waters_retained": 6,
+      "stripped_top1_kcal": -6.9070000648498535,
+      "retained_top1_kcal": -7.714000225067139,
+      "affinity_shift_kcal": -0.8070001602172852,
+      "top1_pose_shift_rmsd": 3.1649999618530273,
+      "stripped_hbond_count": 8,
+      "retained_hbond_count": 7,
+      "water_sensitive_pose_shift": true,
+      "stripped_crystal_top1_rmsd": 2.9609999656677246,
+      "stripped_crystal_top5_rmsd": 1.6890000104904175,
+      "retained_crystal_top1_rmsd": 0.4410000145435333,
+      "retained_crystal_top5_rmsd": 0.4410000145435333,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1GM8",
+      "ligand_ccd": "SOX",
+      "total_waters_detected": 644,
+      "bridging_waters_retained": 5,
+      "stripped_top1_kcal": -8.32800006866455,
+      "retained_top1_kcal": -8.119999885559082,
+      "affinity_shift_kcal": 0.20800018310546875,
+      "top1_pose_shift_rmsd": 3.4100000858306885,
+      "stripped_hbond_count": 3,
+      "retained_hbond_count": 1,
+      "water_sensitive_pose_shift": true,
+      "stripped_crystal_top1_rmsd": 3.447999954223633,
+      "stripped_crystal_top5_rmsd": 3.447999954223633,
+      "retained_crystal_top1_rmsd": 0.6230000257492065,
+      "retained_crystal_top5_rmsd": 0.6230000257492065,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    },
+    {
+      "pdb_id": "1MMV",
+      "ligand_ccd": "3AR",
+      "total_waters_detected": 449,
+      "bridging_waters_retained": 5,
+      "stripped_top1_kcal": -7.605000019073486,
+      "retained_top1_kcal": -7.7210001945495605,
+      "affinity_shift_kcal": -0.11600017547607422,
+      "top1_pose_shift_rmsd": 6.9120001792907715,
+      "stripped_hbond_count": 5,
+      "retained_hbond_count": 6,
+      "water_sensitive_pose_shift": true,
+      "stripped_crystal_top1_rmsd": 6.867000102996826,
+      "stripped_crystal_top5_rmsd": 6.171000003814697,
+      "retained_crystal_top1_rmsd": 0.42899999022483826,
+      "retained_crystal_top5_rmsd": 0.42899999022483826,
+      "parity_verified": true,
+      "stripped_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": false
+      },
+      "retained_pb": {
+        "pb_phys_valid": true,
+        "failed_checks": [],
+        "pb_rmsd_le_2a": true
+      }
+    }
+  ]
+}
