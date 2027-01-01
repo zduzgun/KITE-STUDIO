@@ -2475,7 +2475,7 @@ export function mountWorkbenchShellTemplate($c) {
                   <span class="kite-welcome-badge">Active Development · Apache-2.0 · Zero-GPL</span>
                   <div class="kite-welcome-links">
                     <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/issues" title="Share feedback, ideas, or bug reports on GitHub Issues">Feedback &amp; Issues</button>
-                    <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/blob/main/docs/08_SCIENTIFIC_VALIDATION_REPORT.md" title="Read the full 8-stage scientific validation, Meeko 0.9.0, Astex85 &amp; Conformer3D parity report">Full Validation Report</button>
+                    <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/blob/main/docs/08_SCIENTIFIC_VALIDATION_REPORT.md" title="Read the full scientific validation report (Stages 1-12 and External Phases V1-V4.3)">Full Validation Report</button>
                     <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/blob/main/CONTRIBUTING.md" title="Contribution guidelines, CLA, and DCO sign-off">Contribute</button>
                   </div>
                 </div>
@@ -2483,7 +2483,7 @@ export function mountWorkbenchShellTemplate($c) {
                   <strong>Thank you for using KITE Studio.</strong> This workbench is under active development, and module-level scientific validation benchmarks are summarized below. Ideas, bug reports, and critical feedback are warmly welcomed - every perspective helps strengthen the platform. Community contributors are credited on this welcome screen and, depending on the scope of their contribution, recognized in the <strong>Acknowledgments</strong> or invited as <strong>co-authors</strong> (under standard academic authorship criteria) on future publications.
                 </p>
                 <details class="kite-welcome-validation" id="kite-welcome-validation">
-                  <summary>Module Scientific Validation Summary (8 Stages · Meeko 0.9.0, Astex85, Conformer3D &amp; Held-Out Parity)</summary>
+                  <summary>Module Scientific Validation Summary (Stages 1-12 + External Phases V1-V4.3 · CASF-2016, LIT-PCBA, Cryo-EM &amp; 1.0 ns MD)</summary>
                   <div class="kite-welcome-val-wrap">
                     <table class="kite-welcome-val-table">
                       <thead>
@@ -2495,49 +2495,44 @@ export function mountWorkbenchShellTemplate($c) {
                       </thead>
                       <tbody>
                         <tr>
-                          <td><strong>MedChem 2D/3D</strong></td>
-                          <td>RDKit 2026.09.3 (60 FDA drugs)</td>
-                          <td>60/60 formula &amp; rings · cLogP MAE 0.0000 (r = 1.000) · TPSA MAE 0.0000 Å²</td>
+                          <td><strong>MedChem 2D/3D &amp; Enrichment</strong></td>
+                          <td>RDKit 2026.09.3 (60 FDA + 15 LIT-PCBA Murcko + 10k HTS)</td>
+                          <td>60/60 formula &amp; rings · cLogP/TPSA r = 1.000 · StrictRdkitMurcko 99.89% (13/15 exact) · 10k enrichment 5 ms (|ΔEF1%| = 0, |ΔBEDROC| = 10⁻⁶)</td>
                         </tr>
                         <tr>
-                          <td><strong>Density Studio</strong></td>
-                          <td>wwPDB XML &amp; PDBe maps (24 X-ray)</td>
-                          <td>RSCC Med |Δ| = 0.0145 (r = 0.862) · RSR Med |Δ| = 0.0370 · 30/30 decoy flip</td>
+                          <td><strong>Density Studio &amp; Cryo-EM</strong></td>
+                          <td>wwPDB X-ray (24) + N = 50 EMDB/PDB Cryo-EM (1.79-4.20 Å)</td>
+                          <td>X-ray RSCC Med |Δ| = 0.0145 · Cryo-EM decoy 50/50 (100%) · 3D FFT FSC ρ = +0.9424 (9/9 vs numpy ≤ 4.8×10⁻⁵ Å) · Q-score ρ = -0.794 (N = 49 aligned r = -0.862; 5/5 Python ≤ 4×10⁻⁵)</td>
                         </tr>
                         <tr>
-                          <td><strong>Surface SASA</strong></td>
-                          <td>C++ FreeSASA (30 complexes)</td>
-                          <td>Total SASA Med 0.11% (r = 0.999999) · Buried ΔSASA 1.14%</td>
-                        </tr>
-                        <tr>
-                          <td><strong>Contacts (IFP)</strong></td>
-                          <td>PLIP 3.0.2 (30 + PB100 held-out)</td>
-                          <td>Hydrophobic F1 0.903 · π-Stack F1 0.897 · H-Bond F1 0.800 · 9-metal unified set</td>
+                          <td><strong>Surface SASA &amp; Contacts (IFP)</strong></td>
+                          <td>C++ FreeSASA (30) &amp; PLIP 3.0.2 (30 + PB100 held-out)</td>
+                          <td>Total SASA Med 0.11% (r = 0.999999) · Buried ΔSASA 1.14% · Hydrophobic F1 0.903 · π-Stack F1 0.897 · H-Bond F1 0.800 · 9-metal unified set</td>
                         </tr>
                         <tr>
                           <td><strong>MD &amp; Superpose</strong></td>
-                          <td>MDTraj 1.11.2 &amp; Biopython 1.89</td>
-                          <td>RMSD/RMSF/PCA r = 1.000 · DSSP Q3 = 99.20% · Superpose <span class="kite-welcome-nowrap">Max |ΔRMSD| &lt; 10⁻⁶ Å</span></td>
+                          <td>MDTraj 1.11.1 (N = 10 explicit-solvent MD, 4,753 frames) &amp; Biopython 1.89</td>
+                          <td>RMSD r = 0.99991 (0.0008 Å) · RMSF/Rg/PCA/DCCM r = 1.00000 · DSSP Q3 = 99.48% · Explicit-H H-Bonds r = 0.991-0.996 · Metal ZN 100.0% CN · Superpose <span class="kite-welcome-nowrap">Max |ΔRMSD| &lt; 10⁻⁶ Å</span></td>
                         </tr>
                         <tr>
-                          <td><strong>Discovery (Beta)</strong></td>
-                          <td>Held-out PB100 (100) &amp; Platinum (402)</td>
-                          <td>Pocket Hunter Top-1 60% / Top-3 74% · HydroSite ≤1.5 Å 73.3% vs 51.2% null · Trust Shield clash 100/100 · Mutation Lab triage/ranking only</td>
+                          <td><strong>Discovery (Beta) &amp; HydroSite</strong></td>
+                          <td>6 × 1.0 ns OpenMM TIP3P (n = 27 blind HOH) + PB100 &amp; Platinum</td>
+                          <td>HydroSite blind HOH vs 1,000x cavity nulls: EF 2.57-3.77× at ≤1.0 Å (p ≤ 0.002) · Exact-O 1.0 Å sphere 120f parity r = 0.9999 (144/144) · Pocket Hunter Top-3 74% · Trust Shield clash 100/100</td>
                         </tr>
                         <tr>
-                          <td><strong>Ligand Prep (<code>prep-v2</code>)</strong></td>
-                          <td>Official Meeko 0.9.0 &amp; RDKit (150 drugs, 2,445 heavy atoms)</td>
-                          <td>SDF+H / pH 7.4 AD4 100.00% · 3D-PDB AD4 99.71% · NetFC 150/150 · Gasteiger PEOE r = 0.985 (MAE 0.015 e)</td>
+                          <td><strong>Receptor &amp; Ligand Prep</strong></td>
+                          <td>Meeko 0.9.0 (150 lig + 25 rec, 51,998 atoms), PROPKA 3.5.1 (30) &amp; Exp. pKa (50)</td>
+                          <td>Ligand SDF+H AD4 100.0% · Receptor AD4 99.75% / polar-HD 99.80% (0 unexplained) · PROPKA3 98.95% whole / 92.44% pocket · Exp. pKa 45/50 (90.0%)</td>
                         </tr>
                         <tr>
-                          <td><strong>Vina Redocking &amp; Pose Trust</strong></td>
-                          <td>Astex85 (85 × 3 seeds · Vina 1.2.7, exh 8, pad 4 Å, pH 7.4)</td>
-                          <td>Top-1 ≤2.0 Å 76.5% ± 0.0% (+3.2 pp vs v0.3.24) · Top-5 93.3% · Med RMSD 0.72 Å · PB-Valid 98.8% · Native crystal 82/85 valid (0 non-covalent FPs)</td>
+                          <td><strong>Docking, WASM &amp; Pose Trust</strong></td>
+                          <td>Astex85 (85), CASF-2016 (285), LIT-PCBA (25,131 cpds), Cross-Dock (40) &amp; PoseBusters 0.7.1</td>
+                          <td>Astex85 C++ Vina 74.12% (92.9% PB, 1U4D 28/28) · Rust WASM Vinardo 77.65% (21.5× faster) · CASF Rust↔Vina r = 0.99755 · LIT-PCBA EF1% = 4.60× · Cross-Dock ensemble +12.5 pp Top-5 · Structural HOH +35.0 pp · Congeneric MCS +16.33 pp (p &lt; 0.05)</td>
                         </tr>
                         <tr>
-                          <td><strong>Offline 3D Conformers &amp; KITE Script</strong></td>
-                          <td>30 FDA Drugs SMILES + Blind Vina 3HTB + 2HYY Grammar</td>
-                          <td>30/30 valid internal Pose Trust (0 clashes, E/Z &amp; @/@@ stereo preserved) · Blind SMILES→3D→Vina 3HTB −7.28 kcal/mol (0.38 Å)</td>
+                          <td><strong>Offline 3D Conformers, Scale &amp; KITE Script</strong></td>
+                          <td>30 Atomic-Res Macrocycles (12-20 rings) + 10,000 Unique LIT-PCBA SDF</td>
+                          <td>Macrocycles 29/30 (96.7%) PoseBusters valid, 30/30 zero chiral flips (3.9× faster than RDKit) · 10k SDF stream index 104 ms / 3.47 MiB RSS · Live 2k crash-resume 1.23 GiB RSS</td>
                         </tr>
                       </tbody>
                     </table>
@@ -2546,9 +2541,10 @@ export function mountWorkbenchShellTemplate($c) {
                 <details class="kite-welcome-validation kite-welcome-citations" id="kite-welcome-citations">
                   <summary>Citation Guide - Which Papers to Cite for Each Module &amp; Engine</summary>
                   <div class="kite-welcome-cite-bar">
-                    <span>When publishing work produced with KITE Studio, please cite KITE Studio together with each upstream engine, method, or database used in your workflow:</span>
+                    <span>When publishing work produced with KITE Studio, please cite the ChemRxiv preprint and software archive together with each upstream engine, method, or database used in your workflow:</span>
                     <div class="kite-welcome-links">
-                      <button type="button" class="kite-welcome-link-btn" id="btn-welcome-copy-bibtex" title="Copy KITE Studio BibTeX entry to clipboard">Copy BibTeX</button>
+                      <button type="button" class="kite-welcome-link-btn" id="btn-welcome-copy-bibtex" title="Copy KITE Studio ChemRxiv Preprint + Software BibTeX entries to clipboard">Copy BibTeX</button>
+                      <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://doi.org/10.26434/chemrxiv.15015297/v1" title="Open the KITE Studio 1.0 preprint on ChemRxiv">ChemRxiv Preprint</button>
                       <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/blob/main/CITATION.cff" title="Open full CITATION.cff metadata on GitHub">CITATION.cff</button>
                     </div>
                   </div>
@@ -2563,7 +2559,7 @@ export function mountWorkbenchShellTemplate($c) {
                       <tbody>
                         <tr>
                           <td><strong>KITE Studio (All Workflows)</strong></td>
-                          <td>Düzgün, Z. <em>KITE Studio</em> (2026), Apache-2.0, <code>doi:10.5281/zenodo.25691064</code> (<code>github.com/zduzgun/KITE-STUDIO</code>)</td>
+                          <td><strong>Preprint:</strong> Düzgün, Z. <em>KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories</em>, <em>ChemRxiv</em> (2026), <code>doi:10.26434/chemrxiv.15015297/v1</code>; <strong>Software:</strong> <em>KITE Studio</em> (Apache-2.0), <code>doi:10.5281/zenodo.25691064</code> (<code>github.com/zduzgun/KITE-STUDIO</code>)</td>
                         </tr>
                         <tr>
                           <td><strong>Built-In Docking (Vina / Vinardo)</strong></td>
@@ -2590,8 +2586,8 @@ export function mountWorkbenchShellTemplate($c) {
                           <td>Kabsch (1976); Horn (1987); Needleman &amp; Wunsch (1970); Henikoff &amp; Henikoff (1992, BLOSUM62)</td>
                         </tr>
                         <tr>
-                          <td><strong>MedChem &amp; Density Studio</strong></td>
-                          <td>Wildman &amp; Crippen (1999, cLogP); Ertl <em>et al.</em> (2000, TPSA); Cromer &amp; Mann (1968, scattering form factors)</td>
+                          <td><strong>MedChem, Density &amp; Cryo-EM</strong></td>
+                          <td>Wildman &amp; Crippen (1999, cLogP); Ertl <em>et al.</em> (2000, TPSA); Cromer &amp; Mann (1968, scattering form factors); Pintilie <em>et al.</em> (<em>Nat. Methods</em> 2020, Cryo-EM Q-score)</td>
                         </tr>
                         <tr>
                           <td><strong>MD Analysis (DSSP / Clustering)</strong></td>

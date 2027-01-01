@@ -628,18 +628,20 @@ test('Publication Methods & Citations Writer generates inline refs, full verifie
   const numRep = buildPublicationMethodsReport(fullSnap, { citationStyle: CitationStyle.Numbered });
   assert.equal(numRep.citationAudit.allInlineMatched, true);
   assert.ok(numRep.references.length >= 12, `Expected >=12 refs, got ${numRep.references.length}`);
-  assert.match(numRep.methodsText, /\[1\]/);
+  assert.match(numRep.methodsText, /\[1, 2\]/);
   assert.match(numRep.methodsText, /3SRE/);
   assert.match(numRep.methodsText, /KITE2 Boltz-2 RePaint AtomDiffusion/);
   assert.match(numRep.methodsText, /300 DPI/);
   assert.match(numRep.methodsText, /rule-based pH 7\.4 functional-group ionization/);
   assert.match(numRep.methodsText, /Gasteiger-Marsili PEOE partial charges/);
+  assert.match(numRep.referencesText, /10\.26434\/chemrxiv\.15015297\/v1/); // ChemRxiv preprint
   assert.match(numRep.referencesText, /10\.1016\/0040-4020\(80\)80168-2/); // Gasteiger & Marsili 1980
   assert.match(numRep.referencesText, /10\.5281\/zenodo\.25691064/);
   assert.match(numRep.referencesText, /10\.1093\/nar\/28\.1\.235/); // RCSB PDB
   assert.match(numRep.referencesText, /10\.1101\/2025\.06\.14\.659707/); // Boltz-2
   assert.match(numRep.referencesText, /10\.1093\/nar\/gkab314/); // Mol*
   assert.match(numRep.referencesText, /10\.1002\/bip\.360221211/); // DSSP
+  assert.match(numRep.bibtexText, /@article\{duzgun_kite_studio_2026,/);
   assert.match(numRep.bibtexText, /@article\{berman2000pdb,/);
   assert.match(numRep.risText, /TY  - JOUR/);
   assert.match(numRep.risText, /ER  - /);
@@ -660,7 +662,7 @@ test('Publication Methods & Citations Writer generates inline refs, full verifie
 
   // 3) LaTeX style (\cite{...})
   const texRep = buildPublicationMethodsReport(fullSnap, { citationStyle: CitationStyle.Latex });
-  assert.match(texRep.methodsText, /\\cite\{duzgun2026kitestudio\}/);
+  assert.match(texRep.methodsText, /\\cite\{duzgun_kite_studio_2026,\s*duzgun2026kitestudio\}/);
   assert.match(texRep.methodsText, /\\cite\{passaro2025boltz2\}/);
   assert.match(texRep.fullDocumentText, /\\section\*\{Materials and Methods\}/);
 
@@ -676,6 +678,7 @@ test('Publication Methods & Citations Writer generates inline refs, full verifie
     },
   });
   const soloIds = soloKite2Rep.references.map((r) => r.id);
+  assert.ok(soloIds.includes('kite_studio_preprint'));
   assert.ok(soloIds.includes('kite_studio'));
   assert.ok(soloIds.includes('boltz2'));
   assert.ok(!soloIds.includes('autodock_gpu'));
@@ -702,7 +705,7 @@ test('Publication Methods & Citations Writer generates inline refs, full verifie
       poses: [{ pose_id: 1 }],
     },
   });
-  assert.match(nativeVinaRep.methodsText, /using AutoDock Vina \[2, 3\]\./);
+  assert.match(nativeVinaRep.methodsText, /using AutoDock Vina \[3, 4\]\./);
   assert.doesNotMatch(nativeVinaRep.methodsText, /clean-room pure-Rust WebAssembly/);
   assert.match(nativeVinaRep.methodsText, /partial charges disabled/);
   assert.doesNotMatch(nativeVinaRep.methodsText, /Gasteiger-Marsili PEOE/);

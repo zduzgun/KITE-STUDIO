@@ -1588,6 +1588,16 @@ export function createSequenceDiagramController($c) {
   const btnWelcomeCopyBibtex = $c.mount.querySelector('#btn-welcome-copy-bibtex');
   btnWelcomeCopyBibtex?.addEventListener('click', () => {
     const bibtex = [
+      '@article{duzgun_kite_studio_2026,',
+      '  title   = {KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories},',
+      '  author  = {Düzgün, Zekeriya},',
+      '  journal = {ChemRxiv},',
+      '  year    = {2026},',
+      '  doi     = {10.26434/chemrxiv.15015297/v1},',
+      '  url     = {https://doi.org/10.26434/chemrxiv.15015297/v1},',
+      '  note    = {Preprint}',
+      '}',
+      '',
       '@software{kite_studio_2026,',
       '  title   = {KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering},',
       '  author  = {Düzgün, Zekeriya},',
