@@ -549,6 +549,10 @@ fn run_md_gist_sampling(
                 sum_pos[ii][0] += w[0];
                 sum_pos[ii][1] += w[1];
                 sum_pos[ii][2] += w[2];
+                debug_assert!(
+                    oxygen_samples.len() < u32::MAX as usize,
+                    "oxygen_samples index must not collide with u32::MAX sentinel"
+                );
                 let sample_idx = oxygen_samples.len() as u32;
                 oxygen_samples.push((frames_done as u32, w, voxel_head[ii]));
                 voxel_head[ii] = sample_idx;
@@ -2723,16 +2727,17 @@ ATOM      4  O   ALA A   1      -8.000   2.200   0.000  1.00 20.00           O\n
 ATOM      5  CA  ALA A   2       9.000   0.000   0.000  1.00 20.00           C\n\
 ATOM      6  CA  ALA A   3       0.000   9.000   0.000  1.00 20.00           C\n";
 
-        // 1. Mixed-voxel straddling test:
-        //    Peak voxel at x = 0.00 (frames 0..10 -> 10 frames).
-        //    Neighbor voxel [0.75, 1.25) holds TWO distinct observations:
-        //      - frames 10..15 at x = 0.90 (0.90 Å <= 1.0 Å -> INSIDE sphere: +5 frames)
+        // 1. Mixed-voxel straddling test (unambiguous peak voxel c = 12 > 8, zero tie-break reliance):
+        //    Peak voxel at x = 0.00 (frames 0..12 -> 12 frames).
+        //    Neighbor voxel [0.75, 1.25) holds TWO distinct observations (8 frames total):
+        //      - frames 12..15 at x = 0.90 (0.90 Å <= 1.0 Å -> INSIDE sphere: +3 frames)
         //      - frames 15..20 at x = 1.16 (1.16 Å >  1.0 Å -> OUTSIDE sphere: +0 frames)
-        //    Voxel centroid is at 1.03 Å (> 1.0 Å!), so a voxel-centroid approximation would miss ALL 5
-        //    inside observations (giving 10/20 = 0.50), whereas exact oxygen-distance integration gives 15/20 = 0.75!
+        //    Neighbor voxel centroid is (3*0.90 + 5*1.16)/8 = 1.0625 Å (> 1.0 Å!), so a voxel-centroid
+        //    approximation would miss ALL 3 inside observations (giving 12/20 = 0.60), whereas exact
+        //    oxygen-distance integration gives strictly 15/20 = 0.75!
         let mut mix_pdb = String::new();
         for f in 0..20 {
-            let wx = if f < 10 {
+            let wx = if f < 12 {
                 0.00
             } else if f < 15 {
                 0.90
@@ -2881,6 +2886,58 @@ ATOM      6  CA  ALA A   3       0.000   9.000   0.000  1.00 20.00           C\n
                 && (rim_occs[2] - 1.00).abs() < 1e-5,
             "rim sites at ±5.95 Å with tail at ±6.85 Å must suffer zero halo clipping (got {:?})",
             rim_occs
+        );
+
+        // 4. Max-spacing (1.25 Å > 2/sqrt(3) = 1.1547 Å) zero-occupancy finite safety test:
+        //    Two opposite corners of the central 1.25 Å voxel [-0.625, +0.625)³ at (±0.60, ±0.60, ±0.60)
+        //    have centroid (0, 0, 0) while every oxygen sits at sqrt(3)*0.60 = 1.039 Å > 1.0 Å -> occ = 0.0.
+        //    Verify zero NaN/Inf/panic across all downstream thermodynamic & geometric fields.
+        let mut max_sp_pdb = String::new();
+        for f in 0..12 {
+            let c = if f % 2 == 0 { 0.60 } else { -0.60 };
+            max_sp_pdb.push_str(&format!("MODEL     {:>4}\n{prot_block}", f + 1));
+            max_sp_pdb.push_str(&format!(
+                "HETATM    7  O   HOH W 101     {:>7.3} {:>7.3} {:>7.3}  1.00 20.00           O\nENDMDL\n",
+                c, c, c
+            ));
+        }
+        let s_max_sp = core
+            .upload_md_session(kite_proto::MdUploadRequest {
+                topology_filename: "max_spacing_zero_occ.pdb".into(),
+                topology_content: max_sp_pdb,
+                trajectory_filename: None,
+                trajectory_base64: None,
+                strip_solvent: false,
+                ligand_res: None,
+                keep_pocket_waters_angstrom: None,
+            })
+            .expect("upload max-spacing session");
+        let r_max_sp = analyze_hydrosite(
+            &core,
+            &HydroSiteRequest {
+                complex_id: "EXACT_OCC_REC".into(),
+                md_session_id: Some(s_max_sp.session_id),
+                pocket_radius_angstrom: 6.0,
+                grid_spacing_angstrom: 1.25,
+                max_frames: 60,
+                temperature_k: 300.0,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                ligand_target_mode: None,
+                center_angstrom: Some([0.0, 0.0, 0.0]),
+                include_rgroup_suggestions: false,
+            },
+        )
+        .expect("analyze max-spacing zero-occupancy edge case");
+        assert_eq!(r_max_sp.sites.len(), 1);
+        let site0 = &r_max_sp.sites[0];
+        assert_eq!(site0.occupancy, 0.0);
+        assert!(
+            site0.delta_g_kcal_mol.is_finite()
+                && site0.delta_h_kcal_mol.is_finite()
+                && site0.minus_t_delta_s_kcal_mol.is_finite()
+                && site0.radius.is_finite(),
+            "occ == 0.0 at spacing=1.25 Å must keep all thermodynamic/geometric outputs finite: {site0:?}"
         );
     }
 }

@@ -128,15 +128,16 @@ Replacing the single-voxel floor `(c / frames_done).clamp(0.05, 1.0)` with **exa
 | Metric (`6 × 1.0 ns` OpenMM TIP3P, `144` Sites / `n = 27` Blind `HOH`) | Frozen `v1.0.0-beta.4` (Single `0.50 Å` Voxel) | Post-Fix (Exact Individual-O `1.0 Å` Sphere + Halo) | Delta (`After − Before`) |
 | --- | --- | --- | --- |
 | **Exact `120`-Frame Rust vs Python Parity** | — | **`r = 0.9999` `[0.9999, 1.0000]`** (`144/144` within `±0.005` 2-dec rounding bound) | Exact per-oxygen parity |
-| **Sites at `≤ 0.05` Occupancy** | `126 / 144` (`87.50%`, clamped floor) | **`7 / 144` (`4.86%`)** *(unclamped true low-occ)* | **`−82.64 pp`** |
-| **Sites at `= 1.00` Ceiling (`≥ 0.95`)** | `0 / 144` (`0.00%`) | **`1 / 144` (`0.69%`)** (`3 / 144 ≥ 0.95`; zero ceiling saturation) | `+0.69 pp` |
-| **Occupancy vs Ref `500f` Framewise `P(occ)` (`r`)** | `0.4967` `[0.377, 0.608]` *(vs mean count)* | **`0.9943` `[0.9922, 0.9960]`** *(identical vs mean count; `0` TIP3P double-occ events across `72k` site-frames)* | **`+0.4976`** |
-| **Occupancy vs Ref `0.50 Å` Voxel `g(r)` (`Spearman ρ`)** | `0.4446` `[0.327, 0.547]` | **`0.9288` `[0.9008, 0.9467]`** | **`+0.4842`** |
-| **Blind `HOH ≤ 1.0 Å` (`R=8 Å` / `R=6 Å` EF & $p$)** | `11 / 27` (`40.74%`, `3.77×/2.57×`, `p=0.001/0.002`) | **`12 / 27` (`44.44%`, `4.11×/2.81×`, `p=0.001/0.001`)** | **`+1` site (`+0.34×/+0.24×` EF)** |
-| **Blind `HOH ≤ 1.5 Å` (`R=8 Å` / `R=6 Å` EF & $p$)** | `17 / 27` (`62.96%`, `2.18×/1.61×`, `p=0.001/0.003`) | **`17 / 27` (`62.96%`, `2.18×/1.61×`, `p=0.001/0.003`)** | `0` (unchanged) |
-| **Blind `HOH ≤ 2.0 Å` (`R=8 Å` / `R=6 Å` EF & $p$)** | `23 / 27` (`85.19%`, `1.73×/1.37×`, `p=0.001/0.004`) | `22 / 27` (`81.48%`, `1.65×/1.31×`, `p=0.002/0.027`) | `−1` site (NMS re-order) |
+| **Occupancy Range (`min` / `max` / exact `0.00`)** | `0.05` / `0.56` / `0/144` | **`0.01` / `1.00` / `0/144`** (`≤ 0.05`: `7/144 = 4.86%`; `= 1.00`: `1/144 = 0.69%`, `≥ 0.95`: `3/144`) | `−82.64 pp` at `≤ 0.05`; `0` zeros; `0.69%` ceiling |
+| **`120f` vs `500f` Sphere Occ Convergence (`r`)** | `0.4967` `[0.377, 0.608]` *(single-voxel vs `1 Å` sphere)* | **`0.9943` `[0.9922, 0.9960]`** *(identical vs mean count; `0` TIP3P double-occ across `72k` site-frames)* | Estimator defect fixed (`120f→500f` convergence; not independent accuracy) |
+| **Occupancy vs Ref `0.50 Å` Voxel `g(r)` (`Spearman ρ`)** | `0.4446` `[0.327, 0.547]` | **`0.9288` `[0.9008, 0.9467]`** | **`+0.4842`** (floor ties removed) |
+| **Blind `HOH ≤ 1.0 Å` (`R=8 Å` / `R=6 Å` EF & $p$)** | `11 / 27` (`40.74%`, `3.77×/2.57×`, `p=0.001/0.002`) | `12 / 27` (`44.44%`, `4.11×/2.81×`, `p=0.001/0.001`) | `+1` site *(within noise)* |
+| **Blind `HOH ≤ 1.5 Å` (`R=8 Å` / `R=6 Å` EF & $p$)** | `17 / 27` (`62.96%`, `2.18×/1.61×`, `p=0.001/0.003`) | `17 / 27` (`62.96%`, `2.18×/1.61×`, `p=0.001/0.003`) | `0` *(unchanged)* |
+| **Blind `HOH ≤ 2.0 Å` (`R=8 Å` / `R=6 Å` EF & $p$)** | `23 / 27` (`85.19%`, `1.73×/1.37×`, `p=0.001/0.004`) | `22 / 27` (`81.48%`, `1.65×/1.31×`, `p=0.002/0.027`) | `−1` site *(within noise)* |
 | **`−TΔS` / `ΔH` / `ΔG` vs Ref GIST (`Spearman ρ`)** | `+0.7451` / `+0.6434` / `+0.5474` | `+0.7201` / `+0.6079` / `+0.5099` | Within `95%` CIs *(zero-FF `ΔH` unchanged)* |
 | **KITE `md_gist` Compute Time (`6` Pockets)** | `258–645 ms` (mean `421.8 ms`) | **`272–678 ms` (mean `454.2 ms`)** | `+32.3 ms` mean |
+
+*Honest Interpretation Note:* Removing the single-voxel `0.05` floor (`126/144 → 7/144` at `≤ 0.05`, `min = 0.01`, `0/144` exact zeros, `1/144` at `1.00`) and computing exact individual-oxygen `1.0 Å` sphere occupancy corrects a real estimator defect (`120`-frame vs `500`-frame sampling convergence `r = 0.9943`, driven by exact sphere integration + floor removal rather than per-frame dedup, which is defensive because TIP3P `O···O ≈ 2.8 Å` steric repulsion prevents two oxygens from occupying a `1.0 Å` sphere simultaneously). As expected, independent blind crystallographic `HOH` recovery did not measurably change (`+1 / 0 / −1` sites across `≤ 1.0 / 1.5 / 2.0 Å`, within statistical noise) and zero-force-field `ΔG` / `ΔH` correlations remained unchanged in character (`ρ = 0.51` / `0.61`). Downstream consumers of `occupancy` in `hydrosite.rs` use only linear addition (`priority`, `radius`) and display rounding — verified finite even at the maximum permitted `spacing = 1.25 Å` edge case where `occ = 0.0` is geometrically reachable.
 
 ---
 

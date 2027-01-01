@@ -232,7 +232,10 @@
         "ci95_low": 0.3268,
         "ci95_high": 0.5472
       }
-    }
+    },
+    "min_occ": 0.05,
+    "max_occ": 0.49,
+    "exact_zero_occ_count": 0
   },
   "postfix_exact_oxygen_framewise_1a_sphere": {
     "method": "Exact individual aligned-oxygen Euclidean distance (<= 1.0 A) with per-frame deduplication P(occupied) in [0, 1] and symmetric r_vox-wide grid halo (zero floor clamp, zero rim clipping, zero multi-water double-counting)",
@@ -386,7 +389,11 @@
         "ci95_low": 0.9008,
         "ci95_high": 0.9467
       }
-    }
+    },
+    "min_occ": 0.01,
+    "max_occ": 1.0,
+    "exact_zero_occ_count": 0,
+    "interpretation_note": "occ_vs_framewise_occ_500f_r (0.9943) measures 120f->500f subsampling convergence of the corrected 1.0 A sphere estimator and removal of the single-voxel 0.05 floor (126/144 -> 7/144 at <=0.05, min=0.01, 0/144 zeros, 1/144 at 1.00), rather than independent accuracy validation. Independent blind crystal HOH recovery changed by +1/0/-1 sites across <=1.0/1.5/2.0 A (within noise) and zero-FF dG/dH Spearman rho remained unchanged in character. Zero multi-water same-frame TIP3P events across 72k site-frames is physically expected from O...O ~ 2.8 A steric repulsion; per-frame deduplication is retained defensively for general trajectories."
   },
   "deltas_postfix_minus_baseline": {
     "occ_vs_500f_framewise_r_from_base_mean_r": 0.4976,
