@@ -564,6 +564,11 @@ fn run_md_gist_sampling(
     let bulk_expected = (frames_done as f64) * vox_vol * BULK_WATER_DENSITY;
     let mut candidates = Vec::new();
 
+    const HYDRATION_SPHERE_RADIUS_A: f64 = 1.0;
+    let sphere_r2 = HYDRATION_SPHERE_RADIUS_A * HYDRATION_SPHERE_RADIUS_A;
+    let r_vox = (HYDRATION_SPHERE_RADIUS_A / spacing).ceil() as isize;
+    let dim_i = dim as isize;
+
     for z in 1..(dim - 1) {
         for y in 1..(dim - 1) {
             for x in 1..(dim - 1) {
@@ -601,7 +606,43 @@ fn run_md_gist_sampling(
                         }
                     }
                 }
-                let occ = (c as f64 / frames_done as f64).clamp(0.05, 1.0);
+                // Integrate physical hydration-site occupancy over the 1.0 Å sphere around `mean_p`
+                // (standard WaterMap / GIST site volume 4.189 Å³) instead of a single grid voxel
+                // (0.125 Å³ at 0.50 Å spacing), eliminating the 0.05 floor saturation diagnosed in Phase V4.2B.
+                let mut sphere_count = 0u64;
+                for dz in -r_vox..=r_vox {
+                    let nz = z as isize + dz;
+                    if !(0..dim_i).contains(&nz) {
+                        continue;
+                    }
+                    for dy in -r_vox..=r_vox {
+                        let ny = y as isize + dy;
+                        if !(0..dim_i).contains(&ny) {
+                            continue;
+                        }
+                        for dx in -r_vox..=r_vox {
+                            let nx = x as isize + dx;
+                            if !(0..dim_i).contains(&nx) {
+                                continue;
+                            }
+                            let nii = idx(nx as usize, ny as usize, nz as usize);
+                            let nc = counts[nii];
+                            if nc == 0 {
+                                continue;
+                            }
+                            let inv_nc = 1.0 / (nc as f64);
+                            let nbr_p = [
+                                sum_pos[nii][0] * inv_nc,
+                                sum_pos[nii][1] * inv_nc,
+                                sum_pos[nii][2] * inv_nc,
+                            ];
+                            if dist2(nbr_p, mean_p) <= sphere_r2 {
+                                sphere_count += u64::from(nc);
+                            }
+                        }
+                    }
+                }
+                let occ = (sphere_count as f64 / frames_done as f64).clamp(0.01, 1.0);
                 candidates.push(RawSiteCandidate {
                     pos: mean_p,
                     occupancy: occ,
@@ -2540,6 +2581,97 @@ END\n";
             !se.message.contains("expected 0 floats"),
             "KS-78: contradictory 'expected 0 floats' must be removed, got: {}",
             se.message
+        );
+    }
+
+    #[test]
+    fn md_gist_integrates_occupancy_over_1a_hydration_sphere() {
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("fixtures");
+        let core = StudioCore::new(fixtures);
+        // Compact receptor frame + 20-frame PDB trajectory where one persistent pocket water fluctuates
+        // across 8 distinct 0.50 Å voxels within a 0.65 Å thermal cloud around (0, 0, 0).
+        // Under the legacy single-voxel occupancy formula (c / frames).clamp(0.05, 1.0), this 100%-occupied
+        // hydration site collapsed to ~0.10–0.15; with 1.0 Å sphere integration it recovers ~1.00.
+        let rec_pdb = "\
+ATOM      1  N   ALA A   1      -5.000   0.000   0.000  1.00 20.00           N\n\
+ATOM      2  CA  ALA A   1      -4.000   0.000   0.000  1.00 20.00           C\n\
+ATOM      3  C   ALA A   1      -3.000   1.000   0.000  1.00 20.00           C\n\
+ATOM      4  O   ALA A   1      -3.000   2.200   0.000  1.00 20.00           O\n\
+ATOM      5  CA  ALA A   2       4.000   0.000   0.000  1.00 20.00           C\n\
+ATOM      6  CA  ALA A   3       0.000   4.000   0.000  1.00 20.00           C\n\
+END\n";
+        core.register_receptor(kite_proto::UploadReceptorRequest {
+            filename: "sphere_occ_rec.pdb".into(),
+            content: rec_pdb.into(),
+            format: Some(kite_proto::ReceptorFormat::Pdb),
+            id: Some("SPHERE_OCC_REC".into()),
+        })
+        .expect("register receptor");
+
+        let offsets: [[f64; 3]; 8] = [
+            [0.32, 0.32, 0.32],
+            [-0.32, 0.32, 0.32],
+            [0.32, -0.32, 0.32],
+            [-0.32, -0.32, 0.32],
+            [0.32, 0.32, -0.32],
+            [-0.32, 0.32, -0.32],
+            [0.32, -0.32, -0.32],
+            [-0.32, -0.32, -0.32],
+        ];
+        let mut traj_pdb = String::new();
+        for f in 0..24 {
+            let [wx, wy, wz] = offsets[f % offsets.len()];
+            traj_pdb.push_str(&format!("MODEL     {:>4}\n", f + 1));
+            traj_pdb.push_str(
+                "ATOM      1  N   ALA A   1      -5.000   0.000   0.000  1.00 20.00           N\n\
+                 ATOM      2  CA  ALA A   1      -4.000   0.000   0.000  1.00 20.00           C\n\
+                 ATOM      3  C   ALA A   1      -3.000   1.000   0.000  1.00 20.00           C\n\
+                 ATOM      4  O   ALA A   1      -3.000   2.200   0.000  1.00 20.00           O\n\
+                 ATOM      5  CA  ALA A   2       4.000   0.000   0.000  1.00 20.00           C\n\
+                 ATOM      6  CA  ALA A   3       0.000   4.000   0.000  1.00 20.00           C\n",
+            );
+            traj_pdb.push_str(&format!(
+                "HETATM    7  O   HOH W 101     {:>7.3} {:>7.3} {:>7.3}  1.00 20.00           O\nENDMDL\n",
+                wx, wy, wz
+            ));
+        }
+
+        let md_sum = core
+            .upload_md_session(kite_proto::MdUploadRequest {
+                topology_filename: "sphere_occ_traj.pdb".into(),
+                topology_content: traj_pdb,
+                trajectory_filename: None,
+                trajectory_base64: None,
+                strip_solvent: false,
+                ligand_res: None,
+                keep_pocket_waters_angstrom: None,
+            })
+            .expect("upload hydrated pdb trajectory");
+
+        let rep = analyze_hydrosite(
+            &core,
+            &HydroSiteRequest {
+                complex_id: "SPHERE_OCC_REC".into(),
+                md_session_id: Some(md_sum.session_id),
+                pocket_radius_angstrom: 6.0,
+                grid_spacing_angstrom: 0.50,
+                max_frames: 60,
+                temperature_k: 300.0,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                ligand_target_mode: None,
+                center_angstrom: Some([0.0, 0.0, 0.0]),
+                include_rgroup_suggestions: false,
+            },
+        )
+        .expect("analyze md_gist sphere occupancy");
+
+        assert_eq!(rep.mode, "md_gist");
+        assert!(!rep.sites.is_empty(), "expected persistent water site");
+        let max_occ = rep.sites.iter().map(|s| s.occupancy).fold(0.0_f32, f32::max);
+        assert!(
+            max_occ >= 0.85,
+            "1.0 Å sphere occupancy should recover >= 0.85 for a 100%-present thermal water cloud across 8 voxels (got {max_occ})"
         );
     }
 }

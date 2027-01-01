@@ -112,7 +112,26 @@ Phase V4.2B uncovered two specific, quantifiable reasons why `v1.0.0-beta.4`'s `
 1. **Single-Voxel `0.05` Occupancy Floor (`crates/kite-studio-core/src/hydrosite.rs:604`):** `hydrosite.rs` computes `occ = (c as f64 / frames_done as f64).clamp(0.05, 1.0)` from the **single central `0.50 Å` voxel** (`V = 0.125 Å³`, `33.5×` smaller than a `1.0 Å` hydration sphere `4.189 Å³`). At bulk TIP3P density (`0.0334 Å⁻³`), even a strongly ordered hydration site with `g(r) = 12×` bulk (`1.0 Å`-sphere occupancy `~0.50`) averages only `c / frames_done ≈ 0.050` in one `0.50 Å` voxel. Consequently, **`126 / 144` (`87.5%`)** of detected sites — including **`24 / 24` sites in `1G9V`** — hit the `0.050` floor, collapsing dynamic range in occupancy and attenuating occupancy-dependent enthalpy/free-energy terms.
 2. **Zero-Force-Field Empirical `ΔH` Proxy & `120`-Frame Sampling Cap:** By design, `HydroSite md_gist` requires no Amber/CHARMM parameter file (running in `258–645 ms` on any `.gro/.xtc` or `.pdb/.dcd` pair) and caps sampling at `HYDROSITE_MD_SAMPLING_CAP = 120` frames. Its pocket-polarity `ΔH` heuristic captures `ρ = +0.6434` of true Amber14/TIP3P Coulomb + LJ `E_sw(t)` without partial charges or water–water `E_ww` terms, making it a fast interactive hydration-site locator and triage ranker (`Beta`) rather than an absolute multi-nanosecond `CPPTRAJ GIST` replacement.
 
-*Post-Beta Engineering Candidate (Deferred — Zero Edits to Frozen `beta.4`):* Integrating occupancy over the `1.0 Å` neighborhood sphere (e.g., `3×3×3` or `r ≤ 1.0 Å` around the peak centroid) instead of a single `0.50 Å` voxel in `hydrosite.rs:604` will directly eliminate the `87.5%` floor saturation without adding runtime overhead.
+*Post-Beta Engineering Candidate (Implemented & Verified in Controlled Post-Freeze Ablation Below):* Integrating occupancy over the `1.0 Å` neighborhood sphere around `mean_p` instead of a single `0.50 Å` voxel eliminates the `87.5%` floor saturation without adding runtime overhead.
+
+---
+
+## Post-Freeze Controlled Ablation — `1.0 Å` Hydration-Sphere Occupancy Fix (`crates/kite-studio-core/src/hydrosite.rs`)
+
+*(Executed strictly **after** locking and archiving frozen `v1.0.0-beta.4` Phases V4.1, V4.2, and V4.3; evaluated on the identical cached `6 × 1.0 ns` OpenMM TIP3P trajectories; machine-readable archive: [`fixtures/validation_phase_v4/hydrosite_sphere_occ_ablation.json`](../fixtures/validation_phase_v4/hydrosite_sphere_occ_ablation.json) & `paper/figures/fig_hydrosite_ablation.svg`.)*
+
+Replacing `(c / frames_done).clamp(0.05, 1.0)` with physical `1.0 Å`-sphere occupancy integration (`sphere_count / frames_done`, clamped to `[0.01, 1.0]`, guarded by permanent unit test `md_gist_integrates_occupancy_over_1a_hydration_sphere`, `449/449` workspace Rust tests green, `0` clippy warnings) produced the following paired before/after ablation:
+
+| Metric (`6 × 1.0 ns` OpenMM TIP3P, `144` Sites / `n = 27` Blind `HOH`) | Frozen `v1.0.0-beta.4` (Single `0.50 Å` Voxel) | Post-Fix (`1.0 Å` Sphere Integration) | Delta (`After − Before`) |
+| --- | --- | --- | --- |
+| **Sites at `≤ 0.05` Occupancy** | `126 / 144` (`87.50%`) | **`7 / 144` (`4.86%`)** *(genuine low-occ sites)* | **`−82.64 pp`** |
+| **Occupancy vs Ref `1.0 Å` Sphere Occ (`Pearson r`)** | `0.4967` `[0.377, 0.608]` | **`0.9891` `[0.9843, 0.9927]`** | **`+0.4924`** |
+| **Occupancy vs Ref Voxel `g(r)` (`Spearman ρ`)** | `0.4446` `[0.327, 0.547]` | **`0.9161` `[0.8787, 0.9406]`** | **`+0.4715`** |
+| **Blind Crystal `HOH ≤ 1.0 Å` (`EF`, perm. `p`)** | `11 / 27` (`40.74%`, `EF 3.77×, p = 0.001`) | **`12 / 27` (`44.44%`, `EF 4.11×, p = 0.001`)** | **`+1` site (`+0.34× EF`)** |
+| **Blind Crystal `HOH ≤ 1.5 Å` (`EF`, perm. `p`)** | `17 / 27` (`62.96%`, `EF 2.18×, p = 0.001`) | **`17 / 27` (`62.96%`, `EF 2.18×, p = 0.001`)** | `0` (unchanged) |
+| **Blind Crystal `HOH ≤ 2.0 Å` (`EF`, perm. `p`)** | `23 / 27` (`85.19%`, `EF 1.73×, p = 0.001`) | `22 / 27` (`81.48%`, `EF 1.65×, p = 0.002`) | `−1` site (NMS re-order) |
+| **`−TΔS` / `ΔH` / `ΔG` vs Ref GIST (`Spearman ρ`)** | `+0.7451` / `+0.6434` / `+0.5474` | `+0.7261` / `+0.6032` / `+0.5143` | Within `95%` CIs *(zero-FF `ΔH` unchanged)* |
+| **KITE `md_gist` Compute Time (`6` Pockets)** | `258–645 ms` | **`279–672 ms`** | `~+20 ms` (negligible) |
 
 ---
 
