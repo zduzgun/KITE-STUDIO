@@ -1597,15 +1597,6 @@ export function createSequenceDiagramController($c) {
       '  url     = {https://doi.org/10.26434/chemrxiv.15015297/v1},',
       '  note    = {Preprint}',
       '}',
-      '',
-      '@software{kite_studio_2026,',
-      '  title   = {KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering},',
-      '  author  = {Düzgün, Zekeriya},',
-      '  year    = {2026},',
-      '  license = {Apache-2.0},',
-      '  doi     = {10.5281/zenodo.25691064},',
-      '  url     = {https://github.com/zduzgun/KITE-STUDIO}',
-      '}',
     ].join('\n');
     const flashCopied = () => {
       const prev = btnWelcomeCopyBibtex.textContent;

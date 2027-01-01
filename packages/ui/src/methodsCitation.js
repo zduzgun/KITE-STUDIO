@@ -12,9 +12,9 @@ export const CitationStyle = Object.freeze({
  * upstream database, docking engine, scoring function, analysis algorithm, and render backend.
  */
 export const REFERENCE_CATALOG = Object.freeze({
-  kite_studio_preprint: Object.freeze({
-    id: 'kite_studio_preprint',
-    bibtexKey: 'duzgun_kite_studio_2026',
+  kite_studio: Object.freeze({
+    id: 'kite_studio',
+    bibtexKey: 'duzgun2026kitestudio',
     entryType: 'article',
     risType: 'JOUR',
     authorList: ['Düzgün, Zekeriya'],
@@ -30,24 +30,6 @@ export const REFERENCE_CATALOG = Object.freeze({
     note: 'Preprint',
     doi: '10.26434/chemrxiv.15015297/v1',
     url: 'https://doi.org/10.26434/chemrxiv.15015297/v1',
-  }),
-  kite_studio: Object.freeze({
-    id: 'kite_studio',
-    bibtexKey: 'duzgun2026kitestudio',
-    entryType: 'software',
-    risType: 'COMP',
-    authorList: ['Düzgün, Zekeriya'],
-    authors: 'Düzgün, Z.',
-    shortAuthor: 'Düzgün',
-    year: 2026,
-    title:
-      'KITE Studio: An Apache-2.0 Cross-Platform Workbench for Molecular Docking, Structural and Molecular Dynamics Analysis, and Publication Rendering',
-    journal: 'Zenodo',
-    volume: '',
-    issue: '',
-    pages: '',
-    doi: '10.5281/zenodo.25691064',
-    url: 'https://github.com/zduzgun/KITE-STUDIO',
   }),
   rcsb_pdb: Object.freeze({
     id: 'rcsb_pdb',
@@ -693,7 +675,7 @@ function formatNumberRanges(nums) {
 export function formatReferenceEntry(ref, { appVersion = null } = {}) {
   if (!ref) return '';
   const title =
-    ref.id === 'kite_studio' && appVersion
+    ref.entryType === 'software' && ref.id === 'kite_studio' && appVersion
       ? `${ref.title} (v${String(appVersion).replace(/^v/i, '')})`
       : ref.title;
   const volPart = ref.volume
@@ -711,7 +693,7 @@ export function formatBibtexEntry(ref, { appVersion = null } = {}) {
   if (!ref) return '';
   const type = ref.entryType === 'software' ? 'software' : 'article';
   const title =
-    ref.id === 'kite_studio' && appVersion
+    type === 'software' && ref.id === 'kite_studio' && appVersion
       ? `${ref.title} (v${String(appVersion).replace(/^v/i, '')})`
       : ref.title;
   const authorBib = (ref.authorList || [ref.authors]).join(' and ');
@@ -726,7 +708,7 @@ export function formatBibtexEntry(ref, { appVersion = null } = {}) {
   if (ref.volume) lines.push(`  volume  = {${ref.volume}},`);
   if (ref.issue) lines.push(`  number  = {${ref.issue}},`);
   if (ref.pages) lines.push(`  pages   = {${ref.pages}},`);
-  if (ref.id === 'kite_studio' && appVersion) {
+  if (type === 'software' && ref.id === 'kite_studio' && appVersion) {
     lines.push(`  version = {${String(appVersion).replace(/^v/i, '')}},`);
     lines.push('  license = {Apache-2.0},');
   }
@@ -741,7 +723,7 @@ export function formatBibtexEntry(ref, { appVersion = null } = {}) {
 export function formatRisEntry(ref, { appVersion = null } = {}) {
   if (!ref) return '';
   const title =
-    ref.id === 'kite_studio' && appVersion
+    ref.entryType === 'software' && ref.id === 'kite_studio' && appVersion
       ? `${ref.title} (v${String(appVersion).replace(/^v/i, '')})`
       : ref.title;
   const lines = [`TY  - ${ref.risType || 'JOUR'}`];
@@ -1144,7 +1126,7 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
   if (activeSections.acquisition) {
     const bits = [];
     bits.push(
-      `All computational workflows were executed in KITE Studio v${ver}${cite('kite_studio_preprint', 'kite_studio')}.`
+      `All computational workflows were executed in KITE Studio v${ver}${cite('kite_studio')}.`
     );
     const structClauses = [];
     if (fetchedPdbIds.length > 0) {
@@ -1211,8 +1193,8 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
     const boxClause = formatGridBoxClause(box);
     const prepSent =
       prepBits.length > 0
-        ? `Receptor and ligand preparation was performed in KITE Studio v${ver}${cite('kite_studio_preprint', 'kite_studio')} (${prepBits.join(', ')}).`
-        : `Receptor and ligand structures were inspected and prepared in KITE Studio v${ver}${cite('kite_studio_preprint', 'kite_studio')} prior to conformational sampling.`;
+        ? `Receptor and ligand preparation was performed in KITE Studio v${ver}${cite('kite_studio')} (${prepBits.join(', ')}).`
+        : `Receptor and ligand structures were inspected and prepared in KITE Studio v${ver}${cite('kite_studio')} prior to conformational sampling.`;
     const boxSent = `The binding-site search volume was defined using ${boxClause}.`;
     paragraphs.push({
       id: 'preparation',
@@ -1232,7 +1214,7 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
     const sents = [];
     if (key === 'dock' || key === 'dock_native') {
       const engNames = [];
-      const engRefIds = ['kite_studio_preprint', 'kite_studio'];
+      const engRefIds = ['kite_studio'];
       const usedSet = new Set(activeEngines);
       if (key === 'dock_native' || usedSet.has('kite3')) {
         engNames.push('KITE3 grid+L-BFGS physical search');
@@ -1277,8 +1259,8 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
       );
       sents.push(
         isWasmVina
-          ? `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio_preprint', 'kite_studio')} using KITE Studio's clean-room pure-Rust WebAssembly implementation of the AutoDock Vina${cite('vina2010', 'vina2021')} / Vinardo empirical scoring function${cite('vinardo')} (not the external upstream C++ AutoDock Vina CLI binary).`
-          : `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio_preprint', 'kite_studio')} using AutoDock Vina${cite('vina2010', 'vina2021')} with the Vinardo empirical scoring function${cite('vinardo')}.`
+          ? `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio')} using KITE Studio's clean-room pure-Rust WebAssembly implementation of the AutoDock Vina${cite('vina2010', 'vina2021')} / Vinardo empirical scoring function${cite('vinardo')} (not the external upstream C++ AutoDock Vina CLI binary).`
+          : `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio')} using AutoDock Vina${cite('vina2010', 'vina2021')} with the Vinardo empirical scoring function${cite('vinardo')}.`
       );
     } else if (key === 'vina') {
       const isWasmVina = /wasm|pure-rust|in-browser/i.test(
@@ -1286,28 +1268,28 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
       );
       sents.push(
         isWasmVina
-          ? `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio_preprint', 'kite_studio')} using KITE Studio's clean-room pure-Rust WebAssembly implementation of the AutoDock Vina empirical scoring function${cite('vina2010', 'vina2021')} (not the external upstream C++ AutoDock Vina CLI binary).`
-          : `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio_preprint', 'kite_studio')} using AutoDock Vina${cite('vina2010', 'vina2021')}.`
+          ? `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio')} using KITE Studio's clean-room pure-Rust WebAssembly implementation of the AutoDock Vina empirical scoring function${cite('vina2010', 'vina2021')} (not the external upstream C++ AutoDock Vina CLI binary).`
+          : `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio')} using AutoDock Vina${cite('vina2010', 'vina2021')}.`
       );
     } else if (key === 'qvina2') {
       sents.push(
-        `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio_preprint', 'kite_studio')} using QuickVina 2${cite('qvina2', 'vina2010')}.`
+        `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio')} using QuickVina 2${cite('qvina2', 'vina2010')}.`
       );
     } else if (key === 'qvina_w') {
       sents.push(
-        `Blind/wide-box molecular docking was performed in KITE Studio v${ver}${cite('kite_studio_preprint', 'kite_studio')} using QuickVina-W${cite('qvina_w', 'vina2010')}.`
+        `Blind/wide-box molecular docking was performed in KITE Studio v${ver}${cite('kite_studio')} using QuickVina-W${cite('qvina_w', 'vina2010')}.`
       );
     } else if (key === 'smina') {
       sents.push(
-        `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio_preprint', 'kite_studio')} using smina${cite('smina')}.`
+        `Molecular docking was performed in KITE Studio v${ver}${cite('kite_studio')} using smina${cite('smina')}.`
       );
     } else if (key === 'gnina_standalone' || key === 'gnina_original') {
       sents.push(
-        `Deep-learning-guided molecular docking was performed in KITE Studio v${ver}${cite('kite_studio_preprint', 'kite_studio')} using GNINA${cite('gnina')}.`
+        `Deep-learning-guided molecular docking was performed in KITE Studio v${ver}${cite('kite_studio')} using GNINA${cite('gnina')}.`
       );
     } else if (key === 'autodock_gpu') {
       sents.push(
-        `GPU-accelerated Lamarckian genetic algorithm docking was performed in KITE Studio v${ver}${cite('kite_studio_preprint', 'kite_studio')} using AutoDock-GPU${cite('autodock_gpu')}.`
+        `GPU-accelerated Lamarckian genetic algorithm docking was performed in KITE Studio v${ver}${cite('kite_studio')} using AutoDock-GPU${cite('autodock_gpu')}.`
       );
     }
 
@@ -1379,7 +1361,7 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
   // 5. 3D/2D Structural & Non-Covalent Interaction Analysis
   if (activeSections.analysis) {
     const bits = [
-      `Interactive 3D structural inspection was performed using Mol* 5.13.1${cite('molstar')} integrated within KITE Studio v${ver}${cite('kite_studio_preprint', 'kite_studio')}.`,
+      `Interactive 3D structural inspection was performed using Mol* 5.13.1${cite('molstar')} integrated within KITE Studio v${ver}${cite('kite_studio')}.`,
       `Non-covalent protein-ligand interactions (hydrogen bonds, hydrophobic contacts, salt bridges, pi-stacking, halogen bonds, and metal coordination) were profiled deterministically using KITE Studio's PLIP-calibrated interaction engine (kite-ifp-v2${cite('plip')}) and projected onto publication-ready 2D pocket diagrams.`,
     ];
     if (analysisUsed.surfaceSasa) {
@@ -1422,8 +1404,8 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
     const mdIsIllustrative = mdTier === 'ILLUSTRATIVE';
     const bits = [
       mdIsIllustrative
-        ? `An ILLUSTRATIVE collective-mode teaching trajectory${frameDesc} (synthetic teaching input — not an experimental GROMACS MD simulation) was analyzed live using KITE Studio's streaming Rust kite-md engine${cite('kite_studio_preprint', 'kite_studio')} with center-of-mass periodic boundary unwrapping and Kabsch least-squares alignment${cite('kabsch')}.`
-        : `Molecular dynamics trajectories${frameDesc} ${isGromacs ? `generated in GROMACS format${cite('gromacs')} ` : ''}were analyzed using KITE Studio's streaming Rust kite-md engine${cite('kite_studio_preprint', 'kite_studio')} with center-of-mass periodic boundary unwrapping and Kabsch least-squares alignment${cite('kabsch')}.`,
+        ? `An ILLUSTRATIVE collective-mode teaching trajectory${frameDesc} (synthetic teaching input — not an experimental GROMACS MD simulation) was analyzed live using KITE Studio's streaming Rust kite-md engine${cite('kite_studio')} with center-of-mass periodic boundary unwrapping and Kabsch least-squares alignment${cite('kabsch')}.`
+        : `Molecular dynamics trajectories${frameDesc} ${isGromacs ? `generated in GROMACS format${cite('gromacs')} ` : ''}were analyzed using KITE Studio's streaming Rust kite-md engine${cite('kite_studio')} with center-of-mass periodic boundary unwrapping and Kabsch least-squares alignment${cite('kabsch')}.`,
       `Trajectory stability and conformational dynamics were quantified via backbone/ligand RMSD, per-residue RMSF, radius of gyration (Rg), solvent-accessible surface area${cite('freesasa')}, secondary-structure assignments using the Kabsch-Sander DSSP algorithm${cite('dssp')}, and persistent protein-ligand contact occupancies.`,
     ];
     paragraphs.push({
@@ -1443,7 +1425,7 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
           ? 'external Blender Cycles/EEVEE rendering via the KITE Studio scene bridge'
           : `KITE Studio's physically based 3D renderer (WebGPU Path Tracer / WebGL2 Studio PBR with Intel OIDN denoising${cite('oidn')})`;
     const bits = [
-      `Publication-quality molecular graphics and multi-panel journal figures (${dpi} DPI PNG/TIFF with embedded physical pixel-density metadata) were generated in KITE Studio v${ver}${cite('kite_studio_preprint', 'kite_studio')} using ${backendNote}.`,
+      `Publication-quality molecular graphics and multi-panel journal figures (${dpi} DPI PNG/TIFF with embedded physical pixel-density metadata) were generated in KITE Studio v${ver}${cite('kite_studio')} using ${backendNote}.`,
     ];
     if (studioUsed.dockingTableExported) {
       bits.push(
@@ -1462,7 +1444,7 @@ export function buildPublicationMethodsReport(snapshot = {}, options = {}) {
     paragraphs.push({
       id: 'general',
       heading: 'Computational Platform',
-      text: `Molecular modeling and structural analysis were conducted using KITE Studio v${ver}${cite('kite_studio_preprint', 'kite_studio')}.`,
+      text: `Molecular modeling and structural analysis were conducted using KITE Studio v${ver}${cite('kite_studio')}.`,
     });
   }
 
@@ -1619,7 +1601,7 @@ export function buildDockingMethodsParagraph({
     (Array.isArray(result?.poses) && result.poses.some((p) => p?.boltz2_affinity != null));
 
   const sentences = [
-    `Molecular docking was performed in KITE Studio v${ver} (ChemRxiv preprint: doi:10.26434/chemrxiv.15015297/v1; software: Apache-2.0, doi:10.5281/zenodo.25691064, https://github.com/zduzgun/KITE-STUDIO) using ${engineDesc}.`,
+    `Molecular docking was performed in KITE Studio v${ver} (ChemRxiv; doi:10.26434/chemrxiv.15015297/v1; https://github.com/zduzgun/KITE-STUDIO) using ${engineDesc}.`,
     prepBits.length > 0
       ? `Receptor preparation was carried out in KITE Studio (${prepBits.join(', ')}).`
       : null,
@@ -1631,8 +1613,7 @@ export function buildDockingMethodsParagraph({
   ].filter(Boolean);
 
   const refs = [
-    '- KITE Studio (Preprint): Düzgün, Z. KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories, ChemRxiv (2026), doi:10.26434/chemrxiv.15015297/v1',
-    `- KITE Studio (Software): Düzgün, Z. KITE Studio v${ver} (2026), Apache-2.0, doi:10.5281/zenodo.25691064, https://github.com/zduzgun/KITE-STUDIO`,
+    '- KITE Studio: Düzgün, Z. KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories, ChemRxiv (2026), doi:10.26434/chemrxiv.15015297/v1',
     `- Docking engine (${engMeta.name}): ${engMeta.cite}`,
     hasBoltz2 ? '- Affinity rescoring: Passaro et al. (Boltz-2, bioRxiv 2025)' : null,
     '- 3D visualization: Sehnal et al. (Nucleic Acids Res. 2021, 49, W431-W437)',

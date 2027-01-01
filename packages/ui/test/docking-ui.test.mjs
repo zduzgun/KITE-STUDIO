@@ -5532,6 +5532,7 @@ test('Welcome overlay renders scientific docking pocket scene, empty complex pla
   const citationBox = mount.querySelector('#kite-welcome-citations');
   assert.ok(citationBox, 'welcome overlay should render collapsible module citation guide');
   assert.ok(citationBox.textContent.includes('10.26434/chemrxiv.15015297/v1'));
+  assert.ok(!citationBox.textContent.includes('10.5281/zenodo.25691064'));
   assert.ok(citationBox.textContent.includes('Eberhardt'));
   assert.ok(citationBox.textContent.includes('KITE Apex / KITE3 / KITE-GA'));
   assert.ok(citationBox.textContent.includes('Trott & Olson'));
@@ -8768,7 +8769,7 @@ test('Methods & Citations Writer modal opens from Export menu and Docking card, 
   const methodsTa = mount.querySelector('#mw-methods-text');
   assert.match(methodsTa.value, /3SRE/);
   assert.match(methodsTa.value, /KITE2 Boltz-2 RePaint AtomDiffusion/);
-  assert.match(methodsTa.value, /\[1, 2\]/);
+  assert.match(methodsTa.value, /\[1\]/);
 
   // Switch citation style to Author-Year and LaTeX
   mount.querySelector('[data-mw-style="author_year"]').click();

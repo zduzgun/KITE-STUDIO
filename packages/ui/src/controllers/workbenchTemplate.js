@@ -2541,9 +2541,9 @@ export function mountWorkbenchShellTemplate($c) {
                 <details class="kite-welcome-validation kite-welcome-citations" id="kite-welcome-citations">
                   <summary>Citation Guide - Which Papers to Cite for Each Module &amp; Engine</summary>
                   <div class="kite-welcome-cite-bar">
-                    <span>When publishing work produced with KITE Studio, please cite the ChemRxiv preprint and software archive together with each upstream engine, method, or database used in your workflow:</span>
+                    <span>When publishing work produced with KITE Studio, please cite the ChemRxiv preprint together with each upstream engine, method, or database used in your workflow:</span>
                     <div class="kite-welcome-links">
-                      <button type="button" class="kite-welcome-link-btn" id="btn-welcome-copy-bibtex" title="Copy KITE Studio ChemRxiv Preprint + Software BibTeX entries to clipboard">Copy BibTeX</button>
+                      <button type="button" class="kite-welcome-link-btn" id="btn-welcome-copy-bibtex" title="Copy KITE Studio ChemRxiv BibTeX entry to clipboard">Copy BibTeX</button>
                       <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://doi.org/10.26434/chemrxiv.15015297/v1" title="Open the KITE Studio 1.0 preprint on ChemRxiv">ChemRxiv Preprint</button>
                       <button type="button" class="kite-welcome-link-btn" data-welcome-external-url="https://github.com/zduzgun/KITE-STUDIO/blob/main/CITATION.cff" title="Open full CITATION.cff metadata on GitHub">CITATION.cff</button>
                     </div>
@@ -2559,7 +2559,7 @@ export function mountWorkbenchShellTemplate($c) {
                       <tbody>
                         <tr>
                           <td><strong>KITE Studio (All Workflows)</strong></td>
-                          <td><strong>Preprint:</strong> Düzgün, Z. <em>KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories</em>, <em>ChemRxiv</em> (2026), <code>doi:10.26434/chemrxiv.15015297/v1</code>; <strong>Software:</strong> <em>KITE Studio</em> (Apache-2.0), <code>doi:10.5281/zenodo.25691064</code> (<code>github.com/zduzgun/KITE-STUDIO</code>)</td>
+                          <td>Düzgün, Z. <em>KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories</em>, <em>ChemRxiv</em> (2026), <code>doi:10.26434/chemrxiv.15015297/v1</code> (<code>github.com/zduzgun/KITE-STUDIO</code>)</td>
                         </tr>
                         <tr>
                           <td><strong>Built-In Docking (Vina / Vinardo)</strong></td>
