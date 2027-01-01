@@ -128,7 +128,7 @@ Replacing the single-voxel floor `(c / frames_done).clamp(0.05, 1.0)` with **exa
 | Metric (`6 × 1.0 ns` OpenMM TIP3P, `144` Sites / `n = 27` Blind `HOH`) | Frozen `v1.0.0-beta.4` (Single `0.50 Å` Voxel) | Post-Fix (Exact Individual-O `1.0 Å` Sphere + Halo) | Delta (`After − Before`) |
 | --- | --- | --- | --- |
 | **Exact `120`-Frame Rust vs Python Parity** | — | **`r = 0.9999` `[0.9999, 1.0000]`** (`144/144` within `±0.005` 2-dec rounding bound) | Exact per-oxygen parity |
-| **Occupancy Range (`min` / `max` / exact `0.00`)** | `0.05` / `0.56` / `0/144` | **`0.01` / `1.00` / `0/144`** (`≤ 0.05`: `7/144 = 4.86%`; `= 1.00`: `1/144 = 0.69%`, `≥ 0.95`: `3/144`) | `−82.64 pp` at `≤ 0.05`; `0` zeros; `0.69%` ceiling |
+| **Occupancy Range (`min` / `max` / exact `0.00`)** | `0.05` / `0.49` / `0/144` | **`0.01` / `1.00` / `0/144`** (`≤ 0.05`: `7/144 = 4.86%`; `= 1.00`: `1/144 = 0.69%`, `≥ 0.95`: `3/144`) | `−82.64 pp` at `≤ 0.05`; `0` zeros; `0.69%` ceiling |
 | **`120f` vs `500f` Sphere Occ Convergence (`r`)** | `0.4967` `[0.377, 0.608]` *(single-voxel vs `1 Å` sphere)* | **`0.9943` `[0.9922, 0.9960]`** *(identical vs mean count; `0` TIP3P double-occ across `72k` site-frames)* | Estimator defect fixed (`120f→500f` convergence; not independent accuracy) |
 | **Occupancy vs Ref `0.50 Å` Voxel `g(r)` (`Spearman ρ`)** | `0.4446` `[0.327, 0.547]` | **`0.9288` `[0.9008, 0.9467]`** | **`+0.4842`** (floor ties removed) |
 | **Blind `HOH ≤ 1.0 Å` (`R=8 Å` / `R=6 Å` EF & $p$)** | `11 / 27` (`40.74%`, `3.77×/2.57×`, `p=0.001/0.002`) | `12 / 27` (`44.44%`, `4.11×/2.81×`, `p=0.001/0.001`) | `+1` site *(within noise)* |
