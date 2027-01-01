@@ -1,0 +1,109 @@
+{
+  "study": "V4.3B \u2014 10,000-Compound Real LIT-PCBA HTS Scale, Native Vina v1.2.7 --batch Throughput & Kernel Peak RSS Stress Test",
+  "software_version": "v1.0.0-beta.4 (commit 45b2a31)",
+  "date": "2027-01-01",
+  "library": {
+    "total_unique_compounds": 10000,
+    "actives": 313,
+    "sources": {
+      "ESR1_ago": 4405,
+      "MAPK1": 5595
+    }
+  },
+  "stream_sdf_10k": {
+    "file_bytes": 35177281,
+    "file_sha256": "eb09e10cc77d59fc5f9d76298e721e67df1be383c0f45435a82a085362a337ac",
+    "index_ms": 104,
+    "random_access_ms": 4,
+    "random_reads_requested": 500,
+    "random_reads_verified": 500,
+    "record_count": 10000,
+    "span_index_est_bytes": 480000,
+    "kernel_max_rss_bytes": 3637248,
+    "kernel_max_rss_mib": 3.47,
+    "kernel_peak_footprint_mib": 2.38
+  },
+  "vina_batch_scaling": [
+    {
+      "n_ligands": 100,
+      "completed": 90,
+      "failed": 10,
+      "engine_mode": "vina:vina",
+      "binary_version": "AutoDock Vina v1.2.7",
+      "wall_ms": 40379,
+      "throughput_lig_per_sec": 2.23,
+      "speedup_vs_v1_per_ligand_2p94": 0.76,
+      "kernel_max_rss_mib": 1097.83,
+      "kernel_peak_footprint_mib": 34.3
+    },
+    {
+      "n_ligands": 500,
+      "completed": 453,
+      "failed": 47,
+      "engine_mode": "vina:vina",
+      "binary_version": "AutoDock Vina v1.2.7",
+      "wall_ms": 169986,
+      "throughput_lig_per_sec": 2.66,
+      "speedup_vs_v1_per_ligand_2p94": 0.91,
+      "kernel_max_rss_mib": 966.88,
+      "kernel_peak_footprint_mib": 150.44
+    },
+    {
+      "n_ligands": 2000,
+      "completed": 1808,
+      "failed": 192,
+      "engine_mode": "vina:vina",
+      "binary_version": "AutoDock Vina v1.2.7",
+      "wall_ms": 1060661,
+      "throughput_lig_per_sec": 1.7,
+      "speedup_vs_v1_per_ligand_2p94": 0.58,
+      "kernel_max_rss_mib": 1258.23,
+      "kernel_peak_footprint_mib": 608.63
+    }
+  ],
+  "live_2000_torn_tail_crash_resume": {
+    "total_ligands": 2000,
+    "completed_ligands": 1808,
+    "failed_ligands": 192,
+    "engine_mode": "vina:vina",
+    "binary_version": "AutoDock Vina v1.2.7",
+    "phase1_crash_rc": 99,
+    "phase1_jsonl_records_before_crash": 1193,
+    "phase1_ms": 539253,
+    "torn_tail_injected": true,
+    "summary_json_deleted_before_resume": true,
+    "phase2_resume_ms": 521408,
+    "total_wall_ms": 1060661,
+    "effective_throughput_lig_per_sec": 1.7,
+    "speedup_vs_v1_per_ligand_2p94": 0.58,
+    "audit_slice_50_matched": 46,
+    "audit_slice_50_bit_identical": 46,
+    "audit_slice_50_max_abs_diff_kcal": 0.0,
+    "kernel_max_rss_mib": 1258.23,
+    "kernel_peak_footprint_mib": 608.63
+  },
+  "enrichment_and_murcko_10k": {
+    "active_count": 313,
+    "bedroc_alpha20": 0.0539056632480514,
+    "ef_10pct": 0.9265175718849841,
+    "ef_1pct": 0.3194888178913738,
+    "ef_5pct": 0.19169329073482427,
+    "enrich_ms": 5,
+    "murcko_diversity_ratio": 0.4084,
+    "murcko_ms": 202,
+    "murcko_total": 10000,
+    "murcko_unique_scaffolds": 4084,
+    "pr_auc": 0.04731933876530601,
+    "roc_auc": 0.6866564029193633,
+    "target_id": "LITPCBA_REAL_10K",
+    "total_compounds": 10000,
+    "rdkit_ref": {
+      "roc_auc": 0.686669,
+      "bedroc_alpha20": 0.053905,
+      "ef_1pct": 0.319489,
+      "abs_diff_roc_auc": 1.24e-05,
+      "abs_diff_bedroc20": 1e-06,
+      "abs_diff_ef1": 0.0
+    }
+  }
+}
