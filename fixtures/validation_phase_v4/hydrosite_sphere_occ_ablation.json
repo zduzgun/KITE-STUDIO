@@ -1,16 +1,120 @@
 {
-  "study": "Post-V4.2B Controlled Ablation \u2014 HydroSite 1.0 A Hydration-Sphere Occupancy Integration (crates/kite-studio-core/src/hydrosite.rs)",
+  "study": "Post-V4.2B Controlled Ablation \u2014 Exact Individual-Oxygen Frame-Deduplicated 1.0 A Sphere Occupancy & Symmetric r_vox Halo (crates/kite-studio-core/src/hydrosite.rs)",
   "date": "2027-01-01",
   "trajectories": "Identical 6 x 1.0 ns (500-frame) OpenMM 8.6.1 amber14+TIP3P trajectories (1TOW, 1G9V, 1HQ2, 1YGC, 1OWE, 1TT1; 151,465 atoms; n = 27 blind crystal HOH)",
+  "per_target_diagnostics": [
+    {
+      "pdb_id": "1TOW",
+      "frame0_heavy_rmsd_to_crystal_a": 0.2054,
+      "postfix_compute_ms": 272,
+      "sites_count": 24,
+      "blind_hoh": 5,
+      "obs_le_1_0a": 2,
+      "obs_le_1_5a": 4,
+      "obs_le_2_0a": 4,
+      "min_dists_angstrom": [
+        1.035,
+        0.95,
+        2.027,
+        0.872,
+        1.345
+      ]
+    },
+    {
+      "pdb_id": "1G9V",
+      "frame0_heavy_rmsd_to_crystal_a": 0.1987,
+      "postfix_compute_ms": 292,
+      "sites_count": 24,
+      "blind_hoh": 5,
+      "obs_le_1_0a": 4,
+      "obs_le_1_5a": 4,
+      "obs_le_2_0a": 4,
+      "min_dists_angstrom": [
+        3.213,
+        0.443,
+        0.889,
+        0.439,
+        0.525
+      ]
+    },
+    {
+      "pdb_id": "1HQ2",
+      "frame0_heavy_rmsd_to_crystal_a": 0.1886,
+      "postfix_compute_ms": 341,
+      "sites_count": 24,
+      "blind_hoh": 4,
+      "obs_le_1_0a": 2,
+      "obs_le_1_5a": 2,
+      "obs_le_2_0a": 2,
+      "min_dists_angstrom": [
+        2.153,
+        0.663,
+        2.174,
+        0.828
+      ]
+    },
+    {
+      "pdb_id": "1YGC",
+      "frame0_heavy_rmsd_to_crystal_a": 0.6618,
+      "postfix_compute_ms": 566,
+      "sites_count": 24,
+      "blind_hoh": 4,
+      "obs_le_1_0a": 0,
+      "obs_le_1_5a": 2,
+      "obs_le_2_0a": 4,
+      "min_dists_angstrom": [
+        1.432,
+        1.41,
+        1.64,
+        1.952
+      ]
+    },
+    {
+      "pdb_id": "1OWE",
+      "frame0_heavy_rmsd_to_crystal_a": 0.2088,
+      "postfix_compute_ms": 576,
+      "sites_count": 24,
+      "blind_hoh": 4,
+      "obs_le_1_0a": 0,
+      "obs_le_1_5a": 1,
+      "obs_le_2_0a": 4,
+      "min_dists_angstrom": [
+        1.642,
+        1.83,
+        1.657,
+        1.107
+      ]
+    },
+    {
+      "pdb_id": "1TT1",
+      "frame0_heavy_rmsd_to_crystal_a": 0.2047,
+      "postfix_compute_ms": 678,
+      "sites_count": 24,
+      "blind_hoh": 5,
+      "obs_le_1_0a": 4,
+      "obs_le_1_5a": 4,
+      "obs_le_2_0a": 4,
+      "min_dists_angstrom": [
+        0.399,
+        0.599,
+        3.287,
+        0.201,
+        0.666
+      ]
+    }
+  ],
   "baseline_beta4_single_voxel": {
     "commit": "45b2a31 (v1.0.0-beta.4)",
-    "sites_at_0p05_floor": "126/144",
-    "sites_at_0p05_floor_pct": 87.5,
+    "sites_le_0p05_count": "126/144",
+    "sites_le_0p05_pct": 87.5,
+    "sites_at_1p00_ceiling_count": "0/144",
+    "sites_at_1p00_ceiling_pct": 0.0,
     "compute_ms_range": [
       258,
       645
     ],
-    "blind_hoh": {
+    "compute_ms_mean": 421.8,
+    "blind_hoh_null_8a": {
       "le_1_0a": {
         "observed": 11,
         "denominator": 27,
@@ -51,6 +155,47 @@
         "permutation_p_value": 0.001
       }
     },
+    "blind_hoh_null_6a_protocol_exact": {
+      "le_1_0a": {
+        "observed": 11,
+        "denominator": 27,
+        "observed_pct": 40.74,
+        "null_mean": 4.27,
+        "null_pct": 15.83,
+        "null_ci95_count": [
+          1,
+          8
+        ],
+        "enrichment_factor": 2.57,
+        "permutation_p_value": 0.002
+      },
+      "le_1_5a": {
+        "observed": 17,
+        "denominator": 27,
+        "observed_pct": 62.96,
+        "null_mean": 10.57,
+        "null_pct": 39.17,
+        "null_ci95_count": [
+          6,
+          15
+        ],
+        "enrichment_factor": 1.61,
+        "permutation_p_value": 0.003
+      },
+      "le_2_0a": {
+        "observed": 23,
+        "denominator": 27,
+        "observed_pct": 85.19,
+        "null_mean": 16.8,
+        "null_pct": 62.22,
+        "null_ci95_count": [
+          12,
+          22
+        ],
+        "enrichment_factor": 1.37,
+        "permutation_p_value": 0.004
+      }
+    },
     "thermodynamics": {
       "dg_spearman_rho": {
         "value": 0.5474,
@@ -89,14 +234,36 @@
       }
     }
   },
-  "postfix_1a_sphere_integration": {
-    "sites_at_0p05_floor": "7/144",
-    "sites_at_0p05_floor_pct": 4.86,
+  "postfix_exact_oxygen_framewise_1a_sphere": {
+    "method": "Exact individual aligned-oxygen Euclidean distance (<= 1.0 A) with per-frame deduplication P(occupied) in [0, 1] and symmetric r_vox-wide grid halo (zero floor clamp, zero rim clipping, zero multi-water double-counting)",
+    "exact_120_frame_rust_vs_python_parity": {
+      "n_sites": 144,
+      "max_abs_diff": 0.005,
+      "mean_abs_diff": 0.002662,
+      "median_abs_diff": 0.003333,
+      "sites_within_0p0002": 17,
+      "pearson_r_120f": {
+        "value": 0.9999,
+        "ci95_low": 0.9999,
+        "ci95_high": 1.0
+      },
+      "sites_within_0p005_2dec_rounding_bound": "144/144"
+    },
+    "sites_le_0p05_count": "7/144",
+    "sites_le_0p05_pct": 4.86,
+    "sites_at_1p00_ceiling_count": "1/144",
+    "sites_at_1p00_ceiling_pct": 0.69,
+    "sites_ge_0p95_count": "3/144",
+    "multi_water_same_frame_events_500f": {
+      "sites_with_any_multi_water_frame": 0,
+      "total_extra_water_observations_deduplicated_500f": 0
+    },
     "compute_ms_range": [
-      279,
-      672
+      272,
+      678
     ],
-    "blind_hoh": {
+    "compute_ms_mean": 454.2,
+    "blind_hoh_null_8a": {
       "le_1_0a": {
         "observed": 12,
         "denominator": 27,
@@ -137,48 +304,96 @@
         "permutation_p_value": 0.002
       }
     },
+    "blind_hoh_null_6a_protocol_exact": {
+      "le_1_0a": {
+        "observed": 12,
+        "denominator": 27,
+        "observed_pct": 44.44,
+        "null_mean": 4.27,
+        "null_pct": 15.83,
+        "null_ci95_count": [
+          1,
+          8
+        ],
+        "enrichment_factor": 2.81,
+        "permutation_p_value": 0.001
+      },
+      "le_1_5a": {
+        "observed": 17,
+        "denominator": 27,
+        "observed_pct": 62.96,
+        "null_mean": 10.57,
+        "null_pct": 39.17,
+        "null_ci95_count": [
+          6,
+          15
+        ],
+        "enrichment_factor": 1.61,
+        "permutation_p_value": 0.003
+      },
+      "le_2_0a": {
+        "observed": 22,
+        "denominator": 27,
+        "observed_pct": 81.48,
+        "null_mean": 16.8,
+        "null_pct": 62.22,
+        "null_ci95_count": [
+          12,
+          22
+        ],
+        "enrichment_factor": 1.31,
+        "permutation_p_value": 0.02697
+      }
+    },
     "thermodynamics": {
       "dg_spearman_rho": {
-        "value": 0.5143,
-        "ci95_low": 0.3756,
-        "ci95_high": 0.6304
+        "value": 0.5099,
+        "ci95_low": 0.3735,
+        "ci95_high": 0.627
       },
       "dg_pearson_r": {
-        "value": 0.4603,
-        "ci95_low": 0.3546,
-        "ci95_high": 0.5543
+        "value": 0.4527,
+        "ci95_low": 0.347,
+        "ci95_high": 0.5466
       },
       "dh_spearman_rho": {
-        "value": 0.6032,
-        "ci95_low": 0.4815,
-        "ci95_high": 0.6986
+        "value": 0.6079,
+        "ci95_low": 0.4897,
+        "ci95_high": 0.7037
       },
       "minus_tds_pearson_r": {
-        "value": 0.677,
-        "ci95_low": 0.6064,
-        "ci95_high": 0.7428
+        "value": 0.6708,
+        "ci95_low": 0.599,
+        "ci95_high": 0.7385
       },
       "minus_tds_spearman_rho": {
-        "value": 0.7261,
-        "ci95_low": 0.6404,
-        "ci95_high": 0.7918
+        "value": 0.7201,
+        "ci95_low": 0.6335,
+        "ci95_high": 0.7877
       },
-      "occ_vs_sphere_occ_r": {
-        "value": 0.9891,
-        "ci95_low": 0.9843,
-        "ci95_high": 0.9927
+      "occ_vs_framewise_occ_500f_r": {
+        "value": 0.9943,
+        "ci95_low": 0.9922,
+        "ci95_high": 0.996
+      },
+      "occ_vs_mean_count_500f_r": {
+        "value": 0.9943,
+        "ci95_low": 0.9922,
+        "ci95_high": 0.996
       },
       "occ_vs_voxel_g_rho": {
-        "value": 0.9161,
-        "ci95_low": 0.8787,
-        "ci95_high": 0.9406
+        "value": 0.9288,
+        "ci95_low": 0.9008,
+        "ci95_high": 0.9467
       }
     }
   },
   "deltas_postfix_minus_baseline": {
-    "occ_vs_sphere_occ_r": 0.4924,
-    "occ_vs_voxel_g_rho": 0.4715,
-    "floor_saturation_pp": -82.64,
+    "occ_vs_500f_framewise_r_from_base_mean_r": 0.4976,
+    "occ_vs_500f_mean_count_r": 0.4976,
+    "occ_vs_voxel_g_rho": 0.4842,
+    "sites_le_0p05_pp": -82.64,
+    "mean_compute_ms_delta": 32.3,
     "blind_hoh_le_1_0a_count": 1,
     "blind_hoh_le_1_5a_count": 0,
     "blind_hoh_le_2_0a_count": -1

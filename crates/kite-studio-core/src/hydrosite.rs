@@ -438,14 +438,20 @@ fn run_md_gist_sampling(
         &session.topology.backbone_indices
     };
 
-    // KS-73: Pre-filter in frame coordinates around the exact Kabsch-inverse analysis center.
-    // Because rigid rotation preserves Euclidean distance, any water within radius + 1 halo voxel + margin
-    // around `center_in_frame` is guaranteed to capture all pocket + 3x3x3 halo contributions without clipping.
-    let prefilter_r2 = (radius + 2.0 * spacing + 2.0).powi(2);
+    const HYDRATION_SPHERE_RADIUS_A: f64 = 1.0;
+    let sphere_r2 = HYDRATION_SPHERE_RADIUS_A * HYDRATION_SPHERE_RADIUS_A;
+    // Exact voxel search half-width guaranteeing every oxygen within 1.0 Å of any `mean_p` inside
+    // voxel `(x, y, z)` lies strictly within `[-r_vox..=r_vox]` (covers edge-straddling oxygens).
+    let r_vox_usize = (HYDRATION_SPHERE_RADIUS_A / spacing).ceil() as usize + 1;
+    let r_vox = r_vox_usize as isize;
 
-    // Symmetric 1-voxel-padded grid covering [-radius, +radius] completely along X/Y/Z (KS-67).
-    // Even at the finest allowed settings (R=10.0, spacing=0.50), half_cells=21 -> dim=43 (79,507 voxels, ~2.2 MB).
-    let half_cells = (radius / spacing).ceil() as usize + 1;
+    // KS-73: Pre-filter in frame coordinates around the exact Kabsch-inverse analysis center.
+    // Guarantees all waters within `radius + 1.0 Å` sphere integration radius + halo margin are retained.
+    let prefilter_r2 = (radius + HYDRATION_SPHERE_RADIUS_A + 2.0 * spacing + 2.0).powi(2);
+
+    // Symmetric `r_vox`-padded grid covering `[-(radius + 1.0 Å), +(radius + 1.0 Å)]` strictly inside
+    // `[0, dim)` along X/Y/Z (KS-67) so rim sites near `±radius` experience zero clipping on either side.
+    let half_cells = (radius / spacing).ceil() as usize + r_vox_usize;
     let dim = half_cells * 2 + 1;
     let half_extent = (half_cells as f64 + 0.5) * spacing;
     let origin = [
@@ -461,6 +467,10 @@ fn run_md_gist_sampling(
 
     let mut counts = vec![0u32; dim * dim * dim];
     let mut sum_pos = vec![[0.0_f64; 3]; dim * dim * dim];
+    // Flat intrusive linked list per voxel storing exact aligned oxygen `(frame_slot, pos, next_idx)`
+    // for exact individual-oxygen 1.0 Å sphere integration with per-frame deduplication (zero per-voxel allocs).
+    let mut voxel_head = vec![u32::MAX; dim * dim * dim];
+    let mut oxygen_samples: Vec<(u32, [f64; 3], u32)> = Vec::new();
     let idx = |x: usize, y: usize, z: usize| x + dim * (y + dim * z);
 
     // Tiny tolerance accommodates f32 GRO/XTC nm->Å round-trip (~1e-5 Å) right at the exact ±R boundary
@@ -539,6 +549,9 @@ fn run_md_gist_sampling(
                 sum_pos[ii][0] += w[0];
                 sum_pos[ii][1] += w[1];
                 sum_pos[ii][2] += w[2];
+                let sample_idx = oxygen_samples.len() as u32;
+                oxygen_samples.push((frames_done as u32, w, voxel_head[ii]));
+                voxel_head[ii] = sample_idx;
                 if dist2(w, center) <= r2_limit {
                     waters_sampled += 1;
                 }
@@ -563,11 +576,9 @@ fn run_md_gist_sampling(
     let vox_vol = spacing * spacing * spacing;
     let bulk_expected = (frames_done as f64) * vox_vol * BULK_WATER_DENSITY;
     let mut candidates = Vec::new();
-
-    const HYDRATION_SPHERE_RADIUS_A: f64 = 1.0;
-    let sphere_r2 = HYDRATION_SPHERE_RADIUS_A * HYDRATION_SPHERE_RADIUS_A;
-    let r_vox = (HYDRATION_SPHERE_RADIUS_A / spacing).ceil() as isize;
     let dim_i = dim as isize;
+    let mut seen_frame_gen = vec![0u32; frames_done];
+    let mut cur_gen: u32 = 0;
 
     for z in 1..(dim - 1) {
         for y in 1..(dim - 1) {
@@ -606,10 +617,15 @@ fn run_md_gist_sampling(
                         }
                     }
                 }
-                // Integrate physical hydration-site occupancy over the 1.0 Å sphere around `mean_p`
-                // (standard WaterMap / GIST site volume 4.189 Å³) instead of a single grid voxel
-                // (0.125 Å³ at 0.50 Å spacing), eliminating the 0.05 floor saturation diagnosed in Phase V4.2B.
-                let mut sphere_count = 0u64;
+                // Exact framewise occupancy probability P(>= 1 aligned water oxygen within 1.0 Å of `mean_p`)
+                // evaluated on every individual oxygen coordinate with per-frame deduplication (WaterMap/GIST
+                // site sphere V = 4.189 Å³; zero voxel-centroid lumping, zero >1.0 double-counting, zero rim clipping).
+                cur_gen = cur_gen.wrapping_add(1);
+                if cur_gen == 0 {
+                    seen_frame_gen.fill(0);
+                    cur_gen = 1;
+                }
+                let mut occupied_frames = 0usize;
                 for dz in -r_vox..=r_vox {
                     let nz = z as isize + dz;
                     if !(0..dim_i).contains(&nz) {
@@ -625,24 +641,21 @@ fn run_md_gist_sampling(
                             if !(0..dim_i).contains(&nx) {
                                 continue;
                             }
-                            let nii = idx(nx as usize, ny as usize, nz as usize);
-                            let nc = counts[nii];
-                            if nc == 0 {
-                                continue;
-                            }
-                            let inv_nc = 1.0 / (nc as f64);
-                            let nbr_p = [
-                                sum_pos[nii][0] * inv_nc,
-                                sum_pos[nii][1] * inv_nc,
-                                sum_pos[nii][2] * inv_nc,
-                            ];
-                            if dist2(nbr_p, mean_p) <= sphere_r2 {
-                                sphere_count += u64::from(nc);
+                            let mut cur = voxel_head[idx(nx as usize, ny as usize, nz as usize)];
+                            while cur != u32::MAX {
+                                let (f_slot, w_pos, next) = oxygen_samples[cur as usize];
+                                if dist2(w_pos, mean_p) <= sphere_r2
+                                    && seen_frame_gen[f_slot as usize] != cur_gen
+                                {
+                                    seen_frame_gen[f_slot as usize] = cur_gen;
+                                    occupied_frames += 1;
+                                }
+                                cur = next;
                             }
                         }
                     }
                 }
-                let occ = (sphere_count as f64 / frames_done as f64).clamp(0.01, 1.0);
+                let occ = (occupied_frames as f64 / frames_done as f64).clamp(0.0, 1.0);
                 candidates.push(RawSiteCandidate {
                     pos: mean_p,
                     occupancy: occ,
@@ -2588,10 +2601,11 @@ END\n";
     fn md_gist_integrates_occupancy_over_1a_hydration_sphere() {
         let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("fixtures");
         let core = StudioCore::new(fixtures);
-        // Compact receptor frame + 20-frame PDB trajectory where one persistent pocket water fluctuates
-        // across 8 distinct 0.50 Å voxels within a 0.65 Å thermal cloud around (0, 0, 0).
-        // Under the legacy single-voxel occupancy formula (c / frames).clamp(0.05, 1.0), this 100%-occupied
-        // hydration site collapsed to ~0.10–0.15; with 1.0 Å sphere integration it recovers ~1.00.
+        // Compact receptor frame + 24-frame PDB trajectory where one persistent pocket water cycles
+        // across the 8 corners of a ±0.32 Å cube (each corner appears exactly 3×).
+        // Opposite corners sit 0.64 * sqrt(3) = 1.1085 Å apart (> 1.0 Å), while the other 7 corners lie
+        // within 1.0 Å, so exact 1.0 Å sphere occupancy around any corner is 21 / 24 = 0.875 (serialized 0.88),
+        // and NMS (WATER_MIN_SEP = 2.45 Å) collapses all 8 overlapping voxel candidates into exactly 1 site.
         let rec_pdb = "\
 ATOM      1  N   ALA A   1      -5.000   0.000   0.000  1.00 20.00           N\n\
 ATOM      2  CA  ALA A   1      -4.000   0.000   0.000  1.00 20.00           C\n\
@@ -2648,11 +2662,105 @@ END\n";
             })
             .expect("upload hydrated pdb trajectory");
 
-        let rep = analyze_hydrosite(
+        for spacing in [0.50_f64, 1.00_f64] {
+            let rep = analyze_hydrosite(
+                &core,
+                &HydroSiteRequest {
+                    complex_id: "SPHERE_OCC_REC".into(),
+                    md_session_id: Some(md_sum.session_id.clone()),
+                    pocket_radius_angstrom: 6.0,
+                    grid_spacing_angstrom: spacing,
+                    max_frames: 60,
+                    temperature_k: 300.0,
+                    ligand_id: None,
+                    centered_ligand_coords: None,
+                    ligand_target_mode: None,
+                    center_angstrom: Some([0.0, 0.0, 0.0]),
+                    include_rgroup_suggestions: false,
+                },
+            )
+            .expect("analyze md_gist sphere occupancy");
+
+            assert_eq!(rep.mode, "md_gist");
+            assert_eq!(rep.sites.len(), 1, "NMS must collapse 8 overlapping voxels into 1 physical site (spacing={spacing})");
+            // At spacing=0.50 each corner sits in its own voxel -> exact 21/24 = 0.875 (0.88).
+            // At spacing=1.00 all 8 corners fall into the central [-0.5, 0.5]^3 voxel with centroid (0,0,0)
+            // -> every corner is 0.554 Å <= 1.0 Å from (0,0,0) -> exact 24/24 = 1.00.
+            let expected = if spacing <= 0.6 { 0.88_f32 } else { 1.00_f32 };
+            assert!(
+                (rep.sites[0].occupancy - expected).abs() < 1e-5,
+                "exact 1.0 Å sphere occupancy at spacing={spacing}: expected {expected}, got {}",
+                rep.sites[0].occupancy
+            );
+        }
+    }
+
+    #[test]
+    fn md_gist_exact_oxygen_distance_deduplicates_frames_and_preserves_rim_symmetry() {
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("fixtures");
+        let core = StudioCore::new(fixtures);
+        let rec_pdb = "\
+ATOM      1  N   ALA A   1     -10.000   0.000   0.000  1.00 20.00           N\n\
+ATOM      2  CA  ALA A   1      -9.000   0.000   0.000  1.00 20.00           C\n\
+ATOM      3  C   ALA A   1      -8.000   1.000   0.000  1.00 20.00           C\n\
+ATOM      4  O   ALA A   1      -8.000   2.200   0.000  1.00 20.00           O\n\
+ATOM      5  CA  ALA A   2       9.000   0.000   0.000  1.00 20.00           C\n\
+ATOM      6  CA  ALA A   3       0.000   9.000   0.000  1.00 20.00           C\n\
+END\n";
+        core.register_receptor(kite_proto::UploadReceptorRequest {
+            filename: "exact_occ_rec.pdb".into(),
+            content: rec_pdb.into(),
+            format: Some(kite_proto::ReceptorFormat::Pdb),
+            id: Some("EXACT_OCC_REC".into()),
+        })
+        .expect("register receptor");
+
+        let prot_block = "\
+ATOM      1  N   ALA A   1     -10.000   0.000   0.000  1.00 20.00           N\n\
+ATOM      2  CA  ALA A   1      -9.000   0.000   0.000  1.00 20.00           C\n\
+ATOM      3  C   ALA A   1      -8.000   1.000   0.000  1.00 20.00           C\n\
+ATOM      4  O   ALA A   1      -8.000   2.200   0.000  1.00 20.00           O\n\
+ATOM      5  CA  ALA A   2       9.000   0.000   0.000  1.00 20.00           C\n\
+ATOM      6  CA  ALA A   3       0.000   9.000   0.000  1.00 20.00           C\n";
+
+        // 1. Mixed-voxel straddling test:
+        //    Peak voxel at x = 0.00 (frames 0..10 -> 10 frames).
+        //    Neighbor voxel [0.75, 1.25) holds TWO distinct observations:
+        //      - frames 10..15 at x = 0.90 (0.90 Å <= 1.0 Å -> INSIDE sphere: +5 frames)
+        //      - frames 15..20 at x = 1.16 (1.16 Å >  1.0 Å -> OUTSIDE sphere: +0 frames)
+        //    Voxel centroid is at 1.03 Å (> 1.0 Å!), so a voxel-centroid approximation would miss ALL 5
+        //    inside observations (giving 10/20 = 0.50), whereas exact oxygen-distance integration gives 15/20 = 0.75!
+        let mut mix_pdb = String::new();
+        for f in 0..20 {
+            let wx = if f < 10 {
+                0.00
+            } else if f < 15 {
+                0.90
+            } else {
+                1.16
+            };
+            mix_pdb.push_str(&format!("MODEL     {:>4}\n{prot_block}", f + 1));
+            mix_pdb.push_str(&format!(
+                "HETATM    7  O   HOH W 101     {:>7.3}   0.000   0.000  1.00 20.00           O\nENDMDL\n",
+                wx
+            ));
+        }
+        let s_mix = core
+            .upload_md_session(kite_proto::MdUploadRequest {
+                topology_filename: "mix_straddle.pdb".into(),
+                topology_content: mix_pdb,
+                trajectory_filename: None,
+                trajectory_base64: None,
+                strip_solvent: false,
+                ligand_res: None,
+                keep_pocket_waters_angstrom: None,
+            })
+            .expect("upload mixed-voxel session");
+        let r_mix = analyze_hydrosite(
             &core,
             &HydroSiteRequest {
-                complex_id: "SPHERE_OCC_REC".into(),
-                md_session_id: Some(md_sum.session_id),
+                complex_id: "EXACT_OCC_REC".into(),
+                md_session_id: Some(s_mix.session_id),
                 pocket_radius_angstrom: 6.0,
                 grid_spacing_angstrom: 0.50,
                 max_frames: 60,
@@ -2664,14 +2772,115 @@ END\n";
                 include_rgroup_suggestions: false,
             },
         )
-        .expect("analyze md_gist sphere occupancy");
-
-        assert_eq!(rep.mode, "md_gist");
-        assert!(!rep.sites.is_empty(), "expected persistent water site");
-        let max_occ = rep.sites.iter().map(|s| s.occupancy).fold(0.0_f32, f32::max);
+        .expect("analyze mixed-voxel straddling");
+        assert_eq!(r_mix.sites.len(), 1);
         assert!(
-            max_occ >= 0.85,
-            "1.0 Å sphere occupancy should recover >= 0.85 for a 100%-present thermal water cloud across 8 voxels (got {max_occ})"
+            (r_mix.sites[0].occupancy - 0.75).abs() < 1e-5,
+            "exact oxygen distance must include 0.90 Å and exclude 1.16 Å inside same voxel (expected 0.75, got {})",
+            r_mix.sites[0].occupancy
+        );
+
+        // 2. Per-frame deduplication test:
+        //    Frames 0..10: TWO waters simultaneously inside 1.0 Å (at x = 0.00 and x = 0.60).
+        //    Frames 10..20: both waters far away at x = 25.00 (outside pocket).
+        //    Raw water visits = 20 across 20 frames (naive count/frames = 1.00), but true framewise
+        //    occupancy probability P(occupied) is strictly 10 / 20 = 0.50!
+        let mut dedup_pdb = String::new();
+        for f in 0..20 {
+            let (w1x, w2x) = if f < 10 { (0.00, 0.60) } else { (25.00, 26.00) };
+            dedup_pdb.push_str(&format!("MODEL     {:>4}\n{prot_block}", f + 1));
+            dedup_pdb.push_str(&format!(
+                "HETATM    7  O   HOH W 101     {:>7.3}   0.000   0.000  1.00 20.00           O\n\
+                 HETATM    8  O   HOH W 102     {:>7.3}   0.000   0.000  1.00 20.00           O\nENDMDL\n",
+                w1x, w2x
+            ));
+        }
+        let s_dedup = core
+            .upload_md_session(kite_proto::MdUploadRequest {
+                topology_filename: "dedup_two_waters.pdb".into(),
+                topology_content: dedup_pdb,
+                trajectory_filename: None,
+                trajectory_base64: None,
+                strip_solvent: false,
+                ligand_res: None,
+                keep_pocket_waters_angstrom: None,
+            })
+            .expect("upload dedup session");
+        let r_dedup = analyze_hydrosite(
+            &core,
+            &HydroSiteRequest {
+                complex_id: "EXACT_OCC_REC".into(),
+                md_session_id: Some(s_dedup.session_id),
+                pocket_radius_angstrom: 6.0,
+                grid_spacing_angstrom: 0.50,
+                max_frames: 60,
+                temperature_k: 300.0,
+                ligand_id: None,
+                centered_ligand_coords: None,
+                ligand_target_mode: None,
+                center_angstrom: Some([0.0, 0.0, 0.0]),
+                include_rgroup_suggestions: false,
+            },
+        )
+        .expect("analyze dedup");
+        assert_eq!(r_dedup.sites.len(), 1);
+        assert!(
+            (r_dedup.sites[0].occupancy - 0.50).abs() < 1e-5,
+            "two waters in same frame must deduplicate to P(occupied) = 0.50, got {}",
+            r_dedup.sites[0].occupancy
+        );
+
+        // 3. Rim vs Center reflection symmetry test (R = 6.0, spacing = 0.50):
+        //    Peak at +5.95 Å with companion oxygen at +6.85 Å (0.90 Å beyond peak, past old 6.75 Å halo!)
+        //    and symmetric mirror at -5.95 Å with companion at -6.85 Å must BOTH recover identical 1.00 occupancy.
+        let mut rim_occs = Vec::new();
+        for &(base_x, tail_x) in &[(0.00_f64, 0.90_f64), (5.95_f64, 6.85_f64), (-5.95_f64, -6.85_f64)] {
+            let mut rim_pdb = String::new();
+            for f in 0..12 {
+                let wx = if f < 8 { base_x } else { tail_x };
+                rim_pdb.push_str(&format!("MODEL     {:>4}\n{prot_block}", f + 1));
+                rim_pdb.push_str(&format!(
+                    "HETATM    7  O   HOH W 101     {:>7.3}   0.000   0.000  1.00 20.00           O\nENDMDL\n",
+                    wx
+                ));
+            }
+            let s_rim = core
+                .upload_md_session(kite_proto::MdUploadRequest {
+                    topology_filename: format!("rim_{base_x}.pdb"),
+                    topology_content: rim_pdb,
+                    trajectory_filename: None,
+                    trajectory_base64: None,
+                    strip_solvent: false,
+                    ligand_res: None,
+                    keep_pocket_waters_angstrom: None,
+                })
+                .expect("upload rim session");
+            let r_rim = analyze_hydrosite(
+                &core,
+                &HydroSiteRequest {
+                    complex_id: "EXACT_OCC_REC".into(),
+                    md_session_id: Some(s_rim.session_id),
+                    pocket_radius_angstrom: 6.0,
+                    grid_spacing_angstrom: 0.50,
+                    max_frames: 60,
+                    temperature_k: 300.0,
+                    ligand_id: None,
+                    centered_ligand_coords: None,
+                    ligand_target_mode: None,
+                    center_angstrom: Some([0.0, 0.0, 0.0]),
+                    include_rgroup_suggestions: false,
+                },
+            )
+            .expect("analyze rim symmetry");
+            assert_eq!(r_rim.sites.len(), 1);
+            rim_occs.push(r_rim.sites[0].occupancy);
+        }
+        assert!(
+            (rim_occs[0] - 1.00).abs() < 1e-5
+                && (rim_occs[1] - 1.00).abs() < 1e-5
+                && (rim_occs[2] - 1.00).abs() < 1e-5,
+            "rim sites at ±5.95 Å with tail at ±6.85 Å must suffer zero halo clipping (got {:?})",
+            rim_occs
         );
     }
 }
