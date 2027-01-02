@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   verify:
-    name: Pre-Release Verification & License Audit
+    name: Pre-Release Verification, Budgets, WASM & License Audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -24,6 +24,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          targets: wasm32-unknown-unknown
 
       - uses: actions/setup-node@v6
         with:
@@ -33,10 +34,34 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Run JS test suites & Zero-GPL audit
+      - name: Enforce tag/manifest version consistency, JS tests, budgets, tours & Zero-GPL audit
+        env:
+          TAG_NAME: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag_name }}
         run: |
+          node scripts/check_version_consistency.mjs --tag "${TAG_NAME}"
           npm test
+          node scripts/check_tour_targets.mjs
           npm run audit:licenses
+          npm run build
+          node scripts/check_arch_budgets.mjs --require-dist
+          python3 -m unittest discover -s packages/python-kitestudio/tests -v
+
+      - name: Build Pure-Rust Browser WASM & export SHA-256 digest for release SBOM
+        run: |
+          cargo build -p kite-wasm --target wasm32-unknown-unknown --release
+          APP_VER="$(node -p "require('./package.json').version")"
+          node scripts/write_release_digest.mjs \
+            kite-wasm-binary \
+            "${APP_VER}" \
+            Apache-2.0 \
+            target/wasm32-unknown-unknown/release/kite_wasm.wasm \
+            release-digests/kite-wasm-binary.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-digest-wasm
+          path: release-digests/kite-wasm-binary.json
+          retention-days: 1
 
       - name: Fetch pinned AutoDock Vina v1.2.7 (Apache-2.0)
         run: node scripts/fetch_vina.mjs
@@ -94,42 +119,55 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Fetch pinned AutoDock Vina v1.2.7 (Apache-2.0)
-        run: node scripts/fetch_vina.mjs ${{ matrix.platform == 'macos-latest' && '--universal-macos' || '' }}
+      - name: Fetch pinned AutoDock Vina v1.2.7 (Apache-2.0) & record platform SBOM digest
+        run: |
+          node scripts/fetch_vina.mjs ${{ matrix.platform == 'macos-latest' && '--universal-macos' || '' }}
+          node scripts/write_release_digest.mjs ${{ matrix.platform == 'windows-latest' && 'autodock-vina-bundled-windows-x64 1.2.7 Apache-2.0 apps/shell-tauri/src-tauri/resources/bin/vina.exe release-digests/autodock-vina-bundled-windows-x64.json' || (matrix.platform == 'macos-latest' && 'autodock-vina-bundled-macos-universal 1.2.7 Apache-2.0 apps/shell-tauri/src-tauri/resources/bin/vina release-digests/autodock-vina-bundled-macos-universal.json' || 'autodock-vina-bundled-linux-x64 1.2.7 Apache-2.0 apps/shell-tauri/src-tauri/resources/bin/vina release-digests/autodock-vina-bundled-linux-x64.json') }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-digest-vina-${{ matrix.platform }}
+          path: release-digests/autodock-vina-bundled-*.json
+          retention-days: 1
+
+      - name: Run Tauri desktop shell Rust unit tests
+        run: |
+          npm run build
+          cargo test --manifest-path apps/shell-tauri/src-tauri/Cargo.toml --features custom-protocol
 
       - name: Build Tauri installers & upload draft release assets
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: apps/shell-tauri
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}
-          releaseName: "KITE Studio ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}"
+          tagName: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag_name }}
+          releaseName: "KITE Studio ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag_name }}"
           releaseBody: |
             ## Downloads by Platform
 
             | Operating System | Architecture | Installer / Package |
             | --- | --- | --- |
-            | **Windows 10 / 11** | `x64` | `*-setup.exe` *(NSIS Installer, Recommended)* · `*_x64_portable.zip` *(Portable ZIP, No Admin Required)* · `*_en-US.msi` *(stable releases only; Windows MSI requires numeric-only versions)* |
+            | **Windows 10 / 11** | `x64` | `*-setup.exe` *(NSIS Installer, Recommended)* · `*_x64_portable.zip` *(Portable ZIP, No Admin Required)* |
             | **macOS** | `Universal` (`Apple Silicon` + `Intel`) | `*_universal.dmg` *(Recommended)* · `*_universal.app.tar.gz` |
             | **Linux** | `x64` (`amd64` / `x86_64`) | `*_amd64.AppImage` *(Portable)* · `*_amd64.deb` *(Debian/Ubuntu)* · `*.x86_64.rpm` *(Fedora/RHEL)* |
-            | **Verification** | All platforms | `SHA256SUMS.txt` |
+            | **Supply Chain & Verification** | All platforms | `*_sbom.cdx.json` *(CycloneDX 1.5 SBOM)* · `SHA256SUMS.txt` |
 
             > **First-Launch Security Notice (Unsigned Open-Source Builds):** KITE Studio prebuilt binaries are currently unsigned while community code-signing setup is in progress. Verify downloads against `SHA256SUMS.txt` before launching:
             > - **Windows (SmartScreen):** Click **More info** -> **Run anyway**. For the Portable `.zip`, extract the full `KITE-Studio` folder first so bundled AutoDock Vina `v1.2.7` and demo fixtures stay alongside `kite-studio-desktop.exe`.
             > - **macOS (Gatekeeper):** After moving `KITE Studio.app` to `/Applications`, open **System Settings -> Privacy & Security -> Open Anyway**, or clear the download quarantine flag in Terminal with `xattr -cr "/Applications/KITE Studio.app"`.
 
-            See `CHANGELOG.md` for full release notes. All packages include bundled AutoDock Vina `v1.2.7` (`Apache-2.0`) with zero bundled GPL/LGPL/AGPL dependencies, plus one-click SHA-256 verified direct upstream installation of **QuickVina 2.1**, **QuickVina-W 1.2**, **smina**, **GNINA v1.3.3**, and **AutoDock-GPU v1.6** from their official author repositories (`Tab 1 → Docking Engine → Advanced → Managed Engines`), alongside optional first-party Apple Silicon (`macos-aarch64`) Metal 3.1 / M5 Metal 4 MPP and CUDA packages for **KITE Apex+** ([`zduzgun/kite-apex`](https://github.com/zduzgun/kite-apex)) and **Boltz-2 GPU Affinity** ([`zduzgun/kite-affinity-fast`](https://github.com/zduzgun/kite-affinity-fast)).
+            See `CHANGELOG.md` for full release notes. All packages include bundled AutoDock Vina `v1.2.7` (`Apache-2.0`), full Apache-2.0 attribution (`LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`), and zero bundled GPL/LGPL/AGPL dependencies, plus one-click SHA-256 verified direct upstream installation of **QuickVina 2.1**, **QuickVina-W 1.2**, **smina**, **GNINA v1.3.3**, and **AutoDock-GPU v1.6** from their official author repositories (`Tab 1 → Docking Engine → Advanced → Managed Engines`), alongside optional first-party Apple Silicon (`macos-aarch64`) Metal 3.1 / M5 Metal 4 MPP and CUDA packages for **KITE Apex+** ([`zduzgun/kite-apex`](https://github.com/zduzgun/kite-apex)) and **Boltz-2 GPU Affinity** ([`zduzgun/kite-affinity-fast`](https://github.com/zduzgun/kite-affinity-fast)).
           releaseDraft: true
-          prerelease: ${{ contains(github.ref_type == 'tag' && github.ref_name || inputs.tag_name, '-') }}
-          args: ${{ matrix.platform == 'windows-latest' && contains(github.ref_type == 'tag' && github.ref_name || inputs.tag_name, '-') && '--bundles nsis' || matrix.args }}
+          prerelease: ${{ contains(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag_name, '-') }}
+          args: ${{ matrix.platform == 'windows-latest' && '--bundles nsis' || matrix.args }}
 
       - name: Package & upload Windows Portable ZIP (no admin required)
         if: matrix.platform == 'windows-latest'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}
+          TAG_NAME: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag_name }}
         run: |
           $ErrorActionPreference = 'Stop'
           $exeCandidates = @(
@@ -156,6 +194,7 @@ jobs:
           Copy-Item 'fixtures/4DFR.pdb' (Join-Path $appDir 'fixtures/4DFR.pdb') -Force
           Copy-Item 'fixtures/samples/*' (Join-Path $appDir 'fixtures/samples/') -Recurse -Force
           Copy-Item 'LICENSE' (Join-Path $appDir 'LICENSE') -Force
+          Copy-Item 'NOTICE' (Join-Path $appDir 'NOTICE') -Force
           Copy-Item 'THIRD_PARTY_NOTICES.md' (Join-Path $appDir 'THIRD_PARTY_NOTICES.md') -Force
 
           @(
@@ -176,25 +215,47 @@ jobs:
           gh release upload "${env:TAG_NAME}" "$zipPath" --clobber
 
   finalize-release:
-    name: Label Platform Assets, Checksums & Publish
-    needs: build-tauri
+    name: Generate SBOM, Label Platform Assets, Checksums & Publish
+    needs: [verify, build-tauri]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
 
-      - name: Generate SHA256SUMS, label assets by OS, and publish tag release
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Download cross-platform Vina & WASM digests for release SBOM
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-digest-*
+          path: /tmp/release-digests
+
+      - name: Generate CycloneDX 1.5 SBOM, verify assets, build SHA256SUMS & publish prereleases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          TAG_NAME: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}
-          IS_TAG_PUSH: ${{ github.ref_type == 'tag' && 'true' || 'false' }}
+          TAG_NAME: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag_name }}
+          IS_TAG_PUSH: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && 'true' || 'false' }}
         run: |
           set -euo pipefail
+          node scripts/check_version_consistency.mjs --tag "${TAG_NAME}"
+
+          SBOM_NAME="KITE-Studio_${TAG_NAME}_sbom.cdx.json"
+          node scripts/generate_sbom.mjs "/tmp/${SBOM_NAME}" \
+            --release-digests-dir /tmp/release-digests \
+            --require-release-digests
+
           REL_ID="$(gh api "repos/${REPO}/releases" --jq ".[] | select(.tag_name == \"${TAG_NAME}\") | .id" | head -n 1)"
           if [ -z "${REL_ID}" ]; then
             echo "ERROR: Release for tag ${TAG_NAME} not found" >&2
             exit 1
           fi
+
+          gh release upload "${TAG_NAME}" "/tmp/${SBOM_NAME}" --clobber
 
           # Attach pinned upstream engine registry alongside release installers so
           # /releases/latest/download/engine-registry.v1.json always resolves.
@@ -211,6 +272,15 @@ jobs:
               -H "Accept: application/octet-stream" \
               "https://api.github.com/repos/${REPO}/releases/assets/${AID}" \
               -o "${ANAME}"
+          done
+
+          # Verify complete cross-platform asset inventory before sealing SHA256SUMS.txt
+          for pattern in "*-setup.exe" "*_portable.zip" "*_universal.dmg" "*_universal.app.tar.gz" "*_amd64.AppImage" "*_amd64.deb" "*.x86_64.rpm" "engine-registry.v1.json" "*_sbom.cdx.json"; do
+            if ! compgen -G "${pattern}" >/dev/null; then
+              echo "ERROR: Missing expected release asset matching '${pattern}'" >&2
+              ls -la
+              exit 1
+            fi
           done
 
           LC_ALL=C sha256sum * > SHA256SUMS.txt
@@ -248,12 +318,15 @@ jobs:
           done
 
           if [ "${IS_TAG_PUSH}" = "true" ]; then
-            IS_PRE="false"
             case "${TAG_NAME}" in
-              *-*) IS_PRE="true" ;;
+              *-*)
+                echo "Publishing prerelease ${TAG_NAME} (ID ${REL_ID}, prerelease=true)..."
+                gh api -X PATCH "repos/${REPO}/releases/${REL_ID}" -F draft=false -F prerelease=true >/dev/null
+                ;;
+              *)
+                echo "GA tag ${TAG_NAME} (ID ${REL_ID}) verified with SBOM & SHA256SUMS.txt; leaving as DRAFT for final manual smoke-test and human publication."
+                ;;
             esac
-            echo "Publishing release ${TAG_NAME} (ID ${REL_ID}, prerelease=${IS_PRE})..."
-            gh api -X PATCH "repos/${REPO}/releases/${REL_ID}" -F draft=false -F prerelease="${IS_PRE}" >/dev/null
           else
             echo "Manual dispatch complete; leaving ${TAG_NAME} as draft."
           fi

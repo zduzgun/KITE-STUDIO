@@ -69,8 +69,11 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      - name: Run JavaScript ESM test suites
-        run: npm test
+      - name: Run JavaScript ESM test suites & tutorial target checks
+        run: |
+          npm test
+          node scripts/check_tour_targets.mjs
+          node scripts/check_version_consistency.mjs
 
       - name: Zero-GPL license audit (Cargo + Tauri + npm)
         run: npm run audit:licenses
@@ -141,5 +144,7 @@ jobs:
           npm ci
           npm run build
 
-      - name: Clippy (Tauri shell)
-        run: cargo clippy --manifest-path apps/shell-tauri/src-tauri/Cargo.toml --all-targets --features custom-protocol -- -D warnings
+      - name: Clippy & Unit Tests (Tauri shell)
+        run: |
+          cargo clippy --manifest-path apps/shell-tauri/src-tauri/Cargo.toml --all-targets --features custom-protocol -- -D warnings
+          cargo test --manifest-path apps/shell-tauri/src-tauri/Cargo.toml --features custom-protocol

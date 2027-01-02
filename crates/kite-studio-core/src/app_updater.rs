@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 
 use kite_proto::{
     AppUpdateAsset, AppUpdateCheckReport, AppUpdateDownloadRequest, AppUpdateDownloadResult,
@@ -27,10 +28,74 @@ pub const GITHUB_LATEST_RELEASE_API_URL: &str =
     "https://api.github.com/repos/zduzgun/KITE-STUDIO/releases/latest";
 pub const GITHUB_RELEASES_LIST_API_URL: &str =
     "https://api.github.com/repos/zduzgun/KITE-STUDIO/releases?per_page=30";
+pub const GITHUB_RELEASE_BY_TAG_API_PREFIX: &str =
+    "https://api.github.com/repos/zduzgun/KITE-STUDIO/releases/tags/";
 pub const GITHUB_RELEASES_DOWNLOAD_PREFIX: &str =
     "https://github.com/zduzgun/KITE-STUDIO/releases/download/";
 pub const GITHUB_RELEASES_TAG_PREFIX: &str =
     "https://github.com/zduzgun/KITE-STUDIO/releases/tag/";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AuthoritativeReleaseAsset {
+    download_url: String,
+    sha256: String,
+    size_bytes: u64,
+}
+
+static AUTHORITATIVE_UPDATE_ASSETS: OnceLock<
+    Mutex<BTreeMap<(String, String), AuthoritativeReleaseAsset>>,
+> = OnceLock::new();
+
+fn authoritative_assets_cache(
+) -> &'static Mutex<BTreeMap<(String, String), AuthoritativeReleaseAsset>> {
+    AUTHORITATIVE_UPDATE_ASSETS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+fn cache_authoritative_release_assets(
+    version: &str,
+    assets: &[AppUpdateAsset],
+    allow_loopback: bool,
+) {
+    let clean_ver = version.trim().trim_start_matches(['v', 'V']).to_string();
+    if parse_semver(&clean_ver).is_none() {
+        return;
+    }
+    let Ok(mut guard) = authoritative_assets_cache().lock() else {
+        return;
+    };
+    for asset in assets {
+        let Some(sha) = asset
+            .sha256
+            .as_deref()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| is_valid_sha256_hex(s))
+        else {
+            continue;
+        };
+        if validate_asset_filename(&asset.name).is_err()
+            || validate_update_url(&asset.download_url, false, allow_loopback).is_err()
+        {
+            continue;
+        }
+        guard.insert(
+            (clean_ver.clone(), asset.name.clone()),
+            AuthoritativeReleaseAsset {
+                download_url: asset.download_url.clone(),
+                sha256: sha,
+                size_bytes: asset.size_bytes,
+            },
+        );
+    }
+}
+
+fn lookup_cached_authoritative_asset(
+    version: &str,
+    asset_name: &str,
+) -> Option<AuthoritativeReleaseAsset> {
+    let clean_ver = version.trim().trim_start_matches(['v', 'V']).to_string();
+    let guard = authoritative_assets_cache().lock().ok()?;
+    guard.get(&(clean_ver, asset_name.to_string())).cloned()
+}
 
 const MAX_API_JSON_BYTES: u64 = 4 * 1024 * 1024; // 4 MiB (accommodates /releases?per_page=30)
 const MAX_SHA256SUMS_BYTES: u64 = 256 * 1024; // 256 KiB
@@ -231,21 +296,75 @@ pub fn parse_sha256sums_txt(text: &str) -> BTreeMap<String, String> {
 /// Validates that an update feed or download URL belongs strictly to `zduzgun/KITE-STUDIO`.
 pub fn validate_update_url(url: &str, allow_api: bool, allow_loopback: bool) -> Result<(), CoreError> {
     let trimmed = url.trim();
-    if trimmed.is_empty() || trimmed.bytes().any(|b| b < 0x20 || b == 0x7F) {
+    if trimmed.is_empty()
+        || trimmed
+            .bytes()
+            .any(|b| b < 0x20 || b == 0x7F || b.is_ascii_whitespace())
+    {
         return Err(CoreError::AccessDenied(
-            "App update URL is empty or contains forbidden control characters".to_string(),
+            "App update URL is empty or contains forbidden control/whitespace characters"
+                .to_string(),
         ));
     }
-    if allow_loopback && trimmed.starts_with("http://127.0.0.1:") {
-        return Ok(());
+    // Check exact-match GitHub API allowlist first so `?per_page=30` stays permitted for API feeds.
+    if allow_api {
+        if trimmed == GITHUB_LATEST_RELEASE_API_URL || trimmed == GITHUB_RELEASES_LIST_API_URL {
+            return Ok(());
+        }
+        if let Some(tag) = trimmed.strip_prefix(GITHUB_RELEASE_BY_TAG_API_PREFIX) {
+            if !tag.is_empty()
+                && !tag.contains(['/', '\\', '?', '#', '%', '@'])
+                && validate_asset_filename(tag).is_ok()
+                && parse_semver(tag).is_some()
+            {
+                return Ok(());
+            }
+            return Err(CoreError::AccessDenied(format!(
+                "Blocked malformed KITE Studio release tag API URL: {trimmed}"
+            )));
+        }
     }
-    if allow_api
-        && (trimmed == GITHUB_LATEST_RELEASE_API_URL || trimmed == GITHUB_RELEASES_LIST_API_URL)
-    {
-        return Ok(());
+    if allow_loopback {
+        if let Some(after_host) = trimmed.strip_prefix("http://127.0.0.1:") {
+            let (port_str, path_part) = match after_host.find('/') {
+                Some(idx) => (&after_host[..idx], &after_host[idx..]),
+                None => (after_host, ""),
+            };
+            let valid_port = !port_str.is_empty()
+                && port_str.len() <= 5
+                && port_str.bytes().all(|b| b.is_ascii_digit());
+            let forbidden_in_path = path_part.contains(['@', '\\', '#', '%'])
+                || path_part.contains("..")
+                || (!allow_api && path_part.contains('?'));
+            if valid_port && !forbidden_in_path {
+                return Ok(());
+            }
+            return Err(CoreError::AccessDenied(format!(
+                "Blocked malformed loopback update URL: {trimmed}"
+            )));
+        }
     }
-    if trimmed.starts_with(GITHUB_RELEASES_DOWNLOAD_PREFIX) {
-        return Ok(());
+    if let Some(rest) = trimmed.strip_prefix(GITHUB_RELEASES_DOWNLOAD_PREFIX) {
+        if rest.contains(['?', '#', '%', '\\', '@']) {
+            return Err(CoreError::AccessDenied(format!(
+                "Blocked KITE Studio release download URL with forbidden characters: {trimmed}"
+            )));
+        }
+        let mut segments = rest.split('/');
+        let tag = segments.next().unwrap_or("");
+        let filename = segments.next().unwrap_or("");
+        if segments.next().is_none()
+            && !tag.is_empty()
+            && !filename.is_empty()
+            && validate_asset_filename(tag).is_ok()
+            && parse_semver(tag).is_some()
+            && validate_asset_filename(filename).is_ok()
+        {
+            return Ok(());
+        }
+        return Err(CoreError::AccessDenied(format!(
+            "Blocked KITE Studio release download URL with invalid tag/filename path: {trimmed}"
+        )));
     }
     Err(CoreError::AccessDenied(format!(
         "Blocked non-allowlisted KITE Studio update URL: {trimmed}"
@@ -321,9 +440,9 @@ fn curl_fetch_text(
         cmd.creation_flags(0x0800_0000);
     }
     if allow_loopback && url.starts_with("http://127.0.0.1:") {
-        cmd.args(["--proto", "=http"]);
+        cmd.args(["--proto", "=http", "--proto-redir", "=http"]);
     } else {
-        cmd.args(["--proto", "=https", "--tlsv1.2"]);
+        cmd.args(["--proto", "=https", "--proto-redir", "=https", "--tlsv1.2"]);
     }
     if accept_github_json {
         cmd.args(["-H", "Accept: application/vnd.github+json"]);
@@ -425,6 +544,7 @@ fn build_update_report_from_payload(
     platform_key: &str,
     sha256_map: &BTreeMap<String, String>,
     allow_prerelease: bool,
+    allow_loopback: bool,
 ) -> Result<AppUpdateCheckReport, CoreError> {
     let latest_tag = payload.tag_name.trim().to_string();
     let latest_version = latest_tag.trim_start_matches(['v', 'V']).to_string();
@@ -445,7 +565,7 @@ fn build_update_report_from_payload(
         let Some((label, priority)) = classify_platform_asset(&asset.name, platform_key) else {
             continue;
         };
-        if validate_update_url(&asset.browser_download_url, false, false).is_err() {
+        if validate_update_url(&asset.browser_download_url, false, allow_loopback).is_err() {
             continue;
         }
         ranked.push((
@@ -511,7 +631,14 @@ pub fn build_update_report_from_github_json(
             reason: format!("invalid GitHub release JSON: {e}"),
         })?;
     let allow_pre = is_prerelease_version(current_version);
-    build_update_report_from_payload(payload, current_version, platform_key, sha256_map, allow_pre)
+    build_update_report_from_payload(
+        payload,
+        current_version,
+        platform_key,
+        sha256_map,
+        allow_pre,
+        false,
+    )
 }
 
 /// Selects the highest eligible non-draft SemVer release from a GitHub `/releases` JSON array
@@ -571,6 +698,7 @@ pub fn build_update_report_from_github_releases_json(
         platform_key,
         sha256_map,
         allow_prerelease,
+        false,
     )
 }
 
@@ -619,13 +747,120 @@ pub fn check_app_update_with_channel(
         }
     }
 
-    build_update_report_from_payload(
+    let report = build_update_report_from_payload(
         selected,
         current_ver,
         current_platform_key(),
         &sha_map,
         allow_prerelease,
-    )
+        allow_loopback,
+    )?;
+    cache_authoritative_release_assets(&report.latest_version, &report.platform_assets, allow_loopback);
+    Ok(report)
+}
+
+fn fetch_authoritative_release_asset(
+    safe_ver: &str,
+    safe_name: &str,
+    allow_loopback: bool,
+) -> Result<AuthoritativeReleaseAsset, CoreError> {
+    let feed_url = if allow_loopback {
+        std::env::var("KITE_APP_UPDATE_FEED_URL")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| s.starts_with("http://127.0.0.1:"))
+            .ok_or_else(|| {
+                CoreError::AccessDenied("Loopback update feed URL is not configured".to_string())
+            })?
+    } else {
+        format!("{GITHUB_RELEASE_BY_TAG_API_PREFIX}v{safe_ver}")
+    };
+
+    let json_text = curl_fetch_text(&feed_url, MAX_API_JSON_BYTES, true, allow_loopback)?;
+    let release = if let Ok(list) = serde_json::from_str::<Vec<GithubReleasePayload>>(&json_text) {
+        list.into_iter()
+            .find(|r| {
+                !r.draft
+                    && r.tag_name
+                        .trim()
+                        .trim_start_matches(['v', 'V'])
+                        .eq_ignore_ascii_case(safe_ver)
+            })
+            .ok_or_else(|| {
+                CoreError::AccessDenied(format!(
+                    "Release v{safe_ver} was not found in official GitHub Releases metadata."
+                ))
+            })?
+    } else {
+        let single: GithubReleasePayload =
+            serde_json::from_str(&json_text).map_err(|e| CoreError::Parse {
+                id: "github-release-by-tag".to_string(),
+                reason: format!("invalid GitHub release JSON: {e}"),
+            })?;
+        if single.draft
+            || !single
+                .tag_name
+                .trim()
+                .trim_start_matches(['v', 'V'])
+                .eq_ignore_ascii_case(safe_ver)
+        {
+            return Err(CoreError::AccessDenied(format!(
+                "Release v{safe_ver} does not match official GitHub Releases metadata."
+            )));
+        }
+        single
+    };
+
+    let sums_asset = release
+        .assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
+        .ok_or_else(|| {
+            CoreError::AccessDenied(format!(
+                "Official SHA256SUMS.txt is missing from release v{safe_ver} (fail-closed)."
+            ))
+        })?;
+    let sums_text = curl_fetch_text(
+        &sums_asset.browser_download_url,
+        MAX_SHA256SUMS_BYTES,
+        false,
+        allow_loopback,
+    )?;
+    let sha_map = parse_sha256sums_txt(&sums_text);
+
+    let asset = release
+        .assets
+        .iter()
+        .find(|a| a.name == safe_name)
+        .ok_or_else(|| {
+            CoreError::AccessDenied(format!(
+                "Requested asset '{safe_name}' is not listed in official release v{safe_ver}."
+            ))
+        })?;
+    validate_update_url(&asset.browser_download_url, false, allow_loopback)?;
+
+    let official_sha = sha_map
+        .get(&asset.name)
+        .filter(|s| is_valid_sha256_hex(s))
+        .cloned()
+        .ok_or_else(|| {
+            CoreError::AccessDenied(format!(
+                "Official SHA-256 digest for '{safe_name}' is missing from release v{safe_ver} SHA256SUMS.txt."
+            ))
+        })?;
+
+    let authoritative = AuthoritativeReleaseAsset {
+        download_url: asset.browser_download_url.clone(),
+        sha256: official_sha,
+        size_bytes: asset.size,
+    };
+    if let Ok(mut guard) = authoritative_assets_cache().lock() {
+        guard.insert(
+            (safe_ver.to_string(), safe_name.to_string()),
+            authoritative.clone(),
+        );
+    }
+    Ok(authoritative)
 }
 
 /// Computes the companion sidecar checksum file path stored alongside a verified downloaded installer.
@@ -696,35 +931,74 @@ pub fn verify_downloaded_installer_before_launch(
     Ok(actual_sha256)
 }
 
-/// Downloads the selected KITE Studio release installer to [`default_updates_dir()`], verifies
-/// its FIPS 180-4 SHA-256 checksum when provided, and atomically promotes it into place.
+/// Downloads the selected KITE Studio release installer to [`default_updates_dir()`], binding the
+/// download URL and expected FIPS 180-4 SHA-256 strictly to Rust-verified GitHub Releases metadata
+/// (`SHA256SUMS.txt`), and atomically promotes it into place.
 pub fn download_app_update(
     req: &AppUpdateDownloadRequest,
 ) -> Result<AppUpdateDownloadResult, CoreError> {
     let safe_name = validate_asset_filename(&req.asset_name)?;
     let safe_ver = validate_asset_filename(req.version.trim().trim_start_matches(['v', 'V']))?;
-    let allow_loopback = req.download_url.trim().starts_with("http://127.0.0.1:")
-        && std::env::var("KITE_APP_UPDATE_FEED_URL")
-            .ok()
-            .is_some_and(|v| v.trim().starts_with("http://127.0.0.1:"));
+    if parse_semver(&safe_ver).is_none() {
+        return Err(CoreError::InvalidDockingConfig {
+            field: "version".to_string(),
+            reason: format!("Invalid release SemVer version: {}", req.version),
+        });
+    }
+    let allow_loopback = std::env::var("KITE_APP_UPDATE_FEED_URL")
+        .ok()
+        .is_some_and(|v| v.trim().starts_with("http://127.0.0.1:"));
     crate::offline_policy::ensure_online_allowed("GitHub Releases installer download")?;
-    validate_update_url(req.download_url.trim(), false, allow_loopback)?;
 
-    let expected_hex = req
+    let req_url = req.download_url.trim();
+    if !req_url.is_empty() {
+        validate_update_url(req_url, false, allow_loopback)?;
+    }
+
+    let cached_auth = lookup_cached_authoritative_asset(&safe_ver, &safe_name);
+    let req_sha = req
         .expected_sha256
         .as_deref()
         .map(|s| s.trim().to_ascii_lowercase())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| CoreError::InvalidDockingConfig {
-            field: "expected_sha256".to_string(),
-            reason: "Official SHA-256 checksum from SHA256SUMS.txt is required before downloading an installer (fail-closed verification). Download manually from the official GitHub Releases page if checksums are unavailable.".to_string(),
-        })?;
-    if !is_valid_sha256_hex(&expected_hex) {
+        .filter(|s| !s.is_empty());
+    if let Some(ref s) = req_sha {
+        if !is_valid_sha256_hex(s) {
+            return Err(CoreError::InvalidDockingConfig {
+                field: "expected_sha256".to_string(),
+                reason: "expected_sha256 must be a 64-character lowercase hexadecimal digest"
+                    .to_string(),
+            });
+        }
+    } else if cached_auth.is_none() {
         return Err(CoreError::InvalidDockingConfig {
             field: "expected_sha256".to_string(),
-            reason: "expected_sha256 must be a 64-character lowercase hexadecimal digest".to_string(),
+            reason: "Official SHA-256 checksum from SHA256SUMS.txt is required before downloading an installer (fail-closed verification). Download manually from the official GitHub Releases page if checksums are unavailable.".to_string(),
         });
     }
+
+    let authoritative = match cached_auth {
+        Some(a) => a,
+        None => fetch_authoritative_release_asset(&safe_ver, &safe_name, allow_loopback)?,
+    };
+    validate_update_url(&authoritative.download_url, false, allow_loopback)?;
+
+    if !req_url.is_empty() && req_url != authoritative.download_url {
+        return Err(CoreError::AccessDenied(
+            "Requested download URL does not match official Rust-verified GitHub Release asset."
+                .to_string(),
+        ));
+    }
+    if let Some(ref caller_sha) = req_sha {
+        if caller_sha != &authoritative.sha256 {
+            return Err(CoreError::AccessDenied(
+                "Requested SHA-256 digest does not match official Rust-verified SHA256SUMS.txt."
+                    .to_string(),
+            ));
+        }
+    }
+    let expected_hex = authoritative.sha256.clone();
+    let authoritative_url = authoritative.download_url.clone();
+    let authoritative_size = (authoritative.size_bytes > 0).then_some(authoritative.size_bytes);
 
     let folder = default_updates_dir().join(format!("v{safe_ver}"));
     fs::create_dir_all(&folder).map_err(|source| CoreError::Io {
@@ -745,9 +1019,9 @@ pub fn download_app_update(
         cmd.creation_flags(0x0800_0000);
     }
     if allow_loopback {
-        cmd.args(["--proto", "=http"]);
+        cmd.args(["--proto", "=http", "--proto-redir", "=http"]);
     } else {
-        cmd.args(["--proto", "=https", "--tlsv1.2"]);
+        cmd.args(["--proto", "=https", "--proto-redir", "=https", "--tlsv1.2"]);
     }
     let output = cmd
         .args([
@@ -768,7 +1042,7 @@ pub fn download_app_update(
             "--output",
         ])
         .arg(&part_path)
-        .arg(req.download_url.trim())
+        .arg(&authoritative_url)
         .stdin(Stdio::null())
         .output()
         .map_err(|source| CoreError::Io {
@@ -805,7 +1079,7 @@ pub fn download_app_update(
         });
     }
 
-    if let Some(exp_size) = req.expected_size_bytes.filter(|&s| s > 0) {
+    if let Some(exp_size) = authoritative_size.or_else(|| req.expected_size_bytes.filter(|&s| s > 0)) {
         if bytes_written != exp_size {
             let _ = fs::remove_file(&part_path);
             return Err(CoreError::ExternalBinaryFailed {
@@ -860,6 +1134,9 @@ pub fn download_app_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex as TestMutex;
+
+    static UPDATER_ENV_TEST_LOCK: TestMutex<()> = TestMutex::new(());
 
     #[test]
     fn semver_ordering_handles_minor_patch_and_prerelease() {
@@ -896,6 +1173,14 @@ badhash  ignored.bin
     #[test]
     fn enforces_update_url_allowlist_and_filename_safety() {
         assert!(validate_update_url(GITHUB_LATEST_RELEASE_API_URL, true, false).is_ok());
+        assert!(validate_update_url(GITHUB_RELEASES_LIST_API_URL, true, false).is_ok());
+        assert!(validate_update_url(GITHUB_RELEASES_LIST_API_URL, false, false).is_err());
+        assert!(validate_update_url(
+            "https://api.github.com/repos/zduzgun/KITE-STUDIO/releases/tags/v1.0.0-rc.1",
+            true,
+            false
+        )
+        .is_ok());
         assert!(validate_update_url(
             "https://github.com/zduzgun/KITE-STUDIO/releases/download/v0.4.0/KITE.Studio_0.4.0_universal.dmg",
             false,
@@ -909,9 +1194,157 @@ badhash  ignored.bin
             false
         )
         .is_err());
+        // Path traversal, percent-encoding, backslash, query/fragment, userinfo, and extra segments must all be rejected
+        for bad_url in [
+            "https://github.com/zduzgun/KITE-STUDIO/releases/download/../../../../evil/repo/releases/download/v1.0.0/file.dmg",
+            "https://github.com/zduzgun/KITE-STUDIO/releases/download/v1.0.0/..%2f..%2fevil.dmg",
+            "https://github.com/zduzgun/KITE-STUDIO/releases/download/v1.0.0/sub/file.dmg",
+            "https://github.com/zduzgun/KITE-STUDIO/releases/download/not-semver/file.dmg",
+            "https://github.com/zduzgun/KITE-STUDIO/releases/download/v1.0.0/file.dmg?raw=1",
+            "https://github.com/zduzgun/KITE-STUDIO/releases/download/v1.0.0/file.dmg#frag",
+            "https://github.com/zduzgun/KITE-STUDIO/releases/download/v1.0.0\\file.dmg",
+            "https://github.com/zduzgun/KITE-STUDIO/releases/download/v1.0.0/file.dmg ",
+            "https://github.com/zduzgun/KITE-STUDIO/releases/download/v1.0.0/user@evil.dmg",
+            "https://api.github.com/repos/zduzgun/KITE-STUDIO/releases/tags/../../other/repo",
+            "http://127.0.0.1:@evil.example/file.dmg",
+            "http://127.0.0.1:8080/../../evil.dmg",
+        ] {
+            let trimmed_only_whitespace_ok = bad_url.ends_with(' ');
+            if trimmed_only_whitespace_ok {
+                // Embedded whitespace must fail; trailing whitespace is trimmed by validate_update_url
+                assert!(validate_update_url(
+                    "https://github.com/zduzgun/KITE-STUDIO/releases/download/v1.0.0/file name.dmg",
+                    false,
+                    false
+                )
+                .is_err());
+            } else {
+                assert!(
+                    validate_update_url(bad_url, true, true).is_err(),
+                    "malicious update URL must be rejected: {bad_url}"
+                );
+            }
+        }
         assert!(validate_asset_filename("../evil.dmg").is_err());
         assert!(validate_asset_filename("dir/file.dmg").is_err());
         assert!(validate_asset_filename("KITE.Studio_0.4.0_universal.dmg").is_ok());
+    }
+
+    #[test]
+    fn authoritative_binding_rejects_spoofed_ipc_url_and_hash_and_downloads_verified_asset() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let _env_guard = UPDATER_ENV_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let payload_bytes = b"KITE-STUDIO-VERIFIED-INSTALLER-PAYLOAD-V99".to_vec();
+        let good_sha = crate::sha256::sha256_hex(&payload_bytes);
+        let asset_name = match current_platform_key() {
+            k if k.starts_with("macos-") => "KITE.Studio_99.0.0_universal.dmg",
+            k if k.starts_with("windows-") => "KITE.Studio_99.0.0_x64-setup.exe",
+            _ => "KITE.Studio_99.0.0_amd64.AppImage",
+        }
+        .to_string();
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback updater server");
+        let port = listener.local_addr().expect("local addr").port();
+        let base = format!("http://127.0.0.1:{port}");
+        let feed_url = format!("{base}/releases");
+        let sums_url = format!("{base}/releases/download/v99.0.0/SHA256SUMS.txt");
+        let dl_url = format!("{base}/releases/download/v99.0.0/{asset_name}");
+        let spoof_url = format!("{base}/releases/download/v99.0.0/spoofed.dmg");
+
+        let feed_json = format!(
+            r#"[{{"tag_name":"v99.0.0","name":"KITE Studio v99.0.0","draft":false,"prerelease":false,"assets":[{{"name":"{asset_name}","browser_download_url":"{dl_url}","size":{size}}},{{"name":"SHA256SUMS.txt","browser_download_url":"{sums_url}","size":{sums_len}}}]}}]"#,
+            size = payload_bytes.len(),
+            sums_len = good_sha.len() + 2 + asset_name.len() + 1,
+        );
+        let sums_body = format!("{good_sha}  {asset_name}\n");
+
+        let payload_clone = payload_bytes.clone();
+        let asset_path = format!("/releases/download/v99.0.0/{asset_name}");
+        let server = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req_str = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req_str.lines().next().unwrap_or("");
+                let path = first_line.split_whitespace().nth(1).unwrap_or("");
+                let (status, content_type, body): (&str, &str, Vec<u8>) = if path == "/releases" {
+                    ("200 OK", "application/json", feed_json.as_bytes().to_vec())
+                } else if path == "/releases/download/v99.0.0/SHA256SUMS.txt" {
+                    ("200 OK", "text/plain", sums_body.as_bytes().to_vec())
+                } else if path == asset_path {
+                    ("200 OK", "application/octet-stream", payload_clone.clone())
+                } else {
+                    ("404 Not Found", "text/plain", b"not found".to_vec())
+                };
+                let header = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(&body);
+                let _ = stream.flush();
+            }
+        });
+
+        let tmp = crate::safe_temp_dir().join(format!(
+            "kite_updater_auth_test_{}",
+            current_epoch_ms()
+        ));
+        let _ = fs::create_dir_all(&tmp);
+        std::env::set_var("KITE_UPDATES_DIR", &tmp);
+        std::env::set_var("KITE_APP_UPDATE_FEED_URL", &feed_url);
+
+        let report = check_app_update_with_channel(false).expect("check loopback update");
+        assert_eq!(report.latest_version, "99.0.0");
+
+        // Spoofed SHA-256 from IPC must be rejected even if URL matches
+        let spoof_sha_req = AppUpdateDownloadRequest {
+            version: "99.0.0".to_string(),
+            asset_name: asset_name.clone(),
+            download_url: dl_url.clone(),
+            expected_sha256: Some(
+                "0000000000000000000000000000000000000000000000000000000000000000".to_string(),
+            ),
+            expected_size_bytes: Some(payload_bytes.len() as u64),
+        };
+        assert!(download_app_update(&spoof_sha_req).is_err());
+
+        // Spoofed URL from IPC must be rejected even if SHA matches
+        let spoof_url_req = AppUpdateDownloadRequest {
+            version: "99.0.0".to_string(),
+            asset_name: asset_name.clone(),
+            download_url: spoof_url,
+            expected_sha256: Some(good_sha.clone()),
+            expected_size_bytes: Some(payload_bytes.len() as u64),
+        };
+        assert!(download_app_update(&spoof_url_req).is_err());
+
+        // Valid request downloads from Rust-authoritative URL, verifies SHA-256, and passes pre-launch check
+        let valid_req = AppUpdateDownloadRequest {
+            version: "99.0.0".to_string(),
+            asset_name: asset_name.clone(),
+            download_url: dl_url,
+            expected_sha256: Some(good_sha.clone()),
+            expected_size_bytes: Some(payload_bytes.len() as u64),
+        };
+        let dl = download_app_update(&valid_req).expect("verified loopback download");
+        assert!(dl.sha256_verified);
+        assert_eq!(dl.sha256_actual, good_sha);
+        assert_eq!(
+            verify_downloaded_installer_before_launch(Path::new(&dl.saved_path), Some(&good_sha))
+                .expect("pre-launch check"),
+            good_sha
+        );
+
+        std::env::remove_var("KITE_APP_UPDATE_FEED_URL");
+        std::env::remove_var("KITE_UPDATES_DIR");
+        let _ = fs::remove_dir_all(&tmp);
+        let _ = server.join();
     }
 
     #[test]
@@ -1044,6 +1477,7 @@ badhash  ignored.bin
 
     #[test]
     fn download_and_launch_fail_closed_without_valid_sha256() {
+        let _env_guard = UPDATER_ENV_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let req = AppUpdateDownloadRequest {
             version: "1.0.0-beta.1".to_string(),
             asset_name: "KITE.Studio_1.0.0-beta.1_universal.dmg".to_string(),

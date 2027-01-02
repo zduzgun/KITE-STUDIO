@@ -46,7 +46,7 @@
 
 ## Quick Start
 
-> **Note:** Release **`v1.0.0`** ("Production Scientific Workbench Release") — desktop & WebAssembly workbench with zero GPL across the workspace & Tauri Cargo/npm dependency graphs (enforced by all-target permissive-only SPDX verification and CycloneDX 1.5 SBOM covering dependencies + host-platform CI `--require-artifacts` / local 4-artifact `--require-all-platforms` staged bundles). Download cross-platform installers from GitHub Releases, launch the zero-install **Rust WASM Web App & Tablet PWA** (`2.41 MiB` complete eager JS graph, lazy Mol\* & WebGPU/WebGL2 Studio, 5 browser classroom teaching labs) at [`https://app.kitestudio.duzgunlab.com`](https://app.kitestudio.duzgunlab.com), or automate canonical `kite-recipe-v1` workflows via `kite-cli` and the official zero-dependency Python client (`packages/python-kitestudio/`, verified on golden cross-language binary64 SHA-256 vectors). *(Historical Stages 1–8 external/gold parity and Stages 9–12 software/local Vina suites are verified; external benchmark campaigns such as PLINDER/LIT-PCBA/CASF-2016/50-EMDB and physical Linux desktop hardware are deferred qualification milestones documented per-gate in `docs/08_SCIENTIFIC_VALIDATION_REPORT.md`.)*
+> **Note:** Current build **`v1.0.0-beta.5`** ("1.0 Beta · Release Candidate Stabilization") — desktop & WebAssembly workbench with zero GPL across the workspace & Tauri Cargo/npm dependency graphs (enforced by all-target permissive-only SPDX verification and CycloneDX 1.5 SBOM). Download cross-platform installers from GitHub Releases (latest stable `/releases/latest` remains `v0.5.0` until `v1.0.0` GA promotion), launch the zero-install **Rust WASM Web App & Tablet PWA** (`2.50 MiB` complete eager JS graph, lazy Mol\* & WebGPU/WebGL2 Studio, 8 guided virtual-cursor tours `T0–T7`, 5 browser classroom teaching labs) at [`https://app.kitestudio.duzgunlab.com`](https://app.kitestudio.duzgunlab.com), or automate canonical `kite-recipe-v1` workflows via `kite-cli` and the official zero-dependency Python client (`packages/python-kitestudio/`, verified on golden cross-language binary64 SHA-256 vectors). *(All 15 internal & external scientific validation campaigns — Stages 1–12 plus pre-registered Phases V1–V4.3 covering Astex85 C++/WASM, CASF-2016 `280/285`, LIT-PCBA `25,131` compounds, 30 atomic-resolution macrocycles, 40 cross-docking pairs, Meeko `0.9.0` `25` receptors, PROPKA `3.5.1`, `50` experimental `pKa` drugs, `N = 10` explicit-solvent MD parity, `6 × 1.0 ns` OpenMM HydroSite null baselines, `N = 50` experimental EMDB/PDB Cryo-EM, and `10k` LIT-PCBA scale/crash-resume — are complete and documented with full qualification boundaries in `docs/08_SCIENTIFIC_VALIDATION_REPORT.md`; physical Linux desktop GPU acceptance and external RC soak remain the final `v1.0.0` GA exit gates.)*
 >
 > **First-Launch Security Notice (Unsigned Open-Source Builds):** Prebuilt binaries are currently unsigned (verify downloads against `SHA256SUMS.txt`). On **Windows (SmartScreen)** click **More info -> Run anyway**; on **macOS (Gatekeeper)** open **System Settings -> Privacy & Security -> Open Anyway** or run `xattr -cr "/Applications/KITE Studio.app"` in Terminal.
 
@@ -69,7 +69,7 @@ npm run tauri -- dev
 <details>
 <summary>Preview: Welcome Screen with animated binding-cavity screening card, built-in AutoDock Vina v1.2.7, Validation Summary &amp; Citation Guide (<code>2HYY</code> · <code>3HTB</code> · <code>4DFR</code>)</summary>
 <p align="center">
-  <img src="docs/assets/app/welcome_screen.png" alt="KITE Studio v0.3.9 Welcome Screen with golden-ratio logo, animated protein binding cavity to 4-engine kite diagram, built-in AutoDock Vina v1.2.7, scientific validation summary, and citation guide" width="90%" />
+  <img src="docs/assets/app/welcome_screen.png" alt="KITE Studio Welcome Screen with golden-ratio logo, animated protein binding cavity to 4-engine kite diagram, built-in AutoDock Vina v1.2.7, scientific validation summary, and citation guide" width="90%" />
 </p>
 </details>
 
@@ -190,7 +190,7 @@ npm run tauri -- dev
 
 ## 2D Pocket Interaction Gallery
 
-KITE Studio generates 2D ligand–pocket diagrams without a Python or cheminformatics runtime (`crates/kite-studio-core/src/diagram2d.rs` + `packages/ui/src/diagram2d.js`), using template-based ring/scaffold layout (stereo wedges, bridged cages, and large macrocycles remain known `v0.3.9` layout constraints). All exports include an opaque white plate for legibility across light and dark themes and offer five customizable pastel palettes inspired by scientific illustration conventions (no journal endorsement implied).
+KITE Studio generates 2D ligand–pocket diagrams without a Python or cheminformatics runtime (`crates/kite-studio-core/src/diagram2d.rs` + `packages/ui/src/diagram2d.js`), using template-based ring/scaffold layout (stereo wedges, bridged cages, and large macrocycles remain known layout constraints). All exports include an opaque white plate for legibility across light and dark themes and offer five customizable pastel palettes inspired by scientific illustration conventions (no journal endorsement implied).
 
 <p align="center">
   <a href="docs/assets/diagrams/2HYY_imatinib_2d.svg">
@@ -401,7 +401,7 @@ flowchart LR
 | **Dual Render Engines** | [`packages/viewer-molstar`](packages/viewer-molstar), [`packages/studio-pathtracer`](packages/studio-pathtracer) | Interactive Mol\* 5.13.1 WebGL2 + GPU WebGPU Path Tracer & local Intel OIDN denoiser |
 | **UI & Diagrams** | [`packages/ui`](packages/ui) | Workbench UI, RDKit-free interactive 2D pocket SVG renderer, interactive MD SVG charts |
 
-> Historical architecture & milestone logs in [`docs/`](docs/) (`01_`–`07_`) are written in Turkish; the consolidated 5-stage scientific parity report is in [`docs/08_SCIENTIFIC_VALIDATION_REPORT.md`](docs/08_SCIENTIFIC_VALIDATION_REPORT.md).
+> Historical architecture & milestone logs in [`docs/`](docs/) (`01_`–`07_`) are written in Turkish; the consolidated scientific validation report (Stages 1–12 + external Phases V1–V4.3) is in [`docs/08_SCIENTIFIC_VALIDATION_REPORT.md`](docs/08_SCIENTIFIC_VALIDATION_REPORT.md).
 
 ### Local-First Security
 
@@ -411,31 +411,32 @@ Desktop and local-daemon computational workflows execute locally without automat
 
 ## AI Assistant & MCP Harness
 
-KITE Studio combines an **in-app conversational AI Assistant** with a scoped **24-tool MCP & CLI Agent Broker** ([`skills/kite-studio/SKILL.md`](skills/kite-studio/SKILL.md)):
+KITE Studio combines an **in-app conversational AI Assistant** with a scoped **27-tool MCP & CLI Agent Broker** ([`skills/kite-studio/SKILL.md`](skills/kite-studio/SKILL.md)):
 
 - **Built-in Conversational AI Assistant (`Ctrl+K` bottom dock):** Docked in a mouse-resizable split pane that smoothly scales the 3D canvas. Connects directly to your chosen provider—**Anthropic Claude**, **OpenAI**, **Google Gemini**, or local **Ollama / OpenAI-compatible** servers—with automatic model discovery after API key setup, natural folder/file-path docking workflows, live tool cards, and a hardened Rust approval/policy layer (`PendingApproval`, `UiCommandAck`, single-instance IPC lock).
 - **MCP stdio server (`kite-cli mcp`):** Newline-delimited JSON-RPC 2.0 for external harnesses (Antigravity, Claude Code, Codex CLI, Cursor, Gemini CLI) connecting to an opt-in live window (`AI Bridge: OFF` default in the top toolbar) or auto-spawning a single-flight `127.0.0.1` `kite-cli daemon-headless` (30-minute idle exit). Replies stay compact (`<= 4,096` bytes); heavy `.sdf`/`.pdbqt`/`.csv`/`.xlsx`/`.svg`/PNG artifacts and content-addressed SHA-256 `.kiteproj` bundles write exclusively inside a managed `artifact_dir`.
-- **Terminal CLI (`kite-cli ctl`):** Scriptable subcommands for all 24 tools (`load`, `add-ligands`, `prep`, `box`, `dock`, `rescore`, `batch-rescore`, `affinity`, `job`, `poses`, `compare-poses`, `interactions`, `analyze`, `superpose`, `surface`, `md`, `view` [with `--select-residues`, `--hide-residues`, `--show-sticks`, `--color-residues`, `--slab`, `--fog`, `--slice-mode`], `render`, `export`, `project save|inspect|load`, plus `daemon status|start|stop`).
+- **Terminal CLI (`kite-cli ctl`):** Scriptable subcommands for all 27 tools (`load`, `add-ligands`, `prep`, `box`, `dock`, `rescore`, `batch-rescore`, `affinity`, `job`, `poses`, `compare-poses`, `interactions`, `analyze`, `superpose`, `surface`, `md`, `view` [with `--select-residues`, `--hide-residues`, `--show-sticks`, `--color-residues`, `--slab`, `--fog`, `--slice-mode`], `render`, `export`, `conformer`, `script`, `campaign`, `project save|inspect|load`, plus `daemon status|start|stop`).
 - **Deterministic Provenance (`kite-cli replay <recipe.kite.jsonl> --verify [--strict]`):** Exports unified human + agent steps (`recipe.kite.jsonl`) and independently verifies structural reproducibility and output SHA-256 digests (`--strict` fails if external binary steps are skipped).
 
 ---
 
 ## Verification & Zero-GPL Compliance
 
-Run all Rust lints/tests, all **11** JavaScript ESM test suites, and the dependency license audit from the repository root:
+Run all Rust workspace & desktop shell lints/tests, all **41** JavaScript ESM test suites, version consistency checks, and the dependency license audit from the repository root:
 
 ```bash
 # Rust workspace lints & tests
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
-# Tauri desktop crate lint check
+# Tauri desktop crate lint & unit tests
 cargo clippy --manifest-path apps/shell-tauri/src-tauri/Cargo.toml --all-targets --features custom-protocol -- -D warnings
+cargo test --manifest-path apps/shell-tauri/src-tauri/Cargo.toml --features custom-protocol
 
-# All 12 JavaScript ESM test suites:
-#   bridge (proto, dockingConfig), scene, studio-pathtracer (studioAppearance, blenderStudio, mdMovie),
-#   ui (diagram2d, docking-ui, copilot, mdCharts), viewer-molstar (viewer, xtc-parity)
+# All 41 JavaScript ESM test suites, tutorial targets & version consistency
 npm test
+node scripts/check_tour_targets.mjs
+node scripts/check_version_consistency.mjs
 
 # Zero-GPL dependency graph audit (Cargo workspace + Tauri desktop + package-lock.json)
 npm run audit:licenses
@@ -477,7 +478,7 @@ If you use KITE Studio in academic work, please cite the [ChemRxiv preprint](htt
   title   = {KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering},
   author  = {Düzgün, Zekeriya},
   year    = {2026},
-  version = {1.0.0-beta.2},
+  version = {1.0.0-beta.5},
   license = {Apache-2.0},
   doi     = {10.5281/zenodo.25691064},
   url     = {https://github.com/zduzgun/KITE-STUDIO}

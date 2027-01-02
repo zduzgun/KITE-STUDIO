@@ -5544,9 +5544,15 @@ test('Welcome overlay renders scientific docking pocket scene, empty complex pla
   assert.ok(mount.querySelector('#btn-welcome-copy-bibtex'));
   const externalBtns = mount.querySelectorAll('[data-welcome-external-url]');
   assert.equal(externalBtns.length, 5);
-  externalBtns[0].click();
-  assert.equal(openedUrls.length, 1);
-  assert.equal(openedUrls[0], 'https://github.com/zduzgun/KITE-STUDIO/issues');
+  const expectedExternalUrls = [
+    'https://github.com/zduzgun/KITE-STUDIO/issues',
+    'https://github.com/zduzgun/KITE-STUDIO/blob/main/docs/08_SCIENTIFIC_VALIDATION_REPORT.md',
+    'https://github.com/zduzgun/KITE-STUDIO/blob/main/CONTRIBUTING.md',
+    'https://doi.org/10.26434/chemrxiv.15015297/v1',
+    'https://github.com/zduzgun/KITE-STUDIO/blob/main/CITATION.cff',
+  ];
+  externalBtns.forEach((btn) => btn.click());
+  assert.deepEqual(openedUrls, expectedExternalUrls);
 
   ui.setComplexOptions(
     [

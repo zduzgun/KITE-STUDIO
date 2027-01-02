@@ -2502,7 +2502,7 @@ export function mountWorkbenchShellTemplate($c) {
                         <tr>
                           <td><strong>Density Studio &amp; Cryo-EM</strong></td>
                           <td>wwPDB X-ray (24) + N = 50 EMDB/PDB Cryo-EM (1.79-4.20 Å)</td>
-                          <td>X-ray RSCC Med |Δ| = 0.0145 · Cryo-EM decoy 50/50 (100%) · 3D FFT FSC ρ = +0.9424 (9/9 vs numpy ≤ 4.8×10⁻⁵ Å) · Q-score ρ = -0.794 (N = 49 aligned r = -0.862; 5/5 Python ≤ 4×10⁻⁵)</td>
+                          <td>X-ray RSCC Med |Δ| = 0.0145 · Cryo-EM decoy 50/50 (100%) · 3D FFT FSC ρ = +0.9424 (9/9 vs numpy ≤ 4.8×10⁻⁵ Å) · Q-score N = 50: ρ = -0.794, r = -0.665 (PARTIAL/MIXED; N = 49 aligned sensitivity r = -0.862; 5/5 Python ≤ 4×10⁻⁵)</td>
                         </tr>
                         <tr>
                           <td><strong>Surface SASA &amp; Contacts (IFP)</strong></td>
@@ -2526,8 +2526,8 @@ export function mountWorkbenchShellTemplate($c) {
                         </tr>
                         <tr>
                           <td><strong>Docking, WASM &amp; Pose Trust</strong></td>
-                          <td>Astex85 (85), CASF-2016 (285), LIT-PCBA (25,131 cpds), Cross-Dock (40) &amp; PoseBusters 0.7.1</td>
-                          <td>Astex85 C++ Vina 74.12% (92.9% PB, 1U4D 28/28) · Rust WASM Vinardo 77.65% (21.5× faster) · CASF Rust↔Vina r = 0.99755 · LIT-PCBA EF1% = 4.60× · Cross-Dock ensemble +12.5 pp Top-5 · Structural HOH +35.0 pp · Congeneric MCS +16.33 pp (p &lt; 0.05)</td>
+                          <td>Astex85 (85), CASF-2016 (280/285 scored), LIT-PCBA (25,131 cpds), Cross-Dock (40) &amp; PoseBusters 0.7.1</td>
+                          <td>Astex85 C++ Vina 74.12% (92.9% PB, 1U4D 28/28) · Pure-Rust WASM engine: Vina 67.06% (−7.06 pp, 22.8× native Rust) / Vinardo 77.65% (21.5× native Rust; 5/5 compiled WASM parity) · CASF 280/285 Rust↔Vina r = 0.99755 · LIT-PCBA EF1% = 4.60× · Cross-Dock ensemble +12.5 pp Top-5 · Structural HOH +35.0 pp · Congeneric MCS +16.33 pp (p &lt; 0.05)</td>
                         </tr>
                         <tr>
                           <td><strong>Offline 3D Conformers, Scale &amp; KITE Script</strong></td>

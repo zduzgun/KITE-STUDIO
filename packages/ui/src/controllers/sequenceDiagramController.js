@@ -1578,8 +1578,25 @@ export function createSequenceDiagramController($c) {
     btn.addEventListener('click', () => {
       const url = btn.getAttribute?.('data-welcome-external-url') || btn.dataset?.welcomeExternalUrl;
       if (!url) return;
+      const flashBlocked = (detail = '') => {
+        const prev = btn.textContent;
+        btn.textContent = 'Link blocked';
+        if (detail && 'title' in btn) btn.title = detail;
+        setTimeout(() => {
+          if (btn.textContent === 'Link blocked') btn.textContent = prev;
+        }, 2200);
+      };
       if (typeof $c.onOpenExternalUrl === 'function') {
-        Promise.resolve($c.onOpenExternalUrl(url)).catch(() => {});
+        Promise.resolve($c.onOpenExternalUrl(url))
+          .then((opened) => {
+            if (opened === false) {
+              flashBlocked(`Could not open ${url}. Check offline mode or copy the URL directly.`);
+            }
+          })
+          .catch((err) => {
+            const msg = err?.message || String(err || 'External link blocked');
+            flashBlocked(`Could not open external link: ${msg}`);
+          });
       } else {
         globalThis.open?.(url, '_blank', 'noopener,noreferrer');
       }

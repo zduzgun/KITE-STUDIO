@@ -248,7 +248,7 @@ export function renderHydrositeReportHtml(report) {
     ? `<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:4px 7px;font-size:10px;color:#92400e;line-height:1.35">Static single-frame mode reports a unitless relative frustration score (−1 happy to +1 unhappy). Thermodynamic ΔG / −TΔS (kcal/mol) requires an explicit-solvent MD trajectory in Tab 4.</div>`
     : sites.length === 0
       ? `<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:5px 7px;font-size:10px;color:#334155;line-height:1.35">${esc(report.scientific_disclaimer || `MD-GIST sampled ${report.frames_analyzed} frames (${report.waters_sampled} waters in sphere); no localized hydration sites exceeded the g(r) threshold.`)}</div>`
-      : `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:4px 7px;font-size:10px;color:#475569;line-height:1.35">MD-GIST ensemble estimate relative to bulk TIP3P water (Beta; awaiting CPPTRAJ GIST benchmark calibration).</div>`;
+      : `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:4px 7px;font-size:10px;color:#475569;line-height:1.35">MD-GIST ensemble estimate relative to bulk TIP3P water (Beta · benchmarked vs independent Amber14/TIP3P reference GIST, ΔG ρ = 0.51–0.55; full CPPTRAJ GIST equivalence unverified).</div>`;
 
   const kpis = `
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px">

@@ -12,7 +12,20 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const rawArgs = process.argv.slice(2);
 const requireArtifacts = rawArgs.includes('--require-artifacts');
 const requireAllPlatforms = rawArgs.includes('--require-all-platforms');
-const positionalArgs = rawArgs.filter((a) => !a.startsWith('--'));
+const requireReleaseDigests = rawArgs.includes('--require-release-digests');
+let releaseDigestsDir = null;
+const positionalArgs = [];
+for (let i = 0; i < rawArgs.length; i += 1) {
+  const a = rawArgs[i];
+  if (a === '--release-digests-dir' && rawArgs[i + 1]) {
+    releaseDigestsDir = path.resolve(rawArgs[i + 1]);
+    i += 1;
+  } else if (a.startsWith('--release-digests-dir=')) {
+    releaseDigestsDir = path.resolve(a.slice('--release-digests-dir='.length));
+  } else if (!a.startsWith('--')) {
+    positionalArgs.push(a);
+  }
+}
 const outPath = positionalArgs[0]
   ? path.resolve(positionalArgs[0])
   : path.join(ROOT, 'sbom.cdx.json');
@@ -95,7 +108,55 @@ for (const [pkgKey, meta] of Object.entries(lock.packages || {})) {
 // 3. Staged bundled binary, WebAssembly, and resource-script artifacts with SHA-256 digests.
 // Paths match `apps/shell-tauri/src-tauri/tauri.conf.json` (`resources/bin/`, `resources/scripts/`)
 // and `scripts/build_web_app.mjs` (`services/web-app/public/wasm/kite_wasm.wasm`).
+// When `--release-digests-dir <dir>` is supplied (GitHub Releases finalize job), distinct per-OS
+// Vina + WASM digest manifests exported by each build runner are merged directly so macOS universal,
+// Linux x64, and Windows x64 binaries each carry their own verified SHA-256 component.
 const isWindowsHost = process.platform === 'win32';
+const isMacHost = process.platform === 'darwin';
+const isLinuxHost = process.platform === 'linux';
+
+const foundArtifacts = [];
+const missingArtifacts = [];
+const ingestedFromManifests = new Set();
+
+if (releaseDigestsDir) {
+  if (!fs.existsSync(releaseDigestsDir) || !fs.statSync(releaseDigestsDir).isDirectory()) {
+    console.error(`[SBOM][FAIL] Release digests directory not found: ${releaseDigestsDir}`);
+    process.exit(1);
+  }
+  const collectJsonFiles = (dir) => {
+    const out = [];
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) out.push(...collectJsonFiles(full));
+      else if (ent.isFile() && ent.name.endsWith('.json')) out.push(full);
+    }
+    return out.sort();
+  };
+  for (const mf of collectJsonFiles(releaseDigestsDir)) {
+    const rec = JSON.parse(fs.readFileSync(mf, 'utf8'));
+    if (!rec?.name || !rec?.sha256 || !/^[0-9a-f]{64}$/i.test(String(rec.sha256))) {
+      console.error(`[SBOM][FAIL] Invalid release digest manifest: ${mf}`);
+      process.exit(1);
+    }
+    const sha = String(rec.sha256).toLowerCase();
+    addComponent({
+      type: 'file',
+      name: String(rec.name),
+      version: String(rec.version || rootPkg.version),
+      license: String(rec.license || 'Apache-2.0'),
+      purl: `pkg:generic/${rec.name}@${rec.version || rootPkg.version}`,
+      sha256: sha,
+    });
+    foundArtifacts.push({
+      name: String(rec.name),
+      path: String(rec.relPath || path.basename(mf)),
+      sha256: sha,
+    });
+    ingestedFromManifests.add(String(rec.name));
+  }
+}
+
 const artifactCandidates = [
   {
     name: 'kite-wasm-binary',
@@ -110,15 +171,15 @@ const artifactCandidates = [
     requiredInAllPlatforms: true,
   },
   {
-    name: 'autodock-vina-bundled-unix',
+    name: isMacHost ? 'autodock-vina-bundled-macos-universal' : 'autodock-vina-bundled-linux-x64',
     version: '1.2.7',
     license: 'Apache-2.0',
     relPaths: ['apps/shell-tauri/src-tauri/resources/bin/vina'],
-    requiredOnHost: !isWindowsHost,
+    requiredOnHost: isMacHost || isLinuxHost,
     requiredInAllPlatforms: true,
   },
   {
-    name: 'autodock-vina-bundled-win',
+    name: 'autodock-vina-bundled-windows-x64',
     version: '1.2.7',
     license: 'Apache-2.0',
     relPaths: ['apps/shell-tauri/src-tauri/resources/bin/vina.exe'],
@@ -136,9 +197,8 @@ const artifactCandidates = [
   },
 ];
 
-const foundArtifacts = [];
-const missingArtifacts = [];
 for (const art of artifactCandidates) {
+  if (ingestedFromManifests.has(art.name)) continue;
   let matchedRel = null;
   let matchedAbs = null;
   for (const rel of art.relPaths) {
@@ -172,6 +232,24 @@ for (const art of artifactCandidates) {
       );
       process.exit(1);
     }
+  }
+}
+
+if (requireReleaseDigests) {
+  const requiredNames = [
+    'autodock-vina-bundled-macos-universal',
+    'autodock-vina-bundled-linux-x64',
+    'autodock-vina-bundled-windows-x64',
+    'kite-wasm-binary',
+    'kite-blender-bridge-script',
+  ];
+  const presentNames = new Set(foundArtifacts.map((a) => a.name));
+  const absent = requiredNames.filter((n) => !presentNames.has(n));
+  if (absent.length > 0) {
+    console.error(
+      `[SBOM][FAIL] --require-release-digests missing required cross-platform artifact(s): ${absent.join(', ')}`
+    );
+    process.exit(1);
   }
 }
 

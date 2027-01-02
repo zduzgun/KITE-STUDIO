@@ -1,15 +1,17 @@
-# KITE Studio — Physical Linux Desktop Acceptance Guide (`v1.0.0-beta.4` → `v1.0.0` GA Gate)
+# KITE Studio — Physical Linux Desktop Acceptance Guide (`v1.0.0-rc.1` → `v1.0.0` GA Support Gate)
 
-Bu belge, `v1.0.0` GA etiketi kesilmeden önce fiziksel bir Linux masaüstünde (Ubuntu 22.04/24.04 veya Fedora 40+, gerçek GPU + X11/Wayland ekran) yürütülecek son donanım kabul protokolünü ve otomatik doğrulama betiğini ([verify_linux_desktop.sh](../scripts/verify_linux_desktop.sh)) tanımlar.
+Bu belge, Linux masaüstü paketlerinin **`v1.0.0` GA** sürümünde tam **"Supported"** etiketiyle çıkması için fiziksel bir Linux masaüstünde (Ubuntu 22.04/24.04 veya Fedora 40+, gerçek donanım hızlandırmalı GPU + X11/Wayland ekran; ör. RTX 4070 bilgisayarda harici SSD'den Ubuntu) yürütülecek son donanım kabul protokolünü ve otomatik doğrulama betiğini ([verify_linux_desktop.sh](../scripts/verify_linux_desktop.sh)) tanımlar.
+
+> **Koşullu Çift-Yol Kuralı (3-AI Konseyi · 2027-01-02):** Fiziksel Linux GPU donanımında bu protokol son RC (`v1.0.0-rc.1`) ikilileriyle geçilirse Linux **"Supported"** olarak yayınlanır. Fiziksel Linux donanımı erişilebilir değilse Windows/macOS `v1.0.0` GA ertelenmez; Linux paketleri GitHub Releases, README, Portal ve güncelleyici metinlerinde açıkça **"Community Preview (CI-built; physical GPU acceptance pending)"** olarak etiketlenir. *(Ön erken uyarı için `v1.0.0-beta.5` üzerinde gayriresmî duman testi yapılabilir; resmî imza son RC SHA-256 artefaktlarına bağlanır.)*
 
 ---
 
 ## 1. İndirme ve SHA-256 Bütünlük Doğrulaması
 
-[`v1.0.0-beta.4` GitHub Release](https://github.com/zduzgun/KITE-STUDIO/releases/tag/v1.0.0-beta.4) sayfasından `SHA256SUMS.txt` ve paketlerden en az birini indirin:
-- `KITE.Studio_1.0.0-beta.4_amd64.AppImage`
-- `KITE.Studio_1.0.0-beta.4_amd64.deb`
-- `KITE.Studio-1.0.0-beta.4-1.x86_64.rpm`
+Son RC (`v1.0.0-rc.1`, erken test için `v1.0.0-beta.5`) GitHub Release sayfasından `SHA256SUMS.txt` ve paketlerden en az birini indirin:
+- `KITE.Studio_<VER>_amd64.AppImage`
+- `KITE.Studio_<VER>_amd64.deb`
+- `KITE.Studio-<VER>-1.x86_64.rpm`
 
 ```bash
 bash scripts/verify_linux_desktop.sh --artifacts-dir ~/Downloads
@@ -27,7 +29,7 @@ bash scripts/verify_linux_desktop.sh --artifacts-dir ~/Downloads
 
 **Kabul ölçütü:**
 - Eksik `.so` (ör. `libwebkit2gtk-4.1`, `libgtk-3`, `libayatana-appindicator`) veya açılış çökmesi yok.
-- Welcome ekranında sürüm rozeti `1.0.0-beta.4` görünür; 8 rehber tur (`T0`–`T7`, yeni **`T7: MD Movie`** dahil) ve 5 sınıf laboratuvarı listelenir.
+- Welcome ekranında sürüm rozeti test edilen RC/sürüm etiketiyle (ör. `1.0.0-rc.1`) eşleşir; 8 rehber tur (`T0`–`T7`, **`T7: MD Movie`** dahil) ve 5 sınıf laboratuvarı listelenir.
 - Çevre bilgisini kaydedin: dağıtım/çekirdek, X11 vs Wayland, GPU sürücüsü (`glxinfo -B` / `vulkaninfo --summary`), WebKitGTK sürümü.
 
 ---
@@ -74,7 +76,7 @@ Betik otomatik olarak şunları doğrular (`PYTHONOPTIMIZE=1` altında dahi atla
 ## 5. Gizlilik ve Hata Bildirimi Kontrolü
 
 1. Üst çubuktan **Report Issue / Send Privately** penceresini açın ve önizleme JSON'unu inceleyin.
-2. **Kabul ölçütü:** `app_version`, `platform: "linux"` görünür; yerel dosya yolu, kullanıcı adı veya ham kimyasal yapı (SMILES/PDB) sızıntısı yoktur.
+2. **Kabul ölçütü:** `app_version`, `os: "Linux"` görünür; yerel dosya yolu, kullanıcı adı veya ham kimyasal yapı (SMILES/PDB) sızıntısı yoktur.
 
 ---
 
@@ -83,7 +85,7 @@ Betik otomatik olarak şunları doğrular (`PYTHONOPTIMIZE=1` altında dahi atla
 Test tamamlandığında çıktıyı `docs/08_SCIENTIFIC_VALIDATION_REPORT.md` ekine veya release notlarına işleyin:
 
 ```text
-Linux Acceptance Sign-Off (v1.0.0-beta.4):
+Linux Acceptance Sign-Off (v1.0.0-rc.1):
 - Distro / Kernel / Session: <e.g., Ubuntu 24.04.1 / 6.8 / Wayland>
 - GPU / Driver / WebKitGTK:  <e.g., RTX 4070 / 550.x / webkit2gtk-4.1 2.46>
 - Package Tested:            <AppImage | deb | rpm> (SHA-256 OK)

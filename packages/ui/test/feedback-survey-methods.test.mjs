@@ -1038,3 +1038,40 @@ test('mobile viewer mode defines bottom bar, controls sheet, and places <=780px 
     'Mobile <= 780px viewer layout MUST appear after base .kite-inspector and .kite-viewport-wrap rules'
   );
 });
+
+test('external URL allowlist permits exact ChemRxiv DOI and portal while blocking arbitrary DOIs', async () => {
+  const { KiteBridge } = await import('../../bridge/src/bridge.js');
+  const opened = [];
+  const origOpen = globalThis.open;
+  const origWindow = globalThis.window;
+  globalThis.open = (u) => {
+    opened.push(u);
+    return {};
+  };
+  globalThis.window = {
+    open: globalThis.open,
+    location: { search: '', href: 'https://app.kitestudio.duzgunlab.com/' },
+  };
+  try {
+    const bridge = new KiteBridge({});
+    assert.equal(await bridge.openExternalUrl('https://doi.org/10.26434/chemrxiv.15015297/v1'), true);
+    assert.equal(await bridge.openExternalUrl('https://kitestudio.duzgunlab.com/#register-lab'), true);
+    assert.equal(await bridge.openExternalUrl('https://github.com/zduzgun/KITE-STUDIO/blob/main/CITATION.cff'), true);
+    assert.equal(await bridge.openExternalUrl('https://doi.org/10.26434/chemrxiv.99999999/v1'), false);
+    assert.equal(await bridge.openExternalUrl('https://doi.org/10.26434/chemrxiv.15015297/v1evil'), false);
+    assert.equal(await bridge.openExternalUrl('https://evil.example.com/phish'), false);
+    assert.deepEqual(opened, [
+      'https://doi.org/10.26434/chemrxiv.15015297/v1',
+      'https://kitestudio.duzgunlab.com/#register-lab',
+      'https://github.com/zduzgun/KITE-STUDIO/blob/main/CITATION.cff',
+    ]);
+
+    const wt = new WasmTransport();
+    assert.equal(await wt.openExternalUrl('https://doi.org/10.26434/chemrxiv.15015297/v1'), true);
+    assert.equal(await wt.openExternalUrl('https://kitestudio.duzgunlab.com'), true);
+    await assert.rejects(() => wt.openExternalUrl('https://doi.org/10.1000/other'));
+  } finally {
+    globalThis.open = origOpen;
+    globalThis.window = origWindow;
+  }
+});

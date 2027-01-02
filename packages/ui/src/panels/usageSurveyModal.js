@@ -562,7 +562,15 @@ export function bindUsageSurveyModal({
   });
   registerLabBtn?.addEventListener('click', () => {
     if (!offlineStatus.offline_enforced) {
-      onOpenExternalUrl?.(labRegistryUrl);
+      Promise.resolve(onOpenExternalUrl?.(labRegistryUrl))
+        .then((opened) => {
+          if (opened === false) {
+            setStatus(`Could not open ${labRegistryUrl} automatically — please open it in your browser.`, 'warn');
+          }
+        })
+        .catch((err) => {
+          setStatus(err?.message || `Could not open ${labRegistryUrl}.`, 'warn');
+        });
     }
   });
   modal?.addEventListener('click', (ev) => {

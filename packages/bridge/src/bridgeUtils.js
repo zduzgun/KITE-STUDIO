@@ -19,6 +19,8 @@ const ALLOWED_EXTERNAL_URL_PREFIXES = [
   'https://blender.org',
   'https://docs.blender.org',
   'https://github.com/zduzgun/KITE-STUDIO',
+  'https://doi.org/10.26434/chemrxiv.15015297/v1',
+  'https://kitestudio.duzgunlab.com',
 ];
 
 function isAllowedExternalUrl(rawUrl) {

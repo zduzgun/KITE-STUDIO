@@ -10,4 +10,4 @@ __all__ = [
     "KiteStudioError",
     "RecipeBuilder",
 ]
-__version__ = "1.0.0a1"
+__version__ = "1.0.0b5"

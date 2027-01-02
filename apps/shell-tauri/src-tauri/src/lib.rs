@@ -313,6 +313,7 @@ const ALLOWED_EXTERNAL_URL_PREFIXES: &[&str] = &[
     "https://blender.org",
     "https://docs.blender.org",
     "https://github.com/zduzgun/KITE-STUDIO",
+    "https://doi.org/10.26434/chemrxiv.15015297/v1",
     "https://duzgunlab.com",
     "https://www.duzgunlab.com",
     "https://kitestudio.duzgunlab.com",
@@ -3566,5 +3567,30 @@ mod tests {
             let _guard = guard;
         });
         handle.join().expect("AppNapGuard drop thread must not panic");
+    }
+
+    #[test]
+    fn external_url_allowlist_permits_chemrxiv_and_portal_and_blocks_arbitrary_dois() {
+        assert!(super::is_allowed_external_url(
+            "https://doi.org/10.26434/chemrxiv.15015297/v1"
+        ));
+        assert!(super::is_allowed_external_url(
+            "https://kitestudio.duzgunlab.com/#download"
+        ));
+        assert!(super::is_allowed_external_url(
+            "https://github.com/zduzgun/KITE-STUDIO/blob/main/CITATION.cff"
+        ));
+        assert!(!super::is_allowed_external_url(
+            "https://doi.org/10.26434/chemrxiv.99999999/v1"
+        ));
+        assert!(!super::is_allowed_external_url(
+            "https://doi.org/10.26434/chemrxiv.15015297/v1evil"
+        ));
+        assert!(!super::is_allowed_external_url(
+            "http://doi.org/10.26434/chemrxiv.15015297/v1"
+        ));
+        assert!(!super::is_allowed_external_url(
+            "https://evil.example.com/phish"
+        ));
     }
 }
