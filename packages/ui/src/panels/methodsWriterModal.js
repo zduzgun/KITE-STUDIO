@@ -98,6 +98,7 @@ export function bindMethodsWriterModal({
   mount,
   getSessionSnapshot,
   onSaveExportFile,
+  onOpenExternalUrl,
 }) {
   const modal = mount.querySelector('#methods-writer-modal');
   const btnClose = mount.querySelector('#btn-close-methods-writer');
@@ -171,7 +172,17 @@ export function bindMethodsWriterModal({
         refsFormattedEl.innerHTML = report.references
           .map((r) => {
             const prefix = citationStyle === CitationStyle.Numbered ? `<strong>[${r.num}]</strong> ` : '';
-            return `<div class="kite-mw-ref-item">${prefix}${esc(r.formatted)}</div>`;
+            const href = r.doi ? `https://doi.org/${r.doi}` : (r.url || '');
+            let bodyHtml = esc(r.formatted);
+            if (href && typeof r.formatted === 'string' && r.formatted.includes(href)) {
+              const escapedHref = esc(href);
+              const linkHtml = `<a class="kite-doi-link" href="${escapedHref}" data-mw-ref-url="${escapedHref}" target="_blank" rel="noopener">${escapedHref}</a>`;
+              bodyHtml = bodyHtml.replace(escapedHref, linkHtml);
+            } else if (href) {
+              const escapedHref = esc(href);
+              bodyHtml += ` <a class="kite-doi-link" href="${escapedHref}" data-mw-ref-url="${escapedHref}" target="_blank" rel="noopener">${escapedHref}</a>`;
+            }
+            return `<div class="kite-mw-ref-item">${prefix}${bodyHtml}</div>`;
           })
           .join('');
       } else {
@@ -248,6 +259,26 @@ export function bindMethodsWriterModal({
   }
 
   btnClose?.addEventListener('click', close);
+  refsFormattedEl?.addEventListener('click', (ev) => {
+    const link = ev?.target?.closest?.('[data-mw-ref-url]');
+    if (!link) return;
+    const url = link.getAttribute?.('data-mw-ref-url') || link.dataset?.mwRefUrl || link.getAttribute?.('href');
+    if (!url) return;
+    ev?.preventDefault?.();
+    if (typeof onOpenExternalUrl === 'function') {
+      Promise.resolve(onOpenExternalUrl(url))
+        .then((opened) => {
+          if (opened === false) {
+            setStatus(`Could not open ${url} automatically (check offline mode).`);
+          }
+        })
+        .catch((err) => {
+          setStatus(err?.message || `Could not open ${url}.`);
+        });
+    } else {
+      globalThis.open?.(url, '_blank', 'noopener,noreferrer');
+    }
+  });
   modal?.addEventListener('click', (ev) => {
     if (ev?.target === modal) close();
   });

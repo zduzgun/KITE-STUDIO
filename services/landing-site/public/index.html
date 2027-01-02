@@ -751,10 +751,10 @@
               <button class="cite-tab active" type="button" role="tab" aria-selected="true" data-cite-tab="preprint">ChemRxiv Preprint (Primary)</button>
               <button class="cite-tab" type="button" role="tab" aria-selected="false" data-cite-tab="software">Software Archive (Zenodo)</button>
             </div>
-            <span class="cite-status" id="cite-status-badge">ChemRxiv DOI: 10.26434/chemrxiv.15015297/v1</span>
+            <a class="cite-status" id="cite-status-badge" href="https://doi.org/10.26434/chemrxiv.15015297/v1" target="_blank" rel="noopener">ChemRxiv DOI: 10.26434/chemrxiv.15015297/v1</a>
           </div>
 
-          <p class="cite-plain" id="cite-plain-text">Düzgün, Z. (2026). KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories. ChemRxiv. https://doi.org/10.26434/chemrxiv.15015297/v1</p>
+          <p class="cite-plain" id="cite-plain-text">Düzgün, Z. (2026). KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories. ChemRxiv. <a href="https://doi.org/10.26434/chemrxiv.15015297/v1" target="_blank" rel="noopener">https://doi.org/10.26434/chemrxiv.15015297/v1</a></p>
 
           <pre id="bibtex-code">@article{duzgun_kite_studio_2026,
   title   = {KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories},
@@ -835,7 +835,9 @@
       const CITATIONS = {
         preprint: {
           status: 'ChemRxiv DOI: 10.26434/chemrxiv.15015297/v1',
+          doiUrl: 'https://doi.org/10.26434/chemrxiv.15015297/v1',
           btnLabel: 'Copy Preprint BibTeX',
+          plainPrefix: 'Düzgün, Z. (2026). KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories. ChemRxiv. ',
           plain: 'Düzgün, Z. (2026). KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories. ChemRxiv. https://doi.org/10.26434/chemrxiv.15015297/v1',
           bibtex: `@article{duzgun_kite_studio_2026,
   title   = {KITE Studio 1.0 for molecular docking and analysis of protein-ligand structures and trajectories},
@@ -849,7 +851,9 @@
         },
         software: {
           status: 'Zenodo Concept DOI: 10.5281/zenodo.25691064',
+          doiUrl: 'https://doi.org/10.5281/zenodo.25691064',
           btnLabel: 'Copy Software BibTeX',
+          plainPrefix: 'Düzgün, Z. (2026). KITE Studio (v1.0.0-rc.1) [Computer software]. Zenodo. ',
           plain: 'Düzgün, Z. (2026). KITE Studio (v1.0.0-rc.1) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25691064',
           bibtex: `@software{kite_studio_2026,
   title   = {KITE Studio: An Apache-2.0 Cross-Platform Desktop Workbench for Molecular Docking, Structural and Molecular Dynamics Trajectory Analysis, and GPU-Accelerated Rendering},
@@ -873,8 +877,20 @@
         const item = CITATIONS[key] || CITATIONS.preprint;
         activeCiteKey = key in CITATIONS ? key : 'preprint';
         if (bibEl) bibEl.textContent = item.bibtex;
-        if (plainEl) plainEl.textContent = item.plain;
-        if (statusBadgeEl) statusBadgeEl.textContent = item.status;
+        if (plainEl) {
+          plainEl.textContent = '';
+          plainEl.appendChild(document.createTextNode(item.plainPrefix));
+          const a = document.createElement('a');
+          a.href = item.doiUrl;
+          a.target = '_blank';
+          a.rel = 'noopener';
+          a.textContent = item.doiUrl;
+          plainEl.appendChild(a);
+        }
+        if (statusBadgeEl) {
+          statusBadgeEl.textContent = item.status;
+          statusBadgeEl.setAttribute('href', item.doiUrl);
+        }
         if (copyBtn) copyBtn.textContent = item.btnLabel;
         tabButtons.forEach((btn) => {
           const on = btn.getAttribute('data-cite-tab') === activeCiteKey;

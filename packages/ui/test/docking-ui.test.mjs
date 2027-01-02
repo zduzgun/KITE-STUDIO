@@ -5554,6 +5554,16 @@ test('Welcome overlay renders scientific docking pocket scene, empty complex pla
   externalBtns.forEach((btn) => btn.click());
   assert.deepEqual(openedUrls, expectedExternalUrls);
 
+  // Every clickable reference DOI link inside Citation Guide must trigger onOpenExternalUrl
+  const refLinks = mount.querySelectorAll('[data-ref-external-url]');
+  assert.ok(refLinks.length >= 25, `Expected >=25 clickable citation DOI links, got ${refLinks.length}`);
+  const refBefore = openedUrls.length;
+  refLinks[0].click();
+  refLinks[2].click();
+  assert.equal(openedUrls.length, refBefore + 2);
+  assert.equal(openedUrls[refBefore], 'https://doi.org/10.26434/chemrxiv.15015297/v1');
+  assert.equal(openedUrls[refBefore + 1], 'https://doi.org/10.1021/acs.jcim.1c00203');
+
   ui.setComplexOptions(
     [
       { id: '2HYY', title: 'Human ABL1 Kinase + Imatinib (2HYY)' },

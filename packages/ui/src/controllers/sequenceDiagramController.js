@@ -1602,6 +1602,26 @@ export function createSequenceDiagramController($c) {
       }
     });
   });
+  $c.mount.querySelectorAll('[data-ref-external-url]').forEach((link) => {
+    link.addEventListener('click', (ev) => {
+      const url = link.getAttribute?.('data-ref-external-url') || link.dataset?.refExternalUrl || link.getAttribute?.('href');
+      if (!url) return;
+      if (typeof $c.onOpenExternalUrl === 'function') {
+        ev?.preventDefault?.();
+        Promise.resolve($c.onOpenExternalUrl(url))
+          .then((opened) => {
+            if (opened === false && 'title' in link) {
+              link.title = `Could not open ${url}. Check offline mode or copy the DOI URL.`;
+            }
+          })
+          .catch((err) => {
+            if ('title' in link) {
+              link.title = err?.message || `Could not open ${url}.`;
+            }
+          });
+      }
+    });
+  });
   const btnWelcomeCopyBibtex = $c.mount.querySelector('#btn-welcome-copy-bibtex');
   btnWelcomeCopyBibtex?.addEventListener('click', () => {
     const bibtex = [

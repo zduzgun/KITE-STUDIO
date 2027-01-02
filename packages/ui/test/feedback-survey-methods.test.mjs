@@ -1039,8 +1039,9 @@ test('mobile viewer mode defines bottom bar, controls sheet, and places <=780px 
   );
 });
 
-test('external URL allowlist permits exact ChemRxiv DOI and portal while blocking arbitrary DOIs', async () => {
+test('external URL allowlist permits exact ChemRxiv DOI, all curated reference DOIs, and portal while blocking arbitrary DOIs', async () => {
   const { KiteBridge } = await import('../../bridge/src/bridge.js');
+  const { REFERENCE_CATALOG } = await import('../src/methodsCitation.js');
   const opened = [];
   const origOpen = globalThis.open;
   const origWindow = globalThis.window;
@@ -1057,21 +1058,101 @@ test('external URL allowlist permits exact ChemRxiv DOI and portal while blockin
     assert.equal(await bridge.openExternalUrl('https://doi.org/10.26434/chemrxiv.15015297/v1'), true);
     assert.equal(await bridge.openExternalUrl('https://kitestudio.duzgunlab.com/#register-lab'), true);
     assert.equal(await bridge.openExternalUrl('https://github.com/zduzgun/KITE-STUDIO/blob/main/CITATION.cff'), true);
+    // Every curated reference DOI / URL in REFERENCE_CATALOG must open cleanly
+    for (const ref of Object.values(REFERENCE_CATALOG)) {
+      const targetUrl = ref.doi ? `https://doi.org/${ref.doi}` : ref.url;
+      if (!targetUrl) continue;
+      assert.equal(
+        await bridge.openExternalUrl(targetUrl),
+        true,
+        `Curated reference URL must be allowlisted: ${targetUrl}`
+      );
+    }
     assert.equal(await bridge.openExternalUrl('https://doi.org/10.26434/chemrxiv.99999999/v1'), false);
     assert.equal(await bridge.openExternalUrl('https://doi.org/10.26434/chemrxiv.15015297/v1evil'), false);
     assert.equal(await bridge.openExternalUrl('https://evil.example.com/phish'), false);
-    assert.deepEqual(opened, [
-      'https://doi.org/10.26434/chemrxiv.15015297/v1',
-      'https://kitestudio.duzgunlab.com/#register-lab',
-      'https://github.com/zduzgun/KITE-STUDIO/blob/main/CITATION.cff',
-    ]);
+    assert.ok(opened.includes('https://doi.org/10.26434/chemrxiv.15015297/v1'));
+    assert.ok(opened.includes('https://doi.org/10.1021/acs.jcim.1c00203'));
+    assert.ok(opened.includes('https://kitestudio.duzgunlab.com/#register-lab'));
 
     const wt = new WasmTransport();
     assert.equal(await wt.openExternalUrl('https://doi.org/10.26434/chemrxiv.15015297/v1'), true);
+    assert.equal(await wt.openExternalUrl('https://doi.org/10.1038/s41592-020-0731-1'), true);
     assert.equal(await wt.openExternalUrl('https://kitestudio.duzgunlab.com'), true);
     await assert.rejects(() => wt.openExternalUrl('https://doi.org/10.1000/other'));
   } finally {
     globalThis.open = origOpen;
     globalThis.window = origWindow;
   }
+});
+
+test('Methods & Citations Writer renders clickable DOI links and routes clicks via onOpenExternalUrl', async () => {
+  const { bindMethodsWriterModal } = await import('../src/panels/methodsWriterModal.js');
+  const refsEl = {
+    style: {},
+    innerHTML: '',
+    listeners: {},
+    addEventListener(type, fn) { this.listeners[type] = fn; },
+  };
+  const stub = () => ({
+    style: {},
+    textContent: '',
+    value: '',
+    dataset: {},
+    classList: { toggle() {} },
+    setAttribute() {},
+    addEventListener() {},
+  });
+  const byId = {
+    '#methods-writer-modal': stub(),
+    '#btn-close-methods-writer': stub(),
+    '#mw-ref-count-badge': stub(),
+    '#mw-methods-text': stub(),
+    '#mw-refs-formatted': refsEl,
+    '#mw-refs-code': stub(),
+    '#mw-status-line': stub(),
+    '#btn-mw-copy-methods': stub(),
+    '#btn-mw-copy-all': stub(),
+    '#btn-mw-dl-bib': stub(),
+    '#btn-mw-dl-ris': stub(),
+    '#btn-mw-dl-md': stub(),
+  };
+  const mount = {
+    querySelector: (sel) => byId[sel] || null,
+    querySelectorAll: () => [],
+  };
+  const opened = [];
+  const modal = bindMethodsWriterModal({
+    mount,
+    getSessionSnapshot: () => ({
+      appVersion: '1.0.0-rc.1',
+      complexId: '2HYY',
+      dockingConfig: { pipeline: 'vina', scoring_function: 'vina', seed: 42 },
+      dockingResult: { poses: [{ pose_id: 1, affinity_kcal: -10.5 }] },
+    }),
+    onOpenExternalUrl: (url) => {
+      opened.push(url);
+      return Promise.resolve(true);
+    },
+  });
+  modal.open();
+  assert.match(refsEl.innerHTML, /class="kite-doi-link"/);
+  assert.match(refsEl.innerHTML, /data-mw-ref-url="https:\/\/doi\.org\/10\.26434\/chemrxiv\.15015297\/v1"/);
+  assert.match(refsEl.innerHTML, /data-mw-ref-url="https:\/\/doi\.org\/10\.1021\/acs\.jcim\.1c00203"/);
+
+  let prevented = false;
+  refsEl.listeners.click({
+    preventDefault() { prevented = true; },
+    target: {
+      closest: (sel) =>
+        sel === '[data-mw-ref-url]'
+          ? {
+              getAttribute: (k) =>
+                k === 'data-mw-ref-url' ? 'https://doi.org/10.1021/acs.jcim.1c00203' : null,
+            }
+          : null,
+    },
+  });
+  assert.equal(prevented, true);
+  assert.deepEqual(opened, ['https://doi.org/10.1021/acs.jcim.1c00203']);
 });

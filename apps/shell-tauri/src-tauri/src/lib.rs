@@ -313,7 +313,45 @@ const ALLOWED_EXTERNAL_URL_PREFIXES: &[&str] = &[
     "https://blender.org",
     "https://docs.blender.org",
     "https://github.com/zduzgun/KITE-STUDIO",
+    "https://www.openimagedenoise.org",
+    // Curated peer-reviewed reference DOIs cited in Welcome Citation Guide & Methods Writer
     "https://doi.org/10.26434/chemrxiv.15015297/v1",
+    "https://doi.org/10.1093/nar/28.1.235",
+    "https://doi.org/10.1038/s41586-021-03819-2",
+    "https://doi.org/10.1093/nar/gkad1011",
+    "https://doi.org/10.1093/nar/gkac956",
+    "https://doi.org/10.1093/nar/gkad1004",
+    "https://doi.org/10.1002/jcc.21334",
+    "https://doi.org/10.1016/0040-4020(80)80168-2",
+    "https://doi.org/10.1039/D3SC04185A",
+    "https://doi.org/10.1021/jm061277y",
+    "https://doi.org/10.1021/acs.jcim.1c00203",
+    "https://doi.org/10.1371/journal.pone.0155183",
+    "https://doi.org/10.1093/bioinformatics/btv082",
+    "https://doi.org/10.1038/s41598-017-15571-7",
+    "https://doi.org/10.1021/ci300604z",
+    "https://doi.org/10.1186/s13321-021-00522-2",
+    "https://doi.org/10.1021/ci800298z",
+    "https://doi.org/10.1021/acs.jctc.0c01006",
+    "https://doi.org/10.1101/2025.06.14.659707",
+    "https://doi.org/10.1093/nar/gkab314",
+    "https://doi.org/10.1093/nar/gkab294",
+    "https://doi.org/10.12688/f1000research.7931.1",
+    "https://doi.org/10.1016/0022-2836(73)90011-9",
+    "https://doi.org/10.1371/journal.pone.0008140",
+    "https://doi.org/10.1021/j100785a001",
+    "https://doi.org/10.1021/jp8111556",
+    "https://doi.org/10.1107/S0567739476001873",
+    "https://doi.org/10.1364/JOSAA.4.000629",
+    "https://doi.org/10.1016/0022-2836(70)90057-4",
+    "https://doi.org/10.1073/pnas.89.22.10915",
+    "https://doi.org/10.1021/ci990307l",
+    "https://doi.org/10.1021/jm000942e",
+    "https://doi.org/10.1107/S0567739468000550",
+    "https://doi.org/10.1038/s41592-020-0731-1",
+    "https://doi.org/10.1002/bip.360221211",
+    "https://doi.org/10.1002/(SICI)1521-3773(19990115)38:1/2%3C236::AID-ANIE236%3E3.0.CO;2-M",
+    "https://doi.org/10.1016/j.softx.2015.06.001",
     "https://duzgunlab.com",
     "https://www.duzgunlab.com",
     "https://kitestudio.duzgunlab.com",
@@ -3573,6 +3611,15 @@ mod tests {
     fn external_url_allowlist_permits_chemrxiv_and_portal_and_blocks_arbitrary_dois() {
         assert!(super::is_allowed_external_url(
             "https://doi.org/10.26434/chemrxiv.15015297/v1"
+        ));
+        assert!(super::is_allowed_external_url(
+            "https://doi.org/10.1021/acs.jcim.1c00203"
+        ));
+        assert!(super::is_allowed_external_url(
+            "https://doi.org/10.1038/s41592-020-0731-1"
+        ));
+        assert!(super::is_allowed_external_url(
+            "https://www.openimagedenoise.org/"
         ));
         assert!(super::is_allowed_external_url(
             "https://kitestudio.duzgunlab.com/#download"

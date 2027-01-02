@@ -2991,6 +2991,7 @@ export function createWorkbenchUI({
   const methodsWriterModal = bindMethodsWriterModal({
     mount,
     onSaveExportFile,
+    onOpenExternalUrl,
     getSessionSnapshot: () => {
       const appVer = appUpdateModal?.getState?.()?.currentVersion || '1.0.0-rc.1';
       const externalSnap =
