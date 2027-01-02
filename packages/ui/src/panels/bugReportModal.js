@@ -449,7 +449,7 @@ export function bindBugReportModal({
       } catch {
         previewDiagnostics = {
           schema: 1,
-          app_version: '1.0.0-beta.5',
+          app_version: '1.0.0-rc.1',
           os: 'Other',
           os_major: 'unknown',
           arch: 'other',
@@ -459,7 +459,7 @@ export function bindBugReportModal({
     } else {
       previewDiagnostics = {
         schema: 1,
-        app_version: '1.0.0-beta.5',
+        app_version: '1.0.0-rc.1',
         os: 'Other',
         os_major: 'unknown',
         arch: 'other',
