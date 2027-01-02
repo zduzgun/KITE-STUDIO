@@ -37,7 +37,7 @@ import {
 const BUILTIN_COMPLEX_IDS = ['2HYY', '3HTB', '4DFR'];
 const FEEDBACK_ENDPOINT = 'https://kite-feedback.duzgunlab.com';
 const FEEDBACK_ENDPOINT_HOST = 'kite-feedback.duzgunlab.com';
-const DEFAULT_WASM_APP_VERSION = '1.0.0-rc.1';
+const DEFAULT_WASM_APP_VERSION = '1.0.0-rc.2';
 
 const ALLOWED_FEEDBACK_RENDERERS = new Set(['webgpu', 'webgl2', 'unknown']);
 const ALLOWED_FEEDBACK_TABS = new Set([

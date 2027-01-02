@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.0.0-rc.2] - 2027-01-02
+
+### 1.0 Release Candidate 2 · Clickable Reference DOIs & macOS Apple Silicon Hardware/CSP Acceptance (`c0c1dd9`)
+- **Clickable Reference DOIs Everywhere (`packages/ui/src/{controllers/workbenchTemplate.js,controllers/sequenceDiagramController.js,panels/methodsWriterModal.js,styles/theme.css,workbench.js}`, `packages/bridge/src/bridgeUtils.js`, `apps/shell-tauri/src-tauri/src/lib.rs`, `services/landing-site/public/index.html`):** Turned all CrossRef-verified reference citations and DOIs in the **Welcome Citation Guide**, **Methods & Citations Writer** formatted bibliography, and **Landing Portal** citation card into clickable links routed through `onOpenExternalUrl` (opening the OS default browser on Desktop while honoring offline mode and opening new tabs on the Web App). Allowlisted all 37 curated reference DOIs plus Intel OIDN in both JS and Rust while keeping arbitrary untrusted DOIs strictly blocked (covered by automated JS + `12/12` Tauri shell Rust tests).
+- **Live macOS Apple Silicon Hardware & CSP Acceptance Verified (`v1.0.0-rc.1` Official Universal DMG):** Verified live under the new restrictive Desktop CSP via `AI Bridge`: bundled Universal AutoDock Vina `v1.2.7` `3HTB` redocking (`562 ms`, Top-1 RMSD `0.277 Å`), `2HYY` interactions + EDT SES/SASA + 2D SVG (`44 KB`), Mol\* 3D WebGL2 (`1974×1544`, `0.10 s`), Tab 3 Studio Render `WebGPU + Intel OIDN` (`1280×960`, `1.50 s`), and `.kiteproj` cryptographic SHA-256 verification (`manifest_sha256_ok: true`, `tampered_blobs: []`). *(Strict feature freeze active; `/releases/latest` remains `v0.5.0` until `v1.0.0` GA promotion.)*
+
 ## [1.0.0-rc.1] - 2027-01-02
 
 ### 1.0 Release Candidate 1 · Strict Feature Freeze & 3-AI Council Unanimous Pre-GA Hardening (`Claude Opus cc8adff3` + `Codex gpt-6.3-astra 01a2d4c8` + `Antigravity`)
